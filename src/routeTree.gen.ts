@@ -41,6 +41,7 @@ import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/publ
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
 import { Route as ApiPublicHooksTtsSyncCronRouteImport } from './routes/api/public/hooks/tts-sync-cron'
 import { Route as ApiPublicHooksTtsTokenCronRouteImport } from './routes/api/public/hooks/tts-token-cron'
+import { Route as ApiPublicHooksXinpinCalcCronRouteImport } from './routes/api/public/hooks/xinpin-calc-cron'
 import { Route as OauthTtsCallbackAppRouteImport } from './routes/oauth.tts.callback_.$app'
 
 const IndexRoute = IndexRouteImport.update({
@@ -216,6 +217,12 @@ const ApiPublicHooksTtsTokenCronRoute =
     path: '/api/public/hooks/tts-token-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksXinpinCalcCronRoute =
+  ApiPublicHooksXinpinCalcCronRouteImport.update({
+    id: '/api/public/hooks/xinpin-calc-cron',
+    path: '/api/public/hooks/xinpin-calc-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const OauthTtsCallbackAppRoute = OauthTtsCallbackAppRouteImport.update({
   id: '/oauth/tts/callback_/$app',
   path: '/oauth/tts/callback/$app',
@@ -255,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback/$app': typeof OauthTtsCallbackAppRoute
 }
 export interface FileRoutesByTo {
@@ -290,6 +298,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback/$app': typeof OauthTtsCallbackAppRoute
 }
 export interface FileRoutesById {
@@ -326,6 +335,7 @@ export interface FileRoutesById {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback_/$app': typeof OauthTtsCallbackAppRoute
 }
 export interface FileRouteTypes {
@@ -363,6 +373,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback/$app'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -398,6 +409,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback/$app'
   id:
     | '__root__'
@@ -433,6 +445,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback_/$app'
   fileRoutesById: FileRoutesById
 }
@@ -469,6 +482,7 @@ export interface RootRouteChildren {
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
   ApiPublicHooksTtsSyncCronRoute: typeof ApiPublicHooksTtsSyncCronRoute
   ApiPublicHooksTtsTokenCronRoute: typeof ApiPublicHooksTtsTokenCronRoute
+  ApiPublicHooksXinpinCalcCronRoute: typeof ApiPublicHooksXinpinCalcCronRoute
   OauthTtsCallbackAppRoute: typeof OauthTtsCallbackAppRoute
 }
 
@@ -698,6 +712,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksTtsTokenCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/xinpin-calc-cron': {
+      id: '/api/public/hooks/xinpin-calc-cron'
+      path: '/api/public/hooks/xinpin-calc-cron'
+      fullPath: '/api/public/hooks/xinpin-calc-cron'
+      preLoaderRoute: typeof ApiPublicHooksXinpinCalcCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/oauth/tts/callback_/$app': {
       id: '/oauth/tts/callback_/$app'
       path: '/oauth/tts/callback/$app'
@@ -741,6 +762,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,
   ApiPublicHooksTtsSyncCronRoute: ApiPublicHooksTtsSyncCronRoute,
   ApiPublicHooksTtsTokenCronRoute: ApiPublicHooksTtsTokenCronRoute,
+  ApiPublicHooksXinpinCalcCronRoute: ApiPublicHooksXinpinCalcCronRoute,
   OauthTtsCallbackAppRoute: OauthTtsCallbackAppRoute,
 }
 export const routeTree = rootRouteImport
