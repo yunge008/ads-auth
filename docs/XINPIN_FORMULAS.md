@@ -29,4 +29,6 @@
 ## 各「建联-*」表 E1（查询格）：D1 输入用户名或昵称 → E1 实时显示所有登记过的同事
 每位同事一行「同事 最近发样日期 站点」，按日期从近到远；没登记过显示「未建联」。8 张建联表的 E1 都粘同一个公式（会覆盖 D1/E1 原来的「必填」字样）。
 新增建联表时，把公式里 VSTACK 的表名列表补上。
-=IF(TRIM(D1&"")="","",IFERROR(LET(q,TRIM(D1&""),a,VSTACK('建联-阿南'!$A$3:$E$20000,'建联-林丽洪'!$A$3:$E$20000,'建联-湘红'!$A$3:$E$20000,'建联-林乐欣'!$A$3:$E$20000,'建联-李汝华'!$A$3:$E$20000,'建联-何莎莎'!$A$3:$E$20000,'建联-陈晓桃'!$A$3:$E$20000,'建联-自动'!$A$3:$E$20000),m,SORT(FILTER(CHOOSECOLS(a,1,2,3),INDEX(a,,1)<>"",(ARRAYFORMULA(TRIM(INDEX(a,,4)&""))=q)+(ARRAYFORMULA(TRIM(INDEX(a,,5)&""))=q)),2,-1),o,UNIQUE(INDEX(m,,1)),TEXTJOIN(CHAR(10),TRUE,MAP(o,LAMBDA(x,LET(r,FILTER(m,INDEX(m,,1)=x),x&" "&TEXT(INDEX(r,1,2),"yyyy-mm-dd")&" "&INDEX(r,1,3)))))),"未建联"))
+=IF(TRIM(D1&"")="","",IFERROR(LET(q,TRIM(D1&""),a,VSTACK('建联-阿南'!$A$3:$E$20000,'建联-林丽洪'!$A$3:$E$20000,'建联-湘红'!$A$3:$E$20000,'建联-林乐欣'!$A$3:$E$20000,'建联-李汝华'!$A$3:$E$20000,'建联-何莎莎'!$A$3:$E$20000,'建联-陈晓桃'!$A$3:$E$20000,'建联-自动'!$A$3:$E$20000),m,SORT(FILTER(CHOOSECOLS(a,1,2,3),INDEX(a,,1)<>"",(ARRAYFORMULA(TRIM(INDEX(a,,4)&""))=q)+(ARRAYFORMULA(TRIM(INDEX(a,,5)&""))=q)),2,-1),o,UNIQUE(INDEX(m,,1)),TEXTJOIN(CHAR(10),TRUE,MAP(o,LAMBDA(x,x&" "&TEXT(XLOOKUP(x,INDEX(m,,1),INDEX(m,,2)),"yyyy-mm-dd")&" "&XLOOKUP(x,INDEX(m,,1),INDEX(m,,3)))))),"未建联"))
+
+注意：飞书 FILTER 在只剩 1 行时按列再筛会报 #VALUE!（只有一位同事登记过的达人会显示成「未建联」），所以取最近一条用 XLOOKUP（数据已按日期从近到远排好）。
