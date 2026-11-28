@@ -108,8 +108,6 @@ Deno.serve(async (req) => {
     // 时间预算：平台 150 秒硬上限，留 40 秒余量，做完一个 sheet 就检查一次。
     const T0 = Date.now();
     const BUDGET_MS = 110_000;
-    /** 归属解析（读全表 + 解析 + 重建归属表）至少要留这么多时间，不够就让调用方再调一次 */
-    const RESOLVE_MIN_MS = 55_000;
     const leftMs = () => BUDGET_MS - (Date.now() - T0);
 
     // 全部人员（含离职 active=false），归因需要覆盖历史数据
@@ -362,14 +360,15 @@ Deno.serve(async (req) => {
       .sort((a, b) => b.rows - a.rows)
       .slice(0, 20);
 
-    // 还有 sheet 没读完，或者剩余时间不够做归属解析 → 先回一趟，让调用方续跑
-    if (remaining.length || (!resolveOnly && leftMs() < RESOLVE_MIN_MS)) {
+    // 读表这一趟到此为止：归属解析**永远单独一次调用**（resolve_only）。
+    // 2026-11-28 读完最后一张 sheet 后接着解析，CPU/内存叠加触发 546 WORKER_RESOURCE_LIMIT。
+    if (!resolveOnly) {
       return json({
         done: false,
         phase: "READ",
         processed,
         remaining,
-        // remaining 为空但时间不够 → 下一次只需要做归属解析
+        // remaining 为空 → 下一次只做归属解析
         next: remaining.length ? { sheets: remaining } : { resolve_only: true },
         registry_rows: writtenRows,
         registry_vid_rows: writtenVidRows,
@@ -391,13 +390,10 @@ Deno.serve(async (req) => {
     const liveSheets = new Set(jobs.map((j) => j.sheet));
     const orphanSheets: string[] = [];
     {
-      const { data: existing, error } = await db
-        .from("creator_registry")
-        .select("source_sheet")
-        .limit(100000);
+      // 库里去重（creator_registry_source_sheets），不再把 7 万行读进函数
+      const { data: existing, error } = await db.rpc("creator_registry_source_sheets");
       if (error) throw new Error(`盘点登记来源失败：${error.message}`);
-      const seen = new Set((existing ?? []).map((r) => (r as { source_sheet: string }).source_sheet));
-      for (const sh of seen) if (sh && !liveSheets.has(sh)) orphanSheets.push(sh);
+      for (const sh of (existing ?? []) as string[]) if (sh && !liveSheets.has(sh)) orphanSheets.push(sh);
     }
 
     // ---- 归属解析：从**数据库**读全部 BD 登记行（分片跑完后内存里只有最后一片）----
@@ -487,11 +483,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ---- 重建 creator_ownership ----
-    {
-      const { error } = await db.from("creator_ownership").delete().in("key_type", ["NICKNAME", "HANDLE"]);
-      if (error) throw new Error(error.message);
-    }
+    // ---- 重建 creator_ownership：先写暂存表，全部写完再一个事务替换（swap_creator_ownership）----
+    // 旧做法「先全删再分批插」中途被掐断会留下半张表（2026-11-28：只剩 20000 键），快照照样读。
+    // 现在任何一步失败，正式表都保持上一版；暂存残留由下一次 swap 顺带清掉（> 1 天）。
+    const batchId = crypto.randomUUID();
     const ownRows = [
       ...nickRes.owners.map((o) => ({
         key_type: "NICKNAME",
@@ -501,8 +496,12 @@ Deno.serve(async (req) => {
       ...handleRes.owners.map((o) => ({ key_type: "HANDLE", ...ownRow(o) })),
     ];
     for (let i = 0; i < ownRows.length; i += 500) {
-      const { error } = await db.from("creator_ownership").insert(ownRows.slice(i, i + 500));
-      if (error) throw new Error(error.message);
+      const chunk = ownRows.slice(i, i + 500).map((r) => ({ batch_id: batchId, ...r }));
+      await withRetry("写入归属暂存表失败", async () => await db.from("creator_ownership_next").insert(chunk));
+    }
+    {
+      const { error } = await db.rpc("swap_creator_ownership", { p_batch: batchId });
+      if (error) throw new Error(`替换归属表失败（正式表保持上一版）：${error.message}`);
     }
 
     // ---- 审查项落库 ----

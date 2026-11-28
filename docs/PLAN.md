@@ -19,6 +19,7 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
+| `attribution-sync-creators` | 1129.375：归属解析单独一次调用 + 写暂存表后 `swap_creator_ownership` 原子替换 + 来源盘点走 SQL（修 11-28 546 半张归属表）。**先跑 migration `20261129120000` 再部署**，顺序反了函数会报 RPC 不存在 | 部署后页面点「同步达人登记」或等 23:00；查 `creator_ownership` HANDLE 键数应恢复到约 1.8 万 |
 
 2026-11-23 核验：`tools/check-deploy.sh` 显示 39 个函数全部已是新版 `_shared/auth.ts`（口令注入修复已上线）。
 2026-11-24 核验：`attribution-upload`、`attribution-identity-build`、`tts-listing`、`feishu-read` 已重新部署（1124.253），四个均正常应答（401 鉴权提示），上表对应行已删。
