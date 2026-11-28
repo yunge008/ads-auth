@@ -285,7 +285,10 @@ export async function runXinpin(body: Record<string, unknown>, opt: RunOptions) 
         for (let i = 0; i < last; i += 4000) {
           await writeValues(token, dataSS, [{ range: `${m.sid}!${L}${3 + i}:${L}${3 + Math.min(last, i + 4000) - 1}`, values: vals.slice(i, Math.min(last, i + 4000)) }]);
         }
-        uRep[name] = { column: L, rows_written: last };
+        // 第 1 行同列写上次刷新时间（新加坡 / 北京时间 UTC+8，负责人 2026-11-28 要求）；跳过的表不更新，时间停住即说明没刷新
+        const sg = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ");
+        await writeValues(token, dataSS, [{ range: `${m.sid}!${L}1:${L}1`, values: [[`上次刷新 ${sg}`]] }]);
+        uRep[name] = { column: L, rows_written: last, refreshed_at: sg };
       }
     }
     report.u = uRep;
