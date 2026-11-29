@@ -373,14 +373,20 @@ export function planCluster(w: Warehouse, cs: Consumer[], stock: Map<string, num
   return { items, group };
 }
 
+/** 售后单编码（全 0：AR000、000、AR0000…）不设库存预警（负责人 2026-11-29） */
+export function isAfterSaleSku(sku: string | null | undefined): boolean {
+  return /^(AR)?0+$/i.test(normSku(sku).replace(/\s+/g, ""));
+}
+
 export function planOverseas(input: OverseasInput): { items: PlanItem[]; groups: GroupStatus[] } {
   const { params: p } = input;
+  const srcSlots = input.slots.filter((s) => !isAfterSaleSku(s.seller_sku)); // 售后单编码不参与
   const items: PlanItem[] = [];
   const groups: GroupStatus[] = [];
-  const slots = addOnboardingSlots(input.warehouses, input.slots);
+  const slots = addOnboardingSlots(input.warehouses, srcSlots);
   // 新仓：真实槽位的销量也改用 listing 合计（新仓刚接手，自身历史销量不代表需求）
   const totalSold = new Map<string, number>();
-  for (const s of input.slots) totalSold.set(`${s.shop_id}|${s.sku_id}`, (totalSold.get(`${s.shop_id}|${s.sku_id}`) ?? 0) + s.sold);
+  for (const s of srcSlots) totalSold.set(`${s.shop_id}|${s.sku_id}`, (totalSold.get(`${s.shop_id}|${s.sku_id}`) ?? 0) + s.sold);
 
   for (const w of input.warehouses) {
     if (w.kind !== "overseas" || w.status === "disabled") continue;
@@ -471,7 +477,7 @@ export function planCn(warehouses: Warehouse[], slots: Slot[], p: Params): PlanI
   const bound = new Set(warehouses.filter((w) => w.kind === "overseas").flatMap((w) => w.links.map((l) => `${l.shop_id}|${l.tts_warehouse_id}`)));
   const items: PlanItem[] = [];
   for (const s of slots) {
-    if (s.virtual || bound.has(`${s.shop_id}|${s.tts_warehouse_id}`)) continue;
+    if (s.virtual || isAfterSaleSku(s.seller_sku) || bound.has(`${s.shop_id}|${s.tts_warehouse_id}`)) continue;
     const daily = s.sold / p.window_days;
     const before = daysOf(s.qty, daily);
     if (before === null || before >= p.cn_min_days) continue;

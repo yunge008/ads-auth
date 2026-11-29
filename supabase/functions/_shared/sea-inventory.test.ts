@@ -1,5 +1,6 @@
 // 跑法：deno test supabase/functions/_shared/sea-inventory.test.ts
 import {
+  isAfterSaleSku,
   skuCore,
   suggestWhSku,
   addDays,
@@ -348,4 +349,12 @@ Deno.test("超卖②：仓库只够 < 5 天，但有 listing 线上 > 6 天 → 
 Deno.test("库存充足时不记风险", () => {
   const r = planOverseas({ warehouses: [whPH], slots: [slot({ sku_id: "A", qty: 35, sold: 50 })], stock: stock("QY-PH", { "AR140-B2": 505 }), overrides: new Map(), params: P });
   eq(r.groups[0].risk, undefined);
+});
+
+Deno.test("售后单编码（AR000 / 000 全 0）不参与海外仓调整、找不到清单和国内仓预警", () => {
+  eq(["AR000", "000", "ar0000", " AR000 ", "AR001", "AR1000", "A000"].map((x) => isAfterSaleSku(x)), [true, true, true, true, false, false, false]);
+  const r = planOverseas({ warehouses: [whPH], slots: [slot({ sku_id: "A", seller_sku: "AR000", qty: 0, sold: 30 })], stock: stock("QY-PH", { "AR140-B2": 50 }), overrides: new Map(), params: P });
+  eq([r.items.length, r.groups.length], [0, 0]);
+  const cn: Warehouse = { code: "CN", name: "国内仓", kind: "cn", status: "active", region: null, links: [] };
+  eq(planCn([cn], [slot({ sku_id: "B", seller_sku: "000", tts_warehouse_id: "W_CN", qty: 0, sold: 30 })], P).length, 0);
 });
