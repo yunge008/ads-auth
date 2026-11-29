@@ -3015,10 +3015,13 @@ export type Database = {
           min_days: number
           min_qty: number
           reserve_per_sku: number
+          short_online_days: number
+          short_wh_days: number
           stock_max_age_hours: number
           target_days: number
           updated_at: string
           window_days: number
+          zero_sale_min_free: number
           zero_sale_qty: number
         }
         Insert: {
@@ -3031,10 +3034,13 @@ export type Database = {
           min_days?: number
           min_qty?: number
           reserve_per_sku?: number
+          short_online_days?: number
+          short_wh_days?: number
           stock_max_age_hours?: number
           target_days?: number
           updated_at?: string
           window_days?: number
+          zero_sale_min_free?: number
           zero_sale_qty?: number
         }
         Update: {
@@ -3047,10 +3053,13 @@ export type Database = {
           min_days?: number
           min_qty?: number
           reserve_per_sku?: number
+          short_online_days?: number
+          short_wh_days?: number
           stock_max_age_hours?: number
           target_days?: number
           updated_at?: string
           window_days?: number
+          zero_sale_min_free?: number
           zero_sale_qty?: number
         }
         Relationships: []
