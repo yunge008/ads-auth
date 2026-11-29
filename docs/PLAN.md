@@ -31,6 +31,7 @@
 2026-11-25 核验：`tts-export` 已按 main 69e7ea6 的函数代码重新部署（1125.295，部署时 HEAD f4c3db6，其后提交未碰函数），正常应答（401 鉴权提示）→ 财务导出列名按站点区分、导出页 PH/TH 财务列取数映射修复已上线。
 2026-11-25 核验：`tts-export` 再次按 main 重新部署（1125.307，HEAD 1f25889，69e7ea6 后函数未变，source_sha256 与 1125.295 相同），正常应答（401 鉴权提示）。
 2026-11-27 核验：`tts-p0-probe` 已按 main c957c55 重新部署（1127.362，source_sha256 ba4735c6），正常应答（401 鉴权提示）→ 1127.361 的 `cs_probe`（买家客服会话/消息只读实测）已上线，待负责人在 API 测试页实测。
+2026-11-29 核验：`attribution-sync-creators` 已部署 + migration `20261129120000` 已执行（1129.375）；负责人手动「同步达人登记」成功：`creator_ownership` NICKNAME 19,495 + HANDLE 17,738，37,233 行 created_at 完全相同（= swap 单事务写入，新逻辑生效），上表对应行已删。
 ~~同时说明 Lovable 在同步 main 后会自动重新部署 Edge Function~~ **2026-11-24 证伪**：新函数 gmv-max-exclusive-auth 推 main 后仍 404，Edge Function 只在 Lovable 手动部署（耗积分）时更新；前端与服务端路由随 main 同步免费上线。
 
 ## 任务板
