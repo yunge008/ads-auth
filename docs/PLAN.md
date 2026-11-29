@@ -19,7 +19,7 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
-| `attribution-sync-creators` | 1129.375：归属解析单独一次调用 + 写暂存表后 `swap_creator_ownership` 原子替换 + 来源盘点走 SQL（修 11-28 546 半张归属表）。**先跑 migration `20261129120000` 再部署**，顺序反了函数会报 RPC 不存在 | 部署后页面点「同步达人登记」或等 23:00；查 `creator_ownership` HANDLE 键数应恢复到约 1.8 万 |
+2026-11-29 核验：`attribution-sync-creators` 已按 main 最新提交重新部署（1129.377，部署时 HEAD `0bd8f5d`，函数与共享依赖和 `origin/main` 逐字节一致，source_sha256 `9e635c2b07442894987342246bf214366198ef1121d6e29633288fe8f6857f6d`），正常应答（401 鉴权提示）→ 1129.375 的归属原子替换已上线。migration `20261129120000` **已执行**（`creator_ownership_next` 表与 `swap_creator_ownership` 函数均在库），顺序无风险。**但 `creator_ownership` 仍是 11-28 的半张表：HANDLE 505 / NICKNAME 19,495（HANDLE 应约 1.8 万）——修复要等下一次「同步达人登记」跑完才生效，页面手动点一次或等北京 23:00。**
 
 2026-11-23 核验：`tools/check-deploy.sh` 显示 39 个函数全部已是新版 `_shared/auth.ts`（口令注入修复已上线）。
 2026-11-24 核验：`attribution-upload`、`attribution-identity-build`、`tts-listing`、`feishu-read` 已重新部署（1124.253），四个均正常应答（401 鉴权提示），上表对应行已删。
