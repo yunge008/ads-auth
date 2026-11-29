@@ -1623,6 +1623,54 @@ export type Database = {
         }
         Relationships: []
       }
+      creator_ownership_next: {
+        Row: {
+          batch_id: string
+          country: string
+          created_at: string
+          display_name: string | null
+          evidence: Json | null
+          first_register_date: string | null
+          follower_count: number | null
+          key_type: string
+          match_key: string
+          owner_bd: string
+          owner_last_register_date: string | null
+          resolved_at: string
+          transfer_count: number
+        }
+        Insert: {
+          batch_id: string
+          country?: string
+          created_at?: string
+          display_name?: string | null
+          evidence?: Json | null
+          first_register_date?: string | null
+          follower_count?: number | null
+          key_type: string
+          match_key: string
+          owner_bd: string
+          owner_last_register_date?: string | null
+          resolved_at?: string
+          transfer_count?: number
+        }
+        Update: {
+          batch_id?: string
+          country?: string
+          created_at?: string
+          display_name?: string | null
+          evidence?: Json | null
+          first_register_date?: string | null
+          follower_count?: number | null
+          key_type?: string
+          match_key?: string
+          owner_bd?: string
+          owner_last_register_date?: string | null
+          resolved_at?: string
+          transfer_count?: number
+        }
+        Relationships: []
+      }
       creator_registry: {
         Row: {
           country: string
@@ -4225,6 +4273,7 @@ export type Database = {
           vid: string
         }[]
       }
+      creator_registry_source_sheets: { Args: never; Returns: string[] }
       db_size_bytes: { Args: never; Returns: number }
       get_gmv_cron_secret: { Args: never; Returns: string }
       gmv_attr_monthly_agg: {
@@ -4293,6 +4342,7 @@ export type Database = {
         Returns: Json
       }
       review_texts_upsert: { Args: { p_rows: Json }; Returns: number }
+      swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
       verify_gmv_cron_key: { Args: { _key: string }; Returns: boolean }
     }
     Enums: {
