@@ -1,5 +1,6 @@
 -- GMV MAX 素材数据自动抓取 阶段 B ①：接口数据作为「虚拟上传」进入归因，按 站点×月 在 Excel / 接口 两个来源间切换。
 -- 规则：docs/AUTO_DATA_PLAN.md 第二节「阶段 B」。
+-- 2026-11-30 首次执行报 42501「未授权」（末尾误用 ai_db_refresh_grants），整段已回滚、未生效；本文件改后重跑，可重复执行。
 --
 -- 做法（不改归因引擎、不改任何读 ad_uploads.status='READY' 的函数）：
 --   1. ad_uploads 加 source（excel | api），status 增加 STANDBY（已生成、不参与归因）。
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS public.attribution_source_mode (
   PRIMARY KEY (country, month)
 );
 ALTER TABLE public.attribution_source_mode ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "service role only" ON public.attribution_source_mode;
 CREATE POLICY "service role only" ON public.attribution_source_mode FOR ALL TO service_role USING (true) WITH CHECK (true);
 REVOKE ALL ON public.attribution_source_mode FROM anon, authenticated;
 GRANT ALL ON public.attribution_source_mode TO service_role;
@@ -226,7 +228,8 @@ ALTER TABLE public.gmv_api_daily_state ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.gmv_api_daily, public.gmv_api_daily_state FROM anon, authenticated;
 GRANT ALL ON public.gmv_api_daily, public.gmv_api_daily_state TO service_role;
 
-SELECT public.ai_db_refresh_grants();
+-- AI 只读通道补授（SQL Editor 里用 ai_reader_refresh_grants；ai_db_refresh_grants 要 AI 口令头，在 SQL Editor 会报「未授权」）
+SELECT public.ai_reader_refresh_grants();
 
 -- ---------- 7. 定时：新加坡 03:15–05:58，每小时 :15–:28、:45–:58 每分钟一次（每次 ≤45 秒，自防重入） ----------
 -- 错峰（docs/API_RATE_LIMITS.md §4/§7.2）：BC 报表避开达人出单 :00–:14、:30–:44；
