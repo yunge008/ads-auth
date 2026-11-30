@@ -18,6 +18,7 @@ import { Route as FeishuDataRouteImport } from './routes/feishu-data'
 import { Route as GmvAttributionRouteImport } from './routes/gmv-attribution'
 import { Route as GmvAttributionAdminRouteImport } from './routes/gmv-attribution-admin'
 import { Route as GmvMaxCreateRouteImport } from './routes/gmv-max-create'
+import { Route as GmvMaxMonitorRouteImport } from './routes/gmv-max-monitor'
 import { Route as MaterialPerformanceRouteImport } from './routes/material-performance'
 import { Route as OutreachRouteImport } from './routes/outreach'
 import { Route as ReviewsRouteImport } from './routes/reviews'
@@ -36,6 +37,8 @@ import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/h
 import { Route as ApiPublicHooksFeishuSyncCronRouteImport } from './routes/api/public/hooks/feishu-sync-cron'
 import { Route as ApiPublicHooksGmvMaxCronRouteImport } from './routes/api/public/hooks/gmv-max-cron'
 import { Route as ApiPublicHooksGmvMaxMaterialRouteImport } from './routes/api/public/hooks/gmv-max-material'
+import { Route as ApiPublicHooksGmvMaxMonitorRouteImport } from './routes/api/public/hooks/gmv-max-monitor'
+import { Route as ApiPublicHooksGmvMaxMonitorCronRouteImport } from './routes/api/public/hooks/gmv-max-monitor-cron'
 import { Route as ApiPublicHooksGmvMaxWriteRouteImport } from './routes/api/public/hooks/gmv-max-write'
 import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/public/hooks/reviews-cron'
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
@@ -87,6 +90,11 @@ const GmvAttributionAdminRoute = GmvAttributionAdminRouteImport.update({
 const GmvMaxCreateRoute = GmvMaxCreateRouteImport.update({
   id: '/gmv-max-create',
   path: '/gmv-max-create',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GmvMaxMonitorRoute = GmvMaxMonitorRouteImport.update({
+  id: '/gmv-max-monitor',
+  path: '/gmv-max-monitor',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MaterialPerformanceRoute = MaterialPerformanceRouteImport.update({
@@ -187,6 +195,18 @@ const ApiPublicHooksGmvMaxMaterialRoute =
     path: '/api/public/hooks/gmv-max-material',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksGmvMaxMonitorRoute =
+  ApiPublicHooksGmvMaxMonitorRouteImport.update({
+    id: '/api/public/hooks/gmv-max-monitor',
+    path: '/api/public/hooks/gmv-max-monitor',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksGmvMaxMonitorCronRoute =
+  ApiPublicHooksGmvMaxMonitorCronRouteImport.update({
+    id: '/api/public/hooks/gmv-max-monitor-cron',
+    path: '/api/public/hooks/gmv-max-monitor-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksGmvMaxWriteRoute =
   ApiPublicHooksGmvMaxWriteRouteImport.update({
     id: '/api/public/hooks/gmv-max-write',
@@ -239,6 +259,7 @@ export interface FileRoutesByFullPath {
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
+  '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/reviews': typeof ReviewsRoute
@@ -257,6 +278,8 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
+  '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
+  '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -275,6 +298,7 @@ export interface FileRoutesByTo {
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
+  '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/reviews': typeof ReviewsRoute
@@ -293,6 +317,8 @@ export interface FileRoutesByTo {
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
+  '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
+  '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -312,6 +338,7 @@ export interface FileRoutesById {
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
+  '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/reviews': typeof ReviewsRoute
@@ -330,6 +357,8 @@ export interface FileRoutesById {
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
+  '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
+  '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -350,6 +379,7 @@ export interface FileRouteTypes {
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
+    | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
     | '/reviews'
@@ -368,6 +398,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
+    | '/api/public/hooks/gmv-max-monitor'
+    | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -386,6 +418,7 @@ export interface FileRouteTypes {
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
+    | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
     | '/reviews'
@@ -404,6 +437,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
+    | '/api/public/hooks/gmv-max-monitor'
+    | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -422,6 +457,7 @@ export interface FileRouteTypes {
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
+    | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
     | '/reviews'
@@ -440,6 +476,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
+    | '/api/public/hooks/gmv-max-monitor'
+    | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -459,6 +497,7 @@ export interface RootRouteChildren {
   GmvAttributionRoute: typeof GmvAttributionRoute
   GmvAttributionAdminRoute: typeof GmvAttributionAdminRoute
   GmvMaxCreateRoute: typeof GmvMaxCreateRoute
+  GmvMaxMonitorRoute: typeof GmvMaxMonitorRoute
   MaterialPerformanceRoute: typeof MaterialPerformanceRoute
   OutreachRoute: typeof OutreachRoute
   ReviewsRoute: typeof ReviewsRoute
@@ -477,6 +516,8 @@ export interface RootRouteChildren {
   ApiPublicHooksFeishuSyncCronRoute: typeof ApiPublicHooksFeishuSyncCronRoute
   ApiPublicHooksGmvMaxCronRoute: typeof ApiPublicHooksGmvMaxCronRoute
   ApiPublicHooksGmvMaxMaterialRoute: typeof ApiPublicHooksGmvMaxMaterialRoute
+  ApiPublicHooksGmvMaxMonitorRoute: typeof ApiPublicHooksGmvMaxMonitorRoute
+  ApiPublicHooksGmvMaxMonitorCronRoute: typeof ApiPublicHooksGmvMaxMonitorCronRoute
   ApiPublicHooksGmvMaxWriteRoute: typeof ApiPublicHooksGmvMaxWriteRoute
   ApiPublicHooksReviewsCronRoute: typeof ApiPublicHooksReviewsCronRoute
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
@@ -549,6 +590,13 @@ declare module '@tanstack/react-router' {
       path: '/gmv-max-create'
       fullPath: '/gmv-max-create'
       preLoaderRoute: typeof GmvMaxCreateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/gmv-max-monitor': {
+      id: '/gmv-max-monitor'
+      path: '/gmv-max-monitor'
+      fullPath: '/gmv-max-monitor'
+      preLoaderRoute: typeof GmvMaxMonitorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/material-performance': {
@@ -677,6 +725,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksGmvMaxMaterialRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/gmv-max-monitor': {
+      id: '/api/public/hooks/gmv-max-monitor'
+      path: '/api/public/hooks/gmv-max-monitor'
+      fullPath: '/api/public/hooks/gmv-max-monitor'
+      preLoaderRoute: typeof ApiPublicHooksGmvMaxMonitorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/gmv-max-monitor-cron': {
+      id: '/api/public/hooks/gmv-max-monitor-cron'
+      path: '/api/public/hooks/gmv-max-monitor-cron'
+      fullPath: '/api/public/hooks/gmv-max-monitor-cron'
+      preLoaderRoute: typeof ApiPublicHooksGmvMaxMonitorCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/gmv-max-write': {
       id: '/api/public/hooks/gmv-max-write'
       path: '/api/public/hooks/gmv-max-write'
@@ -739,6 +801,7 @@ const rootRouteChildren: RootRouteChildren = {
   GmvAttributionRoute: GmvAttributionRoute,
   GmvAttributionAdminRoute: GmvAttributionAdminRoute,
   GmvMaxCreateRoute: GmvMaxCreateRoute,
+  GmvMaxMonitorRoute: GmvMaxMonitorRoute,
   MaterialPerformanceRoute: MaterialPerformanceRoute,
   OutreachRoute: OutreachRoute,
   ReviewsRoute: ReviewsRoute,
@@ -757,6 +820,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksFeishuSyncCronRoute: ApiPublicHooksFeishuSyncCronRoute,
   ApiPublicHooksGmvMaxCronRoute: ApiPublicHooksGmvMaxCronRoute,
   ApiPublicHooksGmvMaxMaterialRoute: ApiPublicHooksGmvMaxMaterialRoute,
+  ApiPublicHooksGmvMaxMonitorRoute: ApiPublicHooksGmvMaxMonitorRoute,
+  ApiPublicHooksGmvMaxMonitorCronRoute: ApiPublicHooksGmvMaxMonitorCronRoute,
   ApiPublicHooksGmvMaxWriteRoute: ApiPublicHooksGmvMaxWriteRoute,
   ApiPublicHooksReviewsCronRoute: ApiPublicHooksReviewsCronRoute,
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,

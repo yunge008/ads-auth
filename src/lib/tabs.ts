@@ -4,7 +4,7 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { Boxes, Database, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Boxes, Database, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
 
 export type NavGroupKey = "material" | "gmv-max" | "attribution" | "creator" | "shop";
 
@@ -36,6 +36,7 @@ export const TABS: TabDef[] = [
   { key: "material-performance", label: "素材成效", to: "/material-performance", icon: TrendingUp, group: "material" },
   { key: "gmv-max-create", label: "GMV MAX新建", navLabel: "新建广告组", to: "/gmv-max-create", icon: PlusCircle, group: "gmv-max" },
   { key: "feishu-data", label: "已获取数据查阅", navLabel: "数据查阅", to: "/feishu-data", icon: Database, group: "gmv-max" },
+  { key: "gmv-max-monitor", label: "GMV MAX监控规则", navLabel: "监控规则", to: "/gmv-max-monitor", icon: BellRing, group: "gmv-max" },
   { key: "gmv-attribution", label: "GMV 归因", navLabel: "归因结果", to: "/gmv-attribution", icon: Target, group: "attribution" },
   { key: "gmv-attribution-admin", label: "GMV 归因·管理", navLabel: "归因管理", to: "/gmv-attribution-admin", icon: Target, group: "attribution" },
   { key: "outreach", label: "达人建联", to: "/outreach", icon: Handshake, group: "creator" },

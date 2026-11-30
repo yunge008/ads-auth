@@ -50,8 +50,9 @@ Deno.serve(async (req) => {
       product_name: string | null;
       sku_id: string | null;
       merchant_sku: string;
+      row_no: number;
     }> = [];
-    for (const r of data) {
+    for (const [i, r] of data.entries()) {
       const row = r ?? [];
       const country = cellText(row[0]);
       const product_id = cellText(row[1]);
@@ -62,12 +63,17 @@ Deno.serve(async (req) => {
         product_name: cellText(row[2]) || null,
         sku_id: cellText(row[3]) || null,
         merchant_sku: cellText(row[5]) || "",
+        row_no: i + 2, // 飞书表行号（A2 起）；GMV MAX监控规则取每个 PID 的第一个 SKU（列需 migration 20261130130000）
       });
     }
 
-    // Dedupe by unique key (country, product_id, merchant_sku) — last wins
+    // Dedupe by unique key (country, product_id, merchant_sku) — last wins（row_no 取第一次出现的行号）
     const dedup = new Map<string, (typeof rows)[number]>();
-    for (const r of rows) dedup.set(`${r.country}|${r.product_id}|${r.merchant_sku}`, r);
+    for (const r of rows) {
+      const k = `${r.country}|${r.product_id}|${r.merchant_sku}`;
+      const prev = dedup.get(k);
+      dedup.set(k, prev ? { ...r, row_no: prev.row_no } : r);
+    }
     const finalRows = Array.from(dedup.values());
 
     let upserted = 0;

@@ -22,6 +22,8 @@ export function adminDb(): SupabaseClient {
 export async function checkCoPasscode(
   db: SupabaseClient,
   request: Request,
+  tab: string = CO_TAB,
+  tabLabel = "达人出单",
 ): Promise<string | null> {
   const got = (request.headers.get("x-admin-passcode") ?? "").trim();
   if (!got) return "未登录";
@@ -47,7 +49,7 @@ export async function checkCoPasscode(
   const a = rows[0] as { is_admin: boolean; tab_permissions: unknown; active: boolean };
   if (!a.active) return "账号已停用";
   const tabs = Array.isArray(a.tab_permissions) ? (a.tab_permissions as string[]) : [];
-  if (!a.is_admin && !tabs.includes(CO_TAB)) return "没有「达人出单」页面权限";
+  if (!a.is_admin && !tabs.includes(tab)) return `没有「${tabLabel}」页面权限`;
   return null;
 }
 
@@ -108,7 +110,7 @@ const MONEY = [
   "currency",
 ];
 
-async function tokensFor(db: SupabaseClient, advId: string): Promise<string[]> {
+export async function tokensFor(db: SupabaseClient, advId: string): Promise<string[]> {
   const { data } = await db
     .from("tiktok_connections")
     .select("access_token")
@@ -117,7 +119,7 @@ async function tokensFor(db: SupabaseClient, advId: string): Promise<string[]> {
 }
 
 /** TikTok 报「timed out」时把 ID 列表对半拆开重试（大户一次查太多商品会超时，11-27 ECO9B-PH 实测）。 */
-async function splitting<T>(items: string[], run: (part: string[]) => Promise<T[]>): Promise<T[]> {
+export async function splitting<T>(items: string[], run: (part: string[]) => Promise<T[]>): Promise<T[]> {
   try {
     return await run(items);
   } catch (e) {
@@ -336,7 +338,7 @@ export async function syncAll(
 }
 
 // ───────────────────────── TikTok Shop（只读 GET） ─────────────────────────
-type Shop = {
+export type Shop = {
   shop_id: string;
   access_token: string;
   shop_cipher: string | null;
@@ -344,7 +346,7 @@ type Shop = {
   app_secret: string;
 };
 
-async function ttsGet<T>(
+export async function ttsGet<T>(
   shop: Shop,
   path: string,
   query: Record<string, string>,
@@ -393,7 +395,7 @@ async function ttsGet<T>(
   return { code: null, message: "重试用完", data: null };
 }
 
-async function shopsByCountry(db: SupabaseClient): Promise<Map<string, Shop>> {
+export async function shopsByCountry(db: SupabaseClient): Promise<Map<string, Shop>> {
   const [{ data: advs }, { data: shops }, { data: apps }] = await Promise.all([
     db.from("advertiser_countries").select("country,shop_id"),
     db.from("tts_shops").select("shop_id,access_token,shop_cipher,app_code"),

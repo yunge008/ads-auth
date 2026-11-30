@@ -4,7 +4,7 @@
 > 核对脚本：`bash tools/check-api-limits.sh`。代码里出现、本文「登记表」没有的接口路径会被列出并返回非 0；把新路径补进对应表格（含频率、峰值估算）后再提交。
 > 标记：✅ 已核验 ｜ ⚠️ 未核验/估算 ｜ 🔴 已知超速风险
 
-最后更新：2026-11-27（1127.357）
+最后更新：2026-11-30（1130.387）
 
 ---
 
@@ -57,6 +57,7 @@
 |---|---|---|---|---|
 | `/gmv_max/report/get/` | 达人出单 `creator-orders`（同步） | pg_cron `creator-orders-step` 每 5 分钟，每次 ≤25s；页面「立即刷新」（今天+昨天） | 1127.351 起只查当天启用户（现 11 户）；今天每小时、昨天每 6 小时、前天每天 2 次（新加坡时间）→ 每户每天 30 个「户×天」单元（原 72）；每单元 1+⌈活动数/50⌉+⌈SPU/20⌉ 次，大户切半重试；⚠️ 估每天约 2,900 次（原约 8,200；上轮误估 1,700） | 串行，单进程实测约 1–3 次/秒 → **≤约 180 QPM** ⚠️ |
 | `/gmv_max/report/get/` | 素材成效 / 对账 `gmv-max-material` | 手动 | 每户×每天数次～数十次 | 串行 ≤约 180 QPM ⚠️ |
+| `/gmv_max/report/get/` | GMV MAX监控规则 `gmv-max-monitor`（当天累计快照） | pg_cron `gmv-max-monitor` 新加坡 :17/:47 开一轮（:22/:27/:52/:57 续跑）+ 页面「立即抓取」 | 现只开 MX-AR 1 户：每轮约 1+⌈商品数/20⌉ ≈ 4–5 次 → 每天约 250 次 ⚠️ 估算；`/gmv_max/campaign/get/` 每轮 2 次（含 token 探测）、`/campaign/gmv_max/info/` 每启用组每 6 小时 1 次（MX-AR 约 22 组 → 每天约 90 次）、`/advertiser/info/` 每户每天 1 次 | 串行，与达人出单错开分钟槽 |
 | `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
 | `/gmv_max/campaign/get/` | 同上各处 + 达人出单 | 同上 | 每户每天 1～数页 | 低 |
 | `/gmv_max/video/get/` | `gmv-max-material` | 手动 | 少量 | 低 |
@@ -101,7 +102,7 @@
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export` | 手动 | 每达人 1 次 | ≈2.8/s |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing` | 手动/定时 | 每页 | ≈2.8/s |
-| `/product/202309/products/{x}` | `tts-export`、`reviews`、`tts-listing` | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
+| `/product/202309/products/{x}` | `tts-export`、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
 | `/product/202309/inventory/search` | `sea-inventory` | SEA 库存每日 2 次 | 每批 | 低 |
 | `/product/202309/products/{x}/inventory/update` | `sea-inventory`（开关关闭） | — | 0 | — |
 | `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing` | 少量 | 1/店 | 低 |
@@ -144,6 +145,7 @@
 | 任务 | 时间（UTC） | 北京时间 | 外部接口 | 共用桶 |
 |---|---|---|---|---|
 | `creator-orders-step` | 每 5 分钟（每次 ≤25s） | — | BC report / campaign；Shop analytics 视频 | BC 应用桶；Shop 各店 |
+| `gmv-max-monitor` | 每小时 :17/:47 开一轮，:22/:27/:52/:57 续跑（每次 ≤25s） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
 | `tts-daily-sync` | 22:40/22:52、05:40/05:52、11:40/11:52（每次 ≤8 分钟） | 新加坡 06:40–07:00、13:40–14:00、19:40–20:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
@@ -204,9 +206,9 @@
 | 分钟 | BC `/gmv_max/report/get/` | Shop 订单/财务 | Shop Analytics |
 |---|---|---|---|
 | :00–:14 | 达人出单同步（定时） | — | — |
-| :17–:25 | （空，留给手动） | —（1127.351 起 `tts-daily-sync` 改为每天 3 次，见 §4） | — |
+| :17–:29 | GMV MAX监控规则（:17 开一轮，:22/:27 续跑；手动「立即抓取」随时） | —（1127.351 起 `tts-daily-sync` 改为每天 3 次，见 §4） | — |
 | :30–:44 | 达人出单同步续跑 | — | 北京 00:35/01:35/02:35 `reviews`（现状不变） |
-| :45–:59 | — | — | 达人出单补名（✅ 1127.357 已改：只在 :45 后跑） |
+| :45–:59 | GMV MAX监控规则（:47 开一轮，:52/:57 续跑） | — | 达人出单补名（✅ 1127.357 已改：只在 :45 后跑）；监控规则的 Shop 调用是商品详情（非 Analytics），不叠加 |
 
 每日任务（现状，不建议改，均与上表不同桶或已错开）：19:00 北京授权（BC 授权接口）、10:00 余额（BC 余额/综合报表）、23:00 飞书、23:30 归因快照（无外部接口）、05:17 token 刷新。
 
