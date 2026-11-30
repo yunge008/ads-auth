@@ -89,6 +89,20 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 const cents = (v: unknown) => Math.round(num(v) * 100);
+/** PostgREST 单次最多 1000 行：按页取到不足 1000 为止（调用方须带固定排序 + range） */
+async function pageAll(
+  page: (
+    from: number,
+  ) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
+): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from);
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
 
 // ───────────────────────── GMV Max 同步 ─────────────────────────
 type Adv = {
@@ -116,7 +130,10 @@ export async function tokensFor(db: SupabaseClient, advId: string): Promise<stri
 }
 
 /** TikTok 报「timed out」时把 ID 列表对半拆开重试（大户一次查太多商品会超时，11-27 ECO9B-PH 实测）。 */
-export async function splitting<T>(items: string[], run: (part: string[]) => Promise<T[]>): Promise<T[]> {
+export async function splitting<T>(
+  items: string[],
+  run: (part: string[]) => Promise<T[]>,
+): Promise<T[]> {
   try {
     return await run(items);
   } catch (e) {
@@ -594,13 +611,16 @@ export async function queryRange(
   end: string,
   countries: string[] | null,
 ) {
-  const { data, error } = await db.rpc("co_query", {
-    p_start: start,
-    p_end: end,
-    p_countries: countries,
-  });
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as {
+  // PostgREST 每次最多返回 1000 行，必须按固定顺序分页取全（上轮错误：PH 近 7 天 4,852 行只取到 1000 行，订单只显示约 1/7）
+  const data = await pageAll((from) =>
+    db
+      .rpc("co_query", { p_start: start, p_end: end, p_countries: countries })
+      .order("country")
+      .order("vid")
+      .order("spu")
+      .range(from, from + 999),
+  );
+  const rows = data as {
     country: string;
     vid: string;
     spu: string;
@@ -632,11 +652,17 @@ export async function queryRange(
       vidInfo.set(String(r.vid), r);
   }
   const skuOf = new Map<string, { sku: string; name: string | null }>();
-  for (const part of chunk(spus, 300)) {
-    const { data: d } = await db
-      .from("sku_product_map")
-      .select("product_id,merchant_sku,product_name")
-      .in("product_id", part);
+  for (const part of chunk(spus, 100)) {
+    // 一个商品平均 5 个、最多 78 个 SKU，单次 1000 行会截断 → 分页
+    const d = await pageAll((from) =>
+      db
+        .from("sku_product_map")
+        .select("product_id,merchant_sku,product_name")
+        .in("product_id", part)
+        .order("product_id")
+        .order("merchant_sku")
+        .range(from, from + 999),
+    );
     const cnt = new Map<string, Map<string, number>>();
     const nameBy = new Map<string, string | null>();
     for (const r of (d ?? []) as {
@@ -659,7 +685,7 @@ export async function queryRange(
   }
   // 归属：VID 登记（staff_vid_map）优先，其次达人（creator_ownership HANDLE → NICKNAME）
   const vidOwner = new Map<string, string>();
-  for (const part of chunk(vids, 500)) {
+  for (const part of chunk(vids, 400)) {
     const { data: d } = await db
       .from("staff_vid_map")
       .select("country,vid,staff_name")
@@ -674,10 +700,17 @@ export async function queryRange(
   }
   const own = new Map<string, string>();
   for (const part of chunk([...keys].filter(Boolean), 300)) {
-    const { data: d } = await db
-      .from("creator_ownership")
-      .select("country,key_type,match_key,owner_bd")
-      .in("match_key", part);
+    // 同一 key 可在多个站点/类型登记（最多 6 行），分页防截断
+    const d = await pageAll((from) =>
+      db
+        .from("creator_ownership")
+        .select("country,key_type,match_key,owner_bd")
+        .in("match_key", part)
+        .order("country")
+        .order("key_type")
+        .order("match_key")
+        .range(from, from + 999),
+    );
     for (const r of (d ?? []) as {
       country: string;
       key_type: string;
