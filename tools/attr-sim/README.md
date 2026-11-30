@@ -15,5 +15,7 @@ python3 <repo>/tools/attr-sim/cmp2.py base_08.json api_08.json    # 接口口径
 ```
 
 - `ONLY=name` / `ONLY=time`：只换达人名 / 只换发布时间。
+- `HF=1`：handle 先查用户名键（HANDLE）再查昵称键；`MAP=1`：handle 查不到归属/别名/登记时间线时，用同一 VID 的导出昵称对照（只在对照昵称指向唯一一人时映射）。阶段 B 推荐口径 = `HF=1 MAP=1`。
+- `recon_summary.py [起始时间SQL]`：汇总「接口对账」批次报告（每站点×月取最后一批）。
 - 第 5 个参数 = 判定站点负责人用的日期（asOfDate），重放某晚快照时填那天。
 - 结论记录在 `docs/AUTO_DATA_PLAN.md` 第二节「阶段 A+」。

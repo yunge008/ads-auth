@@ -1,6 +1,6 @@
 // 本地重放归因判定。用法：node --experimental-strip-types sim.mts rows.json ctx.json out.json [identity.json] [asOf]
 import fs from "node:fs";
-import { attributeRows, identityKey, normalizeCreativeType } from "../../supabase/functions/_shared/attribution.ts";
+import { attributeRows, identityKey, normalizeCreativeType, normalizeName } from "../../supabase/functions/_shared/attribution.ts";
 const [rowsF, ctxF, outF, identF, asOf] = process.argv.slice(2);
 const rows = JSON.parse(fs.readFileSync(rowsF, "utf8"));
 const C = JSON.parse(fs.readFileSync(ctxF, "utf8"));
@@ -28,6 +28,16 @@ for (const k of keys.values()) {
   }
 }
 
+// 1b) MAP=1：同一 VID 的「导出昵称 ↔ 接口 handle」对照（本月行），handle 查不到归属时用对应昵称的归属/别名
+const HF = process.env.HF === "1"; // handle 先查用户名键（HANDLE），再查昵称键
+const MAP = process.env.MAP === "1";
+const pairMap = new Map<string, Set<string>>(); // country|handle → 昵称集合
+if (MAP) for (const k of keys.values()) if (k.swapped && k.acct2 !== k.account_name) {
+  const h = normalizeName(k.acct2), n = normalizeName(k.account_name);
+  if (!h || !n) continue;
+  const id = identityKey(k.country, h); const set = pairMap.get(id) ?? new Set(); set.add(n); pairMap.set(id, set);
+}
+
 // 2) 每站点一份上下文（同 loadAttrContext(country) + attribution_vid_regs_for_country）
 function buildCtx(country: string, vids: Set<string>) {
   const vidRegs = new Map<string, any[]>();
@@ -47,12 +57,24 @@ function buildCtx(country: string, vids: Set<string>) {
   for (const r of [...reg, ...extraReg]) addReg(r.vid, { staff: r.staff_name, role: r.role, registerDate: r.register_date, country: r.country ?? "" });
   const ownership = new Map<string, any>();
   const own = C.creator_ownership.filter((r: any) => r.country === country);
-  for (const r of own) if (r.key_type === "NICKNAME") ownership.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: "NICKNAME", country: r.country ?? "" });
-  for (const r of own) { const s = identityKey(r.country, r.match_key); if (r.key_type === "HANDLE" && !ownership.has(s)) ownership.set(s, { bd: r.owner_bd, keyType: "HANDLE", country: r.country ?? "" }); }
+  const [first, second] = HF ? ["HANDLE", "NICKNAME"] : ["NICKNAME", "HANDLE"];
+  for (const r of own) if (r.key_type === first) ownership.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: first, country: r.country ?? "" });
+  for (const r of own) { const s = identityKey(r.country, r.match_key); if (r.key_type === second && !ownership.has(s)) ownership.set(s, { bd: r.owner_bd, keyType: second, country: r.country ?? "" }); }
+  // 昵称归属（不受 HF 影响），给 MAP 回退用
+  const nickOwn = new Map<string, any>();
+  for (const r of own) if (r.key_type === "NICKNAME") nickOwn.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: "NICKNAME", country: r.country ?? "" });
   const manualAlias = new Map(), vidAlias = new Map();
   for (const r of C.creator_alias.filter((r: any) => r.country === country)) {
     const rec = { bd: r.bd_name, country: r.country ?? "" };
     (r.source === "MANUAL" ? manualAlias : vidAlias).set(identityKey(r.country, r.alias_norm), rec);
+  }
+  if (MAP) for (const [hid, nicks] of pairMap) {
+    if (!hid.startsWith(identityKey(country, ""))) continue;
+    // 只有昵称一个归属人时才映射（多个昵称指向不同人 → 不猜）
+    const pick = (m: Map<string, any>) => { const bds = new Map<string, any>(); for (const n of nicks) { const r = m.get(identityKey(country, n)); if (r) bds.set(r.bd, r); } return bds.size === 1 ? [...bds.values()][0] : undefined; };
+    if (!ownership.has(hid)) { const r = pick(nickOwn); if (r) ownership.set(hid, r); }
+    if (!manualAlias.has(hid)) { const r = pick(manualAlias); if (r) manualAlias.set(hid, r); }
+    if (!vidAlias.has(hid)) { const r = pick(vidAlias); if (r) vidAlias.set(hid, r); }
   }
   const handovers = new Map<string, any[]>();
   for (const r of C.site_handovers.filter((r: any) => r.country === country)) {
@@ -68,6 +90,13 @@ function buildCtx(country: string, vids: Set<string>) {
       const key = identityKey(r.country, norm);
       const bs = creatorActions.get(key) ?? new Map(); const l = bs.get(r.staff_name) ?? []; l.push(date); bs.set(r.staff_name, l); creatorActions.set(key, bs);
     }
+  }
+  // MAP：handle 没有登记动作时，用对应昵称的动作时间线（站点交接按它判定「新 BD 何时接手」）
+  if (MAP) for (const [hid, nicks] of pairMap) {
+    if (!hid.startsWith(identityKey(country, "")) || creatorActions.has(hid)) continue;
+    const merged = new Map<string, string[]>();
+    for (const n of nicks) for (const [st, l] of creatorActions.get(identityKey(country, n)) ?? []) merged.set(st, [...(merged.get(st) ?? []), ...l]);
+    if (merged.size) creatorActions.set(hid, merged);
   }
   for (const bs of creatorActions.values()) for (const [s, l] of bs) bs.set(s, Array.from(new Set(l)).sort());
   const sitePermissions = new Map<string, any[]>();
