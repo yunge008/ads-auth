@@ -174,7 +174,7 @@ export async function runDaily(db: SupabaseClient) {
     .update({ lease_until: leaseUntil })
     .eq("id", 1)
     .or(`lease_until.is.null,lease_until.lt.${new Date(started).toISOString()}`)
-    .select("notified_date");
+    .select("*"); // 用 *：auth_missing 列（20261130180000）未建时也能跑
   if (le) throw new Error(le.message);
   if (!got?.length) return { skipped: "上一次调用仍在进行" };
 
@@ -211,7 +211,8 @@ export async function runDaily(db: SupabaseClient) {
           const advs = (b?.advertisers ?? []) as Adv[];
           // 已停用、且没有任何授权连接能读的旧户（如 ECO-awhale-*，旧户移出 BC）：取不到也不阻断，记进 detail。
           // 启用户取不到一律阻断 + 飞书（数据不全会少算）。
-          const isNoConn = (a: Adv) => a.status !== "DONE" && !a.active && /没有任何授权连接/.test(a.error ?? "");
+          const isNoConn = (a: Adv) =>
+            a.status !== "DONE" && !a.active && /没有任何授权连接|条授权都无法读取/.test(a.error ?? "");
           const skipped = advs.filter(isNoConn);
           if (skipped.length) {
             const keep = advs.filter((a) => !isNoConn(a));
@@ -286,10 +287,13 @@ export async function runDaily(db: SupabaseClient) {
     let notified = false;
     if (finished && got[0].notified_date !== runDate) {
       const bad = all.filter((r) => r.phase === "failed" || r.error);
-      if (bad.length) {
-        await notifyFeishu(runDate, bad);
+      const auth = await authCoverage(db, (got[0].auth_missing ?? []) as string[]);
+      if (bad.length || auth.newly.length) {
+        await notifyFeishu(runDate, bad, auth.newly);
         notified = true;
       }
+      if ("auth_missing" in got[0]) // 列未建时不写（下次仍按「新缺口」提醒）
+        await db.from("gmv_api_daily_state").update({ auth_missing: auth.missing }).eq("id", 1);
       await db.from("gmv_api_daily_state").update({ notified_date: runDate }).eq("id", 1);
     }
     return { run_date: runDate, ms: Date.now() - started, log, finished, notified };
@@ -298,12 +302,32 @@ export async function runDaily(db: SupabaseClient) {
   }
 }
 
-async function notifyFeishu(runDate: string, bad: Row[]) {
+/** 授权覆盖：设置里登记的广告户（含停用）有哪些不在任何授权连接里。只对「新出现的缺口」发飞书，避免每天重复。 */
+async function authCoverage(db: SupabaseClient, before: string[]) {
+  const [{ data: advs, error: e1 }, { data: conns, error: e2 }] = await Promise.all([
+    db.from("advertiser_countries").select("advertiser_id, advertiser_name, country, active"),
+    db.from("tiktok_connections").select("advertiser_ids"),
+  ]);
+  if (e1) throw new Error(e1.message);
+  if (e2) throw new Error(e2.message);
+  const covered = new Set(
+    ((conns ?? []) as { advertiser_ids: string[] | null }[]).flatMap((c) => c.advertiser_ids ?? []).map(String),
+  );
+  const missing = ((advs ?? []) as { advertiser_id: string; advertiser_name: string; country: string; active: boolean }[])
+    .filter((a) => !covered.has(String(a.advertiser_id)))
+    .map((a) => `${a.country} ${a.advertiser_name}${a.active ? "（启用中）" : ""}`)
+    .sort();
+  const prev = new Set(before);
+  return { missing, newly: missing.filter((m) => !prev.has(m)) };
+}
+
+async function notifyFeishu(runDate: string, bad: Row[], authNew: string[] = []) {
   const url = process.env.FEISHU_BOT_WEBHOOK;
   if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
-  const lines = bad.map(
-    (r) => `${r.country} ${r.month}：${r.phase === "failed" ? "失败 · " : ""}${r.error ?? ""}`,
-  );
+  const lines = [
+    ...bad.map((r) => `${r.country} ${r.month}：${r.phase === "failed" ? "失败 · " : ""}${r.error ?? ""}`),
+    ...authNew.map((a) => `无授权连接：${a}（取不到该户数据，需重新授权）`),
+  ];
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -312,7 +336,7 @@ async function notifyFeishu(runDate: string, bad: Row[]) {
       content: {
         post: {
           zh_cn: {
-            title: `GMV MAX 接口取数 ${runDate}：${bad.length} 项需处理`,
+            title: `GMV MAX 接口取数 ${runDate}：${lines.length} 项需处理`,
             content: lines.map((t) => [{ tag: "text", text: t }]),
           },
         },
