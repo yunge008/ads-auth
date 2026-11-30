@@ -2,6 +2,8 @@
 // Body: { sheets?: {name, sheet_name}[] }  default: all active staff_sheets with role='EDITOR'.
 // Editor sheet columns (1-indexed):
 //   B=同事 C=日期 D=国家 E=账号 F=SKU G=VID H=备注
+// 另：同表「发布账号表」（A 区域 / D 账户 / E 昵称 / F 代号，第 3 行起）整表替换写入 co_own_accounts，
+// 供「达人出单」判定自有账号（负责人 2026-11-30）。body {action:"own_accounts"} 只跑这一步（每晚定时用）。
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -10,9 +12,52 @@ import {
   readRange,
 } from "../_shared/feishu.ts";
 import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { cronAuthed } from "../_shared/cron.ts";
 import { loadSheetConfig, makeOptionalResolver, staffSheetName } from "../_shared/sheetConfig.ts";
 
 const VID_RE = /^7\d{18}$/;
+const OWN_SHEET = "发布账号表";
+const normHandle = (x: string) => x.trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
+const normName = (x: string) => {
+  const t = x.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+  return ["-", "n/a", "na", "none", "null"].includes(t) ? "" : t;
+};
+
+/** 读「发布账号表」整表替换 co_own_accounts；返回写入行数 */
+async function syncOwnAccounts(
+  db: ReturnType<typeof admin>,
+  token: string,
+  spreadsheetToken: string,
+  sheets: Array<{ sheet_id: string; title: string }>,
+): Promise<number> {
+  const sid = makeOptionalResolver(sheets)(OWN_SHEET);
+  if (!sid) throw new Error(`剪辑表里找不到 sheet「${OWN_SHEET}」`);
+  const data = await readRange(token, spreadsheetToken, `${sid}!A3:F`);
+  const rows = new Map<string, Record<string, string | null>>();
+  for (const r of data) {
+    const row = r ?? [];
+    const country = cellText(row[0]).toUpperCase();
+    const handle = cellText(row[3]);
+    const nickname = cellText(row[4]);
+    if (!country || (!handle && !nickname)) continue;
+    const hk = handle ? normHandle(handle) : "";
+    const nk = nickname ? normName(nickname) : "";
+    rows.set(`${country}|${hk}|${nk}`, {
+      country,
+      handle: handle || null,
+      nickname: nickname || null,
+      code: cellText(row[5]) || null,
+      hk: hk || null,
+      nk: nk || null,
+    });
+  }
+  if (!rows.size) throw new Error(`「${OWN_SHEET}」没读到任何账号，未覆盖旧数据`);
+  const { error: de } = await db.from("co_own_accounts").delete().neq("country", "");
+  if (de) throw new Error(de.message);
+  const { error } = await db.from("co_own_accounts").insert([...rows.values()]);
+  if (error) throw new Error(error.message);
+  return rows.size;
+}
 
 function cellText(v: unknown): string {
   if (v == null) return "";
@@ -33,11 +78,21 @@ function cellText(v: unknown): string {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await checkAdminPasscode(req, "material-performance");
-    const { sheets: bodySheets } = (await req.json().catch(() => ({}))) as {
+    // 每晚 feishu-sync-cron 免口令调用（x-cron-key，只跑 own_accounts），否则走原口令校验
+    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "material-performance");
+    const { sheets: bodySheets, action } = (await req.json().catch(() => ({}))) as {
       sheets?: { name: string; sheet_name: string }[];
+      action?: string;
     };
     const db = admin();
+    if (action === "own_accounts") {
+      const token = await getTenantAccessToken();
+      const st = getSpreadsheetToken("FEISHU_EDITOR_SPREADSHEET_TOKEN");
+      const n = await syncOwnAccounts(db, token, st, await listSheets(token, st));
+      return new Response(JSON.stringify({ own_accounts: n }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     let targets = bodySheets;
     if (!targets || !targets.length) {
       const { data, error } = await db
@@ -58,7 +113,8 @@ Deno.serve(async (req) => {
     const spreadsheetToken = getSpreadsheetToken("FEISHU_EDITOR_SPREADSHEET_TOKEN");
     // sheet 名解析统一走 _shared/sheetConfig：只归一空白后精确比较，不做别名猜测。
     // 人员表 sheet名 留空的同事，用「设置 → 飞书表名称」里的模板按姓名生成。
-    const resolve = makeOptionalResolver(await listSheets(token, spreadsheetToken));
+    const sheetList = await listSheets(token, spreadsheetToken);
+    const resolve = makeOptionalResolver(sheetList);
     const sheetCfg = await loadSheetConfig(db);
     const unnamedStaff: string[] = [];
     const sheetOf = (t: { name: string; sheet_name: string }) => {
@@ -124,8 +180,16 @@ Deno.serve(async (req) => {
     }
 
 
+    // 自有账号表：失败只记在返回里，不影响上面的 VID 登记
+    let ownAccounts: number | string;
+    try {
+      ownAccounts = await syncOwnAccounts(db, token, spreadsheetToken, sheetList);
+    } catch (e) {
+      ownAccounts = `失败：${(e as Error).message}`;
+    }
+
     return new Response(
-      JSON.stringify({ upserted, missing_sheets: missing, unnamed_staff: unnamedStaff }),
+      JSON.stringify({ upserted, missing_sheets: missing, unnamed_staff: unnamedStaff, own_accounts: ownAccounts }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e) {

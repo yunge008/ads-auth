@@ -183,6 +183,15 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               return `${num(r.upserted ?? r.inserted ?? r.count ?? r.rows)} 行`;
             },
           },
+          {
+            // 2026-11-30 新增：剪辑表「发布账号表」→ co_own_accounts，供达人出单判定自有账号（官号 / 自有渠道号）
+            key: "own-accounts",
+            label: "同步自有账号",
+            run: async () => {
+              const r = await callFn("feishu-read-editors", { action: "own_accounts" });
+              return `${num(r.own_accounts)} 个账号`;
+            },
+          },
         ];
 
         const startedAt = Date.now();

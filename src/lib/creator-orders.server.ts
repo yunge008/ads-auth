@@ -605,7 +605,108 @@ export function baseSku(s: string | null | undefined): string {
   return m ? m[0] : "";
 }
 
+type CoRow = {
+  site: string;
+  vid: string;
+  spu: string;
+  handle: string | null;
+  nick: string | null;
+  acct: "ext" | "mk" | "own" | "oc" | "card";
+  owner: string | null;
+  sku: string;
+  pname: string | null;
+  c: number;
+  g: number;
+  o: number;
+  imp: number;
+  clk: number;
+  d: Record<string, [number, number, number]>;
+};
+const dayMap = (days: Record<string, [number, number, number]> | null) =>
+  Object.fromEntries(
+    Object.entries(days ?? {}).map(([k, v]) => [k, [num(v[0]), num(v[1]) / 100, num(v[2]) / 100]]),
+  ) as Record<string, [number, number, number]>;
+
+/**
+ * 页面查询（1130.399）：一次 RPC co_query2 在库里完成聚合 + 达人名 + 主 SKU + 归属 + 自有账号，
+ * 取代原来约 115 次串行请求。co_query2 未建（SQL 未执行）时回落到旧路径 queryRangeLegacy。
+ * 账号类型：发布账号表代号含「主号」或 TikTok 标官号 / 用户名含官号关键词 → 官号；表里其他代号 → 自有渠道号（oc）。
+ */
 export async function queryRange(
+  db: SupabaseClient,
+  start: string,
+  end: string,
+  countries: string[] | null,
+) {
+  const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
+    db.rpc("co_query2", { p_start: start, p_end: end, p_countries: countries }),
+    db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
+    db
+      .from("co_state")
+      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+  ]);
+  if (error) {
+    if (/co_query2|PGRST202|schema cache|does not exist/i.test(error.message))
+      return queryRangeLegacy(db, start, end, countries);
+    throw new Error(error.message);
+  }
+  const ownKw = String(st?.own_kw ?? "artphro").toLowerCase();
+  const rows: CoRow[] = ((data ?? []) as unknown[][]).map((a) => {
+    const [country, vid, spu, cost, gmv, orders, imps, clicks, days] = a as [
+      string,
+      string,
+      string,
+      number,
+      number,
+      number,
+      number,
+      number,
+      Record<string, [number, number, number]>,
+    ];
+    const [handle, nick, authorType, sku, pname, vidOwner, ownH, ownN, ownCode] = a.slice(9) as (
+      | string
+      | null
+    )[];
+    const isOwn =
+      (!!ownCode && ownCode.includes("主号")) ||
+      authorType === "OFFICIAL_ACCOUNTS" ||
+      (!!handle && !!ownKw && handle.toLowerCase().includes(ownKw));
+    const acct: CoRow["acct"] =
+      vid === "-1"
+        ? "card"
+        : isOwn
+          ? "own"
+          : ownCode
+            ? "oc"
+            : authorType === "MARKETING_ACCOUNTS"
+              ? "mk"
+              : "ext";
+    return {
+      site: country,
+      vid,
+      spu,
+      handle,
+      nick,
+      acct,
+      owner: acct === "own" ? "官号" : (vidOwner ?? ownH ?? ownN ?? null),
+      sku: sku ?? "",
+      pname,
+      c: num(cost) / 100,
+      g: num(gmv) / 100,
+      o: num(orders),
+      imp: num(imps),
+      clk: num(clicks),
+      d: dayMap(days),
+    };
+  });
+  return {
+    rows,
+    settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
+    states: states ?? [],
+  };
+}
+
+async function queryRangeLegacy(
   db: SupabaseClient,
   start: string,
   end: string,

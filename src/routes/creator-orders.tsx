@@ -17,7 +17,7 @@ type Row = {
   spu: string;
   handle: string | null;
   nick: string | null;
-  acct: "ext" | "mk" | "own" | "card";
+  acct: "ext" | "mk" | "own" | "oc" | "card";
   owner: string | null;
   sku: string;
   pname: string | null;
@@ -151,6 +151,7 @@ const ACCT: Record<Row["acct"], [string, string]> = {
   ext: ["达人", "bg-muted text-muted-foreground"],
   mk: ["营销号", "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"],
   own: ["官号", "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300"],
+  oc: ["自有渠道号", "bg-violet-50 text-violet-600 dark:bg-violet-900/25 dark:text-violet-300"],
   card: ["商品卡", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
 };
 const Tag = ({ a }: { a: Row["acct"] }) => (
@@ -411,6 +412,7 @@ function CreatorOrdersPage() {
   const [q, setQ] = React.useState("");
   const [sort, setSort] = React.useState<{ k: string; dir: number }>({ k: "o", dir: -1 });
   const [open, setOpen] = React.useState<Set<string>>(new Set());
+  const [subPage, setSubPage] = React.useState<Record<string, number>>({});
   const [pick, setPick] = React.useState<MetKey[]>(["o", "roi"]);
   const [data, setData] = React.useState<Resp | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -622,6 +624,41 @@ function CreatorOrdersPage() {
     </tr>
   );
 
+  // 展开行内分页：每组 20 行一页（负责人 2026-11-30）
+  const SUB = 20;
+  const subSlice = <T,>(k: string, xs: T[]) => {
+    const n = Math.max(1, Math.ceil(xs.length / SUB));
+    const p = Math.min(subPage[k] ?? 0, n - 1);
+    return { list: xs.slice(p * SUB, (p + 1) * SUB), p, n };
+  };
+  const subPager = (k: string, p: number, n: number) =>
+    n > 1 ? (
+      <tr key={`${k}/pager`} className="co-child bg-muted/50">
+        <td colSpan={COLS.length} className="border-b px-2.5 py-1 text-right text-xs">
+          <button
+            type="button"
+            disabled={p === 0}
+            onClick={() => setSubPage((s) => ({ ...s, [k]: p - 1 }))}
+            className="px-2 text-primary disabled:text-muted-foreground"
+          >
+            ‹ 上一页
+          </button>
+          <span className="px-2 tabular-nums text-muted-foreground">
+            {p + 1} / {n}
+          </span>
+          <button
+            type="button"
+            disabled={p >= n - 1}
+            onClick={() => setSubPage((s) => ({ ...s, [k]: p + 1 }))}
+            className="px-2 text-primary disabled:text-muted-foreground"
+          >
+            下一页 ›
+          </button>
+        </td>
+      </tr>
+    ) : null;
+  const CHILD = "co-child bg-muted/50 text-[13px] shadow-[inset_3px_0_0_hsl(var(--primary))]";
+
   const body: React.ReactNode[] = [];
   for (const g of groups.slice(cur * pageSize, (cur + 1) * pageSize)) {
     const r = g.rows[0];
@@ -639,7 +676,7 @@ function CreatorOrdersPage() {
             </span>,
             r.site,
             <span className="text-muted-foreground">{nV} 个</span>,
-            r.sku || "—",
+            r.acct === "card" ? "" : r.sku || "—",
             ownerCell(g.rows),
             ...metrics(g, isHot),
           ],
@@ -647,8 +684,41 @@ function CreatorOrdersPage() {
           g.k,
         ),
       );
-      if (open.has(g.k))
-        for (const x of by(g.rows, (y) => y.vid, days).sort((a, b) => b.o - a.o))
+      if (open.has(g.k) && r.acct === "card") {
+        // 商品卡：按商品订单量取前 10，其余合并为「其他」
+        const ps = by(g.rows, (y) => y.spu, days).sort((a, b) => b.o - a.o);
+        for (const x of ps.slice(0, 10))
+          body.push(
+            tr(
+              ["", "", "", skuCell(x.rows[0]), ownerCell(x.rows), ...metrics(x, false)],
+              CHILD,
+              `${g.k}/${x.k}`,
+            ),
+          );
+        const rest = ps.slice(10);
+        if (rest.length) {
+          const restRows = rest.flatMap((x) => x.rows);
+          body.push(
+            tr(
+              [
+                "",
+                "",
+                "",
+                <span className="text-muted-foreground">其他 {rest.length} 个商品</span>,
+                ownerCell(restRows),
+                ...metrics(agg(restRows, days), false),
+              ],
+              CHILD,
+              `${g.k}/其他`,
+            ),
+          );
+        }
+      } else if (open.has(g.k)) {
+        const { list, p, n } = subSlice(
+          g.k,
+          by(g.rows, (y) => y.vid, days).sort((a, b) => b.o - a.o),
+        );
+        for (const x of list)
           body.push(
             tr(
               [
@@ -659,10 +729,12 @@ function CreatorOrdersPage() {
                 ownerCell(x.rows),
                 ...metrics(x, false),
               ],
-              "co-child bg-muted/50 text-[13px] shadow-[inset_3px_0_0_hsl(var(--primary))]",
+              CHILD,
               `${g.k}/${x.k}`,
             ),
           );
+        body.push(subPager(g.k, p, n));
+      }
     } else if (dim === "vid") {
       body.push(
         tr(
@@ -689,8 +761,12 @@ function CreatorOrdersPage() {
           g.k,
         ),
       );
-      if (open.has(g.k))
-        for (const x of by(g.rows, creatorKey, days).sort((a, b) => b.o - a.o))
+      if (open.has(g.k)) {
+        const { list, p, n } = subSlice(
+          g.k,
+          by(g.rows, creatorKey, days).sort((a, b) => b.o - a.o),
+        );
+        for (const x of list)
           body.push(
             tr(
               [
@@ -707,6 +783,8 @@ function CreatorOrdersPage() {
               `${g.k}/${x.k}`,
             ),
           );
+        body.push(subPager(g.k, p, n));
+      }
     }
   }
 
@@ -857,6 +935,7 @@ function CreatorOrdersPage() {
                   <option value="ext">达人</option>
                   <option value="mk">营销号</option>
                   <option value="own">官号</option>
+                  <option value="oc">自有渠道号</option>
                   <option value="card">商品卡</option>
                 </select>
                 <select
@@ -1150,6 +1229,15 @@ function CreatorOrdersPage() {
                   <td>TikTok Shop 视频分析（按 VID）</td>
                   <td>每小时补新 VID</td>
                   <td>昵称只有出单视频才有</td>
+                </tr>
+                <tr>
+                  <td>官号 / 自有渠道号</td>
+                  <td>
+                    飞书剪辑素材登记表「发布账号表」（A 区域 · D 用户名 · E 昵称）：代号含「主号」=
+                    官号，其余 = 自有渠道号
+                  </td>
+                  <td>每晚</td>
+                  <td>用户名优先，无用户名才比昵称；接口标官号的也算官号</td>
                 </tr>
                 <tr>
                   <td>SKU</td>
