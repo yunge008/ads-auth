@@ -207,9 +207,22 @@ export async function runDaily(db: SupabaseClient) {
             .select("advertisers")
             .eq("id", r.batch_id!)
             .single();
-          const failed = ((b?.advertisers ?? []) as { name: string; status: string; error?: string }[]).filter(
-            (a) => a.status !== "DONE",
-          );
+          type Adv = { name: string; status: string; error?: string; active?: boolean };
+          const advs = (b?.advertisers ?? []) as Adv[];
+          // 已停用、且没有任何授权连接能读的旧户（如 ECO-awhale-*，旧户移出 BC）：取不到也不阻断，记进 detail。
+          // 启用户取不到一律阻断 + 飞书（数据不全会少算）。
+          const isNoConn = (a: Adv) => a.status !== "DONE" && !a.active && /没有任何授权连接/.test(a.error ?? "");
+          const skipped = advs.filter(isNoConn);
+          if (skipped.length) {
+            const keep = advs.filter((a) => !isNoConn(a));
+            const { error: ue } = await db
+              .from("gmv_max_material_batches")
+              .update({ advertisers: keep })
+              .eq("id", r.batch_id!);
+            if (ue) throw new Error(ue.message);
+            await save(db, r, { detail: { ...r.detail, skipped_inactive_no_connection: skipped.map((a) => a.name) } });
+          }
+          const failed = advs.filter((a) => a.status !== "DONE" && !isNoConn(a));
           if (failed.length) {
             if (r.tries < 2) {
               await retryFailed(db, r.batch_id!);
