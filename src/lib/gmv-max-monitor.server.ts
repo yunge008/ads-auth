@@ -24,9 +24,11 @@ export const DEFAULT_PARAMS = {
   r1_pct: 80,
   r1_roi: 2,
   r1_cost: 30,
-  // ② 建议拆分（组 × PID）：花费占比 或 GMV 占比 ≥ r2_share%
+  // ② 建议拆分（组 × PID）：组内 ≥ r2_big_n 个品时 花费占比 或 GMV 占比 ≥ r2_share%；不足 r2_big_n 个品时门槛 r2_share_small%
   r2_days: 7,
   r2_share: 40,
+  r2_big_n: 5,
+  r2_share_small: 80,
   r2_min_cost: 50,
   // ③ 建议合并（PID）：连续 r3_days 个完整日每天花费 < r3_cost
   r3_days: 7,
@@ -669,13 +671,15 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
     for (const [cid, pm] of campPidDaily(P.r2_days)) {
       const camp = campBy.get(cid);
       const isAll = camp?.specific_type === "ALL";
-      if (!camp || (isAll ? pm.size : camp.spus.length) < 2) continue;
+      const n = camp ? (isAll ? pm.size : camp.spus.length) : 0;
+      if (!camp || n < 2) continue;
       const t = sum(pm);
       if (t.c < P.r2_min_cost) continue;
+      const thr = n >= P.r2_big_n ? P.r2_share : P.r2_share_small;
       for (const [pid, x] of pm) {
         const sc = t.c ? (x.c / t.c) * 100 : 0, sg = t.g ? (x.g / t.g) * 100 : 0;
-        if (sc >= P.r2_share || sg >= P.r2_share)
-          alerts.push({ ...base(camp, pid, ""), vid: "", rule: 2, c: x.c, g: x.g, o: x.o, roi: roiOf(x), bc: t.c, bg: t.g, share_c: sc, share_g: sg, tag: isAll ? "全店组" : undefined });
+        if (sc >= thr || sg >= thr)
+          alerts.push({ ...base(camp, pid, ""), vid: "", rule: 2, c: x.c, g: x.g, o: x.o, roi: roiOf(x), bc: t.c, bg: t.g, share_c: sc, share_g: sg, threshold: thr, tag: `${isAll ? "全店组 · " : ""}${n} 个品`});
       }
     }
   }

@@ -113,7 +113,7 @@ function detail(a: Alert) {
     case 1:
       return `ROI ${f(a.roi)} < ${f(a.threshold)} · ${a.tag ?? ""}`;
     case 2:
-      return `${a.tag ? `${a.tag} · ` : ""}花费占 ${f(a.share_c, 0)}% · GMV 占 ${f(a.share_g, 0)}%`;
+      return `${a.tag ? `${a.tag} · ` : ""}花费占 ${f(a.share_c, 0)}% · GMV 占 ${f(a.share_g, 0)}%（门槛 ${f(a.threshold, 0)}%）`;
     case 3:
       return `每天 < ${f(a.threshold)} · ${a.tag ?? ""}`;
     case 5:
@@ -435,7 +435,7 @@ function MonitorPage() {
             {(
               [
                 ["① 低ROI高消耗", [["r1_window", "窗口天数（0=今天截至此刻）"], ["r1_mode", "阈值方式"], ["r1_pct", "目标ROI ×%"], ["r1_roi", "固定ROI"], ["r1_cost", "花费 >"]]],
-                ["② 建议拆分", [["r2_days", "近N天"], ["r2_share", "花费或GMV占比 ≥%"], ["r2_min_cost", "组花费 ≥"]]],
+                ["② 建议拆分", [["r2_days", "近N天"], ["r2_big_n", "组内品数 ≥"], ["r2_share", "时占比 ≥%"], ["r2_share_small", "不足时占比 ≥%"], ["r2_min_cost", "组花费 ≥"]]],
                 ["③ 建议合并", [["r3_days", "连续N天"], ["r3_cost", "每天花费 <"]]],
                 ["④ 重分组", [["r4_days", "近N天"], ["r4_min_group", "组内商品 ≥"], ["r4_size_min", "每组最少"], ["r4_size_max", "每组最多"], ["r4_low_cost", "近N天花费 < 进低消耗池"], ["r4_tiers", "消耗分档"]]],
                 ["⑤ 素材爆款", [["r5_pct", "比昨天同时段 +%"], ["r5_min_orders", "今天订单 ≥"], ["r5_min_cost", "或花费 ≥"]]],
@@ -496,7 +496,7 @@ function MonitorPage() {
               <summary className="cursor-pointer font-medium">规则</summary>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
                 <li>① 组：花费 &gt; 阈值 且 ROI &lt; 组目标 ROI × % 或固定值</li>
-                <li>② 组内 PID：花费占比 或 GMV 占比 ≥ %（组内 ≥2 个商品、组花费 ≥ 下限）</li>
+                <li>② 组内 PID：花费占比 或 GMV 占比 ≥ 40%（组内 ≥5 个品）/ ≥ 80%（2–4 个品）；组花费 ≥ 下限</li>
                 <li>③ 单品组（组里只有 1 个 PID）：连续 N 个完整日每天花费 &lt; X</li>
                 <li>④ 户：商品数 ≥ 下限的组合并后，按花费分档、档内按 ROI 排序切块</li>
                 <li>⑤ 素材：花费 / GMV / 订单任一 ≥ 昨天同时段 ×(1+%)；昨天为 0 标出</li>
