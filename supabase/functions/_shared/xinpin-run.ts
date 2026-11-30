@@ -103,10 +103,10 @@ export async function runXinpin(body: Record<string, unknown>, opt: RunOptions) 
   };
   for (const t of tables) {
     const id = need(tableTitle[t]);
-    const lastCol = t === "xinpin" ? "S" : "Z";
+    const lastCol = "AZ"; // 读到 AZ：两张表都会加同事列（2026-11-30 新品推广加黄汝桦 S:T），别写死到最后一列
     const [values, formulas] = await Promise.all([
-      readRange(token, dataSS, `${id}!A1:${lastCol}`, 4500 / 26 | 0),
-      readRange(token, dataSS, `${id}!A1:${lastCol}`, 4500 / 26 | 0, "Formula"),
+      readRange(token, dataSS, `${id}!A1:${lastCol}`, 4500 / 52 | 0),
+      readRange(token, dataSS, `${id}!A1:${lastCol}`, 4500 / 52 | 0, "Formula"),
     ]);
     cfg[t] = { sid: id, values, formulas, lastCol };
   }

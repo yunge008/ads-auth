@@ -26,9 +26,9 @@
 ## 产品推广计划 I4（李汝华 · 返素材数量）
 =IF(TRIM($D4&"")="","",IFERROR(LET(sh,"建联-"&TRIM(H$2),x,INDIRECT("'"&sh&"'!$N$3:$N$55000"),ar,INDIRECT("'"&sh&"'!$C$3:$C$55000"),d,INDIRECT("'"&sh&"'!$D$3:$D$55000"),k,INDIRECT("'"&sh&"'!$K$3:$K$55000"),p,INDIRECT("'"&sh&"'!$P$3:$P$55000"),nd,ARRAYFORMULA(IFERROR(INT(VALUE(x)),0)),lo,IF(TRIM($B4&"")="",1,INT(VALUE($B4))),hi,IF(TRIM($C4&"")="",10^10,INT(VALUE($C4))),rr,UNIQUE(FILTER(ARRAYFORMULA(TRIM(d&"")&"|"&TRIM(k&"")&"|"&TRIM(p&"")),nd>=lo,nd<=hi,ARRAYFORMULA(TRIM(SUBSTITUTE(ar&"",CHAR(160)," ")))=TRIM(SUBSTITUTE($G4&"",CHAR(160)," ")),ARRAYFORMULA(TRIM(p&"")<>""),REDUCE(1,SPLIT(REGEXREPLACE(TRIM($D4&""),"[^0-9]+",","),","),LAMBDA(a,x,ARRAYFORMULA(a*ISNUMBER(SEARCH(","&x&",",","&REGEXREPLACE(TRIM(k&""),"[^0-9]+",",")&",")))))>0)),ROWS(rr)),0))
 
-## 各「建联-*」表 E1（查询格）：D1 输入用户名或昵称 → E1 实时显示所有登记过的同事
-每位同事一行「同事 最近发样日期 站点」，按日期从近到远；没登记过显示「未建联」。各建联表（何莎莎表除外，已离职不需查询）的 E1 都粘同一个公式；查询范围含 9 张建联表（2026-11-30 加黄汝桦）（会覆盖 D1/E1 原来的「必填」字样）。
-新增建联表时，把公式里 VSTACK 的表名列表补上。
-=IF(TRIM(D1&"")="","",IFERROR(LET(q,TRIM(D1&""),a,VSTACK('建联-阿南'!$A$3:$E$20000,'建联-林丽洪'!$A$3:$E$20000,'建联-湘红'!$A$3:$E$20000,'建联-林乐欣'!$A$3:$E$20000,'建联-李汝华'!$A$3:$E$20000,'建联-何莎莎'!$A$3:$E$20000,'建联-陈晓桃'!$A$3:$E$20000,'建联-黄汝桦'!$A$3:$E$20000,'建联-自动'!$A$3:$E$20000),m,SORT(FILTER(CHOOSECOLS(a,1,2,3),INDEX(a,,1)<>"",(ARRAYFORMULA(TRIM(INDEX(a,,4)&""))=q)+(ARRAYFORMULA(TRIM(INDEX(a,,5)&""))=q)),2,-1),o,UNIQUE(INDEX(m,,1)),TEXTJOIN(CHAR(10),TRUE,MAP(o,LAMBDA(x,x&" "&TEXT(XLOOKUP(x,INDEX(m,,1),INDEX(m,,2)),"yyyy-mm-dd")&" "&XLOOKUP(x,INDEX(m,,1),INDEX(m,,3)))))),"未建联"))
+## 各「建联-*」表 E1（查询格，2026-11-30 第 3 版）
+D1 输入一个或多个用户名/昵称（中英文逗号分隔）→ E1 只显示**其他同事**（负责同事 ≠ 本表同事）最近一次登记「同事 日期 站点」；单个名字直接显示结果，多个名字每行「名字：结果」；没有其他同事登记过 →「未建联」。
+每张表公式里 me 写本表同事名（下面是李汝华表的；其他表把 "李汝华" 换成本表同事）。何莎莎表不放（已离职）。查询范围 9 张建联表；新增建联表时补进 VSTACK。
+=IF(TRIM(D1&"")="","",LET(me,"李汝华",a,VSTACK('建联-阿南'!$A$3:$E$20000,'建联-林丽洪'!$A$3:$E$20000,'建联-湘红'!$A$3:$E$20000,'建联-林乐欣'!$A$3:$E$20000,'建联-李汝华'!$A$3:$E$20000,'建联-何莎莎'!$A$3:$E$20000,'建联-陈晓桃'!$A$3:$E$20000,'建联-黄汝桦'!$A$3:$E$20000,'建联-自动'!$A$3:$E$20000),ow,ARRAYFORMULA(TRIM(INDEX(a,,1)&"")),un,ARRAYFORMULA(TRIM(INDEX(a,,4)&"")),nk,ARRAYFORMULA(TRIM(INDEX(a,,5)&"")),qs,FILTER(ARRAYFORMULA(TRIM(SPLIT(SUBSTITUTE(D1&"","，",","),","))),ARRAYFORMULA(TRIM(SPLIT(SUBSTITUTE(D1&"","，",","),",")))<>""),n,COLUMNS(qs),TEXTJOIN(CHAR(10),TRUE,MAP(qs,LAMBDA(q,IF(n=1,"",q&"：")&IFERROR(LET(m,SORT(FILTER(CHOOSECOLS(a,1,2,3),ow<>"",ow<>me,(un=q)+(nk=q)),2,-1),INDEX(m,1,1)&" "&TEXT(INDEX(m,1,2),"yyyy-mm-dd")&" "&INDEX(m,1,3)),"未建联"))))))
 
-注意：飞书 FILTER 在只剩 1 行时按列再筛会报 #VALUE!（只有一位同事登记过的达人会显示成「未建联」），所以取最近一条用 XLOOKUP（数据已按日期从近到远排好）。
+注意：飞书 FILTER 在只剩 1 行时按列再筛会报 #VALUE!，所以结果直接取排序后的第 1 行；飞书 SORT 降序写 -1。
