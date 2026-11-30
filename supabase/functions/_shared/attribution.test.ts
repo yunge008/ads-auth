@@ -15,6 +15,7 @@ import {
   PROTECTION_DAYS,
   addDaysISO,
   applyHandover,
+  isSiteOwner,
   attributeRows,
   diffDays,
   classifyAttribution,
@@ -331,6 +332,16 @@ Deno.test("applyHandover: 转移日 = 新 BD 在交接日之后对该达人的�
   assertEquals(before.applied, false);
 });
 
+Deno.test("applyHandover: 交接当天归旧人 —— 新 BD 在交接日当天的动作不算转移（2026-11-30 起）", () => {
+  // 交接日 7-01：新 BD 当天登记不触发转移，次日 7-02 起才算
+  const onDay = applyHandover("阿木", "PH", "wang888", "2026-08-01", HANDOVER, actions([["李汝华", ["2026-07-01"]]]));
+  assertEquals(onDay.bd, "阿木");
+  assertEquals(onDay.applied, false);
+  const nextDay = applyHandover("阿木", "PH", "wang888", "2026-08-01", HANDOVER, actions([["李汝华", ["2026-07-01", "2026-07-02"]]]));
+  assertEquals(nextDay.bd, "李汝华");
+  assertEquals(nextDay.transferDate, "2026-07-02");
+});
+
 Deno.test("applyHandover: 发布时间未知 → 按「当前归属」处理，即已转移", () => {
   const r = applyHandover("阿木", "PH", "wang888", null, HANDOVER, actions([["李汝华", ["2026-07-20"]]]));
   assertEquals(r.bd, "李汝华");
@@ -450,6 +461,18 @@ const PH_PERMS = new Map([[
     { staff: "何莎莎", country: "PH", start: "2026-09-15", end: null },
   ],
 ]]);
+
+Deno.test("isSiteOwner: 结束日当天仍是旧人、新人从次日起（交接当天归旧人，2026-11-30 起）", () => {
+  const perms = new Map([["US", [
+    { staff: "李汝华", country: "US", start: "2026-04-01", end: "2026-11-30" },
+    { staff: "黄汝桦", country: "US", start: "2026-12-01", end: null },
+  ]]]);
+  assertEquals(isSiteOwner(perms, "US", "李汝华", "2026-11-30"), true);
+  assertEquals(isSiteOwner(perms, "US", "黄汝桦", "2026-11-30"), false);
+  assertEquals(isSiteOwner(perms, "US", "李汝华", "2026-12-01"), false);
+  assertEquals(isSiteOwner(perms, "US", "黄汝桦", "2026-12-01"), true);
+  assertEquals(isSiteOwner(perms, "us", "黄汝桦", "2027-01-01"), true);
+});
 
 Deno.test("A5：最新登记人是站点负责人、其余候选都不是 → 按规则归他", () => {
   const perms = new Map([["PH", [{ staff: "何莎莎", country: "PH", start: "2026-09-15", end: null }]]]);

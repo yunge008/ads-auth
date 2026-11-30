@@ -106,9 +106,9 @@ export function buildStagesForCreator(
   const grabs: StageGrab[] = [];
   if (!events.length && !manual.length) return { stages, grabs };
 
-  /** 某个同事在 from（含）之后对这个达人的首次动作日 */
-  const firstActionOnOrAfter = (staff: string, from: string): string | null => {
-    for (const e of events) if (e.staff === staff && e.date >= from) return e.date;
+  /** 某个同事在交接日（不含）之后对这个达人的首次动作日：交接当天归旧人（负责人 2026-11-30 定，变更：原来含交接日当天） */
+  const firstActionAfter = (staff: string, handoverDate: string): string | null => {
+    for (const e of events) if (e.staff === staff && e.date > handoverDate) return e.date;
     return null;
   };
 
@@ -116,7 +116,7 @@ export function buildStagesForCreator(
   type Transfer = { date: string; staff: string; type: Stage["stageType"]; from?: string; evidence: unknown };
   const forced: Transfer[] = [];
   for (const h of [...handovers].sort((a, b) => a.date.localeCompare(b.date))) {
-    const t = firstActionOnOrAfter(h.toBd, h.date);
+    const t = firstActionAfter(h.toBd, h.date);
     if (!t) continue;
     forced.push({ date: t, staff: h.toBd, type: "HANDOVER", from: h.fromBd, evidence: { handoverDate: h.date, transferDate: t } });
   }

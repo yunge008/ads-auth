@@ -335,7 +335,8 @@ Deno.test("区间：同日交接与人工判定同时存在 → 交接优先", (
     "PH",
     "王姐好物",
     [REG("阿木", null, "2026-01-10"), REG("李汝华", null, "2026-07-01"), REG("何莎莎", null, "2026-12-01")],
-    [{ fromBd: "阿木", toBd: "李汝华", date: "2026-07-01" }],
+    // 2026-11-30 起交接当天归旧人：交接日 6-30，新 BD 7-01 动手 → 转移日 7-01，与人工判定同日
+    [{ fromBd: "阿木", toBd: "李汝华", date: "2026-06-30" }],
     [{ decision: "ASSIGN", staffName: "何莎莎", effectiveFrom: "2026-07-01", effectiveTo: null }],
   );
   const at = stages.find((s) => s.startDate === "2026-07-01");
@@ -389,10 +390,27 @@ Deno.test("同日交接：交接生效当天就是原 BD 首次动作日 → 不
   const { stages } = buildStagesForCreator(
     "PH", "王姐好物",
     [REG("何莎莎", "2026-03-01", null), REG("李汝华", "2026-03-01", null)],
-    [{ fromBd: "何莎莎", toBd: "李汝华", date: "2026-03-01" }],
+    // 交接日 2-28（旧人最后一天），新 BD 3-01 动手 → 转移日 3-01 = 原 BD 首次动作日
+    [{ fromBd: "何莎莎", toBd: "李汝华", date: "2026-02-28" }],
   );
   assert(validRanges(stages), `出现非法区间：${JSON.stringify(stages)}`);
   assertEquals(stages.map((s) => [s.staffName, s.startDate, s.endDate, s.stageType]), [["李汝华", "2026-03-01", null, "HANDOVER"]]);
+});
+
+Deno.test("交接当天归旧人（2026-11-30 起）：新 BD 只在交接日当天动手 → 不转移；次日动手才转移", () => {
+  const onDay = buildStagesForCreator(
+    "PH", "王姐好物",
+    [REG("何莎莎", "2026-03-01", null), REG("李汝华", "2026-03-20", null)],
+    [{ fromBd: "何莎莎", toBd: "李汝华", date: "2026-03-20" }],
+  ).stages;
+  assert(!onDay.some((s) => s.stageType === "HANDOVER"), `交接日当天不应转移：${JSON.stringify(onDay)}`);
+  const nextDay = buildStagesForCreator(
+    "PH", "王姐好物",
+    [REG("何莎莎", "2026-03-01", null), REG("李汝华", "2026-03-20", null), REG("李汝华", "2026-03-21", null)],
+    [{ fromBd: "何莎莎", toBd: "李汝华", date: "2026-03-20" }],
+  ).stages;
+  const h = nextDay.find((s) => s.stageType === "HANDOVER");
+  assertEquals([h?.staffName, h?.startDate], ["李汝华", "2026-03-21"]);
 });
 
 Deno.test("人工判定生效日早于首次动作 → 不产生负长度区间，人工归属接管首个区间", () => {

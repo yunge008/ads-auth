@@ -267,16 +267,17 @@ export function diffDays(a: string, b: string): number {
 // ---------- 站点交接分段 ----------
 
 /** 某个同事对某个达人、在 `from`（含）之后的第一次登记动作日期；没有则返回 null。 */
-function firstActionOnOrAfter(dates: string[] | undefined, from: string): string | null {
+function firstActionAfter(dates: string[] | undefined, handoverDate: string): string | null {
   if (!dates?.length) return null;
-  for (const d of dates) if (d >= from) return d; // dates 已升序
+  for (const d of dates) if (d > handoverDate) return d; // dates 已升序；交接当天归旧人 → 只认交接日之后的动作
   return null;
 }
 
 /**
- * 站点交接：**交接日只是「允许转移」的起点，不是转移生效日**。
+ * 站点交接：**交接日是旧 BD 的最后一天（交接当天归旧人，负责人 2026-11-30 定，变更：原来交接日当天新 BD 的动作就算转移）**，
+ * 交接日之后才「允许转移」，但也不是转移生效日。
  *
- * 真正的转移日 = 新 BD 在交接日（含）之后，对**这个具体达人**第一次产生登记动作（登记/发样）的日期。
+ * 真正的转移日 = 新 BD 在交接日（不含）之后，对**这个具体达人**第一次产生登记动作（登记/发样）的日期。
  *   · 新 BD 没对这个达人动过手 → 这次交接对该达人永不生效，仍归原 BD（不因为交接日到了就批量转移历史达人）
  *   · 动过手 → 只有发布时间 ≥ 该转移日的行才切给新 BD，之前的行仍归原 BD
  *   · 发布时间未知（null）→ 视为「当前归属」，只要新 BD 动过手就按已转移处理
@@ -296,7 +297,7 @@ export function applyHandover(
 
   const actions = normalizedName ? creatorActions?.get(identityKey(country, normalizedName)) : undefined;
   /** 这次交接对该达人的实际转移日；null = 新 BD 没接手过，这次交接不生效 */
-  const transferDateOf = (h: Handover) => firstActionOnOrAfter(actions?.get(h.toBd), h.date);
+  const transferDateOf = (h: Handover) => firstActionAfter(actions?.get(h.toBd), h.date);
 
   let bd = baseBd;
   const p = postedAt ? postedAt.slice(0, 10) : null;
@@ -472,7 +473,13 @@ export function classifyAttribution(
 
 // ---------- 归因主流程 ----------
 
-/** 某人在给定日期是不是该站点的负责人（staff_site_permissions 的半开区间 [start, end)）。 */
+/**
+ * 某人在给定日期是不是该站点的负责人（staff_site_permissions 闭区间 [start, end]）。
+ *
+ * 【交接当天归旧人，负责人 2026-11-30 定，**变更**】end_date = 旧人的最后一天（含当天），
+ * 新人的 start_date 应填交接日的次日。原来是半开区间 [start, end)，end 当天不算旧人。
+ * 与达人建联离职规则（outreach.ts：end_date = 最后工作日 L）口径一致。
+ */
 export function isSiteOwner(
   perms: Map<string, SitePermission[]> | undefined,
   country: string,
@@ -481,7 +488,7 @@ export function isSiteOwner(
 ): boolean {
   const list = perms?.get((country ?? "").toUpperCase());
   if (!list?.length) return false;
-  return list.some((p) => p.staff === staff && p.start <= onDate && (!p.end || onDate < p.end));
+  return list.some((p) => p.staff === staff && p.start <= onDate && (!p.end || onDate <= p.end));
 }
 
 /**
