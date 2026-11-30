@@ -514,6 +514,9 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
     if (cc.status === "ENABLE") for (const s of cc.spus) spuCamp.set(s, cc);
   }
   const enabled = [...campBy.values()].filter((c) => c.status === "ENABLE");
+  // 全店组（每店最多一个启用）：不在任何启用指定商品组里的 PID，完整日数据归到它（info 不返回全店组的商品列表）
+  const allCamp = enabled.find((c) => c.specific_type === "ALL");
+  const campOfSpu = (spu: string) => spuCamp.get(spu) ?? (spu !== "-1" ? allCamp : undefined);
 
   // 快照：每个户最新一份成功快照 + 24 小时前（±20 分钟）那一份
   const snaps = ((await db
@@ -622,7 +625,7 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
     const m = new Map<string, Map<string, M>>();
     for (const r of daily) {
       if (!days.has(r.stat_date)) continue;
-      const camp = spuCamp.get(r.spu);
+      const camp = campOfSpu(r.spu);
       if (!camp) continue;
       const pm = m.get(camp.campaign_id) ?? m.set(camp.campaign_id, new Map()).get(camp.campaign_id)!;
       const x = pm.get(r.spu) ?? pm.set(r.spu, { c: 0, g: 0, o: 0 }).get(r.spu)!;
@@ -665,17 +668,18 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
   {
     for (const [cid, pm] of campPidDaily(P.r2_days)) {
       const camp = campBy.get(cid);
-      if (!camp || camp.spus.length < 2) continue;
+      const isAll = camp?.specific_type === "ALL";
+      if (!camp || (isAll ? pm.size : camp.spus.length) < 2) continue;
       const t = sum(pm);
       if (t.c < P.r2_min_cost) continue;
       for (const [pid, x] of pm) {
         const sc = t.c ? (x.c / t.c) * 100 : 0, sg = t.g ? (x.g / t.g) * 100 : 0;
         if (sc >= P.r2_share || sg >= P.r2_share)
-          alerts.push({ ...base(camp, pid, ""), vid: "", rule: 2, c: x.c, g: x.g, o: x.o, roi: roiOf(x), bc: t.c, bg: t.g, share_c: sc, share_g: sg });
+          alerts.push({ ...base(camp, pid, ""), vid: "", rule: 2, c: x.c, g: x.g, o: x.o, roi: roiOf(x), bc: t.c, bg: t.g, share_c: sc, share_g: sg, tag: isAll ? "全店组" : undefined });
       }
     }
   }
-  // ③ 建议合并：连续 N 个完整日每天花费 < X（只在这 N 天都有同步数据时判）
+  // ③ 建议合并：单品组（启用的指定商品组里只有 1 个 PID）连续 N 个完整日每天花费 < X（只在这 N 天都有同步数据时判）
   const lowPids = new Set<string>();
   {
     const days = lastDays(P.r3_days);
@@ -687,12 +691,13 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
         m.set(r.stat_date, (m.get(r.stat_date) ?? 0) + r.cost_c / 100);
       }
       for (const [spu, camp] of spuCamp) {
+        if (camp.spus.length !== 1) continue;
         const m = per.get(spu);
         if (days.every((d) => (m?.get(d) ?? 0) < P.r3_cost)) {
           let c = 0;
           for (const d of days) c += m?.get(d) ?? 0;
           lowPids.add(spu);
-          alerts.push({ ...base(camp, spu, ""), vid: "", rule: 3, pid_more: 0, c, g: 0, o: 0, roi: null, threshold: P.r3_cost, tag: `组内 ${camp.spus.length} 个商品` });
+          alerts.push({ ...base(camp, spu, ""), vid: "", rule: 3, pid_more: 0, c, g: 0, o: 0, roi: null, threshold: P.r3_cost, tag: "单品组" });
         }
       }
     }
@@ -815,7 +820,7 @@ export async function compute(db: SupabaseClient, country: string, paramsOverrid
     const m = new Map<string, { camp: Camp; vid: string; t: M; bySpu: Map<string, number> }>();
     for (const r of daily) {
       if (!days.has(r.stat_date) || r.vid === "-1") continue;
-      const camp = spuCamp.get(r.spu);
+      const camp = campOfSpu(r.spu);
       if (!camp) continue;
       const k = `${camp.campaign_id}|${r.vid}`;
       const x = m.get(k) ?? m.set(k, { camp, vid: r.vid, t: { c: 0, g: 0, o: 0 }, bySpu: new Map() }).get(k)!;

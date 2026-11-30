@@ -113,7 +113,7 @@ function detail(a: Alert) {
     case 1:
       return `ROI ${f(a.roi)} < ${f(a.threshold)} · ${a.tag ?? ""}`;
     case 2:
-      return `花费占 ${f(a.share_c, 0)}% · GMV 占 ${f(a.share_g, 0)}%`;
+      return `${a.tag ? `${a.tag} · ` : ""}花费占 ${f(a.share_c, 0)}% · GMV 占 ${f(a.share_g, 0)}%`;
     case 3:
       return `每天 < ${f(a.threshold)} · ${a.tag ?? ""}`;
     case 5:
@@ -487,7 +487,7 @@ function MonitorPage() {
                 <li>日期、时刻 = 广告户时区；金额 = 广告户币种</li>
                 <li>ROI = GMV ÷ 花费；GMV、订单含自然流量（GMV Max 报表口径）</li>
                 <li>完整日数据 = 达人出单日表（站点内全部广告户合计）</li>
-                <li>只看启用组；全店组不参与 ②③④</li>
+                <li>只看启用组；全店组参与 ①②（不在任何指定商品组的 PID 归全店组），不参与 ③④</li>
                 <li>昵称：Shop 接口 → 广告后台导出表（归因上传）兜底</li>
                 <li>SKU：商品详情接口第一个 SKU；飞书表第一行不同标红</li>
               </ul>
@@ -497,7 +497,7 @@ function MonitorPage() {
               <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
                 <li>① 组：花费 &gt; 阈值 且 ROI &lt; 组目标 ROI × % 或固定值</li>
                 <li>② 组内 PID：花费占比 或 GMV 占比 ≥ %（组内 ≥2 个商品、组花费 ≥ 下限）</li>
-                <li>③ PID：连续 N 个完整日每天花费 &lt; X</li>
+                <li>③ 单品组（组里只有 1 个 PID）：连续 N 个完整日每天花费 &lt; X</li>
                 <li>④ 户：商品数 ≥ 下限的组合并后，按花费分档、档内按 ROI 排序切块</li>
                 <li>⑤ 素材：花费 / GMV / 订单任一 ≥ 昨天同时段 ×(1+%)；昨天为 0 标出</li>
                 <li>⑥ 素材：订单或 GMV ≤ 昨天同时段 ×(1−%)</li>
