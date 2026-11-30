@@ -33,20 +33,17 @@ export async function checkCoPasscode(
   } catch {
     /* keep raw */
   }
-  const cols = "name,is_admin,tab_permissions,active";
-  const lookup = async (col: "passcode" | "passcode_hash", val: string) => {
-    let q = db.from("app_accounts").select(cols).eq(col, val);
-    if (name) q = q.eq("name", name);
-    const { data, error } = await q.limit(2);
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  };
-  let rows = await lookup("passcode", got);
-  if (!rows.length)
-    rows = await lookup("passcode_hash", createHash("sha256").update(got).digest("hex"));
-  if (rows.length !== 1)
-    return rows.length ? "多个账号使用同一密码，请输入用户名" : "用户名或密码错误";
-  const a = rows[0] as { is_admin: boolean; tab_permissions: unknown; active: boolean };
+  // 用户名 + 密码一起校验（负责人 2026-11-30）：用户名唯一、密码可重复
+  if (!name) return "请输入用户名";
+  const { data, error } = await db
+    .from("app_accounts")
+    .select("is_admin,tab_permissions,active,passcode,passcode_hash")
+    .eq("name", name)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const hash = createHash("sha256").update(got).digest("hex");
+  if (!data || !(data.passcode === got || data.passcode_hash === hash)) return "用户名或密码错误";
+  const a = data as { is_admin: boolean; tab_permissions: unknown; active: boolean };
   if (!a.active) return "账号已停用";
   const tabs = Array.isArray(a.tab_permissions) ? (a.tab_permissions as string[]) : [];
   if (!a.is_admin && !tabs.includes(tab)) return `没有「${tabLabel}」页面权限`;

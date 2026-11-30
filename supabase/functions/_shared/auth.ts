@@ -38,8 +38,9 @@ function forbidden(msg = "无权限访问该功能"): Error & { status: number }
 
 /**
  * Verify passcode header and return the account it belongs to.
- * - Env ADMIN_PASSCODE always works and is treated as root admin.
- * - Otherwise look up sha256(passcode) in app_accounts.
+ * - x-admin-name + x-admin-passcode matching one app_accounts row wins first
+ *   (name unique; passcode may repeat; plaintext or legacy sha256).
+ * - Else env ADMIN_PASSCODE works as rescue root admin.
  * - If requiredTab is supplied, non-admins must have the tab in tab_permissions.
  */
 export async function verifyPasscode(
@@ -51,31 +52,40 @@ export async function verifyPasscode(
   let gotName = rawName;
   try { gotName = decodeURIComponent(rawName); } catch { /* keep raw */ }
   if (!got) throw unauthorized();
+  const db = admin();
+  const hash = await sha256Hex(got);
 
-  // Root env passcode (always admin; bootstraps a DB-managed admin row so
-  // it shows up in 账号管理 and can be renamed / have its password changed.
-  // Env remains a rescue path even after the DB row is edited.
+  // ① 数据库账号：用户名 + 密码一起校验（负责人 2026-11-30）：用户名唯一、密码可重复。
+  // 按用户名参数化 .eq() 取唯一一行（不把口令拼进过滤串，见 2026-11-23 注入修复），再比对明文口令或旧 sha256。
+  // 先于 env 口令判断：普通账号的密码即使与 ADMIN_PASSCODE 相同，也只得到该账号自己的权限。
+  let inactive = false;
+  if (gotName) {
+    const { data, error } = await db
+      .from("app_accounts")
+      .select("id,name,is_admin,tab_permissions,active,passcode,passcode_hash")
+      .eq("name", gotName)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (data && (data.passcode === got || data.passcode_hash === hash)) {
+      if (data.active) {
+        const acc: AppAccount = {
+          id: data.id,
+          name: data.name,
+          isAdmin: !!data.is_admin,
+          tabs: Array.isArray(data.tab_permissions) ? data.tab_permissions : [],
+        };
+        if (requiredTab && !acc.isAdmin && !acc.tabs.includes(requiredTab)) {
+          throw forbidden(`无权限访问 ${requiredTab}`);
+        }
+        return acc;
+      }
+      inactive = true;
+    }
+  }
+
+  // ② Root env passcode（救援口令，始终是管理员；库里没有管理员时补建一行，便于在账号管理里改名/改密码）。
   const envCode = Deno.env.get("ADMIN_PASSCODE");
   if (envCode && got === envCode) {
-    const db = admin();
-    const hash = await sha256Hex(got);
-    // If an admin row already matches this exact (name + env hash), prefer it.
-    let q = db
-      .from("app_accounts")
-      .select("id,name,is_admin,tab_permissions,active")
-      .eq("passcode_hash", hash)
-      .eq("is_admin", true);
-    if (gotName) q = q.eq("name", gotName);
-    const { data: existing } = await q.maybeSingle();
-    if (existing && existing.active) {
-      return {
-        id: existing.id,
-        name: existing.name,
-        isAdmin: true,
-        tabs: Array.isArray(existing.tab_permissions) ? existing.tab_permissions : [],
-      };
-    }
-    // No matching row — bootstrap one only if there is no admin in DB yet.
     const { count } = await db
       .from("app_accounts")
       .select("id", { count: "exact", head: true })
@@ -93,52 +103,15 @@ export async function verifyPasscode(
         .select("id,name,is_admin,tab_permissions,active")
         .single();
       if (created) {
-        return {
-          id: created.id,
-          name: created.name,
-          isAdmin: true,
-          tabs: [],
-        };
+        return { id: created.id, name: created.name, isAdmin: true, tabs: [] };
       }
     }
-    // Rescue path: env still works as a virtual root admin.
     return { ...ROOT_ACCOUNT, name: gotName || ROOT_ACCOUNT.name };
   }
 
-
-  const db = admin();
-  // Plaintext passcode is the source of truth; fall back to legacy sha256 hash
-  // for any row that hasn't been migrated yet.
-  // 安全（2026-11-23）：不能把口令拼进 .or() 过滤串——口令里带「,is_admin.eq.true」之类会被 PostgREST 当成额外条件，
-  // 不知道口令也能匹配到管理员。改为两次参数化 .eq() 查询，口令只作为值传递。
-  const hash = await sha256Hex(got);
-  const cols = "id,name,is_admin,tab_permissions,active";
-  const lookup = async (col: "passcode" | "passcode_hash", val: string) => {
-    let q = db.from("app_accounts").select(cols).eq(col, val);
-    if (gotName) q = q.eq("name", gotName);
-    const { data, error } = await q.limit(2);
-    if (error) throw new Error(error.message);
-    return data ?? [];
-  };
-  let rows = await lookup("passcode", got);
-  if (!rows.length) rows = await lookup("passcode_hash", hash);
-  // 不带用户名时同一口令命中多个账号无法确定身份，与原 maybeSingle 行为一致：拒绝
-  if (rows.length > 1) throw unauthorized("多个账号使用同一密码，请输入用户名");
-  const data = rows[0];
-  if (!data) throw unauthorized("用户名或密码错误");
-  if (!data.active) throw forbidden("账号已停用");
-
-  const acc: AppAccount = {
-    id: data.id,
-    name: data.name,
-    isAdmin: !!data.is_admin,
-    tabs: Array.isArray(data.tab_permissions) ? data.tab_permissions : [],
-  };
-
-  if (requiredTab && !acc.isAdmin && !acc.tabs.includes(requiredTab)) {
-    throw forbidden(`无权限访问 ${requiredTab}`);
-  }
-  return acc;
+  if (inactive) throw forbidden("账号已停用");
+  if (!gotName) throw unauthorized("请输入用户名");
+  throw unauthorized("用户名或密码错误");
 }
 
 /** Backward-compat: pass-through verify, throws on failure. */

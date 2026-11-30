@@ -27,6 +27,9 @@ Deno.serve(async (req) => {
       id?: string;
     };
     const op = body.op ?? "me";
+    // 用户名唯一（app_accounts_name_key）；密码允许重复（负责人 2026-11-30）
+    const dbErr = (m: string) =>
+      new Error(/app_accounts_name_key|duplicate key/.test(m) ? "用户名已存在" : m);
     const db = admin();
 
     if (op === "me") {
@@ -52,12 +55,13 @@ Deno.serve(async (req) => {
 
     if (op === "create") {
       const a = body.account;
-      if (!a?.name || !a.passcode) throw new Error("名称与密码必填");
-      const pass = a.passcode.trim();
+      const name = a?.name?.trim() ?? "";
+      const pass = a?.passcode?.trim() ?? "";
+      if (!name || !pass) throw new Error("名称与密码必填");
       const { data, error } = await db
         .from("app_accounts")
         .insert({
-          name: a.name,
+          name,
           passcode: pass,
           passcode_hash: await sha256Hex(pass),
           is_admin: !!a.is_admin,
@@ -66,7 +70,7 @@ Deno.serve(async (req) => {
         })
         .select("id,name,is_admin,tab_permissions,active")
         .single();
-      if (error) throw new Error(error.message);
+      if (error) throw dbErr(error.message);
       return new Response(JSON.stringify({ account: data }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -75,8 +79,10 @@ Deno.serve(async (req) => {
     if (op === "update") {
       const a = body.account;
       if (!a?.id) throw new Error("缺少 id");
+      const name = a.name?.trim() ?? "";
+      if (!name) throw new Error("名称必填");
       const patch: Record<string, unknown> = {
-        name: a.name,
+        name,
         is_admin: !!a.is_admin,
         tab_permissions: a.tab_permissions ?? [],
         active: a.active ?? true,
@@ -92,7 +98,7 @@ Deno.serve(async (req) => {
         .eq("id", a.id)
         .select("id,name,is_admin,tab_permissions,active")
         .single();
-      if (error) throw new Error(error.message);
+      if (error) throw dbErr(error.message);
       return new Response(JSON.stringify({ account: data }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

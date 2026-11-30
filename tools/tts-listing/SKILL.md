@@ -86,7 +86,8 @@ JP 等不在同一店铺的站点：直接用该站点「批量上传」模板�
 ② ③ 尚未接入 `tts-listing`，且草稿能否被复制未核验。
 
 ```bash
-export ADS_AUTH_PASSCODE=...        # 网站管理员口令
+export ADS_AUTH_NAME=...            # 网站用户名（登录按用户名+密码校验）
+export ADS_AUTH_PASSCODE=...        # 该用户的密码
 python3 api_push.py shops
 python3 api_push.py push --site PH --specs "work/listings/*.json" --dry-run   # 先看请求体
 python3 api_push.py push --site PH --specs "work/listings/*.json"

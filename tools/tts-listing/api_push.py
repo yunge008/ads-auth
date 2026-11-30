@@ -4,7 +4,7 @@
   python3 api_push.py shops                                   # 看已授权店铺 / 站点 / scope
   python3 api_push.py push --site PH --specs work/listings/*.json [--shop-id 店铺ID] [--dry-run]
 
-环境变量：ADS_AUTH_PASSCODE（网站管理员口令，必填）；ADS_AUTH_NAME（可选，管理员名）。
+环境变量：ADS_AUTH_PASSCODE（网站管理员口令，必填）；ADS_AUTH_NAME（网站用户名，必填；2026-11-30 起登录按用户名+密码校验，仅用救援口令 ADMIN_PASSCODE 时可省）。
 Supabase 地址与公开 key 从仓库根目录 .env 读（SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY）。
 
 流程（每个站点）：
