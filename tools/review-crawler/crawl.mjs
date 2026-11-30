@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// 评价自动采集：紫鸟（WebDriver 模式）打开各店铺 → Seller Center 评价页 → 接口直连翻页 → 入库「评论查看」。
+// 用法见 README.md。常用：
+//   node crawl.mjs --list-stores            列出紫鸟里的店铺名（填 config 用）
+//   node crawl.mjs --site PH --dry-run      只采不入库，结果存 logs/
+//   node crawl.mjs                          全部店铺：采集并入库（计划任务每天跑这个）
+//   node crawl.mjs --site PH --from 2026-10-01 --to 2026-11-29   指定日期段（补历史）
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { ziniao } from "./lib/ziniao.js";
+import { crawlRange, pageDay, prepareContext, CrawlError } from "./lib/crawl.js";
+import { buildUpload } from "./lib/payload.js";
+import { client, feishu } from "./lib/adsauth.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+const cfgPath = opt("--config") || path.join(here, "config.json");
+if (!fs.existsSync(cfgPath)) { console.error(`缺少配置文件 ${cfgPath}：复制 config.example.json 为 config.json 后填写`); process.exit(2); }
+const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+const logDir = path.join(here, "logs");
+fs.mkdirSync(logDir, { recursive: true });
+const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+const logFile = path.join(logDir, `run-${stamp}.log`);
+const log = (site, msg) => { const line = `${new Date().toLocaleString()} [${site}] ${msg}`; console.log(line); fs.appendFileSync(logFile, line + "\n"); };
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+const yymmdd = (s) => s.slice(2).replace(/-/g, "");
+
+const zn = ziniao(cfg.ziniao);
+await zn.start((m) => log("紫鸟", m));
+const zStores = await zn.list();
+
+if (flag("--list-stores")) {
+  for (const s of zStores) console.log(`${s.browserName}\t(id ${s.browserId ?? ""})`);
+  process.exit(0);
+}
+
+const sites = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+const stores = (cfg.stores || []).filter((s) => s.enabled !== false && (!sites.length || sites.includes(String(s.site).toUpperCase())));
+if (!stores.length) { console.error("没有要跑的店铺（检查 config.stores 与 --site）"); process.exit(2); }
+const dry = flag("--dry-run");
+const api = dry ? null : client(cfg.ads_auth);
+const meta = api ? await api.meta() : null;
+const lookback = Number(opt("--days") || cfg.lookback_days || 14);
+const maxCatchUp = Number(cfg.max_catch_up_days || 120);
+
+const results = [];
+for (const st of stores) {
+  const site = String(st.site).toUpperCase();
+  const zs = zStores.find((x) => x.browserName === st.ziniao_store);
+  if (!zs) { results.push({ site, ok: false, msg: `紫鸟里找不到店铺「${st.ziniao_store}」（用 --list-stores 看准确名称）` }); log(site, results.at(-1).msg); continue; }
+  let page = null;
+  try {
+    log(site, `打开紫鸟店铺「${st.ziniao_store}」`);
+    const port = await zn.open(zs);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
+    const context = browser.contexts()[0] ?? (await browser.newContext());
+    await prepareContext(context);
+    page = await context.newPage();
+    await page.goto("about:blank");
+    // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+    const to = opt("--to") || await pageDay(page, -1);
+    let from = opt("--from") || addDays(to, -(lookback - 1));
+    const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
+    if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
+    if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
+    log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
+    const r = await crawlRange(page, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, log: (m) => log(site, m) });
+    const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+    const out = path.join(logDir, `${site} ${from}_${to}.json`);
+    fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
+    const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
+    log(site, summary);
+    if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
+    if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
+    if (dry) { results.push({ site, ok: true, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
+    else {
+      const end = await api.upload(p);
+      results.push({ site, ok: true, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
+    }
+    log(site, results.at(-1).msg);
+  } catch (e) {
+    results.push({ site, ok: false, msg: e.message });
+    log(site, `失败：${e.message}`);
+  } finally {
+    if (page) await page.close().catch(() => {});
+    if (!flag("--keep-open")) await zn.close(zs);
+  }
+}
+
+const failed = results.filter((r) => !r.ok);
+log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length}`);
+if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}\n日志：${logFile}`);
+process.exit(failed.length ? 1 : 0);

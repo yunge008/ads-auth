@@ -138,6 +138,7 @@
 | 飞书开放平台 `open.feishu.cn` | `feishu-read*`、`feishu-writeback`、`attribution-feishu`、`xinpin-tuiguang-calc`、各 cron 机器人通知 | 每晚 23:00 同步、19:00 授权回写、手动；`xinpin-u-10min` 每 10 分钟（:03/:13/…，**默认停用**；每次约 57 次读 + 8 次 D 列复核 + 约 15 次写，8 张建联表并发读） | 读表按人拆请求并发 3；单函数 150s 墙钟 |
 | 千易 `open.qianyierp.com`、顶妙 `gogo.topwms.com` | `sea-inventory` | 每日 2 次 | 未见限额文档 |
 | ECO 后台 | `src/routes/api/public/hooks/eco.ts` | 余额预警每日 10:00 | — |
+| Seller Center 评价页内部接口（非 Open API，走店铺登录态） | `tools/review-crawler`（负责人 Windows 电脑 + 紫鸟，非服务器） | 建议每天新加坡 03:20（Windows 任务计划，负责人设置）；每店近 14 天约 1–5 页，页间 0.8 秒 | 不占 Open API 桶；限额未知 ⚠️；失败发飞书（config.feishu_webhook）、不完整不入库 |
 
 ---
 
@@ -157,6 +158,7 @@
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | `sea-inventory-day` / `-night` | ⚠️ 具体时间未在仓库 migration 中写死（库内 cron.job） | — | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
 | `tts-token-refresh` | 21:17 | 05:17 | Shop 授权 | — |
+| 评价自动采集（Windows 任务计划，非 pg_cron） | 19:20（建议） | 03:20 | Seller Center 评价页内部接口 + `reviews` upload_* | 不共用 Open API 桶 |
 | `gmv-max-sync` | 已暂停（`GMV_MAX_SYNC_PAUSED`） | — | — | — |
 
 **重叠点**：

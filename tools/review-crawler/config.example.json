@@ -1,0 +1,27 @@
+{
+  "ziniao": {
+    "client_path": "C:\\Program Files\\ziniao\\ziniao.exe",
+    "port": 16851,
+    "company": "紫鸟企业名",
+    "username": "紫鸟用户名",
+    "password": "紫鸟密码"
+  },
+  "ads_auth": {
+    "functions_url": "https://ifwyjsdvptbfuqhonnzd.supabase.co/functions/v1",
+    "publishable_key": "sb_publishable_3EjrcsK9Xp3ILAzRnhED1g_PGogg4VK",
+    "account_name": "评论自动采集",
+    "passcode": "设置→账号管理里给这个账号设的密码"
+  },
+  "feishu_webhook": "",
+  "lookback_days": 14,
+  "max_catch_up_days": 120,
+  "page_size": 100,
+  "delay_ms": 800,
+  "reload_every": 50,
+  "stores": [
+    { "site": "PH", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller-ph.tiktok.com/product/rating?shop_region=PH" },
+    { "site": "TH", "ziniao_store": "紫鸟里的店铺名", "url": "从浏览器地址栏复制评价页地址", "enabled": false },
+    { "site": "JP", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller.tiktokshopglobalselling.com/product/rating?shop_region=JP", "enabled": false },
+    { "site": "US", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller.us.tiktokshopglobalselling.com/product/rating?shop_region=US", "enabled": false }
+  ]
+}

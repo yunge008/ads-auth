@@ -1,0 +1,13 @@
+{
+  "name": "review-crawler",
+  "private": true,
+  "type": "module",
+  "description": "紫鸟 + Seller Center 评价页自动采集，入库「评论查看」",
+  "scripts": {
+    "crawl": "node crawl.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.52.0"
+  }
+}
