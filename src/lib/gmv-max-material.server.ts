@@ -578,7 +578,9 @@ export async function reconcileBatch(db: SupabaseClient, batchId: string) {
     .select("id, file_name, row_count, total_cost, total_revenue, status")
     .eq("country", batch.country)
     .eq("month", batch.month)
-    .eq("status", "READY");
+    // 只和 Excel 上传比；切到接口来源后 Excel 上传是 STANDBY（阶段 B，20261130160000）
+    .eq("source", "excel")
+    .in("status", ["READY", "STANDBY"]);
   if (ue) throw new Error(ue.message);
   const uploads = (ups ?? []) as {
     id: string;

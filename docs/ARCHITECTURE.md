@@ -104,13 +104,17 @@
   Edge Function 侧的 cron 免口令统一走 `_shared/cron.ts` 的 `cronAuthed(req)`（`x-cron-key` → `verify_gmv_cron_key` RPC）；
   `attribution-feishu` 只对 `sync-targets` / `sync-handovers` 放行 cron 身份，回写飞书类 action 仍必须带管理口令。
 
-## GMV MAX 素材接口抓取（归因用，阶段 A：对账中，未接入归因）
+## GMV MAX 素材接口抓取（归因用：阶段 A 对账 + 阶段 B 虚拟上传，来源开关默认 Excel）
 
 - 服务端路由 `/api/public/hooks/gmv-max-material`（逻辑 `src/lib/gmv-max-material.server.ts`，直接 import `supabase/functions/_shared/tiktok.ts` 的 `ttGet` 与 `gmv-max-report.ts` 的 `fetchReport`）；鉴权借 `attribution-upload` 的口令校验（归因管理页权限）。
 - `gmv_max_material_batches`：一次 站点×月 抓取（`advertisers` jsonb 存每户进度与 campaign 级合计，`fields` 存接口实际返回的字段/内容类型/币种，`report` 存对账结果）。
 - `gmv_max_material_agg`：campaign × 商品组 × item_id 的月合计（只存金额非 0 行），唯一键 `(batch_id, advertiser_id, campaign_id, product_id, item_id)`。
 - `gmv_max_adv_daily`：广告户 × 天 消耗（换户检测用），主键 `(advertiser_id, stat_date)`。
 - 三表 RLS 开启无 policy（仅 service_role）；与 `ad_uploads` / `ad_upload_agg` 完全独立，归因不读。页面入口：归因管理 → Excel 上传 → 「接口对账」TAB（只在打开并点击时请求）。
+- **阶段 B ①（1130.391）接口数据进入归因的方式 = 虚拟上传**：`gmv_api_upload_build(batch_id)` 把接口批次 + `co_vid`（handle / 发布时间，与达人出单共用）写成一份 `ad_uploads.source='api'` 的上传，走 Excel 同一归并函数进 `ad_upload_agg`；归因引擎与快照流程不改。
+- 来源开关 `attribution_source_mode(country, month, source)`，默认 excel；触发器 `ad_uploads_source_guard` 让非当前来源的上传停在 `STANDBY`（不是 READY → 归因不读），保证同一 站点×月 不会 Excel 与接口重复计入。切换：`select public.attribution_set_source('PH','2026-11','api','负责人');`
+- 每日任务：pg_cron `gmv-api-daily` → `/api/public/hooks/gmv-api-daily-cron`（`src/lib/gmv-api-daily.server.ts`），进度 `gmv_api_daily`（每天×站点×月），自防重入 `gmv_api_daily_state`；失败 / 超门槛发 `FEISHU_BOT_WEBHOOK`。
+- 「接口对账」只与 `source='excel'` 的上传（READY 或 STANDBY）比。
 
 ## GMV 归因 V3（阶段 1–2 已落地，引擎尚未切换）
 

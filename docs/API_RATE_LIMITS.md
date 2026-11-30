@@ -4,7 +4,7 @@
 > 核对脚本：`bash tools/check-api-limits.sh`。代码里出现、本文「登记表」没有的接口路径会被列出并返回非 0；把新路径补进对应表格（含频率、峰值估算）后再提交。
 > 标记：✅ 已核验 ｜ ⚠️ 未核验/估算 ｜ 🔴 已知超速风险
 
-最后更新：2026-11-30（1130.387）
+最后更新：2026-11-30（1130.391）
 
 ---
 
@@ -57,6 +57,7 @@
 |---|---|---|---|---|
 | `/gmv_max/report/get/` | 达人出单 `creator-orders`（同步） | pg_cron `creator-orders-step` 每 5 分钟，每次 ≤25s；页面「立即刷新」（今天+昨天） | 1127.351 起只查当天启用户（现 11 户）；今天每小时、昨天每 6 小时、前天每天 2 次（新加坡时间）→ 每户每天 30 个「户×天」单元（原 72）；每单元 1+⌈活动数/50⌉+⌈SPU/20⌉ 次，大户切半重试；⚠️ 估每天约 2,900 次（原约 8,200；上轮误估 1,700） | 串行，单进程实测约 1–3 次/秒 → **≤约 180 QPM** ⚠️ |
 | `/gmv_max/report/get/` | 素材成效 / 对账 `gmv-max-material` | 手动 | 每户×每天数次～数十次 | 串行 ≤约 180 QPM ⚠️ |
+| `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–05:58，每小时 :15–:28、:45–:58 每分钟一次（自防重入，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1–5 号另加上月）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（月初 5 天翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM；与 GMV MAX监控规则同分钟槽（MX-AR 每轮 4–5 次），合计远低于 240 |
 | `/gmv_max/report/get/` | GMV MAX监控规则 `gmv-max-monitor`（当天累计快照） | pg_cron `gmv-max-monitor` 新加坡 :17/:47 开一轮（:22/:27/:52/:57 续跑）+ 页面「立即抓取」 | 现只开 MX-AR 1 户：每轮约 1+⌈商品数/20⌉ ≈ 4–5 次 → 每天约 250 次 ⚠️ 估算；`/gmv_max/campaign/get/` 每轮 2 次（含 token 探测）、`/campaign/gmv_max/info/` 每启用组每 6 小时 1 次（MX-AR 约 22 组 → 每天约 90 次）、`/advertiser/info/` 每户每天 1 次 | 串行，与达人出单错开分钟槽 |
 | `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
 | `/gmv_max/campaign/get/` | 同上各处 + 达人出单 | 同上 | 每户每天 1～数页 | 低 |
@@ -85,7 +86,7 @@
 | `/analytics/202509/shop_products/{x}/performance` | 评论查看 `reviews` | 每晚北京 00:35/01:35/02:35 + 手动「同步」 | 每商品 1 次（+180 天回补分段）；✅ 2026-11-27 实测 PH 734 次、TH 635 次无报错 | ≈2.8 次/秒（高于 Analytics 参考 0.2–1）⚠️ 目前未触发限流 |
 | `/analytics/202605/shop_products/performance` | `reviews` | 同上 | 每店数页 | 低 |
 | `/analytics/202605/shop_videos/performance` | 达人出单补名、`gmv-max-material` | 每 5 分钟（仅缺名时） | 每站点 ≤5 页 | **无间隔**，单店 ≤约 1–2 次/秒 ⚠️ |
-| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名、`gmv-max-material` | 同上 | 每 100 个 VID 1 次 | 同上 ⚠️ |
+| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
 | `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低 |
 | `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版） |
 | `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测） | 手动 | 每店 ≤20 页×20 | 低 |
@@ -151,6 +152,7 @@
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
 | `xinpin-u-10min`（默认停用） | 每 10 分钟 :03/:13/…/:53 | 同（新加坡同） | 飞书（读 8 张建联表 A:D + 回写「其他同事已建联」列） | — |
 | `attribution-snapshot-nightly` | 15:30 | 23:30 | 无外部 | — |
+| `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | `sea-inventory-day` / `-night` | ⚠️ 具体时间未在仓库 migration 中写死（库内 cron.job） | — | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
@@ -206,9 +208,9 @@
 | 分钟 | BC `/gmv_max/report/get/` | Shop 订单/财务 | Shop Analytics |
 |---|---|---|---|
 | :00–:14 | 达人出单同步（定时） | — | — |
-| :17–:29 | GMV MAX监控规则（:17 开一轮，:22/:27 续跑；手动「立即抓取」随时） | —（1127.351 起 `tts-daily-sync` 改为每天 3 次，见 §4） | — |
+| :17–:29 | GMV MAX监控规则（:17 开一轮，:22/:27 续跑；手动「立即抓取」随时）；新加坡 03–05 点另有 `gmv-api-daily`（:15–:28）  | —（1127.351 起 `tts-daily-sync` 改为每天 3 次，见 §4） | — |
 | :30–:44 | 达人出单同步续跑 | — | 北京 00:35/01:35/02:35 `reviews`（现状不变） |
-| :45–:59 | GMV MAX监控规则（:47 开一轮，:52/:57 续跑） | — | 达人出单补名（✅ 1127.357 已改：只在 :45 后跑）；监控规则的 Shop 调用是商品详情（非 Analytics），不叠加 |
+| :45–:59 | GMV MAX监控规则（:47 开一轮，:52/:57 续跑）；新加坡 03–05 点另有 `gmv-api-daily`（:45–:58） | — | 达人出单补名（✅ 1127.357 已改：只在 :45 后跑）；监控规则的 Shop 调用是商品详情（非 Analytics），不叠加 |
 
 每日任务（现状，不建议改，均与上表不同桶或已错开）：19:00 北京授权（BC 授权接口）、10:00 余额（BC 余额/综合报表）、23:00 飞书、23:30 归因快照（无外部接口）、05:17 token 刷新。
 
@@ -242,6 +244,7 @@
 | BC | 达人出单 同步 | 今天每小时；昨天 0/6/12/18 点；前天 6/18 点；只查当天启用户 | 约 2,900 | 51% | 88% |
 | BC | 手动（建组/素材成效/导出） | 随用 | 约 300 | 5% | 9% |
 | BC | 余额预警 | 10:00 | 约 70 | 1% | 2% |
+| BC | GMV MAX 接口取数 `gmv-api-daily`（1130.391 新增，⚠️ 未计入下方合计） | 03:15–05:58 | 约 600–900（月初翻倍）⚠️ | — | — |
 | BC | 素材自动授权 | 19:00 | 约 10 | 0.2% | 0.3% |
 | Shop | 评论同步 | 00:35/01:35/02:35 | 约 1,350 | 24% | 58% |
 | Shop | 达人出单 补名 | 每轮同步后，仅新 VID | 约 480 | 9% | 21% |
