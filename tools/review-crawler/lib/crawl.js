@@ -14,6 +14,24 @@ const WINDOW_LIMIT = 10000; // TikTok 评论接口按页码最多翻到第 1 万
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class CrawlError extends Error {}
+/** 标签页被紫鸟关掉：调用方换一个新标签页重来 */
+export class PageClosedError extends Error {}
+export const isPageClosed = (e) => e instanceof PageClosedError || /has been closed|Target closed|Target page, context or browser/i.test(String(e?.message || e));
+
+/**
+ * 紫鸟打开店铺后会自己开关标签页（IP 检测页、启动页、插件弹窗），期间新开的标签可能被关或被打断。
+ * 等到连续 quietMs 没有标签页开/关/跳转，再开始操作（参照 yuehua-ziniao-webdriver close_extra_tabs 的「稳定期」8 秒）。
+ */
+export async function settle(context, { quietMs = 8000, maxMs = 60000, log = () => {} } = {}) {
+  const t0 = Date.now();
+  let last = Date.now();
+  const bump = () => { last = Date.now(); };
+  const watch = (p) => { p.on("close", bump); p.on("framenavigated", (f) => { if (f === p.mainFrame()) bump(); }); };
+  context.pages().forEach(watch);
+  context.on("page", (p) => { bump(); watch(p); });
+  while (Date.now() - last < quietMs && Date.now() - t0 < maxMs) await sleep(500);
+  log(`紫鸟启动标签已稳定（等了 ${Math.round((Date.now() - t0) / 1000)} 秒，当前 ${context.pages().length} 个标签）`);
+}
 
 /** 新页面加载前注册监听（document_start，与插件 manifest 相同） */
 export async function prepareContext(context) {
@@ -32,6 +50,7 @@ async function nav(page, url, log = () => {}) {
       return;
     } catch (e) {
       const msg = String(e?.message || e).split("\n")[0];
+      if (/has been closed|Target closed/i.test(msg)) throw new PageClosedError(`评价页标签被关闭（${msg.slice(0, 60)}）`);
       if (!/ERR_ABORTED|frame was detached|interrupted by another navigation/i.test(msg) && i === 3) throw e;
       await page.waitForLoadState("domcontentloaded", { timeout: 30000 }).catch(() => {});
       await sleep(3000);

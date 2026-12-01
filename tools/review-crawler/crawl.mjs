@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
-import { crawlRange, learnTime, pageDay, prepareContext, CrawlError } from "./lib/crawl.js";
+import { crawlRange, learnTime, pageDay, prepareContext, settle, isPageClosed, CrawlError } from "./lib/crawl.js";
 import { buildUpload } from "./lib/payload.js";
 import { client, feishu } from "./lib/adsauth.js";
 
@@ -68,10 +68,32 @@ for (const st of stores) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
     const context = browser.contexts()[0] ?? (await browser.newContext());
     await prepareContext(context);
-    page = await context.newPage();
-    await page.goto("about:blank");
+    await settle(context, { log: (m) => log(site, m) });
+    // 用紫鸟自己打开的标签（初始「节点导航」页等）跳到评价页：脚本新开的标签会被紫鸟关掉（负责人 2026-12-01 实测：只看到初始页）
+    const pick = async () => {
+      const open = context.pages().filter((p) => !p.isClosed());
+      const pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
+      log(site, `使用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
+      await pg.bringToFront().catch(() => {});
+      return pg;
+    };
+    // 标签页被紫鸟关掉时：重新等稳定、换一个标签重来（最多 3 次）
+    const withPage = async (fn) => {
+      for (let i = 1; ; i++) {
+        if (!page || page.isClosed()) page = await pick();
+        try { return await fn(page); }
+        catch (e) {
+          if (!isPageClosed(e) || i >= 3) throw e;
+          log(site, `评价页标签被关闭，等紫鸟稳定后换新标签重来（第 ${i} 次）`);
+          await page.close().catch(() => {});
+          page = null;
+          await settle(context, { log: (m) => log(site, m) });
+        }
+      }
+    };
+    page = await pick();
     if (learnMode) {
-      const lt = await learnTime(page, { url: st.url, log: (m) => log(site, m) });
+      const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
       learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
       fs.writeFileSync(learnFile, JSON.stringify(learned, null, 1));
       results.push({ site, ok: true, msg: `已学到时间字段 ${lt.keys}（${lt.unit}）${lt.extras.length ? `，另有新增筛选键 ${lt.extras.map((e) => (e.key ? e.key + "." : "") + e.sub.join(".")).join("、")}` : ""}；保存在 time-fields.json` });
@@ -85,7 +107,7 @@ for (const st of stores) {
     if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
     if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
     log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-    const r = await crawlRange(page, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) });
+    const r = await withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) }));
     const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
     const out = path.join(logDir, `${site} ${from}_${to}.json`);
     fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
@@ -103,7 +125,7 @@ for (const st of stores) {
     results.push({ site, ok: false, msg: e.message });
     log(site, `失败：${e.message}`);
   } finally {
-    if (page) await page.close().catch(() => {});
+    // 不关标签：用的是紫鸟自己的主标签，关店铺（stopBrowser）时一起关
     if (!flag("--keep-open")) await zn.close(zs);
     if (browser) await browser.close().catch(() => {});
   }
