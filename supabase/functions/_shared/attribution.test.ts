@@ -754,7 +754,7 @@ Deno.test("自有账号不按达人维度归因：BD 发过样（建联归属）
   assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["OWN", "OWN", "王诗蔓"]);
 });
 
-Deno.test("建联归属：只发样没回收素材的 BD 不参与；回收过的 BD 发样日期照常参与先后", () => {
+Deno.test("建联归属：只发样没回收素材的 BD 照常拿归属，但标 ownerRecovered=false（1201.439）", () => {
   const g = new Map([
     ["PH\u001fkuya", [
       { matchKey: "kuya", staff: "A", date: "2026-01-01", sheet: "建联-A", rowNumber: 1, display: "kuya", country: "PH", recovered: false },
@@ -764,7 +764,11 @@ Deno.test("建联归属：只发样没回收素材的 BD 不参与；回收过�
     ["PH\u001fsolo", [{ matchKey: "solo", staff: "A", date: "2026-01-01", sheet: "建联-A", rowNumber: 4, display: "solo", country: "PH", recovered: false }]],
   ]);
   const { owners } = resolveOwnership(g, "NICKNAME");
-  assertEquals(owners.map((o) => [o.matchKey, o.ownerBd, o.firstDate]), [["kuya", "B", "2026-02-01"]]);
+  assertEquals(owners.map((o) => [o.matchKey, o.ownerBd, o.ownerRecovered]), [["kuya", "A", false], ["solo", "A", false]]);
+  const ctx = wlCtx([], { ownership: new Map([[identityKey("PH", "kuya"), { bd: "A", keyType: "NICKNAME", country: "PH", recovered: false }], [identityKey("PH", "rec"), { bd: "B", keyType: "NICKNAME", country: "PH", recovered: true }]]) });
+  const rows = attributeRows([wlRow({ key: "a", accountName: "kuya" }), wlRow({ key: "b", accountName: "rec" })], ctx).rows;
+  const by = new Map(rows.map((r) => [r.key, `${r.staff}/${r.matchType}`]));
+  assertEquals([by.get("a"), by.get("b")], ["A/REGISTRY_NOVID", "B/REGISTRY"]);
 });
 
 Deno.test("自有账号：BD 的 VID 登记不算（只认剪辑）→ 没剪辑登记就是 OWN", () => {

@@ -19,7 +19,8 @@
 
 export type Role = "BD" | "EDITOR";
 /** MANUAL = 人工白名单「归给」（最高优先级，2026-12-01 起） */
-export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID" | "MANUAL";
+/** REGISTRY_NOVID = 按建联归属归到 BD，但该 BD 对这个达人只发样、没回收过素材（1201.439，单列不排除） */
+export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL";
 /** OWN = 未归因自有素材（自有主号/小号/渠道号的素材，剪辑表没登记 VID；2026-12-01 起，原先算 UNMATCHED） */
 export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
 export type CreativeType = "video" | "product_card" | "live" | "other";
@@ -160,7 +161,8 @@ export type SitePermission = { staff: string; country: string; start: string; en
  */
 export type CreatorActions = Map<string, Map<string, string[]>>;
 
-export type OwnershipRecord = { bd: string; keyType: "NICKNAME" | "HANDLE"; country: string };
+/** recovered=false：归属 BD 对该达人只发样、没回收过素材 */
+export type OwnershipRecord = { bd: string; keyType: "NICKNAME" | "HANDLE"; country: string; recovered?: boolean };
 export type AliasRecord = { bd: string; country: string };
 
 export type AttrContext = {
@@ -488,8 +490,8 @@ export type RegistryEntry = {
   display: string; // 原文昵称/用户名
   country: string;
   /**
-   * 该 BD 对这个达人是否回收过素材（登记过 VID）。false = 只发样没回收 → 不参与归属（1201.435，变更）。
-   * undefined = 调用方没给（旧调用/单测），按「参与」处理。
+   * 该 BD 对这个达人是否回收过素材（登记过 VID）。只做标记、照常参与归属（1201.439 撤回 1201.435 的排除）；
+   * 归属 BD 没回收过 → ownerRecovered=false，归因时记 REGISTRY_NOVID 单列。undefined 视为回收过。
    */
   recovered?: boolean;
 };
@@ -502,6 +504,8 @@ export type OwnershipResolution = {
   firstDate: string | null;
   ownerLastDate: string | null;
   transferCount: number;
+  /** 最终归属 BD 对该达人是否回收过素材（同时写进 evidence.ownerRecovered） */
+  ownerRecovered: boolean;
   evidence: unknown;
 };
 
@@ -524,10 +528,8 @@ export function resolveOwnership(
     // 会凭空抢到归属；而且 owner 无日期时无法主张保护期，后面任何人一登记就转移。
     // 现在直接跳过：没有日期就没有可比较的先后，宁可不判，也不要判错。
     const skipped = entriesRaw.filter((e) => !e.date);
-    // 1201.435（负责人 2026-12-01）：只发样、没回收过素材的 BD 不参与达人归属
-    const sampleOnly = entriesRaw.filter((e) => e.recovered === false);
     const entries = entriesRaw
-      .filter((e) => !!e.date && e.recovered !== false)
+      .filter((e) => !!e.date)
       .sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : 0));
     if (!entries.length) continue;
     let owner = "";
@@ -561,6 +563,7 @@ export function resolveOwnership(
     if (!owner) continue;
 
     const last = entries[entries.length - 1];
+    const ownerRecovered = entriesRaw.some((e) => e.staff === owner && e.recovered !== false);
     owners.push({
       matchKey: entries[0]?.matchKey ?? matchKey,
       ownerBd: owner,
@@ -569,11 +572,12 @@ export function resolveOwnership(
       firstDate,
       ownerLastDate: ownerLast,
       transferCount,
+      ownerRecovered,
       evidence: {
         timeline,
         grabs,
         skippedNoDate: skipped.map((e) => ({ bd: e.staff, sheet: e.sheet, row: e.rowNumber })),
-        skippedSampleOnly: [...new Set(sampleOnly.map((e) => e.staff))],
+        ownerRecovered,
       },
     });
 
@@ -953,7 +957,9 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       const c = row.country || rec.country || "";
       const h = applyHandover(rec.bd, c, norm, postedAt, ctx.handovers.get(c), ctx.creatorActions);
       if (wlExcluded(excluded, h.bd)) continue;
-      picked = { matchType: mt, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
+      // 建联归属的 BD 只发样没回收过素材 → 照常归他，但单列为「达人归因（无素材）」
+      const mt2: MatchType = mt === "REGISTRY" && (rec as OwnershipRecord).recovered === false && h.bd === rec.bd ? "REGISTRY_NOVID" : mt;
+      picked = { matchType: mt2, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
       break;
     }
     if (!picked) {

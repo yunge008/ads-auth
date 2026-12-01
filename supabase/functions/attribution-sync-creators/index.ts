@@ -118,7 +118,9 @@ Deno.serve(async (req) => {
     if (staffErr) throw new Error(staffErr.message);
     // 「手动授权」只供执行授权，不是达人表（负责人 2026-12-01）
     const staff = ((staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: string }[]).filter((s) => !isAuthOnlyStaff(s.name));
-    const activeByName = new Map(staff.map((s) => [s.name, !!s.active]));
+    // 同一个人可有 BD 与剪辑两行（如阿南：现 BD、曾任剪辑），在职状态按 姓名+角色 取，不能按姓名互相覆盖
+    const activeByNameRole = new Map(staff.map((s) => [`${s.name}|${s.role}`, !!s.active]));
+    const activeByName = { get: (name: string, role = "BD") => activeByNameRole.get(`${name}|${role}`) ?? activeByNameRole.get(`${name}|${role === "BD" ? "EDITOR" : "BD"}`) };
 
     const token = await getTenantAccessToken();
     const missing: string[] = [];

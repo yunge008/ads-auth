@@ -1345,6 +1345,36 @@ Deno.serve(async (req) => {
 
     // 12 个月无建联趋势：逐月现算（归并后每月只有几千行，够快），不再依赖已废弃的 attr_bucket
     // 12 个月无建联趋势：逐月读该月最新快照的明细，不重算（没有快照的月份留空）
+    // 达人归因（无素材）明细：归属 BD 对该达人只发样没回收素材（match_type=REGISTRY_NOVID），按 站点×达人×同事 汇总（1201.439）
+    if (action === "novid_creators") {
+      const months = (Array.isArray(body.months) ? body.months : [str(body.month)]).map(String).filter((m) => /^\d{4}-\d{2}$/.test(m));
+      if (!months.length) throw new Error("months 必填（YYYY-MM）");
+      const agg = new Map<string, { country: string; account_name: string; staff: string; gmv: number; cost: number; orders: number }>();
+      for (const m of months) {
+        const run = await latestRun(db, m);
+        if (!run) continue;
+        for (let from = 0; ; from += PAGE) {
+          const { data, error } = await db
+            .from("attribution_run_rows")
+            .select("country, account_name, staff, gmv_usd, cost_usd, orders")
+            .eq("run_id", run.id)
+            .eq("match_type", "REGISTRY_NOVID")
+            .order("id")
+            .range(from, from + PAGE - 1);
+          if (error) throw new Error(error.message);
+          const rows = (data ?? []) as Array<{ country: string; account_name: string; staff: string; gmv_usd: number; cost_usd: number; orders: number }>;
+          for (const r of rows) {
+            const k = `${r.country}|${normalizeName(r.account_name)}|${r.staff}`;
+            const e = agg.get(k) ?? { country: r.country, account_name: (r.account_name ?? "").trim(), staff: r.staff, gmv: 0, cost: 0, orders: 0 };
+            e.gmv += num(r.gmv_usd); e.cost += num(r.cost_usd); e.orders += num(r.orders);
+            agg.set(k, e);
+          }
+          if (rows.length < PAGE) break;
+        }
+      }
+      return json({ rows: [...agg.values()].filter((r) => r.gmv > 0).sort((a, b) => b.gmv - a.gmv) });
+    }
+
     if (action === "unmatched_trend") {
       const anchorMonth = str(body.month);
       if (!/^\d{4}-\d{2}$/.test(anchorMonth)) throw new Error("month 格式应为 YYYY-MM");

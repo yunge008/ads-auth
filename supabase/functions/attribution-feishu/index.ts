@@ -547,7 +547,7 @@ Deno.serve(async (req) => {
       for (const s of report.staff) {
         const vidGmv = s.by_match.VID ?? 0;
         // K 列含人工白名单「归给」（MANUAL），保证 J + K = 归因 GMV
-        const nickGmv = (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0) + (s.by_match.MANUAL ?? 0);
+        const nickGmv = (s.by_match.REGISTRY ?? 0) + (s.by_match.REGISTRY_NOVID ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0) + (s.by_match.MANUAL ?? 0);
         for (const cell of s.by_country) {
           rows.push([
             ts, month, cell.country, s.staff_name, s.role === "BD" ? "BD" : "\u526a\u8f91",

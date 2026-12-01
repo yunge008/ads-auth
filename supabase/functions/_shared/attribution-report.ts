@@ -138,18 +138,19 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   }
 
   // 2) 建联表归属：NICKNAME 优先，HANDLE 补缺
-  const ownership = new Map<string, { bd: string; keyType: "NICKNAME" | "HANDLE"; country: string }>();
-  const ownRows = await pageAll<{ key_type: string; match_key: string; owner_bd: string; country: string }>((f, t) =>
-    scoped(db.from("creator_ownership").select("key_type, match_key, owner_bd, country")).order("id").range(f, t),
+  const ownership = new Map<string, { bd: string; keyType: "NICKNAME" | "HANDLE"; country: string; recovered?: boolean }>();
+  // rec = evidence.ownerRecovered（1201.439 起写入；旧归属没有此字段 → 视为回收过）
+  const ownRows = await pageAll<{ key_type: string; match_key: string; owner_bd: string; country: string; rec: boolean | null }>((f, t) =>
+    scoped(db.from("creator_ownership").select("key_type, match_key, owner_bd, country, rec:evidence->ownerRecovered")).order("id").range(f, t),
   );
   for (const r of ownRows) {
     if (r.key_type !== "NICKNAME" || isAuthOnlyStaff(r.owner_bd)) continue;
-    ownership.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: "NICKNAME", country: r.country ?? "" });
+    ownership.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: "NICKNAME", country: r.country ?? "", recovered: r.rec !== false });
   }
   for (const r of ownRows) {
     const scoped = identityKey(r.country, r.match_key);
     if (r.key_type !== "HANDLE" || ownership.has(scoped) || isAuthOnlyStaff(r.owner_bd)) continue;
-    ownership.set(scoped, { bd: r.owner_bd, keyType: "HANDLE", country: r.country ?? "" });
+    ownership.set(scoped, { bd: r.owner_bd, keyType: "HANDLE", country: r.country ?? "", recovered: r.rec !== false });
   }
 
   // 3) 别名

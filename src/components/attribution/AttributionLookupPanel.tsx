@@ -26,6 +26,7 @@ const BUCKET_LABELS: Record<string, string> = {
 const MATCH_LABELS: Record<string, string> = {
   VID: "VID 匹配",
   REGISTRY: "建联昵称",
+  REGISTRY_NOVID: "建联昵称（无素材）",
   ALIAS_VID: "别名推断",
   ALIAS_MANUAL: "人工判定",
   MANUAL: "人工白名单",

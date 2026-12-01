@@ -158,7 +158,7 @@
 
 ## 未归因自有素材 / 手动授权表（2026-12-01，1201.427，变更）
 - 桶 `OWN`（未归因自有素材）：没归到任何同事、且账号在 `co_own_accounts`（主号/小号/渠道号，按 站点+昵称/用户名）的行；原先算 UNMATCHED。剪辑表登记了 VID 的自有账号素材照旧归剪辑（延续）。汇总 `summary.own`；`unmatched_trend` 同时剔除自有账号（旧快照也生效）。
-- 只发样没回收素材的 BD 不参与建联归属（1201.435，变更）：`attribution-sync-creators` 按「同一 BD + 站点 + 同行出现的昵称/用户名」并查集判定该达人是否被该 BD 回收过 VID，`RegistryEntry.recovered=false` 的行不进 `resolveOwnership`（证据记 skippedSampleOnly）；有资格的 BD 发样日期照常参与先后与保护期。下次同步达人登记后生效，再重算快照。
+- 只发样没回收素材（1201.439，**撤回 1201.435 的排除，改为单列**）：`attribution-sync-creators` 按「同一 BD + 站点 + 同行出现的昵称/用户名」并查集判定该 BD 是否回收过该达人 VID；`resolveOwnership` 照常判归属，最终归属 BD 没回收过 → `evidence.ownerRecovered=false`；引擎按建联归属命中这类达人记 match_type **REGISTRY_NOVID**（仍归该 BD）。归因结果页环形图「达人归因（无素材）」、同事表「无素材」列、右侧「无素材达人」明细（attribution-upload `novid_creators`）。下次同步达人登记 + 重算后出数。
 - 自有账号不按达人维度归因（1201.434，变更），且自有账号素材的 VID 只认剪辑登记、BD 登记不算（1201.436）：`attributeRows` 里账号在 co_own_accounts 的行，Pass 2 直接进 OWN（不查人工别名 / 建联归属 / VID 推断别名），也不参与别名投票；VID 登记（剪辑）与白名单照常优先。`feishu-read-editors` 解析发布账号表时跳过公式行、站点代码表头行、「未注册」，站点按 normalizeSiteCode 规范（PH本土 → PHL）。
 - 「手动授权」sheet（`_shared/authOnly.ts` `AUTH_ONLY_STAFF`）只供执行授权：归因上下文、达人登记同步、发样统计、素材成效 BD VID、白名单同事下拉都跳过它。
 - 达人出单「归属同事」与归因同口径（1201.433）：`src/lib/attribution-owner.server.ts` `attributeOwners` 对 co_query2 结果直接调用 `attributeRows`；上下文只取本次涉及的 VID/名字（RPC `attr_ctx_for_keys`，migration 20261201200000；未建时回退分批 .in()）+ 白名单 / 交接 / 站点权限 / 人工判定 / 自有账号；昵称判不出再按用户名判一次。没归到人的官号仍显示「官号」。
