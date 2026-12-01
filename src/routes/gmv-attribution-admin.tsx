@@ -359,6 +359,7 @@ function MonthlyView() {
   };
 
   // 近 4 个月最近一次快照失败的 → 顶部红条；上传记录 → 右侧矩阵
+  const [toolsOpen, setToolsOpen] = React.useState(false);
   const [failed, setFailed] = React.useState<RunMeta[]>([]);
   const [uploads, setUploads] = React.useState<Awaited<ReturnType<typeof uploadApi.list>>["uploads"]>([]);
   React.useEffect(() => {
@@ -456,9 +457,10 @@ function MonthlyView() {
         </div>
       </div>
 
-      <details className="rounded-lg border px-3 py-2 text-sm">
+      {/* 工具区展开后才挂载：里面的站点错配、无建联趋势等是重查询，折叠时也自动请求会和同步/重算抢资源、超时报错（1201.432） */}
+      <details className="rounded-lg border px-3 py-2 text-sm" onToggle={(e) => setToolsOpen((e.target as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer text-muted-foreground">工具：数据准备明细 · 身份与区间预演 · 归因明细下钻 · 内容类型 · 站点错配 · 诊断 · 对账</summary>
-        <div className="mt-3 space-y-4">
+        {toolsOpen && <div className="mt-3 space-y-4">
           <DataPrepPanel month={month} />
           <IdentityPreviewPanel />
           {report ? (
@@ -471,7 +473,7 @@ function MonthlyView() {
           ) : null}
           <DiagnosePanel month={month} />
           <ReconcilePanel month={month} />
-        </div>
+        </div>}
       </details>
     </div>
   );
