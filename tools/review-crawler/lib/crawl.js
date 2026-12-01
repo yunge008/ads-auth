@@ -107,9 +107,17 @@ async function fetchPage(page, template, opts) {
     const res = await R.replay(spec);
     const json = C.parseJson(res.text);
     const err = res.error || (res.status && res.status >= 400 ? `HTTP ${res.status}` : "") || C.apiError(json);
-    const payload = json ? C.findReviewPayload(json) : null;
+    let payload = json ? C.findReviewPayload(json) : null;
+    // 0 条评价时接口可能不返回列表字段（负责人 SG 实测）：只有明确找到总数 = 0 才当作空结果；没有总数仍按出错，避免把异常响应当 0 条入库
+    if (!payload && json && !err) {
+      const zeroTotal = (o, d = 0) => !!o && typeof o === "object" && d <= 4 &&
+        (["total", "total_count", "totalCount", "total_num", "count"].some((k) => o[k] !== undefined && Number(o[k]) === 0) ||
+          Object.values(o).some((v) => zeroTotal(v, d + 1)));
+      if (zeroTotal(json)) payload = { list: [], total: 0, hasMore: false };
+    }
+    const shapeHint = !payload && json ? "；响应结构 " + JSON.stringify(C.shape(json)).slice(0, 300) : "";
     return {
-      status: res.status, error: err || (payload ? "" : (res.text ? "响应中没有评论列表" : "空响应")),
+      status: res.status, error: err || (payload ? "" : (res.text ? "响应中没有评论列表" + shapeHint : "空响应")),
       total: payload ? payload.total : null, hasMore: payload ? payload.hasMore : null,
       rows: payload ? payload.list.map(C.flattenReview) : [],
       sizeKnown: pagination.pageSize, hasSize: !!pagination.sizePath, pageKind: pagination.kind,

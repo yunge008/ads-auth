@@ -46,6 +46,8 @@ async function api(route) {
   const size = Math.min(Number(body.page_size) || 20, 100);
   const page = Math.min(Number(body.page) || 1, Math.ceil(10000 / size));
   const list = all.slice((page - 1) * size, page * size);
+  if (!all.length && mode.zeroNoList) return route.fulfill({ status: 200, contentType: "application/json", body: '{"code":0,"message":"success","data":{"total":0}}' });
+  if (mode.noTotalNoList) return route.fulfill({ status: 200, contentType: "application/json", body: '{"code":0,"message":"success","data":{}}' });
   return route.fulfill({ status: 200, contentType: "application/json", body: `{"code":0,"data":{"list":[${list.map(reviewJson).join(",")}],"total":${all.length}}}` });
 }
 
@@ -88,6 +90,13 @@ test("crawlRange", async (t) => {
     assert.equal(abortNav, 0);
     assert.equal(r.complete, true);
     assert.equal(r.rows.length, expectIn("2026-11-01", "2026-11-30").length);
+  });
+
+  await t.test("日期段内 0 条、接口不带列表只给 total=0 → 正常完成（0 条）", async () => {
+    make(50, 5); mode = { zeroNoList: true }; withTime = true;
+    const r = await run("2026-11-20", "2026-11-25");
+    assert.equal(r.complete, true);
+    assert.equal(r.rows.length, 0);
   });
 
   await t.test("签名参数重复会被拒 → 自动改为去除签名参数重放", async () => {
