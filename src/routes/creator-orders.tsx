@@ -613,7 +613,7 @@ function CreatorOrdersPage() {
       else n.add(k);
       return n;
     });
-  // 归属：显示最新素材（VID 越大发布越晚）的归属同事；多位时悬停 / 聚焦列出全部（新 → 旧）（负责人 2026-12-01）
+  // 归属：显示最新素材（VID 越大发布越晚）的归属同事；多位时显示「最新 +N」，悬停 / 聚焦列出全部（新 → 旧）（负责人 2026-12-01）
   const ownerCell = (rs: Row[]) => {
     const vidNum = (v: string) => (/^\d+$/.test(v) ? BigInt(v) : 0n);
     const k = [
@@ -629,12 +629,9 @@ function CreatorOrdersPage() {
     return k.length > 1 ? (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            aria-label={`归属：${k.join("、")}`}
-            className="cursor-default underline decoration-dotted decoration-muted-foreground underline-offset-4"
-          >
+          <span tabIndex={0} aria-label={`归属：${k.join("、")}`} className="cursor-default">
             {k[0]}
+            <span className="text-muted-foreground"> +{k.length - 1}</span>
           </span>
         </TooltipTrigger>
         <TooltipContent className="text-xs">
