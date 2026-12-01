@@ -1310,6 +1310,37 @@ export type Database = {
         }
         Relationships: []
       }
+      co_owner_cache: {
+        Row: {
+          computed_at: string
+          handle: string | null
+          month: string
+          nick: string | null
+          site: string
+          staff: string | null
+          vid: string
+        }
+        ComputedFields: never
+        Insert: {
+          computed_at?: string
+          handle?: string | null
+          month: string
+          nick?: string | null
+          site: string
+          staff?: string | null
+          vid: string
+        }
+        Update: {
+          computed_at?: string
+          handle?: string | null
+          month?: string
+          nick?: string | null
+          site?: string
+          staff?: string | null
+          vid?: string
+        }
+        Relationships: []
+      }
       co_query_cache: {
         Row: {
           built_at: string
@@ -1994,6 +2025,195 @@ export type Database = {
           spreadsheet_label?: string
           updated_at?: string
           updated_by?: string | null
+        }
+        Relationships: []
+      }
+      gmm_adv: {
+        Row: {
+          advertiser_id: number
+          checked_at: string | null
+          country: string | null
+          timezone: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          checked_at?: string | null
+          country?: string | null
+          timezone?: string | null
+        }
+        Update: {
+          advertiser_id?: number
+          checked_at?: string | null
+          country?: string | null
+          timezone?: string | null
+        }
+        Relationships: []
+      }
+      gmm_campaign: {
+        Row: {
+          advertiser_id: number
+          campaign_id: number
+          country: string | null
+          info_at: string | null
+          info_error: string | null
+          name: string | null
+          roas_bid: number | null
+          seen_at: string | null
+          specific_type: string | null
+          spus: number[] | null
+          status: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          campaign_id: number
+          country?: string | null
+          info_at?: string | null
+          info_error?: string | null
+          name?: string | null
+          roas_bid?: number | null
+          seen_at?: string | null
+          specific_type?: string | null
+          spus?: number[] | null
+          status?: string | null
+        }
+        Update: {
+          advertiser_id?: number
+          campaign_id?: number
+          country?: string | null
+          info_at?: string | null
+          info_error?: string | null
+          name?: string | null
+          roas_bid?: number | null
+          seen_at?: string | null
+          specific_type?: string | null
+          spus?: number[] | null
+          status?: string | null
+        }
+        Relationships: []
+      }
+      gmm_intraday: {
+        Row: {
+          advertiser_id: number
+          campaign_id: number
+          cost_c: number
+          gmv_c: number
+          local_day: string
+          orders: number
+          snap_at: string
+          spu: number
+          vid: number
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          campaign_id: number
+          cost_c?: number
+          gmv_c?: number
+          local_day: string
+          orders?: number
+          snap_at: string
+          spu: number
+          vid: number
+        }
+        Update: {
+          advertiser_id?: number
+          campaign_id?: number
+          cost_c?: number
+          gmv_c?: number
+          local_day?: string
+          orders?: number
+          snap_at?: string
+          spu?: number
+          vid?: number
+        }
+        Relationships: []
+      }
+      gmm_product: {
+        Row: {
+          checked_at: string | null
+          country: string | null
+          error: string | null
+          first_sku: string | null
+          product_id: number
+          title: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string | null
+          country?: string | null
+          error?: string | null
+          first_sku?: string | null
+          product_id: number
+          title?: string | null
+        }
+        Update: {
+          checked_at?: string | null
+          country?: string | null
+          error?: string | null
+          first_sku?: string | null
+          product_id?: number
+          title?: string | null
+        }
+        Relationships: []
+      }
+      gmm_settings: {
+        Row: {
+          countries: string[]
+          id: number
+          params: NonNullable<Json>
+          run_cursor: number | null
+          run_slot: string | null
+          run_tries: number
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          countries?: string[]
+          id?: number
+          params?: NonNullable<Json>
+          run_cursor?: number | null
+          run_slot?: string | null
+          run_tries?: number
+          updated_at?: string | null
+        }
+        Update: {
+          countries?: string[]
+          id?: number
+          params?: NonNullable<Json>
+          run_cursor?: number | null
+          run_slot?: string | null
+          run_tries?: number
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
+      gmm_snap: {
+        Row: {
+          advertiser_id: number
+          error: string | null
+          local_day: string | null
+          local_time: string | null
+          rows: number | null
+          snap_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          error?: string | null
+          local_day?: string | null
+          local_time?: string | null
+          rows?: number | null
+          snap_at: string
+        }
+        Update: {
+          advertiser_id?: number
+          error?: string | null
+          local_day?: string | null
+          local_time?: string | null
+          rows?: number | null
+          snap_at?: string
         }
         Relationships: []
       }
@@ -3692,6 +3912,7 @@ export type Database = {
           merchant_sku: string
           product_id: string
           product_name: string | null
+          row_no: number | null
           sku_id: string | null
           updated_at: string
         }
@@ -3703,6 +3924,7 @@ export type Database = {
           merchant_sku?: string
           product_id: string
           product_name?: string | null
+          row_no?: number | null
           sku_id?: string | null
           updated_at?: string
         }
@@ -3713,6 +3935,7 @@ export type Database = {
           merchant_sku?: string
           product_id?: string
           product_name?: string | null
+          row_no?: number | null
           sku_id?: string | null
           updated_at?: string
         }
@@ -4624,6 +4847,10 @@ export type Database = {
         Args: { _rows: Json; _run_id: string }
         Returns: number
       }
+      co_owner_cache_get: {
+        Args: { p_keys: string[]; p_month: string }
+        Returns: Json
+      }
       co_query: {
         Args: { p_countries: string[]; p_end: string; p_start: string }
         Returns: {
@@ -4689,6 +4916,17 @@ export type Database = {
           _end: string
           _limit?: number
           _start: string
+        }
+        Returns: Json
+      }
+      gmv_daily_view: {
+        Args: {
+          _countries?: string[]
+          _end: string
+          _limit?: number
+          _spu?: string
+          _start: string
+          _view?: string
         }
         Returns: Json
       }
