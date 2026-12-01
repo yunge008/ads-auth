@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-01（1201.430）
+最后更新：2026-12-01（1201.441）
 
 ---
 
@@ -31,6 +31,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G12 | 登录改用户名+密码（1130.397，用户名唯一、密码可重复）：跑 `20261130200000_app_accounts_name_unique.sql` + Lovable 重新部署全部 41 个函数 + Publish | 🔧 SQL + Lovable | ⚠️ 待执行；SQL 跑完即可新建同密码账号，部署后不带用户名的请求才被拒 |
 | G13 | 人工归因白名单（1201.423） | 🔧 | ✅ SQL 已执行、5 函数已部署（Lovable 1201.425） |
 | G14 | 12-01 改版（1201.426–430）：跑 `20261201180000_gmv_daily_agg.sql` + Lovable 部署 9 个函数（attribution-feishu / -upload / -run / -sync-creators / -identity-build、feishu-read-bd-vids、feishu-read-connection-stats、connection-stats-query、新 gmv-max-daily）+ Publish；之后：同步 GMV 目标、白名单从飞书同步、重算 2026-05/08/09/10（01–04 可选） | 🔧 SQL + Lovable + 页面操作 | ⚠️ 待执行 |
+| G15 | 12-01 UI 批（1201.440–441）：①跑 `20261130130000_gmv_max_monitor.sql`（监控规则页报 gmm_settings 不存在 = 未执行；GMV Max 日报「广告组」下钻也依赖它）②跑 `20261201220000_gmv_daily_view.sql` ③Lovable 部署 `gmv-max-daily`、`attribution-upload`（未归因达人 12 个月并行读）| 🔧 SQL + Lovable | ⚠️ 待执行；VID 标题无数据源（co_vid 未存标题）🙋 是否让达人出单同步顺带存标题 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
 ---

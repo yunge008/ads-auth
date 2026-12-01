@@ -4,6 +4,8 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Help } from "@/components/reviews/shared";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
@@ -27,7 +29,7 @@ import { UploadStatusMatrix } from "./UploadStatusMatrix";
 import { ApiReconcilePanel } from "./ApiReconcilePanel";
 
 
-const HISTORY_PAGE_SIZE = 20;
+const HISTORY_PAGE_SIZE = 10;
 
 /** 逐个币种要求用户填「1 美元 = 多少本币」并落库；用户取消或输入无效返回 false。 */
 async function promptMissingRates(missing: string[]): Promise<boolean> {
@@ -314,20 +316,22 @@ export function UploadView({
   };
 
   return (
+    <TooltipProvider delayDuration={120}>
     <div className="space-y-4">
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">上传广告表</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            支持多选，文件名需为「站点 MAX yyyymm.xlsx」，站点用英文简写（如 PH MAX 202607.xlsx、MX-AR MAX 202607.xlsx）；中英文表头均可。同月多站点上传后可在下方按月合并查看。
-            <br />大文件（10 万行级）会分批并发上传，进度列实时显示已传行数与阶段；切到别的标签页再回来进度不会丢。
-            <br /><b>请在本地保留原始 Excel 文件</b>：归并完成后系统只保留归并结果和归因快照（VID、达人、商品、金额、归属都能在线查），不再保存原始行；以后如需按新口径重新归并，要删除该批次后重新上传原文件。
-            <br />上传只负责存数据并按「VID + 达人昵称」归并；<b>归因不在这一步计算</b>，而是每次出报表时按当下的飞书登记数据现算，所以同步达人登记后不需要重传。
-            <br />下表「行数」「商品卡行数」「有GMV行数」是 Excel 原始行计数；「GMV（原币种）」按文件里「货币」列分组汇总、仍是文件自身币种，上传归因后才按汇率折美元。
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-3 pt-4">
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base font-semibold">上传广告表</span>
+            <Help
+              label="上传广告表说明"
+              text={[
+                "多选；文件名 = 站点 MAX yyyymm.xlsx（如 PH MAX 202607.xlsx、MX-AR MAX 202607.xlsx），中英文表头均可",
+                "大文件分批并发上传；切走再回来进度不丢",
+                "本地保留原始 Excel：归并后只留归并结果与快照，按新口径重归并要删批次重传",
+                "上传只存数据 + 按 VID × 达人昵称归并；归因在出报表时按当下飞书登记现算 → 同步登记后不用重传",
+                "行数 / 商品卡行数 / 有GMV行数 = Excel 原始行；GMV（原币种）按「货币」列分组，归因时才折美元",
+              ]}
+            />
             <input
               ref={fileInput}
               type="file"
@@ -640,5 +644,6 @@ export function UploadView({
       </Card>
 
     </div>
+    </TooltipProvider>
   );
 }

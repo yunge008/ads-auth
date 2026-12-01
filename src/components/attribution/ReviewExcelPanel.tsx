@@ -14,8 +14,8 @@
 import * as React from "react";
 import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Download, Upload, FileSpreadsheet } from "lucide-react";
+import { Help } from "@/components/reviews/shared";
+import { Upload, FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 import { type BulkJudgmentRow, type ReviewRec, REVIEW_TYPE_LABELS, bulkJudgment } from "@/lib/attributionApi";
 
@@ -238,39 +238,35 @@ export function ReviewExcelPanel({ reviews, staffNames, onApplied }: {
     }
   };
 
+  // 只给两个按钮 + 「?」；放在审查表工具栏里（1201.441 起不再单独占一张卡片）
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base flex items-center gap-2">
-          <FileSpreadsheet className="h-4 w-4" />审查项 Excel 批量处理
-        </CardTitle>
-        <p className="text-xs text-muted-foreground">
-          导出当前筛选出的审查项 → 线下填「判定类型 / 归因同事 / 原因」→ 传回来批量落库。
-          <b>判定</b>写进审查表、后续规则变化可能覆盖；<b>VID覆盖 / 达人覆盖</b>写进人工覆盖表，优先级最高、只有停用才失效。
-          上传时先整批校验，有一行填错就全部不写并列出行号。
-        </p>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={busy}>
-          <Download className="h-4 w-4 mr-1.5" />导出审查 Excel（{reviews.length} 条）
-        </Button>
-        <Button size="sm" onClick={() => fileRef.current?.click()} disabled={busy}>
-          <Upload className={`h-4 w-4 mr-1.5 ${busy ? "animate-pulse" : ""}`} />导入判定结果
-        </Button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".xlsx,.xls"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void onPick(f);
-          }}
-        />
-        <span className="text-xs text-muted-foreground">
-          人工覆盖要等归因引擎接入覆盖表后才在报表里生效；人工判定立即生效。
-        </span>
-      </CardContent>
-    </Card>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" onClick={exportXlsx} disabled={busy}>
+        <FileSpreadsheet className="h-4 w-4 mr-1.5" />导出审查 Excel（{reviews.length}）
+      </Button>
+      <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={busy}>
+        <Upload className={`h-4 w-4 mr-1.5 ${busy ? "animate-pulse" : ""}`} />导入判定
+      </Button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".xlsx,.xls"
+        className="hidden"
+        aria-label="导入判定 Excel"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void onPick(f);
+        }}
+      />
+      <Help
+        label="Excel 批量处理说明"
+        text={[
+          "导出当前筛选 → 线下填 判定类型 / 归因同事 / 原因 → 导入",
+          "判定 → 审查表，立即生效；规则变化后可能被覆盖",
+          "VID覆盖 / 达人覆盖 → 人工覆盖表，最高优先级，停用才失效",
+          "整批校验：任一行填错 → 全部不写，列出行号",
+        ]}
+      />
+    </span>
   );
 }

@@ -6,18 +6,19 @@
 //     要看的证据完全不同，混在一起人只能去读 JSON；
 //   · 每个候选人都要带**站点 + 日期**，否则「归谁」这个问题在页面上没有可判的依据；
 //   · 判定下拉必须有内容，且冲突双方 + 忽略排最前 —— 九成的判定就是在这三项里选一个；
-//   · 列表分页（每页 10 条）：审查项常年几百上千条，一次铺完页面既滚不动也判不完。
+//   · 1201.441 起改为表格：主行 = 谁和谁冲突、冲突在 VID 还是达人；点开看候选明细与判定。每页 25 条。
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Help } from "@/components/reviews/shared";
 import { Badge } from "@/components/ui/badge";
-import { RotateCw, Upload, Download, BookUser, Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { RotateCw, Upload, Download, BookUser, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { type ReviewRec, REVIEW_TYPE_LABELS, feishuAction } from "@/lib/attributionApi";
 import { ReviewExcelPanel } from "./ReviewExcelPanel";
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 25;
 
 /** 一个候选归属：谁、凭什么、哪个站点、什么时候。表格里一行。 */
 type ConflictRow = {
@@ -200,16 +201,18 @@ function ConflictTable({ r }: { r: ReviewRec }) {
   if (!rows.length) {
     return <pre className="text-xs whitespace-pre-wrap text-muted-foreground">{JSON.stringify(r.detail, null, 2).slice(0, 600)}</pre>;
   }
+  // VID 证据类冲突（别名冲突）本身没有登记日期 → 整列都空时不显示日期列
+  const hasDates = rows.some((c) => c.firstDate || c.lastDate);
   return (
     <div className="overflow-x-auto">
       <table className="text-xs w-full">
         <thead>
           <tr className="text-muted-foreground border-b">
-            <th className="text-left font-normal py-1 pr-3">候选归属</th>
-            <th className="text-left font-normal pr-3">依据</th>
-            <th className="text-left font-normal pr-3">站点</th>
-            <th className="text-left font-normal pr-3">首次登记</th>
-            <th className="text-left font-normal pr-3">最近登记</th>
+            <th className="text-left font-normal py-1 pr-3 w-40">候选归属</th>
+            <th className="text-left font-normal pr-3 w-36">依据</th>
+            <th className="text-left font-normal pr-3 w-16">站点</th>
+            {hasDates && <th className="text-left font-normal pr-3 w-24">首次登记</th>}
+            {hasDates && <th className="text-left font-normal pr-3 w-24">最近登记</th>}
             <th className="text-left font-normal">来源 / 证据</th>
           </tr>
         </thead>
@@ -222,8 +225,8 @@ function ConflictTable({ r }: { r: ReviewRec }) {
               </td>
               <td className="pr-3 whitespace-nowrap">{c.basis}</td>
               <td className="pr-3 whitespace-nowrap">{dash(c.country)}</td>
-              <td className="pr-3 tabular-nums whitespace-nowrap">{dash(c.firstDate)}</td>
-              <td className="pr-3 tabular-nums whitespace-nowrap">{dash(c.lastDate)}</td>
+              {hasDates && <td className="pr-3 tabular-nums whitespace-nowrap">{dash(c.firstDate)}</td>}
+              {hasDates && <td className="pr-3 tabular-nums whitespace-nowrap">{dash(c.lastDate)}</td>}
               <td className="text-muted-foreground">{dash(c.note)}</td>
             </tr>
           ))}
@@ -233,7 +236,7 @@ function ConflictTable({ r }: { r: ReviewRec }) {
   );
 }
 
-function ReviewCard({ r, staff, onSubmitted }: { r: ReviewRec; staff: string[]; onSubmitted: () => void }) {
+function ReviewRow({ r, staff, onSubmitted, open, onToggle }: { r: ReviewRec; staff: string[]; onSubmitted: () => void; open: boolean; onToggle: () => void }) {
   const rows = React.useMemo(() => conflictRows(r), [r]);
   const [bd, setBd] = React.useState(r.manual_bd ?? "");
   const [note, setNote] = React.useState(r.manual_note ?? "");
@@ -274,64 +277,92 @@ function ReviewCard({ r, staff, onSubmitted }: { r: ReviewRec; staff: string[]; 
     }
   };
 
+  const sides = top.slice(0, 3);
+  const def = rows.find((c) => c.isDefault)?.staff;
   return (
-    <Card>
-      <CardContent className="p-3 space-y-2">
-        <div className="flex items-start justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant="secondary">{REVIEW_TYPE_LABELS[r.review_type] ?? r.review_type}</Badge>
-            <span className="text-sm font-medium">{r.subject}</span>
-            {countryOf(r) ? <Badge variant="outline">{countryOf(r)}</Badge> : null}
-            <Badge variant={r.status === "OPEN" ? "destructive" : "outline"}>{r.status === "OPEN" ? "待处理" : "已裁决"}</Badge>
-          </div>
-          <span className="text-xs text-muted-foreground tabular-nums">最近发现 {(r.last_seen_at ?? "").slice(0, 10)}</span>
-        </div>
-
-        <div className="text-xs text-muted-foreground">{dimensionOf(r)}</div>
-        <ConflictTable r={r} />
-
-        <div className="text-xs text-muted-foreground">
-          系统默认：{r.default_resolution || "—"}
-          {r.manual_bd ? ` · 当前判定：${r.manual_bd}${r.manual_note ? `（${r.manual_note}）` : ""}` : ""}
-        </div>
-
-        <div className="flex flex-wrap items-end gap-2 pt-1 border-t">
-          {!noPicker ? (
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">判定归属</span>
-              <select
-                value={bd}
-                onChange={(e) => setBd(e.target.value)}
-                className="h-8 w-56 rounded-md border border-input bg-transparent px-2 text-sm"
-              >
-                <option value="">请选择…</option>
-                {top.map((n) => <option key={`t-${n}`} value={n}>{n}（本条冲突方）</option>)}
-                <option value="忽略">忽略（不归任何人）</option>
-                {rest.length ? (
-                  <optgroup label="其他同事">
-                    {rest.map((n) => <option key={`r-${n}`} value={n}>{n}</option>)}
-                  </optgroup>
+    <>
+      <tr className={`border-t cursor-pointer hover:bg-muted/40 [&>td]:px-2 [&>td]:py-1.5 ${open ? "bg-muted/30" : ""}`} onClick={onToggle}>
+        <td className="w-6">
+          <button type="button" aria-expanded={open} aria-label={`${open ? "收起" : "展开"} ${r.subject}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} className="text-muted-foreground hover:text-foreground">
+            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
+        </td>
+        <td className="whitespace-nowrap"><Badge variant="secondary" className="font-normal">{REVIEW_TYPE_LABELS[r.review_type] ?? r.review_type}</Badge></td>
+        <td className="whitespace-nowrap text-xs text-muted-foreground">{dimShort(r)}</td>
+        <td className="max-w-[16rem] truncate font-medium" title={r.subject}>{r.subject}</td>
+        <td className="whitespace-nowrap">{countryOf(r) || "—"}</td>
+        <td className="whitespace-nowrap">
+          {sides.length ? sides.map((n, x) => (
+            <React.Fragment key={n}>
+              {x > 0 && <span className="mx-1 text-muted-foreground">⇄</span>}
+              <span className={n === def ? "font-medium" : ""} title={n === def ? "系统默认" : undefined}>{n}</span>
+            </React.Fragment>
+          )) : "—"}
+          {top.length > 3 && <span className="ml-1 text-xs text-muted-foreground">+{top.length - 3}</span>}
+        </td>
+        <td className="max-w-[14rem] truncate text-xs text-muted-foreground" title={r.default_resolution ?? ""}>{r.default_resolution || "—"}</td>
+        <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.first_seen_at ?? "").slice(0, 10) || "—"}</td>
+        <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.last_seen_at ?? "").slice(0, 10) || "—"}</td>
+        <td className="whitespace-nowrap">
+          {r.manual_bd ? <span className="text-xs">→ {r.manual_bd}</span> : <Badge variant={r.status === "OPEN" ? "destructive" : "outline"} className="font-normal">{r.status === "OPEN" ? "待处理" : "已裁决"}</Badge>}
+        </td>
+      </tr>
+      {open && (
+        <tr className="bg-muted/20">
+          <td />
+          <td colSpan={9} className="px-2 pb-3 pt-1">
+            <div className="space-y-2">
+              <div className="text-xs text-muted-foreground">{dimensionOf(r)}</div>
+              <ConflictTable r={r} />
+              <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+                {!noPicker ? (
+                  <select
+                    aria-label="判定归属"
+                    value={bd}
+                    onChange={(e) => setBd(e.target.value)}
+                    className="h-8 w-56 rounded-md border border-input bg-background px-2 text-sm"
+                  >
+                    <option value="">判定归属…</option>
+                    {top.map((n) => <option key={`t-${n}`} value={n}>{n}（本条冲突方）</option>)}
+                    <option value="忽略">忽略（不归任何人）</option>
+                    {rest.length ? (
+                      <optgroup label="其他同事">
+                        {rest.map((n) => <option key={`r-${n}`} value={n}>{n}</option>)}
+                      </optgroup>
+                    ) : null}
+                  </select>
                 ) : null}
-              </select>
+                <Input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} className="h-8 w-56" placeholder="备注（可选）" />
+                {noPicker ? (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => submit("忽略")}>
+                    <Check className="h-4 w-4 mr-1.5" />标记已复核
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled={busy || !bd.trim()} onClick={() => submit(bd.trim())}>
+                    <Check className="h-4 w-4 mr-1.5" />提交判定
+                  </Button>
+                )}
+                {r.manual_bd ? <span className="text-xs text-muted-foreground">当前判定：{r.manual_bd}{r.manual_note ? `（${r.manual_note}）` : ""}</span> : null}
+              </div>
             </div>
-          ) : null}
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">备注</span>
-            <Input value={note} onChange={(e) => setNote(e.target.value)} className="h-8 w-56" placeholder="可选" />
-          </div>
-          {noPicker ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => submit("忽略")}>
-              <Check className="h-4 w-4 mr-1.5" />标记已复核
-            </Button>
-          ) : (
-            <Button size="sm" disabled={busy || !bd.trim()} onClick={() => submit(bd.trim())}>
-              <Check className="h-4 w-4 mr-1.5" />提交判定
-            </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+          </td>
+        </tr>
+      )}
+    </>
   );
+}
+
+/** 主行用的短维度名 */
+function dimShort(r: ReviewRec): string {
+  const d = (r.detail ?? {}) as Record<string, unknown>;
+  switch (r.review_type) {
+    case "VID_DUAL_SOURCE": return "VID";
+    case "KEYTYPE_CONFLICT": return "昵称↔用户名";
+    case "PROTECTION_GRAB": return (d as GrabDetail).keyType === "HANDLE" ? "用户名" : "昵称";
+    case "ALIAS_VOTE_CONFLICT": return "达人昵称";
+    case "HANDOVER_BOUNDARY": return "交接日";
+    default: return "—";
+  }
 }
 
 export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
@@ -342,6 +373,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   const [showResolved, setShowResolved] = React.useState(false);
   const [typeFilter, setTypeFilter] = React.useState("");
   const [page, setPage] = React.useState(1);
+  const [expanded, setExpanded] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -401,80 +433,88 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   React.useEffect(() => { setPage(1); }, [showResolved, typeFilter]);
 
   return (
-    <div className="space-y-4">
-      {/* 批量通道：几百条审查项逐条点不现实，导出 Excel 线下填完再传回来 */}
-      <ReviewExcelPanel reviews={visible} staffNames={staff} onApplied={load} />
-      <Card>
-        <CardHeader className="pb-3 space-y-2">
-          <CardTitle className="text-base">
-            归因审查{" "}
-            <span className="text-xs font-normal text-muted-foreground ml-1">
-              待处理 {open.length} / 共 {reviews.length}
-              {typeFilter || showResolved ? ` · 当前筛选 ${visible.length}` : ""}
-            </span>
-          </CardTitle>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={load} disabled={loading}>
-              <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />刷新
+    <TooltipProvider delayDuration={120}>
+      <div className="rounded-lg border">
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <span className="text-sm font-medium">归因审查</span>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            待处理 {open.length} / 共 {reviews.length}{typeFilter || showResolved ? ` · 筛选 ${visible.length}` : ""}
+          </span>
+          <Help label="归因审查说明" text={[
+            "一行 = 一条冲突；点行展开看候选归属与依据，再提交判定",
+            "判定立即写库，并同步飞书「归因审查」表；人工判定优先级最高、不被自动覆盖",
+            "也可在飞书表 J/K 列填写 → 「读回飞书判定」",
+            "别名冲突（VID 证据）本身没有登记日期，只有发现时间",
+          ]} />
+          <select
+            aria-label="类型"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            <option value="">全部类型</option>
+            {types.map((t) => (
+              <option key={t} value={t}>{REVIEW_TYPE_LABELS[t] ?? t}</option>
+            ))}
+          </select>
+          <Button size="sm" variant={showResolved ? "secondary" : "outline"} onClick={() => setShowResolved((v) => !v)}>
+            含已裁决
+          </Button>
+          <Button size="sm" variant="outline" onClick={load} disabled={loading} aria-label="刷新">
+            <RotateCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+          <span className="ml-auto inline-flex flex-wrap items-center gap-2">
+            <ReviewExcelPanel reviews={visible} staffNames={staff} onApplied={load} />
+            <Button size="sm" variant="outline" onClick={() => run("write-reviews", "回写审查表")} disabled={!!busy}>
+              <Upload className="h-4 w-4 mr-1.5" />回写飞书
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setShowResolved((v) => !v)}>
-              {showResolved ? "只看待处理" : "查看全部（含已裁决）"}
-            </Button>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-8 rounded-md border border-input bg-transparent px-2 text-sm"
-            >
-              <option value="">全部类型</option>
-              {types.map((t) => (
-                <option key={t} value={t}>{REVIEW_TYPE_LABELS[t] ?? t}</option>
-              ))}
-            </select>
-            <Button size="sm" onClick={() => run("write-reviews", "回写审查表")} disabled={!!busy}>
-              <Upload className="h-4 w-4 mr-1.5" />回写新审查项到飞书
-            </Button>
-            <Button size="sm" onClick={() => run("read-judgments", "读回人工判定")} disabled={!!busy}>
-              <Download className="h-4 w-4 mr-1.5" />读回飞书表里的判定
+            <Button size="sm" variant="outline" onClick={() => run("read-judgments", "读回人工判定")} disabled={!!busy}>
+              <Download className="h-4 w-4 mr-1.5" />读回飞书判定
             </Button>
             <Button size="sm" variant="outline" onClick={() => run("write-ownership", "更新达人归因表")} disabled={!!busy}>
-              <BookUser className="h-4 w-4 mr-1.5" />更新飞书「达人归因表」
+              <BookUser className="h-4 w-4 mr-1.5" />更新「达人归因表」
             </Button>
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left [&>th]:font-medium [&>th]:whitespace-nowrap">
+                <th aria-label="展开" />
+                <th>类型</th>
+                <th>冲突维度</th>
+                <th>对象</th>
+                <th>站点</th>
+                <th>冲突方</th>
+                <th>系统默认</th>
+                <th>首次发现</th>
+                <th>最近发现</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">加载中…</td></tr>
+              ) : pageRows.length === 0 ? (
+                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">{showResolved || typeFilter ? "当前筛选下没有审查项" : "没有待处理的审查项"}</td></tr>
+              ) : (
+                pageRows.map((r) => (
+                  <ReviewRow key={r.review_key} r={r} staff={staff} onSubmitted={load}
+                    open={expanded === r.review_key} onToggle={() => setExpanded(expanded === r.review_key ? null : r.review_key)} />
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        {visible.length > PAGE_SIZE && (
+          <div className="flex items-center justify-end gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
+            <span>{(curPage - 1) * PAGE_SIZE + 1}–{Math.min(curPage * PAGE_SIZE, visible.length)} / {visible.length}</span>
+            <Button size="sm" variant="outline" className="h-7" disabled={curPage <= 1} onClick={() => setPage(curPage - 1)} aria-label="上一页"><ChevronLeft className="h-4 w-4" /></Button>
+            <span>{curPage} / {pageCount}</span>
+            <Button size="sm" variant="outline" className="h-7" disabled={curPage >= pageCount} onClick={() => setPage(curPage + 1)} aria-label="下一页"><ChevronRight className="h-4 w-4" /></Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            每条冲突都列出了「候选归属 / 依据 / 站点 / 登记日期」，据此选一个归属并提交即可，判定立即写入数据库并尽力同步到飞书「归因审查」表。
-            也可以继续用飞书表 J/K 列人工填写后点「读回飞书表里的判定」。人工判定优先级最高且不会被自动覆盖。
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {loading ? (
-            <div className="text-sm text-muted-foreground text-center py-16">加载中…</div>
-          ) : pageRows.length === 0 ? (
-            <div className="text-sm text-muted-foreground text-center py-16">
-              {showResolved || typeFilter ? "当前筛选下没有审查项" : "没有待处理的审查项"}
-            </div>
-          ) : (
-            <>
-              {pageRows.map((r) => (
-                <ReviewCard key={r.review_key} r={r} staff={staff} onSubmitted={load} />
-              ))}
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  第 {(curPage - 1) * PAGE_SIZE + 1}–{Math.min(curPage * PAGE_SIZE, visible.length)} 条 / 共 {visible.length} 条
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="outline" disabled={curPage <= 1} onClick={() => setPage(curPage - 1)}>
-                    <ChevronLeft className="h-4 w-4" />上一页
-                  </Button>
-                  <span className="text-xs tabular-nums">{curPage} / {pageCount}</span>
-                  <Button size="sm" variant="outline" disabled={curPage >= pageCount} onClick={() => setPage(curPage + 1)}>
-                    下一页<ChevronRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }
