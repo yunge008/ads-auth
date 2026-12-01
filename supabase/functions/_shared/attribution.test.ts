@@ -742,3 +742,14 @@ Deno.test("未归因自有素材：自有账号没归到人 → OWN；归到剪�
   const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
   assertEquals(["a", "b", "c", "d"].map((k) => by.get(k)), ["OWN", "小莫", "UNMATCHED", "UNMATCHED"]);
 });
+
+Deno.test("自有账号不按达人维度归因：BD 发过样（建联归属）也不归 BD → OWN；剪辑登记 VID 照常归剪辑", () => {
+  const ctx = wlCtx([], {
+    vidRegs: new Map([["9", [{ staff: "王诗蔓", role: "EDITOR", registerDate: "2026-10-01", country: "PH" }]]]),
+    ownership: new Map([[identityKey("PH", "look991zy"), { bd: "林乐欣", keyType: "HANDLE", country: "PH" }], [identityKey("PH", "eagle"), { bd: "林乐欣", keyType: "NICKNAME", country: "PH" }]]),
+    ownAccounts: new Set([identityKey("PH", "eagle"), identityKey("PH", "look991zy")]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", vid: "1", accountName: "look991zy" }), wlRow({ key: "b", accountName: "Eagle" }), wlRow({ key: "c", vid: "9", accountName: "Eagle" })], ctx).rows;
+  const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
+  assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["OWN", "OWN", "王诗蔓"]);
+});

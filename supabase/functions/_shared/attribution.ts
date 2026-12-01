@@ -741,6 +741,12 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
 
   // 白名单「不归给」：行 key → 被排除的同事
   const excludedByRow = new Map<string, Set<string>>();
+  /** 自有账号（主号/小号/渠道号）的行：不按达人维度归因、不参与别名推断（负责人 2026-12-01：自有号素材都是剪辑做的） */
+  const isOwnRow = (row: AttrInputRow): boolean => {
+    if (!ctx.ownAccounts?.size) return false;
+    const k = whitelistKey("NICKNAME", row.accountName);
+    return !!k && ctx.ownAccounts.has(identityKey(row.country, k));
+  };
 
   // ---- Pass 1 ----
   for (const row of rows) {
@@ -803,10 +809,10 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
         matchType: "VID",
         country,
       });
-      // 别名投票：仅 BD 的 VID 匹配行
+      // 别名投票：仅 BD 的 VID 匹配行；自有账号不投票（不能因为 BD 登记过一条就把整个账号推成该 BD 的别名）
       const norm = normalizeName(row.accountName);
       const scoped = identityKey(row.country, norm);
-      if (picked.role === "BD" && norm) {
+      if (picked.role === "BD" && norm && !isOwnRow(row)) {
         if (!displayByNorm.has(scoped)) displayByNorm.set(scoped, row.accountName.trim());
         const byBd = votes.get(scoped) ?? new Map<string, Set<string>>();
         const set = byBd.get(picked.staff) ?? new Set<string>();
@@ -900,6 +906,11 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     }
     if (!norm) {
       results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
+      continue;
+    }
+    // 自有账号：达人维度（人工别名 / 建联归属 / VID 推断别名）一律不用 → 未归因自有素材（1201.434，变更）
+    if (isOwnRow(row)) {
+      results.push({ key: row.key, bucket: "OWN", country: row.country });
       continue;
     }
     const excluded = excludedByRow.get(row.key);

@@ -4,6 +4,7 @@
 //   B=同事 C=日期 D=国家 E=账号 F=SKU G=VID H=备注
 // 另：同表「发布账号表」（A 区域 / D 账户 / E 昵称 / F 代号，第 3 行起）整表替换写入 co_own_accounts，
 // 供「达人出单」判定自有账号（负责人 2026-11-30）。body {action:"own_accounts"} 只跑这一步（每晚定时用）。
+import { normalizeSiteCode } from "../_shared/attribution.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -23,6 +24,8 @@ const normName = (x: string) => {
   return ["-", "n/a", "na", "none", "null"].includes(t) ? "" : t;
 };
 
+const OWN_SITE_CODES = new Set(["PH", "TH", "VN", "MY", "SG", "PH2", "PHL", "JP", "US", "MX-AR", "MX-NE", "MX-SJ", "BR"]);
+
 /** 读「发布账号表」整表替换 co_own_accounts；返回写入行数 */
 async function syncOwnAccounts(
   db: ReturnType<typeof admin>,
@@ -36,10 +39,16 @@ async function syncOwnAccounts(
   const rows = new Map<string, Record<string, string | null>>();
   for (const r of data) {
     const row = r ?? [];
-    const country = cellText(row[0]).toUpperCase();
-    const handle = cellText(row[3]);
-    const nickname = cellText(row[4]);
-    if (!country || (!handle && !nickname)) continue;
+    // 1201.434：表里混有公式行（FILTER(...)）、表头行（站点代码横排）、「暂未注册」、汉字站点（PH本土）——
+    // 这些会把真达人误判成自有账号（例如 PH 昵称「SG」），一律跳过 / 规范化
+    const country = normalizeSiteCode(cellText(row[0]));
+    if (!/^[A-Z]{2,3}(-[A-Z]{2})?$/.test(country)) continue;
+    const clean = (v: string) => (/^=|^FILTER\(|未注册/i.test(v) ? "" : v);
+    const handle = clean(cellText(row[3]));
+    const nickname = clean(cellText(row[4]));
+    const codeRaw = cellText(row[5]);
+    if ([handle, nickname, codeRaw].some((v) => OWN_SITE_CODES.has(v.toUpperCase()))) continue;
+    if (!handle && !nickname) continue;
     const hk = handle ? normHandle(handle) : "";
     const nk = nickname ? normName(nickname) : "";
     rows.set(`${country}|${hk}|${nk}`, {
