@@ -960,6 +960,60 @@ export type Database = {
         }
         Relationships: []
       }
+      attribution_whitelist: {
+        Row: {
+          action: string
+          country: string
+          created_at: string
+          created_by: string | null
+          dim: string
+          enabled: boolean
+          id: string
+          match_key: string
+          match_value: string
+          month_from: string | null
+          month_to: string | null
+          reason: string | null
+          staff_name: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          action: string
+          country?: string
+          created_at?: string
+          created_by?: string | null
+          dim: string
+          enabled?: boolean
+          id?: string
+          match_key: string
+          match_value: string
+          month_from?: string | null
+          month_to?: string | null
+          reason?: string | null
+          staff_name: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          action?: string
+          country?: string
+          created_at?: string
+          created_by?: string | null
+          dim?: string
+          enabled?: boolean
+          id?: string
+          match_key?: string
+          match_value?: string
+          month_from?: string | null
+          month_to?: string | null
+          reason?: string | null
+          staff_name?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       authorize_cron_state: {
         Row: {
           created_at: string
@@ -1227,6 +1281,30 @@ export type Database = {
           nickname?: string | null
           nk?: string | null
           synced_at?: string
+        }
+        Relationships: []
+      }
+      co_query_cache: {
+        Row: {
+          built_at: string
+          d_end: string
+          d_start: string
+          data: Json
+          site_key: string
+        }
+        Insert: {
+          built_at?: string
+          d_end: string
+          d_start: string
+          data: Json
+          site_key: string
+        }
+        Update: {
+          built_at?: string
+          d_end?: string
+          d_start?: string
+          data?: Json
+          site_key?: string
         }
         Relationships: []
       }
@@ -4452,6 +4530,10 @@ export type Database = {
           spu: string
           vid: string
         }[]
+      }
+      co_query_cached: {
+        Args: { p_countries: string[]; p_end: string; p_start: string }
+        Returns: Json
       }
       co_query2: {
         Args: { p_countries: string[]; p_end: string; p_start: string }
