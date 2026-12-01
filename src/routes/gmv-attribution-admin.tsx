@@ -18,6 +18,7 @@ import { SiteMismatchTable } from "@/components/attribution/SiteMismatchTable";
 import { DiagnosePanel } from "@/components/attribution/DiagnosePanel";
 import { ReconcilePanel } from "@/components/attribution/ReconcilePanel";
 import { DataPrepPanel } from "@/components/attribution/DataPrepPanel";
+import { UploadStatusMatrix } from "@/components/attribution/UploadStatusMatrix";
 import { AttributionLookupPanel } from "@/components/attribution/AttributionLookupPanel";
 import { IdentityPreviewPanel } from "@/components/attribution/IdentityPreviewPanel";
 import { TypeMixPanel } from "@/components/attribution/TypeMixPanel";
@@ -251,13 +252,7 @@ function MonthlyView() {
     }
   };
 
-  // 首次进入且还没查过时才自动加载
-  const bootRef = React.useRef(false);
-  React.useEffect(() => {
-    if (bootRef.current || view.report) return;
-    bootRef.current = true;
-    load(view.month);
-  }, [load, view.month, view.report]);
+  // 自动加载改为「月份变化即读快照」（见下方数据就绪度），月份下拉切换即生效
 
   /** 下钻：直接查快照明细表，不重算。 */
   const drill = async (f: DrillFilter) => {
@@ -363,129 +358,121 @@ function MonthlyView() {
     }
   };
 
-  return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">数据准备</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            这三个按钮只更新基础数据。归因结果在每次「生成报表」时按当下的登记数据现算，同步完刷新即可，不需要重传广告表。
-            三个同步每晚北京 23:00 会自动各跑一次（早于 23:30 的归因快照），这里的按钮只是「现在就要最新数据」时用。
-          </p>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-end gap-2">
-          <div className="flex items-center gap-0.5">
-            <Button size="sm" variant="outline" onClick={() => doSync("creators")} disabled={!!busy}>
-              <Users className={`h-4 w-4 mr-1.5 ${busy === "creators" ? "animate-pulse" : ""}`} />同步达人登记
-            </Button>
-            <SyncHelp kind="creators" />
-          </div>
-          <div className="flex items-center gap-0.5">
-            <Button size="sm" variant="outline" onClick={() => doSync("targets")} disabled={!!busy}>
-              <TargetIcon className="h-4 w-4 mr-1.5" />同步 GMV 目标
-            </Button>
-            <SyncHelp kind="targets" />
-          </div>
-          <div className="flex items-center gap-0.5">
-            <Button size="sm" variant="outline" onClick={() => doSync("handovers")} disabled={!!busy}>
-              <ArrowLeftRight className="h-4 w-4 mr-1.5" />同步站点交接
-            </Button>
-            <SyncHelp kind="handovers" />
-          </div>
-          <div className="flex flex-col gap-1 ml-auto">
-            <span className="text-xs text-muted-foreground">月份</span>
-            <div className="flex items-center gap-2">
-              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="h-8 w-40" />
-              <Button size="sm" onClick={() => load(month)} disabled={loading || refreshing}>
-                <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />读取快照
-              </Button>
-              <Button size="sm" variant="outline" onClick={refresh} disabled={loading || refreshing} title="按当下的飞书登记数据重跑该月全站点全人员归因，生成一条新快照">
-                <RefreshCw className={`h-4 w-4 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />重新计算
-              </Button>
-              <div className="flex items-center gap-0.5">
-                <Button size="sm" variant="outline" onClick={() => doSync("progress")} disabled={!!busy || !report}>
-                  <Upload className="h-4 w-4 mr-1.5" />回写飞书进度
-                </Button>
-                <SyncHelp kind="progress" />
-              </div>
-              <div className="flex items-center gap-0.5">
-                <Button size="sm" variant="outline" onClick={exportVidSummary} disabled={!!busy || !report}>
-                  <Download className={`h-4 w-4 mr-1.5 ${busy === "export" ? "animate-spin" : ""}`} />导出唯一VID汇总
-                </Button>
-                <SyncHelp kind="export" />
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+  // 近 4 个月最近一次快照失败的 → 顶部红条；上传记录 → 右侧矩阵
+  const [failed, setFailed] = React.useState<RunMeta[]>([]);
+  const [uploads, setUploads] = React.useState<Awaited<ReturnType<typeof uploadApi.list>>["uploads"]>([]);
+  React.useEffect(() => {
+    const ms = Array.from({ length: 4 }, (_, i) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - i - 1); return d.toISOString().slice(0, 7); });
+    Promise.all(ms.map((m) => snapshotApi.runs(m, 1).then((r) => r.runs?.[0]).catch(() => undefined)))
+      .then((rs) => setFailed(rs.filter((r): r is RunMeta => !!r && r.status === "FAILED")));
+    uploadApi.list().then((r) => setUploads(r.uploads ?? [])).catch(() => undefined);
+  }, [run?.id]);
+  React.useEffect(() => { load(month); }, [load, month]);
+  const syncAll = async () => {
+    for (const k of ["creators", "targets", "handovers"] as const) await doSync(k);
+    await refresh();
+  };
 
-      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-1">
-        数据来源：归因结果快照（每晚 23:30 自动刷新全部近月；也可随时手动重新计算）
-        {run ? (
-          <>
-            {" · "}快照时间：{run.finished_at ? new Date(run.finished_at).toLocaleString() : "—"}
-            （{run.source === "CRON" ? "每晚自动" : run.source === "UPLOAD" ? "上传后" : "手动"}
-            {run.triggered_by ? ` · ${run.triggered_by}` : ""}）
-            {" · "}{run.upload_count} 个批次 / {run.raw_rows.toLocaleString()} 原始行 / {run.agg_rows.toLocaleString()} 归并组
-          </>
-        ) : (
-          " · 该月还没有快照"
-        )}
-        <RunHistory month={month} />
+  const monthOpts = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() - i);
+    return d.toISOString().slice(0, 7);
+  });
+  const rowCls = "border-t [&>td]:px-3 [&>td]:py-2 align-top";
+  const Dot = ({ tone }: { tone: "ok" | "warn" | "bad" | "idle" }) => (
+    <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${tone === "ok" ? "bg-emerald-500" : tone === "warn" ? "bg-amber-500" : tone === "bad" ? "bg-red-500" : "bg-muted-foreground/40"}`} />
+  );
+  const snapTone = !run ? "idle" : run.status === "READY" ? "ok" : run.status === "FAILED" ? "bad" : "warn";
+
+  return (
+    <div className="space-y-3">
+      {failed.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-red-500/50 bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-400">
+          <Dot tone="bad" />
+          {failed.map((f) => `${f.month} 最近一次快照失败（${f.finished_at ? new Date(f.finished_at).toLocaleString("zh-CN", { hour12: false }) : "—"}：${f.error ?? "无原因"}）`).join("；")}
+          <Button size="sm" variant="outline" className="ml-auto h-7" onClick={() => { setMonth(failed[0].month); }}>切到 {failed[0].month}</Button>
+        </div>
+      )}
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+        <div className="rounded-lg border">
+          <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2 text-sm font-medium">
+            数据就绪度
+            <select aria-label="月份" className="h-7 rounded-md border bg-background px-2 text-sm font-normal" value={month} onChange={(e) => setMonth(e.target.value)}>
+              {monthOpts.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <Button size="sm" variant="outline" className="ml-auto h-7" onClick={syncAll} disabled={!!busy || refreshing}>
+              <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />同步全部并重算
+            </Button>
+          </div>
+          <table className="w-full text-sm">
+            <tbody>
+              <tr className={rowCls}>
+                <td><Dot tone={run?.upload_count ? "ok" : "idle"} /></td>
+                <td><div className="font-medium">广告数据</div><div className="text-xs text-muted-foreground">{run ? `${run.upload_count} 个批次 · ${run.raw_rows.toLocaleString()} 行 → ${run.agg_rows.toLocaleString()} 组` : "该月还没有快照"}</div></td>
+                <td className="text-right text-xs text-muted-foreground">上传在「Excel 上传」</td>
+              </tr>
+              {([
+                ["creators", "达人登记", "飞书建联表 / 剪辑表 / 授权记录，每晚 23:00"],
+                ["targets", "GMV 目标 · 负责站点", "绩效配置表左侧，每晚 23:00"],
+                ["handovers", "站点交接", "绩效配置表右侧，每晚 23:00"],
+              ] as const).map(([k, label, sub]) => (
+                <tr key={k} className={rowCls}>
+                  <td><Dot tone="idle" /></td>
+                  <td><div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div><div className="text-xs text-muted-foreground">{sub}</div></td>
+                  <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
+                </tr>
+              ))}
+              <tr className={rowCls}>
+                <td><Dot tone={snapTone} /></td>
+                <td>
+                  <div className="font-medium">归因快照</div>
+                  <div className="text-xs text-muted-foreground">
+                    {refreshing
+                      ? `重算中 ${Math.floor(waitedSecs / 60)}:${String(waitedSecs % 60).padStart(2, "0")}${refreshProgress?.total ? ` · ${Math.round(((refreshProgress.total - refreshProgress.remaining) / refreshProgress.total) * 100)}%` : ""}`
+                      : run
+                        ? `${run.status} · ${run.finished_at ? new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false }) : "—"}（${run.source === "CRON" ? "每晚自动" : run.source === "UPLOAD" ? "上传后" : "手动"}）`
+                        : "无"}
+                  </div>
+                </td>
+                <td className="whitespace-nowrap text-right"><RunHistory month={month} /><Button size="sm" variant="outline" className="h-7" onClick={refresh} disabled={loading || refreshing}>重算</Button></td>
+              </tr>
+              <tr className={rowCls}>
+                <td><Dot tone={report ? "ok" : "idle"} /></td>
+                <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="text-xs text-muted-foreground">绩效统计记录 sheet</div></td>
+                <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
+              </tr>
+              <tr className={rowCls}>
+                <td><Dot tone="idle" /></td>
+                <td><div className="flex items-center gap-1 font-medium">唯一 VID 汇总<SyncHelp kind="export" /></div><div className="text-xs text-muted-foreground">按国家 × VID × 商品导出</div></td>
+                <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={exportVidSummary} disabled={!!busy || !report}><Download className="mr-1 h-3.5 w-3.5" />导出</Button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="rounded-lg border">
+          <div className="border-b bg-muted/40 px-3 py-2 text-sm font-medium">上传状态（站点 × 月）</div>
+          <div className="p-2"><UploadStatusMatrix history={uploads} /></div>
+        </div>
       </div>
 
-      <DataPrepPanel month={month} />
-
-      <IdentityPreviewPanel />
-
-      {refreshing ? (
-        <div className="text-sm text-muted-foreground text-center py-16 space-y-1">
-          <div>
-            正在重新计算该月全站点归因，请稍候…（已等待 {Math.floor(waitedSecs / 60)}:{String(waitedSecs % 60).padStart(2, "0")}）
-          </div>
-          {refreshProgress ? (
-            <div className="text-xs space-y-1">
-              <div>
-                {refreshProgress.country
-                  ? `已判完 ${refreshProgress.country} 第 ${refreshProgress.chunks} 片`
-                  : "正在切分判定分片"}
-                {refreshProgress.total
-                  ? ` · 剩 ${refreshProgress.remaining.toLocaleString()} / ${refreshProgress.total.toLocaleString()} 个待判定`
-                  : ""}
-              </div>
-              {refreshProgress.total ? (
-                <div className="mx-auto w-64 h-1.5 rounded bg-muted overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all"
-                    style={{
-                      width: `${Math.round(((refreshProgress.total - refreshProgress.remaining) / refreshProgress.total) * 100)}%`,
-                    }}
-                  />
-                </div>
-              ) : null}
-            </div>
+      <details className="rounded-lg border px-3 py-2 text-sm">
+        <summary className="cursor-pointer text-muted-foreground">工具：数据准备明细 · 身份与区间预演 · 归因明细下钻 · 内容类型 · 站点错配 · 诊断 · 对账</summary>
+        <div className="mt-3 space-y-4">
+          <DataPrepPanel month={month} />
+          <IdentityPreviewPanel />
+          {report ? (
+            <>
+              <ProgressBoard report={report} mode="admin" onDrill={drill} />
+              {detail ? <DetailTable rows={detail.rows} loading={detailLoading} title={detail.title} /> : null}
+              {report.by_type?.length ? <TypeMixPanel rows={report.by_type} /> : null}
+              <SiteMismatchTable month={month} />
+            </>
           ) : null}
-          <div className="text-xs">判定按站点分片执行，判完一片就存库；中途离开本页也不会白跑。</div>
+          <DiagnosePanel month={month} />
+          <ReconcilePanel month={month} />
         </div>
-      ) : loading && !report ? (
-        <div className="text-sm text-muted-foreground text-center py-16">读取归因快照…</div>
-      ) : report ? (
-        <>
-          <ProgressBoard report={report} mode="admin" onDrill={drill} />
-          {detail ? <DetailTable rows={detail.rows} loading={detailLoading} title={detail.title} /> : null}
-          {report.by_type?.length ? <TypeMixPanel rows={report.by_type} /> : null}
-          <SiteMismatchTable month={month} />
-          <DiagnosePanel month={month} />
-          <ReconcilePanel month={month} />
-        </>
-      ) : (
-        <>
-          <div className="text-sm text-muted-foreground text-center py-8">选择月份后点击「读取快照」；该月没有快照时点「重新计算」生成一次</div>
-          {/* 报表还没生成、或者生成出来一个人都没有时，自查/对账面板是排查入口，所以这里也要显示 */}
-          <DiagnosePanel month={month} />
-          <ReconcilePanel month={month} />
-        </>
-      )}
+      </details>
     </div>
   );
 }
@@ -563,12 +550,6 @@ function UploadResultView() {
 function GmvAttributionAdminPage() {
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">GMV 归因 · 管理</h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          全量口径（含离职）：商品卡 / 剪辑VID / BD-VID / BD-昵称 / BD-模糊 / 无建联 · 一行数据只归一个人
-        </p>
-      </div>
       <UploadResultView />
     </div>
   );

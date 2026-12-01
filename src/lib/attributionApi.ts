@@ -128,7 +128,7 @@ export type UploadRec = {
   row_count: number;
   total_cost: number;
   total_revenue: number;
-  status: "UPLOADING" | "READY" | "FAILED";
+  status: "UPLOADING" | "READY" | "FAILED" | "STANDBY";
   attributed_at: string | null;
   note: string | null;
   created_at: string;

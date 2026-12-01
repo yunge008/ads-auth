@@ -6,12 +6,14 @@ import * as React from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { UploadRec } from "@/lib/attributionApi";
 
-type CellStatus = "READY" | "PARTIAL" | "UPLOADING" | "FAILED" | "EMPTY";
+/** STANDBY = 接口数据（阶段 B 虚拟上传），来源开关切到接口前不参与计算 —— 不是失败 */
+type CellStatus = "READY" | "PARTIAL" | "UPLOADING" | "STANDBY" | "FAILED" | "EMPTY";
 
 const STATUS_LABEL: Record<CellStatus, string> = {
   READY: "已入库",
   PARTIAL: "部分入库",
   UPLOADING: "上传中",
+  STANDBY: "接口待用",
   FAILED: "失败",
   EMPTY: "", // 无上传记录的格子留空
 };
@@ -20,6 +22,7 @@ const STATUS_CLASS: Record<CellStatus, string> = {
   READY: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
   PARTIAL: "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
   UPLOADING: "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300",
+  STANDBY: "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
   FAILED: "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300",
   EMPTY: "text-muted-foreground",
 };
@@ -42,6 +45,7 @@ function cellStatus(rows: UploadRec[]): CellStatus {
   if (readyCount === rows.length) return "READY";
   if (readyCount > 0) return "PARTIAL";
   if (rows.some((r) => r.status === "UPLOADING")) return "UPLOADING";
+  if (rows.every((r) => r.status === "STANDBY")) return "STANDBY";
   return "FAILED";
 }
 
