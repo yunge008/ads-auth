@@ -3,7 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { RotateCw, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { RotateCw, ArrowUp, ArrowDown, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { HelpTip, Bullets } from "@/components/gmv-max/HelpTip";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 
@@ -251,6 +252,25 @@ function ConnectionStatsPage() {
     return arr;
   }, [data, sortKey, sortDir]);
 
+  // 分页：每页行数 = 表体高度 ÷ 行高(32px)，表格不出滚动条，整页一屏放下
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const [pageSize, setPageSize] = React.useState(20);
+  const [page, setPage] = React.useState(0);
+  React.useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const h = el.clientHeight;
+      if (h > 0) setPageSize(Math.max(5, Math.floor(h / 32)));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  React.useEffect(() => { setPage(0); }, [data, sortKey, sortDir]);
+  React.useEffect(() => { setPage((p) => Math.min(p, pageCount - 1)); }, [pageCount]);
+  const pageRows = sortedRows.slice(page * pageSize, page * pageSize + pageSize);
+
   const totals = React.useMemo(() => {
     const rows = data?.grouped_rows ?? [];
     const samples = rows.reduce((a, r) => a + (r.samples ?? 0), 0);
@@ -348,6 +368,20 @@ function ConnectionStatsPage() {
     setHover({ i, px: e.clientX - rect.left, py: e.clientY - rect.top, flip: (e.clientX - rect.left) > rect.width * 0.72 });
   };
 
+  // 高亮按钮：同事筛选外、或当前范围内无发样/回收的同事置灰不可点
+  const staffWithData = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const d of days) for (const [n, v] of Object.entries(d.by_staff)) if (v.sample || v.recover) set.add(n);
+    return set;
+  }, [days]);
+  const canHighlight = React.useCallback(
+    (n: string) => (selStaff.length === 0 || selStaff.includes(n)) && staffWithData.has(n),
+    [selStaff, staffWithData],
+  );
+  React.useEffect(() => {
+    if (highlightStaff && !loading && !canHighlight(highlightStaff)) setHighlightStaff(null);
+  }, [highlightStaff, canHighlight, loading]);
+
   const hv = hover ? days[hover.i] : null;
   const s = data?.summary;
   const cols = React.useMemo(() => buildCols(groupCountry, groupSku), [groupCountry, groupSku]);
@@ -355,14 +389,19 @@ function ConnectionStatsPage() {
   const isQuick = (d: number) => from === agoIso(d - 1) && to === todayIso();
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2.5">
+    <div className="xl:h-[calc(100dvh-3rem)] xl:min-h-[620px] flex flex-col gap-2.5">
       {/* Header */}
       <div className="flex-none flex items-center justify-between gap-4 flex-wrap">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h2 className="text-lg font-semibold tracking-tight">发样及素材统计</h2>
-          <p className="text-xs text-muted-foreground">
-            BD 建联表发样/回收 + 剪辑登记表产出 · 按人员 / 国家 / SKU · 每晚北京 23:00 自动同步一次，需要马上看最新数据再点「同步飞书数据」
-          </p>
+          <HelpTip label="发样及素材统计">
+            <Bullets items={[
+              "来源：BD 建联表（发样 / 回收）+ 剪辑登记表（产出）",
+              "每晚北京 23:00 自动同步飞书",
+              "要即时数据 → 「同步飞书数据」",
+              "回收率 = 回收素材 ÷ 发样",
+            ]} />
+          </HelpTip>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={syncing} onClick={doSync}>
@@ -448,10 +487,17 @@ function ConnectionStatsPage() {
               <Input
                 value={skuInput}
                 onChange={(e) => setSkuInput(e.target.value)}
-                placeholder="数字整段匹配（333 命中 333-A/AR333，不命中 3331）；字母子串匹配（B 命中所有含 B 的 SKU）"
+                placeholder="如 333&B"
+                aria-label="SKU 搜索"
                 className="h-8 flex-1 min-w-0 text-xs"
               />
-              <span className="text-xs text-muted-foreground flex-none whitespace-nowrap">用&可合并搜索，如 333&B</span>
+              <HelpTip label="SKU 搜索">
+                <Bullets items={[
+                  "数字整段匹配：333 → 333-A、AR333 ✓ · 3331 ✗",
+                  "字母子串匹配：B → 所有含 B 的 SKU",
+                  "& 合并多个条件：333&B",
+                ]} />
+              </HelpTip>
             </div>
           </div>
         </CardContent>
@@ -488,8 +534,8 @@ function ConnectionStatsPage() {
                 </div>
               ))}
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto">
-              {sortedRows.map((r, i) => (
+            <div ref={bodyRef} className="flex-1 min-h-0 overflow-hidden">
+              {pageRows.map((r, i) => (
                 <div
                   key={`${r.role}|${r.staff_name}|${r.country}|${r.sku}|${i}`}
                   className="flex items-center gap-2 px-3 h-8 border-b text-sm"
@@ -517,6 +563,17 @@ function ConnectionStatsPage() {
                 <div className="h-full flex items-center justify-center text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>
               )}
             </div>
+            {pageCount > 1 && (
+              <nav aria-label="回收明细分页" className="flex-none flex items-center justify-end gap-1 px-3 py-1 border-t text-xs">
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="上一页" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <span className="font-mono tabular-nums text-muted-foreground min-w-[4.5rem] text-center" aria-live="polite">{page + 1} / {pageCount}</span>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="下一页" disabled={page >= pageCount - 1} onClick={() => setPage((p) => p + 1)}>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </nav>
+            )}
             <div className="flex-none flex items-center gap-2 px-3 py-2 bg-muted/50 border-t text-sm font-semibold">
               <div style={{ flex: `${cols[0].flex} 1 0` }}>合计</div>
               {groupCountry && <div style={{ flex: "0.8 1 0" }} />}
@@ -532,7 +589,12 @@ function ConnectionStatsPage() {
         <Card className="flex flex-col min-h-0 overflow-hidden">
           <CardHeader className="pb-1.5 flex-none">
             <div className="flex items-center justify-between gap-2">
-              <CardTitle className="text-sm">国家占比（BD）</CardTitle>
+              <div className="flex items-center gap-1">
+                <CardTitle className="text-sm">国家占比（BD）</CardTitle>
+                <HelpTip label="国家占比">
+                  <Bullets items={["点切片 / 图例 → 下钻该国，右侧粉丝分层同步", "再点一次 → 取消下钻"]} />
+                </HelpTip>
+              </div>
               <div className="flex gap-0.5 p-0.5 bg-muted rounded-md flex-none">
                 {(["发样达人", "回收素材"] as const).map((m) => (
                   <button
@@ -543,7 +605,6 @@ function ConnectionStatsPage() {
                 ))}
               </div>
             </div>
-            <div className="text-[10.5px] text-muted-foreground">点击切片/图例下钻，联动右侧粉丝分层统计范围</div>
           </CardHeader>
           <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0">
             <div className="relative flex-none h-full aspect-square" style={{ maxWidth: "48%" }}>
@@ -567,7 +628,7 @@ function ConnectionStatsPage() {
                 <div key={it.country}
                   className="grid items-center gap-x-1 text-[10.5px] px-1 py-0.5 rounded cursor-pointer min-w-0 w-fit"
                   style={{
-                    gridTemplateColumns: "8px auto auto",
+                    gridTemplateColumns: "8px auto auto auto",
                     background: pieCountryDrill === it.country ? "rgba(0,0,0,.06)" : "transparent",
                     fontWeight: pieCountryDrill === it.country ? 600 : 400,
                   }}
@@ -575,6 +636,7 @@ function ConnectionStatsPage() {
                 >
                   <span className="w-2 h-2 rounded-sm" style={{ background: countryColor(it.country) }} />
                   <span className="truncate max-w-[60px]">{it.country}</span>
+                  <span className="text-right font-mono text-muted-foreground">{fmtNum(it.count)}</span>
                   <span className="text-right font-mono">{fmtPct(countryPieTotal ? it.count / countryPieTotal : null)}</span>
                 </div>
               ))}
@@ -586,8 +648,12 @@ function ConnectionStatsPage() {
         {/* 粉丝分层 */}
         <Card className="flex flex-col min-h-0 overflow-hidden">
           <CardHeader className="pb-1.5 flex-none">
-            <CardTitle className="text-sm">粉丝量分布（BD{pieCountryDrill ? ` · ${pieCountryDrill}` : " · 全部国家"}）</CardTitle>
-            <div className="text-[10.5px] text-muted-foreground">各达人按自己所在国家的门槛定档后合并统计</div>
+            <div className="flex items-center gap-1">
+              <CardTitle className="text-sm">粉丝量分布（BD{pieCountryDrill ? ` · ${pieCountryDrill}` : " · 全部国家"}）</CardTitle>
+              <HelpTip label="粉丝量分布">
+                <Bullets items={["各达人按所在国家门槛定档 → 合并统计", "门槛：其他国家 · MX 分开"]} />
+              </HelpTip>
+            </div>
           </CardHeader>
           <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0">
             <div className="relative flex-none h-full aspect-square" style={{ maxWidth: "48%" }}>
@@ -651,7 +717,13 @@ function ConnectionStatsPage() {
                 {showRate && (
                   <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 inline-block" style={{ background: C_LINE }} />回收率（右轴）</span>
                 )}
-                <span>选中同事后深色为其占比，浅橙虚线为其回收率</span>
+                <HelpTip label="发样数量 / 回收素材数量">
+                  <Bullets items={[
+                    "点图例 → 显示 / 隐藏该系列",
+                    "点下方同事 → 深色柱 = 其数量，浅橙虚线 = 其回收率",
+                    "灰色同事：不在同事筛选内，或当前范围无数据",
+                  ]} />
+                </HelpTip>
               </div>
             </div>
           </CardHeader>
@@ -719,19 +791,25 @@ function ConnectionStatsPage() {
                 <div className="flex items-center justify-center h-full text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>
               )}
             </div>
-            <div className="flex-none flex flex-wrap items-center justify-center gap-1.5 pt-1.5">
-              <span className="text-[10.5px] text-muted-foreground mr-1">点击高亮同事</span>
-              {(meta?.staff.bd ?? []).map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setHighlightStaff((p) => (p === n ? null : n))}
-                  className="text-[10.5px] px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5"
-                  style={{ border: `1px solid ${highlightStaff === n ? "transparent" : "rgba(0,0,0,.13)"}`, background: highlightStaff === n ? staffColor(n) : "transparent", color: highlightStaff === n ? "#fff" : "rgba(0,0,0,.65)" }}
-                >
-                  <span className="w-2 h-2 rounded-full flex-none" style={{ background: highlightStaff === n ? "#fff" : staffColor(n) }} />
-                  {n}
-                </button>
-              ))}
+            <div role="group" aria-label="高亮同事" className="flex-none flex flex-wrap items-center justify-center gap-1.5 pt-1.5">
+              {(meta?.staff.bd ?? []).map((n) => {
+                const ok = canHighlight(n);
+                const on = ok && highlightStaff === n;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    disabled={!ok}
+                    aria-pressed={on}
+                    onClick={() => setHighlightStaff((p) => (p === n ? null : n))}
+                    className="text-[10.5px] px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-35"
+                    style={{ border: `1px solid ${on ? "transparent" : "rgba(0,0,0,.13)"}`, background: on ? staffColor(n) : "transparent", color: on ? "#fff" : "rgba(0,0,0,.65)" }}
+                  >
+                    <span className="w-2 h-2 rounded-full flex-none" style={{ background: on ? "#fff" : ok ? staffColor(n) : "rgba(0,0,0,.3)" }} />
+                    {n}
+                  </button>
+                );
+              })}
             </div>
           </CardContent>
         </Card>
