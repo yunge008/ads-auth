@@ -81,6 +81,13 @@ const f = (n: number | null | undefined, dp?: number) =>
       : Math.abs(n) >= 1000
         ? Math.round(n).toLocaleString("en-US")
         : n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+/** GMV / 花费：整数；绝对值 < 1 保留两位小数（负责人 2026-12-01） */
+const money = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(n)
+    ? "—"
+    : n !== 0 && Math.abs(n) < 1
+      ? n.toFixed(2)
+      : Math.round(n).toLocaleString("en-US");
 const pct = (x: number | null) => (x == null ? "—" : `${(x * 100).toFixed(2)}%`);
 
 type Agg = {
@@ -342,9 +349,9 @@ function Chart({ tot, days, pick }: { tot: Agg; days: string[]; pick: MetKey[] }
           <b className="mb-1 block">{days[hover]}</b>
           {(
             [
-              ["g", "GMV", f(hd.g)],
+              ["g", "GMV", money(hd.g)],
               ["o", "订单", f(hd.o)],
-              ["c", "消耗", f(hd.c)],
+              ["c", "消耗", money(hd.c)],
               ["roi", "ROI", f(hd.roi, 2)],
             ] as const
           ).map(([k, n, v]) => (
@@ -597,8 +604,8 @@ function CreatorOrdersPage() {
       {hot && <span className="text-orange-600">🔥 </span>}
       {f(x.o)}
     </>,
-    f(x.g),
-    x.c ? f(x.c) : "—",
+    money(x.g),
+    x.c ? money(x.c) : "—",
     x.roi == null ? (
       "—"
     ) : (
@@ -985,9 +992,9 @@ function CreatorOrdersPage() {
               aria-label="汇总"
               className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8"
             >
-              {kpi("g", f(tot.g))}
+              {kpi("g", money(tot.g))}
               {kpi("o", f(tot.o))}
-              {kpi("c", f(tot.c))}
+              {kpi("c", money(tot.c))}
               {kpi("roi", f(tot.roi, 2))}
               {plain("CTR", pct(tot.ctr))}
               {plain("CVR", pct(tot.cvr))}
