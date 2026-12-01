@@ -638,15 +638,21 @@ export async function queryRange(
   end: string,
   countries: string[] | null,
 ) {
+  // 优先读缓存函数（1201.418，SQL 未执行时回落 co_query2）
+  const rpcArgs = { p_start: start, p_end: end, p_countries: countries };
+  const cached = await db.rpc("co_query_cached", rpcArgs);
+  const missing = (m: string) => /PGRST202|schema cache|does not exist|Could not find/i.test(m);
   const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
-    db.rpc("co_query2", { p_start: start, p_end: end, p_countries: countries }),
+    cached.error && missing(cached.error.message)
+      ? db.rpc("co_query2", rpcArgs)
+      : Promise.resolve(cached),
     db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
     db
       .from("co_state")
       .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
   ]);
   if (error) {
-    if (/co_query2|PGRST202|schema cache|does not exist/i.test(error.message))
+    if (/co_query2/i.test(error.message) && missing(error.message))
       return queryRangeLegacy(db, start, end, countries);
     throw new Error(error.message);
   }
@@ -664,8 +670,7 @@ export async function queryRange(
       Record<string, [number, number, number]>,
     ];
     const [handle, nick, authorType, sku, pname, vidOwner, ownH, ownN, ownCode] = a.slice(9) as (
-      | string
-      | null
+      string | null
     )[];
     const isOwn =
       (!!ownCode && ownCode.includes("主号")) ||
@@ -704,6 +709,47 @@ export async function queryRange(
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
   };
+}
+
+/**
+ * 返回体压缩（1201.418）：原每行带全部字段（商品名、达人名重复上万次），全站点 7 天约 4–5MB。
+ * 改为 字典 + 紧凑数组：vids[site|vid] = [handle, nick, acct, owner]；spus[spu] = [sku, pname]；
+ * rows = [site, vid, spu, c, g, o, imp, clk, d]，d 按 days 顺序，每天 [o,g,c] 或 0。页面 unpackRows 还原。
+ */
+export function packRows(
+  rows: (Omit<CoRow, "acct" | "d"> & { acct: string; d: Record<string, number[]> })[],
+  start: string,
+  end: string,
+) {
+  const days: string[] = [];
+  for (
+    let t = Date.parse(`${start}T00:00:00Z`);
+    t <= Date.parse(`${end}T00:00:00Z`);
+    t += 86400_000
+  )
+    days.push(new Date(t).toISOString().slice(0, 10));
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const vids: Record<string, [string | null, string | null, string, string | null]> = {};
+  const spus: Record<string, [string, string | null]> = {};
+  const out = rows.map((r) => {
+    vids[`${r.site}|${r.vid}`] ??= [r.handle, r.nick, r.acct, r.owner];
+    spus[r.spu] ??= [r.sku, r.pname];
+    return [
+      r.site,
+      r.vid,
+      r.spu,
+      r2(r.c),
+      r2(r.g),
+      r.o,
+      r.imp,
+      r.clk,
+      days.map((d) => {
+        const v = r.d[d];
+        return v && (v[0] || v[1] || v[2]) ? [v[0], r2(v[1]), r2(v[2])] : 0;
+      }),
+    ];
+  });
+  return { days, vids, spus, rows: out };
 }
 
 async function queryRangeLegacy(

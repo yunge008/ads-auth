@@ -36,13 +36,60 @@ type State = {
   last_error: string | null;
   last_rows: number | null;
 };
+type Packed = {
+  days: string[];
+  vids: Record<string, [string | null, string | null, Row["acct"], string | null]>;
+  spus: Record<string, [string, string | null]>;
+  rows: [
+    string,
+    string,
+    string,
+    number,
+    number,
+    number,
+    number,
+    number,
+    (0 | [number, number, number])[],
+  ][];
+};
+/** 还原服务端 packRows 的紧凑返回体 */
+function unpackRows(p: Packed): Row[] {
+  return p.rows.map(([site, vid, spu, c, g, o, imp, clk, dd]) => {
+    const v = p.vids[`${site}|${vid}`] ?? [null, null, "ext", null];
+    const sp = p.spus[spu] ?? ["", null];
+    const d: Row["d"] = {};
+    dd.forEach((x, i) => {
+      if (x) d[p.days[i]] = x;
+    });
+    return {
+      site,
+      vid,
+      spu,
+      handle: v[0],
+      nick: v[1],
+      acct: v[2],
+      owner: v[3],
+      sku: sp[0],
+      pname: sp[1],
+      c,
+      g,
+      o,
+      imp,
+      clk,
+      d,
+    };
+  });
+}
 type Resp = {
   rows: Row[];
   settings: { t_vid: number; t_cr: number; own_kw: string };
   states: State[];
 };
 
+/** 最近一次「query」各段耗时：服务端 auth/db/pack + 整体（含下载与解析），悬停「更新于」可见 */
+let lastTiming = "";
 async function api<T>(body: Record<string, unknown>): Promise<T> {
+  const t0 = performance.now();
   const res = await fetch("/api/public/hooks/creator-orders", {
     method: "POST",
     headers: {
@@ -53,6 +100,13 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
     body: JSON.stringify(body),
   });
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (body.action === "query") {
+    const st = (res.headers.get("server-timing") ?? "")
+      .replace(/;dur=/g, " ")
+      .replace(/,\s*/g, " · ");
+    lastTiming = `${st}${st ? " · " : ""}total ${Math.round(performance.now() - t0)} ms`;
+    console.info("[creator-orders] query", lastTiming);
+  }
   if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
   return j;
 }
@@ -436,9 +490,9 @@ function CreatorOrdersPage() {
   const days = React.useMemo(() => daysBetween(start, end), [start, end]);
   const load = React.useCallback(() => {
     setLoading(true);
-    api<Resp>({ action: "query", start, end })
+    api<Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed }>({ action: "query", start, end })
       .then((r) => {
-        setData(r);
+        setData({ ...r, rows: r.packed ? unpackRows(r.packed) : (r.rows ?? []) });
         setSetForm(r.settings);
       })
       .catch((e) => toast.error(`读取失败：${(e as Error).message}`))
@@ -866,7 +920,10 @@ function CreatorOrdersPage() {
               {{ data: "数据", set: "设置", help: "说明" }[t]}
             </button>
           ))}
-          <span className="ml-auto pb-2 text-xs text-muted-foreground">
+          <span
+            className="ml-auto pb-2 text-xs text-muted-foreground"
+            title={lastTiming || undefined}
+          >
             {lastOk
               ? `GMV Max 更新于 ${new Date(lastOk).toLocaleString("zh-CN", { hour12: false })}`
               : ""}

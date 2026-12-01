@@ -11,6 +11,7 @@ import {
   adminDb,
   checkCoPasscode,
   enrichNames,
+  packRows,
   queryRange,
   sgDate,
   syncAll,
@@ -24,8 +25,10 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const t0 = Date.now();
         const db = adminDb();
         const authErr = await checkCoPasscode(db, request);
+        const tAuth = Date.now();
         if (authErr) return jsonRes({ error: authErr }, 401);
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         try {
@@ -37,7 +40,31 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 Array.isArray(body.countries) && body.countries.length
                   ? (body.countries as unknown[]).map(String)
                   : null;
-              return jsonRes(await queryRange(db, String(body.start), String(body.end), countries));
+              const r = await queryRange(db, String(body.start), String(body.end), countries);
+              const tDb = Date.now();
+              const payload = JSON.stringify({
+                packed: packRows(r.rows, String(body.start), String(body.end)),
+                settings: r.settings,
+                states: r.states,
+              });
+              // 各段耗时（毫秒）：页面悬停「更新于」可见，便于定位慢在哪
+              const timing = `auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth}, pack;dur=${Date.now() - tDb}`;
+              // gzip（1201.418）：浏览器自动解压；全站点 7 天实测 5.1MB → 0.5MB
+              if (/\bgzip\b/.test(request.headers.get("accept-encoding") ?? ""))
+                return new Response(
+                  new Blob([payload]).stream().pipeThrough(new CompressionStream("gzip")),
+                  {
+                    headers: {
+                      "Content-Type": "application/json",
+                      "Content-Encoding": "gzip",
+                      Vary: "Accept-Encoding",
+                      "Server-Timing": timing,
+                    },
+                  },
+                );
+              return new Response(payload, {
+                headers: { "Content-Type": "application/json", "Server-Timing": timing },
+              });
             }
             case "refresh_step": {
               // 分步：每步 ≤20 秒，页面按 next 续跑（Lovable 服务端单次请求时长有限）
