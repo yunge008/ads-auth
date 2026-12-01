@@ -605,7 +605,12 @@ Deno.serve(async (req) => {
     const action = String(body.action ?? "list");
     const isCron = await cronAuthed(req);
     if (!(isCron && ["refresh", "build_message", "mark_alerted"].includes(action))) {
-      await checkAdminPasscode(req, "settings");
+      // 2026-12-01 页面移到 GMV Max 组「余额预警」：有 balance-alert 或 settings 任一权限即可
+      try {
+        await checkAdminPasscode(req, "balance-alert");
+      } catch {
+        await checkAdminPasscode(req, "settings");
+      }
     }
     const db = admin();
     switch (action) {

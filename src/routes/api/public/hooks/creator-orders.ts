@@ -4,6 +4,8 @@
 //   {action:"refresh_step", cursor}             立即刷新今天和昨天，分步（≤20 秒/步），返回 next 续跑
 //   {action:"names_step", cursor}               给新 VID 补达人名，分步
 //   {action:"settings", t_vid, t_cr, own_kw}    保存爆单门槛 / 官号关键词
+//   {action:"own_status"}                       自有账号表（飞书「发布账号表」）现有数量与最近同步时间
+//   {action:"own_sync"}                         立即同步「发布账号表」（经 cron key 调 feishu-read-editors，免另配页面权限）
 import { createFileRoute } from "@tanstack/react-router";
 import {
   adminDb,
@@ -61,6 +63,40 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 .upsert({ id: 1, t_vid, t_cr, own_kw, updated_at: new Date().toISOString() });
               if (error) throw new Error(error.message);
               return jsonRes({ ok: true, t_vid, t_cr, own_kw });
+            }
+            case "own_status": {
+              const { data, error } = await db
+                .from("co_own_accounts")
+                .select("synced_at")
+                .order("synced_at", { ascending: false });
+              if (error) throw new Error(error.message);
+              return jsonRes({ n: data?.length ?? 0, at: data?.[0]?.synced_at ?? null });
+            }
+            case "own_sync": {
+              const { data: key, error: ke } = await db.rpc("get_gmv_cron_secret");
+              if (ke || !key) throw new Error(`取定时密钥失败：${ke?.message ?? "空"}`);
+              const anon =
+                process.env.SUPABASE_ANON_KEY ?? process.env.SUPABASE_PUBLISHABLE_KEY ?? "";
+              const r = await fetch(
+                `${process.env.SUPABASE_URL}/functions/v1/feishu-read-editors`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "x-cron-key": key as string,
+                    apikey: anon,
+                    Authorization: `Bearer ${anon}`,
+                  },
+                  body: JSON.stringify({ action: "own_accounts" }),
+                  signal: AbortSignal.timeout(60_000),
+                },
+              );
+              const j = (await r.json().catch(() => ({}))) as {
+                own_accounts?: number;
+                error?: string;
+              };
+              if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
+              return jsonRes({ n: j.own_accounts ?? 0 });
             }
             default:
               return jsonRes({ error: "未知 action" }, 400);

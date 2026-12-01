@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiTestRouteImport } from './routes/api-test'
+import { Route as BalanceAlertRouteImport } from './routes/balance-alert'
 import { Route as CommentsRouteImport } from './routes/comments'
 import { Route as ConnectionStatsRouteImport } from './routes/connection-stats'
 import { Route as CreatorOrdersRouteImport } from './routes/creator-orders'
@@ -56,6 +57,11 @@ const IndexRoute = IndexRouteImport.update({
 const ApiTestRoute = ApiTestRouteImport.update({
   id: '/api-test',
   path: '/api-test',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BalanceAlertRoute = BalanceAlertRouteImport.update({
+  id: '/balance-alert',
+  path: '/balance-alert',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CommentsRoute = CommentsRouteImport.update({
@@ -259,6 +265,7 @@ const OauthTtsCallbackAppRoute = OauthTtsCallbackAppRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api-test': typeof ApiTestRoute
+  '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
   '/creator-orders': typeof CreatorOrdersRoute
@@ -299,6 +306,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api-test': typeof ApiTestRoute
+  '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
   '/creator-orders': typeof CreatorOrdersRoute
@@ -340,6 +348,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/api-test': typeof ApiTestRoute
+  '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
   '/creator-orders': typeof CreatorOrdersRoute
@@ -382,6 +391,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/api-test'
+    | '/balance-alert'
     | '/comments'
     | '/connection-stats'
     | '/creator-orders'
@@ -422,6 +432,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/api-test'
+    | '/balance-alert'
     | '/comments'
     | '/connection-stats'
     | '/creator-orders'
@@ -462,6 +473,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/api-test'
+    | '/balance-alert'
     | '/comments'
     | '/connection-stats'
     | '/creator-orders'
@@ -503,6 +515,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ApiTestRoute: typeof ApiTestRoute
+  BalanceAlertRoute: typeof BalanceAlertRoute
   CommentsRoute: typeof CommentsRoute
   ConnectionStatsRoute: typeof ConnectionStatsRoute
   CreatorOrdersRoute: typeof CreatorOrdersRoute
@@ -555,6 +568,13 @@ declare module '@tanstack/react-router' {
       path: '/api-test'
       fullPath: '/api-test'
       preLoaderRoute: typeof ApiTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/balance-alert': {
+      id: '/balance-alert'
+      path: '/balance-alert'
+      fullPath: '/balance-alert'
+      preLoaderRoute: typeof BalanceAlertRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/comments': {
@@ -815,6 +835,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ApiTestRoute: ApiTestRoute,
+  BalanceAlertRoute: BalanceAlertRoute,
   CommentsRoute: CommentsRoute,
   ConnectionStatsRoute: ConnectionStatsRoute,
   CreatorOrdersRoute: CreatorOrdersRoute,

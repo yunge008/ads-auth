@@ -26,6 +26,7 @@ import {
 import { Check, Pencil, RotateCw, Save, Table2, X } from "lucide-react";
 import { toast } from "sonner";
 import { type FeishuSheetConfig, feishuAction } from "@/lib/attributionApi";
+import { Bullets, HelpTip, Section } from "@/components/gmv-max/HelpTip";
 
 /** 按飞书表格名分组、组内按 sort_order：同一个表格的 sheet 要挨在一起。名称留空（还没提供的表）排最后。 */
 function sortRows(rows: FeishuSheetConfig[]): FeishuSheetConfig[] {
@@ -105,18 +106,48 @@ export function FeishuSheetConfigPanel() {
       <CardHeader className="pb-3">
         <CardTitle className="text-base flex items-center gap-2">
           <Table2 className="h-4 w-4" />飞书表名称
+          <HelpTip label="飞书表名称" wide>
+            <Section title="用途">
+              <Bullets
+                items={[
+                  "系统读写的全部飞书表格 / sheet 都在此",
+                  "飞书改表名 → 这里改一行 · 不改代码、不重新部署",
+                ]}
+              />
+            </Section>
+            <Section title="匹配">
+              <Bullets
+                items={[
+                  "sheet 名去空白后精确匹配，不猜别名",
+                  "对不上 → 直接报错并列出该表现有 sheet",
+                  "表格名或 sheet 名留空 = 未提供，不参与匹配",
+                ]}
+              />
+            </Section>
+            <Section title="每人一张的模板">
+              <Bullets
+                items={[
+                  <>{"{}"} 占位符 = 同事姓名：建联-{"{同事姓名}"} → 建联-阿南</>,
+                  "改模板一行 → 全员生效",
+                  "人员表单独填了 sheet 名的人不受模板影响",
+                ]}
+              />
+            </Section>
+            <Section title="只读与写回">
+              <Bullets
+                items={[
+                  <>
+                    <Badge variant="outline" className="h-4 px-1 text-[10px]">读写</Badge> = 系统会写回，手填内容可能被覆盖
+                  </>,
+                  "读取列范围、列映射写死在代码里，改这里不生效",
+                ]}
+              />
+            </Section>
+            <Section title="改名后">
+              <Bullets items={["保存后库内已有数据自动跟着改名，不丢、不重复"]} />
+            </Section>
+          </HelpTip>
         </CardTitle>
-        <p className="text-xs text-muted-foreground">
-          系统读写的全部飞书表格与 sheet 都在这里。<b>飞书那边改了表名，来这里改一行即可</b>，不用改代码、不用重新部署。
-          sheet 名称按去空白后<b>精确匹配</b>，对不上会直接报错并列出该表格现有的 sheet —— 不做别名猜测，猜错比报错更难查。
-          带 <Badge variant="outline" className="h-4 px-1 text-[10px]">读写</Badge> 的表系统会写回去，人工手填的内容可能被覆盖。
-          <b>读取列范围与列映射只读</b>：它们写死在解析代码里，改这里不改变实际读取行为。
-          表格名称或 sheet 名称留空的行 = <b>还没提供给系统</b>，不参与匹配，填上并保存后才生效。
-          带 <code>{"{}"}</code> 占位符的是<b>每人一张的 sheet 模板</b>：
-          占位符会被换成姓名（<code>建联-{"{"}同事姓名{"}"}</code> → <code>建联-阿南</code>）。
-          飞书整批改名时<b>改这一行就全员生效</b>；在「人员表」里单独填了 sheet 名的人不受模板影响。
-          改完保存后，库里原有数据会<b>自动跟着改名</b>，不会丢也不会留下重复。
-        </p>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">

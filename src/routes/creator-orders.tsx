@@ -438,6 +438,15 @@ function CreatorOrdersPage() {
       .finally(() => setLoading(false));
   }, [start, end]);
   React.useEffect(load, [load]);
+  const [own, setOwn] = React.useState<{ n: number; at: string | null } | null>(null);
+  const loadOwn = React.useCallback(() => {
+    api<{ n: number; at: string | null }>({ action: "own_status" })
+      .then(setOwn)
+      .catch(() => setOwn(null));
+  }, []);
+  React.useEffect(() => {
+    if (tab === "set") loadOwn();
+  }, [tab, loadOwn]);
 
   const allSites = React.useMemo(() => {
     const s = new Set<string>([
@@ -1115,7 +1124,34 @@ function CreatorOrdersPage() {
                 保存
               </button>
             </div>
-            <div className="flex items-center gap-3 pt-2">
+            <div className="flex items-center gap-3 border-t pt-3">
+              <h3 className="font-medium">自有账号</h3>
+              <Help text="飞书剪辑素材登记表「发布账号表」A 区域 · D 用户名 · E 昵称；代号含「主号」= 官号，其余 = 自有渠道号；每晚 23:00 自动同步" />
+              <span className="text-muted-foreground tabular-nums">
+                {own
+                  ? `${own.n} 个${own.at ? ` · ${new Date(own.at).toLocaleString("zh-CN", { hour12: false })}` : ""}`
+                  : ""}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                className="ml-auto h-8 rounded-md border px-3 hover:bg-muted disabled:opacity-60"
+                onClick={() => {
+                  setBusy(true);
+                  api<{ n: number }>({ action: "own_sync" })
+                    .then((r) => {
+                      toast.success(`已同步 ${r.n} 个自有账号`);
+                      loadOwn();
+                      load();
+                    })
+                    .catch((e) => toast.error(`同步失败：${(e as Error).message}`))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                立即同步
+              </button>
+            </div>
+            <div className="flex items-center gap-3 border-t pt-3">
               <h3 className="font-medium">各广告户同步</h3>
               <button
                 type="button"
