@@ -141,8 +141,10 @@ async function tokenWorking(db: SupabaseClient, advId: string): Promise<string> 
   let last = "";
   for (const t of tokens) {
     try {
+      // filtering 必填（1201.445：漏了它首轮报「parameter "filtering" is required」）
       await ttGet(t, "/gmv_max/campaign/get/", {
         advertiser_id: advId,
+        filtering: JSON.stringify({ gmv_max_promotion_types: ["PRODUCT_GMV_MAX"] }),
         page: "1",
         page_size: "1",
       });
