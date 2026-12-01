@@ -4338,6 +4338,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      attr_ctx_for_keys: {
+        Args: { _names: string[]; _vids: string[] }
+        Returns: Json
+      }
       attribution_agg_move_zero: { Args: { _month: string }; Returns: number }
       attribution_apply_run: {
         Args: { _month: string; _run_id: string }
