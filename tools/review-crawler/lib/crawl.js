@@ -20,6 +20,34 @@ export async function prepareContext(context) {
   await context.addInitScript({ content: HOOK });
 }
 
+/** 打开/刷新评价页：Seller Center 加载中常自行跳转（net::ERR_ABORTED / frame detached），视为正常，等页面落定；真失败重试 3 次 */
+async function nav(page, url, log = () => {}) {
+  for (let i = 1; i <= 3; i++) {
+    // 给当前文档打标记：中断后标记还在 = 没换成新页面（仍是旧页），不能当成功
+    const mark = `nav${Date.now()}${i}`;
+    await page.evaluate((m) => { window.__rcNavMark = m; }, mark).catch(() => {});
+    try {
+      if (url) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
+      else await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+      return;
+    } catch (e) {
+      const msg = String(e?.message || e).split("\n")[0];
+      if (!/ERR_ABORTED|frame was detached|interrupted by another navigation/i.test(msg) && i === 3) throw e;
+      await page.waitForLoadState("domcontentloaded", { timeout: 30000 }).catch(() => {});
+      await sleep(3000);
+      const here = page.url(), samePage = !url || (() => { try { return new URL(here).pathname === new URL(url).pathname; } catch { return false; } })();
+      const fresh = await page.evaluate((m) => window.__rcNavMark !== m, mark).catch(() => false);
+      if (/ERR_ABORTED|frame was detached|interrupted by another navigation/i.test(msg) && here.startsWith("http") && samePage && fresh) {
+        log(`页面加载中跳转（${msg.slice(0, 60)}），当前 ${page.url().split("?")[0]}，继续`);
+        return;
+      }
+      if (/login|passport|account\/register/i.test(here)) throw new CrawlError(`评价页跳到了登录页（${here.split("?")[0]}）：请在紫鸟里手动登录一次该店铺 Seller Center`);
+      if (i === 3) throw e;
+      log(`打开评价页失败（${msg.slice(0, 80)}），第 ${i} 次重试`);
+    }
+  }
+}
+
 async function inject(page) {
   // evaluate 走 CDP，不受页面 CSP 限制；监听已装则跳过（版本判断在 hook 内）
   await page.evaluate(HOOK);
@@ -116,7 +144,7 @@ const PAGE_FNS = `(() => {
 
 /** 打开评价页，等负责人在页面上选「评价时间」并查询，学出时间字段的位置 */
 export async function learnTime(page, { url, log = console.log, timeoutMs = 300000 }) {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await nav(page, url, log);
   await inject(page);
   const base = await waitTemplate(page, log);
   await inject(page);
@@ -175,7 +203,7 @@ export async function pageDay(page, offsetDays) {
  * 返回 { rows, complete, info }；complete=false 时不要入库（入库会整段替换该日期段）。
  */
 export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs = 800, reloadEvery = 50, learned = {}, log = console.log }) {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await nav(page, url, log);
   await inject(page);
   let template = await waitTemplate(page, log);
   await inject(page);
@@ -199,7 +227,7 @@ export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs 
   const reloadIfNeeded = async () => {
     if (!reloadEvery || pages % reloadEvery !== 0) return;
     log(`已翻 ${pages} 页，刷新评价页释放内存`);
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+    await nav(page, null, log);
     await inject(page);
     await waitTemplate(page, log).catch(() => {}); // 模板沿用第一次的，刷新只为页面内存与签名状态
     await inject(page);
@@ -224,7 +252,7 @@ export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs 
       const wait = [5000, 15000, 30000, 60000][attempt];
       log(`第 ${p} 页失败（${last}），${wait / 1000} 秒后刷新页面重试`);
       await sleep(wait);
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+      await nav(page, null, log);
       await inject(page);
       await waitTemplate(page, log).catch(() => {});
       await inject(page);

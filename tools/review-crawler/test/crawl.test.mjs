@@ -33,6 +33,7 @@ load(${withTime ? `{ review_time_start: ${BASE}, review_time_end: ${BASE + 7 * 8
 </script></body></html>`;
 
 let mode = {};
+let abortNav = 0;
 async function api(route) {
   const url = new URL(route.request().url());
   const body = JSON.parse(route.request().postData() || "{}");
@@ -58,6 +59,7 @@ test("crawlRange", async (t) => {
   await context.route(`${SELLER}/**`, (route) => {
     const u = new URL(route.request().url());
     if (u.pathname.startsWith("/api/")) return api(route);
+    if (abortNav > 0) { abortNav--; return route.abort("aborted"); }
     return route.fulfill({ status: 200, contentType: "text/html", body: pageHtml(withTime) });
   });
   const page = await context.newPage();
@@ -78,6 +80,14 @@ test("crawlRange", async (t) => {
     const withImg = p.texts.find((x) => x.imgs);
     assert.match(withImg.imgs[0][0], /thumb/); assert.match(withImg.imgs[0][1], /origin/);
     assert.equal(p.skuSpecs[0].spec, "AR402+AR406");
+  });
+
+  await t.test("打开评价页被中断（net::ERR_ABORTED）→ 重试后继续", async () => {
+    make(300); mode = {}; withTime = true; abortNav = 2;
+    const r = await run("2026-11-01", "2026-11-30");
+    assert.equal(abortNav, 0);
+    assert.equal(r.complete, true);
+    assert.equal(r.rows.length, expectIn("2026-11-01", "2026-11-30").length);
   });
 
   await t.test("签名参数重复会被拒 → 自动改为去除签名参数重放", async () => {
