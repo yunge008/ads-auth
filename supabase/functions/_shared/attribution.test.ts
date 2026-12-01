@@ -766,3 +766,17 @@ Deno.test("建联归属：只发样没回收素材的 BD 不参与；回收过�
   const { owners } = resolveOwnership(g, "NICKNAME");
   assertEquals(owners.map((o) => [o.matchKey, o.ownerBd, o.firstDate]), [["kuya", "B", "2026-02-01"]]);
 });
+
+Deno.test("自有账号：BD 的 VID 登记不算（只认剪辑）→ 没剪辑登记就是 OWN", () => {
+  const ctx = wlCtx([], {
+    vidRegs: new Map([
+      ["1", [{ staff: "阿木", role: "BD", registerDate: "2025-06-05", country: "PH" }]],
+      ["2", [{ staff: "阿木", role: "BD", registerDate: "2025-06-05", country: "PH" }, { staff: "小莫", role: "EDITOR", registerDate: "2025-06-06", country: "PH" }]],
+      ["3", [{ staff: "阿木", role: "BD", registerDate: "2025-06-05", country: "PH" }]],
+    ]),
+    ownAccounts: new Set([identityKey("PH", "accessoryplug")]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", vid: "1", accountName: "Accessoryplug" }), wlRow({ key: "b", vid: "2", accountName: "Accessoryplug" }), wlRow({ key: "c", vid: "3", accountName: "realcreator" })], ctx).rows;
+  const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
+  assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["OWN", "小莫", "阿木"]);
+});

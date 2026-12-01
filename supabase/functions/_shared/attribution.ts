@@ -802,8 +802,12 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       continue;
     }
     const regsAll = row.vid ? ctx.vidRegs.get(row.vid) : undefined;
-    // 白名单「不归给 B」：B 的登记不参与 VID 匹配
-    const regs = regsAll && excluded.size ? regsAll.filter((r) => !wlExcluded(excluded, r.staff)) : regsAll;
+    // 白名单「不归给 B」：B 的登记不参与 VID 匹配；
+    // 自有账号的素材只认剪辑登记，BD 的 VID 登记一律不算（1201.436，负责人 2026-12-01：自有号不会出现 BD）
+    const own = isOwnRow(row);
+    const regs = regsAll && (excluded.size || own)
+      ? regsAll.filter((r) => !wlExcluded(excluded, r.staff) && (!own || r.role === "EDITOR"))
+      : regsAll;
     if (regs?.length) {
       const picked = pickVidOwner(row.vid, regs, ctx, row.country);
       if (picked.review) reviewByKey.set(picked.review.reviewKey, picked.review);
