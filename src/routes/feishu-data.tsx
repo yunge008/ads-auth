@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { invokeFn } from "@/lib/api";
 import { toast } from "sonner";
 import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
+import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/feishu-data")({
   head: () => ({ meta: [{ title: "已获取数据查阅 - TikTok授权工具" }] }),
@@ -89,7 +90,7 @@ function SkuPreview() {
     <PreviewCard title={`SKU匹配（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage}>
       <Table>
         <TableHeader><TableRow><TableHead>国家</TableHead><TableHead>商品ID</TableHead><TableHead>商品名称</TableHead><TableHead>SKU ID</TableHead><TableHead>商家SKU</TableHead><TableHead>更新时间</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map((r, i) => <TableRow key={`${r.product_id}-${r.merchant_sku}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.product_id}</TableCell><TableCell>{r.product_name ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.sku_id ?? "—"}</TableCell><TableCell>{r.merchant_sku ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}</TableBody>
+        <TableBody>{rows.map((r, i) => <TableRow key={`${r.product_id}-${r.merchant_sku}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.product_id}</TableCell><TableCell><ListingTitle title={r.product_name} fallback="—" /></TableCell><TableCell className="font-mono text-xs">{r.sku_id ?? "—"}</TableCell><TableCell>{r.merchant_sku ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}</TableBody>
       </Table>
     </PreviewCard>
   );

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
+import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/creator-orders")({
   head: () => ({ meta: [{ title: "达人出单日报 - TikTok授权工具" }] }),
@@ -671,7 +672,7 @@ function CreatorOrdersPage() {
           className="truncate text-[11.5px] text-muted-foreground"
           title={r.pname ?? undefined}
         >
-          {r.pname ?? ""}
+          <ListingTitle title={r.pname} />
         </small>
       </span>
     );

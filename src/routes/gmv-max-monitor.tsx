@@ -5,6 +5,7 @@ import * as XLSX from "xlsx";
 import { Download, Play, RefreshCw } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
+import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/gmv-max-monitor")({
   head: () => ({ meta: [{ title: "GMV MAX监控规则 - TikTok授权工具" }] }),
@@ -352,7 +353,7 @@ function MonitorPage() {
                         {a.pid_more ? <span className="text-muted-foreground"> +{a.pid_more}</span> : null}
                       </td>
                       <td className={td}>
-                        <div className="max-w-64 truncate" title={a.title}>{a.title}</div>
+                        <div className="max-w-64 truncate" title={a.title}><ListingTitle title={a.title} /></div>
                       </td>
                       <td className={`${td} whitespace-nowrap`}>
                         {a.sku}
@@ -409,7 +410,7 @@ function MonitorPage() {
                             <tr key={p.pid} className="border-t first:border-t-0">
                               <td className="px-2 py-0.5 tabular-nums">{p.pid}</td>
                               <td className="px-2 py-0.5">{p.sku}</td>
-                              <td className="max-w-48 truncate px-2 py-0.5 text-muted-foreground" title={p.title}>{p.title}</td>
+                              <td className="max-w-48 truncate px-2 py-0.5 text-muted-foreground" title={p.title}><ListingTitle title={p.title} /></td>
                               <td className="max-w-32 truncate px-2 py-0.5 text-muted-foreground" title={p.from}>{p.from}</td>
                               <td className="px-2 py-0.5 text-right tabular-nums">{f(p.c)}</td>
                               <td className="px-2 py-0.5 text-right tabular-nums">{f(p.roi)}</td>

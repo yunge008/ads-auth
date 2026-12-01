@@ -1,6 +1,7 @@
 import * as React from "react";
 import { CircleHelp } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ListingTitle } from "@/components/ListingTitle";
 
 // 星级语义色（好→差），两种主题下都可读
 export const STAR_COLORS = ["#dc2626", "#f97316", "#eab308", "#84cc16", "#16a34a"] as const;
@@ -102,23 +103,17 @@ export function shortSku(sku: string | null | undefined): string {
   const m = first.match(/^([A-Za-z]{1,4})(\d{3,4})/) ?? first.match(/\b([A-Za-z]{2,4})(\d{3,4})\b/);
   return m ? `${m[1].toUpperCase()}${m[2]}` : first;
 }
-/** listing 名称以 . ' ’ ‘ | ~ 结尾时，前面加【符号-链接】提示 */
-export function titleMark(title: string | null | undefined): string | null {
-  const t = String(title ?? "").trim();
-  const ch = t.slice(-1);
-  return ch && ".'’‘|~".includes(ch) ? `【${ch}-链接】` : null;
-}
+export { titleMark } from "@/components/ListingTitle";
 
 /** 链接标识：简写 SKU（悬停看全部 SKU）+ listing 名称（放不下省略，悬停看全名）+ 商品 ID */
 export function ListingLabel({ sku, title, pid, showPid = true, className = "" }: { sku: string | null; title?: string | null; pid: string; showPid?: boolean; className?: string }) {
-  const mark = titleMark(title);
   return (
     <div className={`min-w-0 ${className}`}>
       <div className="flex min-w-0 items-baseline gap-1.5">
         <span className="max-w-[9rem] shrink-0 truncate font-medium" title={sku ?? ""}>{shortSku(sku) || "—"}</span>
         {title && (
           <span className="truncate text-muted-foreground" title={title}>
-            {mark && <span className="text-amber-600">{mark}</span>}{title}
+            <ListingTitle title={title} />
           </span>
         )}
       </div>
