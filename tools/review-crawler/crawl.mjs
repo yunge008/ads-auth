@@ -45,8 +45,9 @@ if (flag("--list-stores")) {
 async function main() {
 
 const sites = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
-const stores = (cfg.stores || []).filter((s) => s.enabled !== false && (!sites.length || sites.includes(String(s.site).toUpperCase())));
-if (!stores.length) { console.error("没有要跑的店铺（检查 config.stores 与 --site）"); return finish(2); }
+// 不带 --site：跑全部 "enabled" 不为 false 的店铺（计划任务用）；带 --site：只跑点名的站点，不管 enabled
+const stores = (cfg.stores || []).filter((s) => (sites.length ? sites.includes(String(s.site).toUpperCase()) : s.enabled !== false));
+if (!stores.length) { console.error(sites.length ? `config.stores 里没有站点 ${sites.join("、")}（看 "site" 是否写对）` : "config.stores 里没有启用的店铺（都写了 \"enabled\": false）"); return finish(2); }
 const learnFile = path.join(here, "time-fields.json");
 const learned = fs.existsSync(learnFile) ? JSON.parse(fs.readFileSync(learnFile, "utf8")) : {};
 const learnMode = flag("--learn-time");

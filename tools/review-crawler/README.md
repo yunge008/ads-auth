@@ -21,7 +21,7 @@
    - `ziniao.client_path`：紫鸟程序路径（桌面快捷方式右键 → 属性 → 目标）；`company` / `username` / `password`。
    - `ads_auth.account_name` / `passcode`：第 5 步的账号名和密码（其余两项不用改）。
    - `feishu_webhook`：失败提醒的飞书机器人地址（可空）。
-   - `stores`：每个店铺一行。`ziniao_store` = 紫鸟里的店铺名（第 7 步列出来复制）；`url` = 在该店铺窗口打开评价页后地址栏的地址；`site` 用系统站点代码（PH / TH / VN / MY / SG / JP / US / MX-AR / MX-NE / MX-SJ）；暂时不跑的写 `"enabled": false`。
+   - `stores`：每个店铺一行。`ziniao_store` = 紫鸟里的店铺名（第 7 步列出来复制）；`url` = 在该店铺窗口打开评价页后地址栏的地址；`site` 用系统站点代码（PH / TH / VN / MY / SG / JP / US / MX-AR / MX-NE / MX-SJ）；`"enabled": false` = 每天的计划任务（不带 `--site`）跳过这个店；用 `--site` 点名时照样会跑，方便先逐个试跑。站点代码必须是「评论查看」里已有的：PH / PH2 / TH / VN / MY / SG / JP / US / MX-AR / MX-NE / MX-SJ。
 7. 列出紫鸟店铺名：
    ```bat
    node crawl.mjs --list-stores
