@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { parseCrawlFile, type CrawlParsed } from "@/lib/reviewCrawl";
-import { reviewsApi, type CrawlRun, type Meta, type Reconcile } from "@/lib/reviewsApi";
+import { reviewsApi, type CrawlRun, type Meta, type Reconcile, type Upload as UploadRec } from "@/lib/reviewsApi";
 import { Help, Pager, useFitRows } from "./shared";
 
 const DAILY_CHUNK = 4000;
@@ -20,6 +20,7 @@ const BYTES_PER_TEXT = 350;
 export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: () => void }) {
   const [parsed, setParsed] = React.useState<CrawlParsed[]>([]);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [uploadVer, setUploadVer] = React.useState(0); // 手动上传后刷新「紫鸟爬取记录」
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   const pick = async (files: FileList | null) => {
@@ -58,6 +59,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
         await reviewsApi.uploadEnd(p.shop_key, upload_id);
       }
       toast.success(`已入库 ${parsed.length} 个文件`);
+      setUploadVer((v) => v + 1);
       setParsed([]);
       onChanged();
     } catch (e) {
@@ -77,7 +79,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
         <TabsTrigger value="upload">上传评论表</TabsTrigger>
         <TabsTrigger value="crawl">紫鸟爬取记录</TabsTrigger>
       </TabsList>
-      <TabsContent value="crawl" className="mt-0"><CrawlRuns /></TabsContent>
+      <TabsContent value="crawl" className="mt-0"><CrawlRuns ver={uploadVer} /></TabsContent>
       <TabsContent value="upload" className="mt-0">
     <div className="grid gap-3">
       <Card><CardContent className="p-3 grid gap-3">
@@ -168,28 +170,37 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
   );
 }
 
-// 紫鸟爬取记录：行 = 日期（新→旧），列 = 站点；PHL 不采集（评论查看无此站点）
+// 紫鸟爬取记录：行 = 日期（新→旧），列 = 站点。格子 = 自动采集结果；当天手动上传评论表的也计入（蓝色）。
+// 从没有自动采集记录的站点（未接入，如 PHL）空格显示「-」。
 const CRAWL_SITES = ["PH", "PH2", "PHL", "TH", "VN", "MY", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ"] as const;
-const NOT_CRAWLED = new Set(["PHL"]);
+const sgDay = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 10);
+const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(11, 16);
+type DayCell = { run?: CrawlRun; ups: UploadRec[] };
 
-function CrawlRuns() {
-  const [rows, setRows] = React.useState<CrawlRun[] | null>(null);
+function CrawlRuns({ ver }: { ver: number }) {
+  const [data, setData] = React.useState<{ rows: CrawlRun[]; uploads: UploadRec[] } | null>(null);
   const boxRef = React.useRef<HTMLDivElement>(null);
   const per = useFitRows(boxRef, 37, 100);
   const [page, setPage] = React.useState(0);
-  const load = React.useCallback(() => {
-    reviewsApi.crawlRuns().then((r) => setRows(r.rows)).catch((e) => { toast.error((e as Error).message); setRows([]); });
-  }, []);
-  React.useEffect(load, [load]);
-  const days = React.useMemo(() => {
-    const m = new Map<string, Map<string, CrawlRun>>();
-    for (const r of rows ?? []) {
-      if (!m.has(r.d)) m.set(r.d, new Map());
-      m.get(r.d)!.set(r.shop_key, r);
-    }
-    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  }, [rows]);
-  React.useEffect(() => setPage(0), [per, rows]);
+  React.useEffect(() => {
+    reviewsApi.crawlRuns().then(setData).catch((e) => { toast.error((e as Error).message); setData({ rows: [], uploads: [] }); });
+  }, [ver]);
+  const { days, connected } = React.useMemo(() => {
+    const m = new Map<string, Map<string, DayCell>>();
+    const cell = (d: string, k: string) => {
+      if (!m.has(d)) m.set(d, new Map());
+      const row = m.get(d)!;
+      if (!row.has(k)) row.set(k, { ups: [] });
+      return row.get(k)!;
+    };
+    for (const r of data?.rows ?? []) cell(r.d, r.shop_key).run = r;
+    for (const u of data?.uploads ?? []) cell(sgDay(u.created_at), u.shop_key).ups.push(u);
+    return {
+      days: [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])),
+      connected: new Set((data?.rows ?? []).map((r) => r.shop_key)),
+    };
+  }, [data]);
+  React.useEffect(() => setPage(0), [per, data]);
   const pages = Math.max(1, Math.ceil(days.length / per));
   const shown = days.slice(page * per, page * per + per);
 
@@ -200,17 +211,17 @@ function CrawlRuns() {
           <colgroup><col style={{ width: 104 }} />{CRAWL_SITES.map((k) => <col key={k} />)}</colgroup>
           <TableHeader><TableRow>
             <TableHead>
-              <span className="inline-flex items-center gap-1">日期<Help label="紫鸟爬取记录说明" text={["日期 = 采集当天（新加坡时间）", "数字 = 入库评价条数（采集日期段内）", "红色 = 失败，悬停看原因", "同一天重跑只留最后一次", "试跑（--dry-run）不记录", "PHL：评论查看无此站点，不采集"]} /></span>
+              <span className="inline-flex items-center gap-1">日期<Help label="紫鸟爬取记录说明" text={["日期 = 采集 / 上传当天（新加坡时间）", "黑色数字 = 紫鸟自动采集入库条数", "蓝色数字 = 当天手动上传评论表入库条数", "红色 = 自动采集失败，悬停看原因", "- = 未接入自动采集的站点（可手动上传）", "同一天重跑只留最后一次；试跑不记录"]} /></span>
             </TableHead>
             {CRAWL_SITES.map((k) => <TableHead key={k} className="text-center">{k}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
-            {rows === null && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">加载中…</TableCell></TableRow>}
-            {rows !== null && !days.length && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">暂无记录</TableCell></TableRow>}
+            {data === null && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">加载中…</TableCell></TableRow>}
+            {data !== null && !days.length && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">暂无记录</TableCell></TableRow>}
             {shown.map(([d, m]) => (
               <TableRow key={d}>
                 <TableCell className="whitespace-nowrap">{d}</TableCell>
-                {CRAWL_SITES.map((k) => <TableCell key={k} className="text-center p-1"><CrawlCell site={k} d={d} r={m.get(k)} /></TableCell>)}
+                {CRAWL_SITES.map((k) => <TableCell key={k} className="text-center p-1"><CrawlCell site={k} d={d} c={m.get(k)} connected={connected.has(k)} /></TableCell>)}
               </TableRow>
             ))}
           </TableBody>
@@ -221,28 +232,35 @@ function CrawlRuns() {
   );
 }
 
-function CrawlCell({ site, d, r }: { site: string; d: string; r?: CrawlRun }) {
-  if (NOT_CRAWLED.has(site)) return <span className="text-muted-foreground" aria-label={`${site} 不采集`}>-</span>;
-  if (!r) return <span className="sr-only">{`${d} ${site} 无记录`}</span>;
-  const time = new Date(r.updated_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Singapore" });
-  const lines = [
-    r.range_from && r.range_to ? `日期段 ${r.range_from} ~ ${r.range_to}` : null,
-    r.ok ? `入库 ${r.rows_in_range ?? 0} · 接口返回 ${r.rows_total ?? 0} · 留言 ${r.texts ?? 0} · 商品 ${r.products ?? 0}` : r.msg,
-    `${time}${r.runs > 1 ? ` · 当天第 ${r.runs} 次` : ""}`,
-  ].filter(Boolean) as string[];
-  const label = `${d} ${site} ${r.ok ? `${r.rows_in_range ?? 0} 条` : "失败"}：${lines.join("；")}`;
-  return <CrawlTip label={label} lines={lines} ok={r.ok} text={r.ok ? (r.rows_in_range ?? 0).toLocaleString() : "失败"} />;
+function CrawlCell({ site, d, c, connected }: { site: string; d: string; c?: DayCell; connected: boolean }) {
+  const r = c?.run, ups = c?.ups ?? [];
+  if (!r && !ups.length) return connected
+    ? <span className="sr-only">{`${d} ${site} 无记录`}</span>
+    : <span className="text-muted-foreground" aria-label={`${site} 未接入自动采集`}>-</span>;
+  const lines: string[] = [];
+  if (r) {
+    if (r.range_from && r.range_to) lines.push(`自动采集 ${r.range_from} ~ ${r.range_to}`);
+    lines.push(r.ok ? `入库 ${r.rows_in_range ?? 0} · 接口返回 ${r.rows_total ?? 0} · 留言 ${r.texts ?? 0} · 商品 ${r.products ?? 0}` : `失败：${r.msg ?? ""}`);
+    lines.push(`${sgTime(r.updated_at)}${r.runs > 1 ? ` · 当天第 ${r.runs} 次` : ""}`);
+  }
+  for (const u of ups) lines.push(`手动上传 ${u.file_name} · ${u.range_from} ~ ${u.range_to} · 入库 ${u.rows_in_range.toLocaleString()}${u.status === "READY" ? "" : "（未完成）"} · ${u.uploaded_by ?? ""} ${sgTime(u.created_at)}`);
+  const upN = ups.reduce((a, u) => a + (u.rows_in_range || 0), 0);
+  const kind = r ? (r.ok ? "auto" : "fail") : "manual";
+  const text = r ? (r.ok ? (r.rows_in_range ?? 0).toLocaleString() : "失败") : upN.toLocaleString();
+  const label = `${d} ${site}：${lines.join("；")}`;
+  return <CrawlTip label={label} lines={lines} kind={kind} text={text} extra={r && ups.length ? `+${upN.toLocaleString()}` : ""} />;
 }
 
 /** 悬停、键盘聚焦、点按（手机）都能显示明细 */
-function CrawlTip({ label, lines, ok, text }: { label: string; lines: string[]; ok: boolean; text: string }) {
+function CrawlTip({ label, lines, kind, text, extra }: { label: string; lines: string[]; kind: "auto" | "fail" | "manual"; text: string; extra: string }) {
   const [open, setOpen] = React.useState(false);
+  const cls = kind === "fail" ? "bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400"
+    : kind === "manual" ? "text-blue-600 hover:bg-muted dark:text-blue-400" : "hover:bg-muted";
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} onClick={() => setOpen((o) => !o)}
-          className={`w-full rounded px-1 py-0.5 ${ok ? "hover:bg-muted" : "bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400"}`}>
-          {text}
+        <button type="button" aria-label={label} onClick={() => setOpen((o) => !o)} className={`w-full rounded px-1 py-0.5 ${cls}`}>
+          {text}{extra && <span className="ml-1 text-xs text-blue-600 dark:text-blue-400">{extra}</span>}
         </button>
       </TooltipTrigger>
       <TooltipContent className="max-w-sm text-xs leading-relaxed">

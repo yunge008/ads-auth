@@ -20,7 +20,7 @@ export type CrawlParsed = {
 
 const ymd = (s: string) => `20${s.slice(0, 2)}-${s.slice(2, 4)}-${s.slice(4, 6)}`;
 export function parseFileName(name: string): { shop_key: string; from: string; to: string } | null {
-  const m = name.replace(/\.(xlsx|xls|csv)$/i, "").match(/^\s*([A-Za-z]{2}\d?(?:-[A-Za-z]{2})?)\s+(?:ALL\s+)?(\d{6})-(\d{6})/i);
+  const m = name.replace(/\.(xlsx|xls|csv)$/i, "").match(/^\s*([A-Za-z]{2,3}\d?(?:-[A-Za-z]{2})?)\s+(?:ALL\s+)?(\d{6})-(\d{6})/i);
   if (!m) return null;
   return { shop_key: m[1].toUpperCase(), from: ymd(m[2]), to: ymd(m[3]) };
 }

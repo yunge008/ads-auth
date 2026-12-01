@@ -52,7 +52,7 @@ export const reviewsApi = {
   skuTable: (site: string, pid: string, from: string, to: string) => call<SkuTable>({ action: "sku_table", site, product_id: pid, from, to }),
   uploadTexts: (shop_key: string, rows: unknown[]) => call<{ rows: number }>({ action: "upload_texts", shop_key, rows }, 120_000),
   uploadEnd: (shop_key: string, upload_id: string) => call<{ crawl_from: string; crawl_until: string }>({ action: "upload_end", shop_key, upload_id }),
-  crawlRuns: () => call<{ rows: CrawlRun[] }>({ action: "crawl_runs" }),
+  crawlRuns: () => call<{ rows: CrawlRun[]; uploads: Upload[] }>({ action: "crawl_runs" }),
   reconcile: (shop_key: string, product_ids: string[]) => call<Reconcile>({ action: "reconcile", shop_key, product_ids }, 150_000),
   step: (shop_key: string) => call<{ finished: boolean; results: { shop: string; done: boolean; idx: number; total: number; calls: number; bf_done: boolean; bf_idx: number; titles_left: number; error?: string }[] }>({ action: "step", shop_key }, 150_000),
 };

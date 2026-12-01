@@ -19,7 +19,7 @@ export const Route = createFileRoute("/reviews")({
 });
 
 // Listing 评价监控（docs/LISTING_REVIEWS_PLAN.md）
-const SITES = ["PH", "TH", "MY", "VN", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ", "PH2"];
+const SITES = ["PH", "TH", "MY", "VN", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ", "PH2", "PHL"];
 const PRESETS = [7, 30, 90, 180];
 const chip = (on: boolean) =>
   `h-7 rounded-full border px-3 text-xs transition-colors ${on ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-muted"}`;

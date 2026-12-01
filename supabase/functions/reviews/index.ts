@@ -387,7 +387,7 @@ async function reconcile(b: Record<string, unknown>) {
 // ── 上传（网页端解析抓取表后分片调用）─────────────────────────────────────
 async function uploadBegin(b: Record<string, unknown>, who: string) {
   const key = String(b.shop_key ?? "").toUpperCase();
-  if (!/^[A-Z]{2}\d?(-[A-Z]{2})?$/.test(key)) bad("站点无效");
+  if (!/^[A-Z]{2,3}\d?(-[A-Z]{2})?$/.test(key)) bad("站点无效"); // 含 PHL（本土店，手动上传）
   const from = asDate(b.range_from, "range_from");
   const to = asDate(b.range_to, "range_to");
   const db = admin();
@@ -509,7 +509,13 @@ async function crawlRuns() {
     .select("d,shop_key,ok,rows_in_range,rows_total,texts,products,range_from,range_to,msg,runs,updated_at")
     .gte("d", since).order("d", { ascending: false }).limit(5000);
   if (error) throw error;
-  return { rows: data ?? [] };
+  // 手动上传的评论表也计入（自动采集的上传已在 review_crawl_runs，不重复）
+  const { data: ups, error: e2 } = await admin().from("review_uploads")
+    .select("shop_key,file_name,range_from,range_to,rows_in_range,rows_text,status,uploaded_by,created_at")
+    .gte("created_at", `${since}T00:00:00+08:00`).not("file_name", "like", "%（自动采集）%")
+    .order("created_at", { ascending: false }).limit(2000);
+  if (e2) throw e2;
+  return { rows: data ?? [], uploads: ups ?? [] };
 }
 
 // ── 页面查询 ────────────────────────────────────────────────────────────────
