@@ -68,30 +68,32 @@ for (const st of stores) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
     const context = browser.contexts()[0] ?? (await browser.newContext());
     await prepareContext(context);
-    await settle(context, { log: (m) => log(site, m) });
-    // 用紫鸟自己打开的标签（初始「节点导航」页等）跳到评价页：脚本新开的标签会被紫鸟关掉（负责人 2026-12-01 实测：只看到初始页）
-    const pick = async () => {
-      const open = context.pages().filter((p) => !p.isClosed());
-      const pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
-      log(site, `使用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
+    // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
+    //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
+    const pick = async (attempt) => {
+      if (attempt >= 2) await settle(context, { log: (m) => log(site, m) });
+      let pg;
+      if (attempt < 3) pg = await context.newPage();
+      else {
+        const open = context.pages().filter((p) => !p.isClosed());
+        pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
+        log(site, `借用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
+      }
       await pg.bringToFront().catch(() => {});
       return pg;
     };
-    // 标签页被紫鸟关掉时：重新等稳定、换一个标签重来（最多 3 次）
     const withPage = async (fn) => {
       for (let i = 1; ; i++) {
-        if (!page || page.isClosed()) page = await pick();
+        if (!page || page.isClosed()) page = await pick(i);
         try { return await fn(page); }
         catch (e) {
           if (!isPageClosed(e) || i >= 3) throw e;
-          log(site, `评价页标签被关闭，等紫鸟稳定后换新标签重来（第 ${i} 次）`);
-          await page.close().catch(() => {});
+          log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
           page = null;
-          await settle(context, { log: (m) => log(site, m) });
         }
       }
     };
-    page = await pick();
+    page = await pick(1);
     if (learnMode) {
       const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
       learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
@@ -101,7 +103,7 @@ for (const st of stores) {
       continue;
     }
     // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-    const to = opt("--to") || await pageDay(page, -1);
+    const to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
     let from = opt("--from") || addDays(to, -(lookback - 1));
     const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
     if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
@@ -125,7 +127,7 @@ for (const st of stores) {
     results.push({ site, ok: false, msg: e.message });
     log(site, `失败：${e.message}`);
   } finally {
-    // 不关标签：用的是紫鸟自己的主标签，关店铺（stopBrowser）时一起关
+    // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
     if (!flag("--keep-open")) await zn.close(zs);
     if (browser) await browser.close().catch(() => {});
   }

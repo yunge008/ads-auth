@@ -119,6 +119,9 @@ async function fetchPage(page, template, opts) {
 
 // ── 时间筛选字段：页面默认请求不带评价时间时，学一次（负责人在页面上手动选日期），之后每次自动套用 ──
 // learned = { start, end, extras }；每项 { where:"q"|"b", key?, sub:[路径], sample:原值 }
+// 不当作筛选条件记下的参数：签名/指纹（fp、verifyFp 等会过期）、分页、时间戳
+export const SKIP_EXTRA = /^(x-bogus|x-gnarly|_signature|a_bogus|mstoken|x-tt-params|fp|verifyfp|verify_fp|s_v_web_id|device_id|aid|app_name|page|page_?size|size|limit|offset|cursor|ts|timestamp|_t|nonce)$/i;
+
 const PAGE_FNS = `(() => {
   const C = window.TKCore;
   const setDeep = (obj, sub, value) => {
@@ -185,7 +188,8 @@ export async function learnTime(page, { url, log = console.log, timeoutMs = 3000
     if (got?.reinject) { await inject(page).catch(() => {}); await page.evaluate(PAGE_FNS).catch(() => {}); continue; }
     if (!got) continue;
     // 新增的其他筛选键（例如时间类型）一并记下；签名、页码、每页条数不记
-    const learned = await page.evaluate(({ base, got }) => {
+    const learned = await page.evaluate(({ base, got, skipSrc }) => {
+      const SKIP_EXTRA = new RegExp(skipSrc, "i");
       const C = window.TKCore, RC = window.__RC__;
       const start = RC.locate(got.rec, got.startPath), end = RC.locate(got.rec, got.endPath);
       const pk = (p) => JSON.stringify(p);
@@ -193,7 +197,7 @@ export async function learnTime(page, { url, log = console.log, timeoutMs = 3000
       const baseTree = C.analyzeTemplate(base, {});
       const have = new Set(baseTree.leaves.map((l) => (l.path[0] === "q" ? "q:" + baseTree.tree.q[l.path[1]].k + ":" + pk(l.path.slice(3)) : "b:" + pk(l.path.slice(1)))));
       const recTree = C.analyzeTemplate(got.rec, {});
-      const skip = /^(x-bogus|x-gnarly|_signature|a_bogus|mstoken|x-tt-params|page|page_?size|size|limit|offset|cursor|ts|timestamp|_t|nonce)$/i;
+      const skip = SKIP_EXTRA;
       const extras = [];
       for (const l of recTree.leaves) {
         if (timeKeys.has(pk(l.path))) continue;
@@ -202,7 +206,7 @@ export async function learnTime(page, { url, log = console.log, timeoutMs = 3000
         extras.push(RC.locate(got.rec, l.path));
       }
       return { start, end, extras, keys: got.keys, unit: got.unit, endpoint: new URL(got.rec.url, location.href).pathname };
-    }, { base, got });
+    }, { base, got, skipSrc: SKIP_EXTRA.source });
     return learned;
   }
   throw new CrawlError("5 分钟内没看到带评价时间的查询：请在页面上选日期范围后点「查询」");
@@ -229,11 +233,12 @@ export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs 
   const describe = (t) => page.evaluate((t) => window.TKCore.describeTemplate(t, { activePage: t.activePage }), t);
   let probe = await describe(template);
   const lt = learned[probe.endpoint];
+  const extras = (lt?.extras || []).filter((e) => !SKIP_EXTRA.test(String(e.key ?? e.sub.at(-1) ?? "")) && !SKIP_EXTRA.test(String(e.sub.at(-1) ?? "")));
   if (!probe.timeRange && lt) {
     await page.evaluate(PAGE_FNS);
-    template = await page.evaluate(({ t, items }) => window.__RC__.apply(t, items), { t: template, items: [lt.start, lt.end, ...(lt.extras || [])] });
+    template = await page.evaluate(({ t, items }) => window.__RC__.apply(t, items), { t: template, items: [lt.start, lt.end, ...extras] });
     probe = await describe(template);
-    log(`页面默认请求没有评价时间，已套用学到的时间字段（${lt.keys}${lt.extras?.length ? `，另加 ${lt.extras.length} 个筛选键` : ""}）`);
+    log(`页面默认请求没有评价时间，已套用学到的时间字段（${lt.keys}${extras.length ? `，另加筛选键 ${extras.map((e) => [e.key, ...e.sub].filter((x) => x !== undefined).join(".")).join("、")}` : ""}）`);
   }
   log(`评论接口 ${probe.endpoint}｜分页 ${probe.pagination.kind || "未识别"}｜时间字段 ${probe.timeRange ? `${probe.timeRange.keys}（${probe.timeRange.unit}）` : "未识别"}`);
   if (!probe.pagination.kind || probe.pagination.kind === "cursor") throw new CrawlError(`没识别出页码参数（${probe.pagination.kind || "无"}），不支持`);
