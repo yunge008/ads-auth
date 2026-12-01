@@ -3,6 +3,7 @@ import { ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Help } from "@/components/reviews/shared";
 import { feishuAction } from "@/lib/attributionApi";
@@ -84,7 +85,7 @@ export function WhitelistPanel() {
         </select>
       </TableCell>
       <TableCell>
-        <select aria-label="动作" className={sel} value={edit.row.action} onChange={(e) => set({ action: e.target.value as Act })}>
+        <select aria-label="动作" className={sel} value={edit.row.action} onChange={(e) => set({ action: e.target.value as Act, ...(e.target.value === "ASSIGN" && edit.row.staff_name === "任何人" ? { staff_name: "" } : {}) })}>
           <option value="ASSIGN">归给</option>
           <option value="EXCLUDE">不归给</option>
         </select>
@@ -92,6 +93,7 @@ export function WhitelistPanel() {
       <TableCell>
         <select aria-label="同事" className={sel} value={edit.row.staff_name} onChange={(e) => set({ staff_name: e.target.value })}>
           <option value="">选择</option>
+          {edit.row.action === "EXCLUDE" && <option value="任何人">任何人</option>}
           {staff.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
       </TableCell>
@@ -110,7 +112,9 @@ export function WhitelistPanel() {
     </TableRow>
   ) : null;
 
+  // Help 用的是 Radix Tooltip，必须包在 TooltipProvider 里（缺了整页报错，1201.425 线上事故）
   return (
+    <TooltipProvider delayDuration={150}>
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !!edit} onClick={() => setEdit({ key: null, row: { ...EMPTY } })}><Plus className="mr-1 h-4 w-4" />新增</Button>
@@ -126,6 +130,7 @@ export function WhitelistPanel() {
           "不归给 B：B 登记了也不算 B → 按其余来源判，都没有 = 无建联",
           "同一行命中多条「归给」：VID > 用户名 > 昵称；同一级指向多人 = 不生效 + 进审查",
           "「归给」与「不归给」同一人同时命中：归给优先",
+          "不归给「任何人」：这条 VID/达人不算给任何同事 → 无建联；它所在维度 ≥ 归给的维度时压过归给",
           "用户名经 建联登记的用户名↔昵称、视频接口的 VID↔用户名 展开匹配",
           "站点空 = 全部站点；起止月空 = 不限；按快照月份判断",
           "改完下次重算快照生效（每晚 23:30，或页面重算）",
@@ -171,5 +176,6 @@ export function WhitelistPanel() {
         </Table>
       </div>
     </div>
+    </TooltipProvider>
   );
 }

@@ -29,3 +29,8 @@ Deno.test("白名单表：写回 A–J 往返一致", () => {
   const r = parseWlSheet([["达人昵称", "Kuya", "TH", "不归给", "阿木", "202610", "2026-12", "停用", "x", "y"]], staff).valid[0];
   eq(toSheetCells(r), ["达人昵称", "Kuya", "TH", "不归给", "阿木", "2026-10", "2026-12", "停用", "x", "y"]);
 });
+
+Deno.test("白名单表：任何人只能配不归给", () => {
+  const p = parseWlSheet([["VID", "7556123456789012345", "", "不归给", "任何人"], ["VID", "7556123456789012346", "", "归给", "任何人"]], staff);
+  eq([p.valid.length, p.errors.length], [1, 1]);
+});

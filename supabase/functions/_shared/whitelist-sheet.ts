@@ -4,7 +4,7 @@
 // 每晚 23:00 只读飞书重建数据库，不写飞书。数据库里只存校验通过的行，校验不过的留在飞书，K 列写原因。
 //
 // 列：A 维度 | B 值 | C 站点 | D 动作 | E 同事 | F 起始月 | G 结束月 | H 状态 | I 原因 | J 填写人 | K 系统校验
-import { normalizeSiteCode, whitelistKey, type WhitelistAction, type WhitelistDim } from "./attribution.ts";
+import { normalizeSiteCode, whitelistKey, WL_ANYONE, type WhitelistAction, type WhitelistDim } from "./attribution.ts";
 
 export const WL_HEADER = ["维度", "值", "站点", "动作", "同事", "起始月", "结束月", "状态", "原因", "填写人", "系统校验（系统写，勿填）"];
 export const WL_DIM_LABEL: Record<WhitelistDim, string> = { VID: "VID", NICKNAME: "达人昵称", HANDLE: "达人用户名" };
@@ -73,7 +73,9 @@ export function parseWlRow(cells: unknown[], staff: Set<string>): null | { row: 
   if (!action) return { error: `D 动作只能填 归给 / 不归给（现为「${c[3]}」）` };
   const name = c[4];
   if (!name) return { error: "E 同事为空" };
-  if (!staff.has(name)) return { error: `E 同事「${name}」不在人员表` };
+  if (name === WL_ANYONE) {
+    if (action !== "EXCLUDE") return { error: "「任何人」只能配「不归给」" };
+  } else if (!staff.has(name)) return { error: `E 同事「${name}」不在人员表（不归给所有人填「任何人」）` };
   const mf = parseMonth(c[5]);
   const mt = parseMonth(c[6]);
   if (mf === undefined) return { error: `F 起始月写 YYYY-MM（现为「${c[5]}」）` };

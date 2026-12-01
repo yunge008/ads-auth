@@ -254,11 +254,19 @@ export function buildWhitelistIndex(
 
 const DIM_RANK: Record<WhitelistDim, number> = { VID: 3, HANDLE: 2, NICKNAME: 1 };
 
+/** 「不归给 任何人」的同事写法：这一行不归给任何同事（落到无建联） */
+export const WL_ANYONE = "任何人";
+/** 白名单排除集合里是否排除了这位同事（含「任何人」） */
+export function wlExcluded(set: Set<string> | undefined, staff: string): boolean {
+  return !!set && (set.has(staff) || set.has(WL_ANYONE));
+}
+
 /**
  * 一行命中的白名单：
  *   assign   最具体维度（VID > 用户名 > 昵称）上的「归给」；同一维度指向多人 = 冲突，不归给任何人
  *   exclude  所有命中的「不归给」同事（不分维度，全部生效）
  * 「归给 A」与「不归给 A」同时命中时，「归给」优先。
+ * 「不归给 任何人」所在维度 ≥ 最具体的「归给」维度时，「归给」不生效（例：VID 不归给任何人 > 昵称归给 A）。
  */
 export function matchWhitelist(
   idx: WhitelistIndex | undefined,
@@ -286,6 +294,8 @@ export function matchWhitelist(
   // 「经 VID 命中的用户名规则」按 VID 级别算
   const rankOf = (r: WhitelistRule) => (r.dim === "HANDLE" && row.vid && idx.byVid.get(row.vid)?.includes(r) ? DIM_RANK.VID : DIM_RANK[r.dim]);
   const top = Math.max(...assigns.map(rankOf));
+  const anyRank = Math.max(0, ...active.filter((r) => r.action === "EXCLUDE" && r.staff === WL_ANYONE).map(rankOf));
+  if (anyRank >= top) return { assign: null, exclude, conflict: null };
   const best = assigns.filter((r) => rankOf(r) === top);
   const staffs = new Set(best.map((r) => r.staff));
   if (staffs.size > 1) return { assign: null, exclude, conflict: best };
@@ -772,7 +782,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     }
     const regsAll = row.vid ? ctx.vidRegs.get(row.vid) : undefined;
     // 白名单「不归给 B」：B 的登记不参与 VID 匹配
-    const regs = regsAll && excluded.size ? regsAll.filter((r) => !excluded.has(r.staff)) : regsAll;
+    const regs = regsAll && excluded.size ? regsAll.filter((r) => !wlExcluded(excluded, r.staff)) : regsAll;
     if (regs?.length) {
       const picked = pickVidOwner(row.vid, regs, ctx, row.country);
       if (picked.review) reviewByKey.set(picked.review.reviewKey, picked.review);
@@ -902,10 +912,10 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     } = null;
     for (const [rec, mt] of sources) {
       if (!rec?.bd) continue;
-      if (excluded?.has(rec.bd)) continue;
+      if (wlExcluded(excluded, rec.bd)) continue;
       const c = row.country || rec.country || "";
       const h = applyHandover(rec.bd, c, norm, postedAt, ctx.handovers.get(c), ctx.creatorActions);
-      if (excluded?.has(h.bd)) continue;
+      if (wlExcluded(excluded, h.bd)) continue;
       picked = { matchType: mt, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
       break;
     }
