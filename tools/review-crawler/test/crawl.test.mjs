@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { crawlRange, prepareContext } from "../lib/crawl.js";
+import { crawlRange, learnTime, prepareContext } from "../lib/crawl.js";
 import { buildUpload } from "../lib/payload.js";
 
 const SELLER = "https://seller-us.tiktokshop.com";
@@ -21,11 +21,15 @@ const reviewJson = (r) => `{"main_review_id":${r.id},"star_level":${1 + (Number(
 const pageHtml = (withTime) => `<!doctype html><html><body><div id="list"></div><script>
 (function(){ const open = XMLHttpRequest.prototype.open; let n = 0;
   XMLHttpRequest.prototype.open = function(m, url){ const u = new URL(url, location.href); u.searchParams.append("X-Bogus", "sig" + (++n)); arguments[1] = u.href; return open.apply(this, arguments); }; })();
-const xhr = new XMLHttpRequest();
-xhr.open("POST", "/api/v1/product/rating/list?locale=zh-CN");
-xhr.setRequestHeader("Content-Type", "application/json");
-xhr.onload = () => { document.getElementById("list").textContent = xhr.responseText.length; };
-xhr.send(JSON.stringify({ page: 1, page_size: 20, filter: ${withTime ? `{ review_time_start: ${BASE}, review_time_end: ${BASE + 7 * 86400} }` : "{}"} }));
+function load(filter) {
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/v1/product/rating/list?locale=zh-CN");
+  xhr.setRequestHeader("Content-Type", "application/json");
+  xhr.onload = () => { document.getElementById("list").textContent = xhr.responseText.length; };
+  xhr.send(JSON.stringify({ page: 1, page_size: 20, filter }));
+}
+window.userPicksDates = () => load({ rating: [1, 2, 3, 4, 5], time_type: 1, review_time_range: { start: ${BASE}, end: ${BASE + 3 * 86400} } });
+load(${withTime ? `{ review_time_start: ${BASE}, review_time_end: ${BASE + 7 * 86400} }` : "{ rating: [1, 2, 3, 4, 5] }"});
 </script></body></html>`;
 
 let mode = {};
@@ -34,7 +38,9 @@ async function api(route) {
   const body = JSON.parse(route.request().postData() || "{}");
   if (mode.strictSign && url.searchParams.getAll("X-Bogus").length !== 1) return route.fulfill({ status: 200, contentType: "application/json", body: '{"code":40001,"message":"invalid signature"}' });
   const f = body.filter || {};
-  const all = REVIEWS.filter((r) => (!f.review_time_start || r.t >= f.review_time_start) && (!f.review_time_end || r.t <= f.review_time_end))
+  const st = f.review_time_start ?? f.review_time_range?.start, en = f.review_time_end ?? f.review_time_range?.end;
+  if (f.review_time_range && f.time_type !== 1) return route.fulfill({ status: 200, contentType: "application/json", body: '{"code":1,"message":"time_type required"}' });
+  const all = REVIEWS.filter((r) => (!st || r.t >= st) && (!en || r.t <= en))
     .sort((a, b) => (mode.asc ? a.t - b.t : b.t - a.t));
   const size = Math.min(Number(body.page_size) || 20, 100);
   const page = Math.min(Number(body.page) || 1, Math.ceil(10000 / size));
@@ -109,6 +115,22 @@ test("crawlRange", async (t) => {
     make(12000); mode = { asc: true }; withTime = false;
     const r = await run("2026-11-28", "2026-11-29");
     assert.equal(r.complete, false);
+  });
+
+  await t.test("学时间字段：页面默认无时间 → 手动选日期一次 → 之后自动套用（含新增筛选键），1 万条以上也采全", async () => {
+    make(12000); mode = { asc: true }; withTime = false;
+    const url = `${SELLER}/product/rating?shop_region=US`;
+    const p = learnTime(page, { url, log: () => {}, timeoutMs: 30000 });
+    setTimeout(() => page.evaluate(() => window.userPicksDates()).catch(() => {}), 3000);
+    const lt = await p;
+    assert.equal(lt.keys, "start / end");
+    assert.deepEqual(lt.extras.map((e) => e.sub.join(".")), ["filter.time_type"]);
+    const r = await crawlRange(page, { url, from: "2026-11-28", to: "2026-11-29", delayMs: 0, reloadEvery: 0, learned: { [lt.endpoint]: lt }, log: () => {} });
+    assert.equal(r.complete, true);
+    assert.equal(r.info.mode, "time-range");
+    const p2 = buildUpload(r.rows, { shop_key: "US", from: "2026-11-28", to: "2026-11-29", file: "x" });
+    assert.equal(p2.rows_in_range, expectIn("2026-11-28", "2026-11-29").length);
+    assert.equal(p2.out_of_range, 0);
   });
 
   await browser.close();

@@ -70,6 +70,97 @@ async function fetchPage(page, template, opts) {
   }, { template, opts });
 }
 
+// ── 时间筛选字段：页面默认请求不带评价时间时，学一次（负责人在页面上手动选日期），之后每次自动套用 ──
+// learned = { start, end, extras }；每项 { where:"q"|"b", key?, sub:[路径], sample:原值 }
+const PAGE_FNS = `(() => {
+  const C = window.TKCore;
+  const setDeep = (obj, sub, value) => {
+    let node = obj;
+    for (let i = 0; i < sub.length - 1; i++) {
+      if (node[sub[i]] == null || typeof node[sub[i]] !== "object") node[sub[i]] = typeof sub[i + 1] === "number" ? [] : {};
+      node = node[sub[i]];
+    }
+    node[sub[sub.length - 1]] = value;
+  };
+  const getDeep = (obj, sub) => sub.reduce((n, k) => (n == null ? undefined : n[k]), obj);
+  window.__RC__ = {
+    // 请求树路径 → 可移植位置（query 用参数名，不用下标）
+    locate(rec, path) {
+      const tree = C.parseRequest(rec);
+      if (path[0] === "q") {
+        const entry = tree.q[path[1]];
+        return { where: "q", key: entry.k, sub: path.slice(3), sample: path.length > 3 ? getDeep(entry.v, path.slice(3)) : entry.v };
+      }
+      if (tree.bodyKind !== "json") throw new Error("请求体不是 JSON（" + tree.bodyKind + "），暂不支持套用时间字段");
+      return { where: "b", sub: path.slice(1), sample: getDeep(tree.b, path.slice(1)) };
+    },
+    apply(template, items) {
+      const t = { ...template };
+      for (const it of items) {
+        if (it.where === "q") {
+          const u = new URL(t.url, location.href);
+          if (!it.sub.length) u.searchParams.set(it.key, String(it.sample));
+          else { const o = C.parseJson(u.searchParams.get(it.key) || "{}", true) || {}; setDeep(o, it.sub, it.sample); u.searchParams.set(it.key, C.stringifyJson(o)); }
+          t.url = u.href;
+        } else {
+          const o = C.parseJson(t.body || "{}", true);
+          if (!o || typeof o !== "object") throw new Error("请求体不是 JSON，无法套用时间字段");
+          setDeep(o, it.sub, it.sample);
+          t.body = C.stringifyJson(o);
+        }
+      }
+      return t;
+    },
+  };
+})()`;
+
+/** 打开评价页，等负责人在页面上选「评价时间」并查询，学出时间字段的位置 */
+export async function learnTime(page, { url, log = console.log, timeoutMs = 300000 }) {
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
+  await inject(page);
+  const base = await waitTemplate(page, log);
+  await inject(page);
+  await page.evaluate(PAGE_FNS);
+  log("请在紫鸟打开的评价页上：选择「评价时间 / 日期范围」（任意几天）→ 点查询。5 分钟内有效");
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    await sleep(2000);
+    const got = await page.evaluate((baseSeq) => {
+      const C = window.TKCore, R = window.__TKR__;
+      if (!C || !R || !window.__RC__) return { reinject: true };
+      for (const rec of R.recordsAfter(baseSeq, false).reverse()) {
+        const tr = C.findTimeRange(rec);
+        if (!tr) continue;
+        return { rec, startPath: tr.startPath, endPath: tr.endPath, keys: tr.keys, unit: tr.info.unit };
+      }
+      return null;
+    }, base.seq).catch(() => ({ reinject: true }));
+    if (got?.reinject) { await inject(page).catch(() => {}); await page.evaluate(PAGE_FNS).catch(() => {}); continue; }
+    if (!got) continue;
+    // 新增的其他筛选键（例如时间类型）一并记下；签名、页码、每页条数不记
+    const learned = await page.evaluate(({ base, got }) => {
+      const C = window.TKCore, RC = window.__RC__;
+      const start = RC.locate(got.rec, got.startPath), end = RC.locate(got.rec, got.endPath);
+      const pk = (p) => JSON.stringify(p);
+      const timeKeys = new Set([pk(got.startPath), pk(got.endPath)]);
+      const baseTree = C.analyzeTemplate(base, {});
+      const have = new Set(baseTree.leaves.map((l) => (l.path[0] === "q" ? "q:" + baseTree.tree.q[l.path[1]].k + ":" + pk(l.path.slice(3)) : "b:" + pk(l.path.slice(1)))));
+      const recTree = C.analyzeTemplate(got.rec, {});
+      const skip = /^(x-bogus|x-gnarly|_signature|a_bogus|mstoken|x-tt-params|page|page_?size|size|limit|offset|cursor|ts|timestamp|_t|nonce)$/i;
+      const extras = [];
+      for (const l of recTree.leaves) {
+        if (timeKeys.has(pk(l.path))) continue;
+        const id = l.path[0] === "q" ? "q:" + recTree.tree.q[l.path[1]].k + ":" + pk(l.path.slice(3)) : "b:" + pk(l.path.slice(1));
+        if (have.has(id) || skip.test(String(l.key))) continue;
+        extras.push(RC.locate(got.rec, l.path));
+      }
+      return { start, end, extras, keys: got.keys, unit: got.unit, endpoint: new URL(got.rec.url, location.href).pathname };
+    }, { base, got });
+    return learned;
+  }
+  throw new CrawlError("5 分钟内没看到带评价时间的查询：请在页面上选日期范围后点「查询」");
+}
+
 /** 页面所在时区的「今天 − n 天」 */
 export async function pageDay(page, offsetDays) {
   return page.evaluate((n) => {
@@ -83,12 +174,20 @@ export async function pageDay(page, offsetDays) {
  * 采集 [from, to]（页面时区的 YYYY-MM-DD，含两端）内的全部评价。
  * 返回 { rows, complete, info }；complete=false 时不要入库（入库会整段替换该日期段）。
  */
-export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs = 800, reloadEvery = 50, log = console.log }) {
+export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs = 800, reloadEvery = 50, learned = {}, log = console.log }) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 });
   await inject(page);
   let template = await waitTemplate(page, log);
   await inject(page);
-  const probe = await page.evaluate((t) => window.TKCore.describeTemplate(t, { activePage: t.activePage }), template);
+  const describe = (t) => page.evaluate((t) => window.TKCore.describeTemplate(t, { activePage: t.activePage }), t);
+  let probe = await describe(template);
+  const lt = learned[probe.endpoint];
+  if (!probe.timeRange && lt) {
+    await page.evaluate(PAGE_FNS);
+    template = await page.evaluate(({ t, items }) => window.__RC__.apply(t, items), { t: template, items: [lt.start, lt.end, ...(lt.extras || [])] });
+    probe = await describe(template);
+    log(`页面默认请求没有评价时间，已套用学到的时间字段（${lt.keys}${lt.extras?.length ? `，另加 ${lt.extras.length} 个筛选键` : ""}）`);
+  }
   log(`评论接口 ${probe.endpoint}｜分页 ${probe.pagination.kind || "未识别"}｜时间字段 ${probe.timeRange ? `${probe.timeRange.keys}（${probe.timeRange.unit}）` : "未识别"}`);
   if (!probe.pagination.kind || probe.pagination.kind === "cursor") throw new CrawlError(`没识别出页码参数（${probe.pagination.kind || "无"}），不支持`);
 
@@ -187,6 +286,6 @@ export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs 
     if (p % 10 === 0) log(`第 ${p}/${totalPages} 页，已采 ${rows.size} 条${desc ? "（按时间倒序）" : ""}`);
   }
   const complete = total <= WINDOW_LIMIT || (desc && reachedOld);
-  if (!complete) log(`⚠️ 接口总数 ${total} 超过 1 万条、请求里没有时间字段、结果也不是按时间倒序 → 采不全，本次不入库`);
+  if (!complete) log(`⚠️ 接口总数 ${total} 超过 1 万条、请求里没有时间字段、结果也不是按时间倒序 → 采不全，本次不入库。先运行一次：node crawl.mjs --site <站点> --learn-time`);
   return { rows: [...rows.values()], complete, info: { ...probe, pages, mode: desc && reachedOld ? "desc-stop" : "full-scan", total } };
 }
