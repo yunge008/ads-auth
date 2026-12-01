@@ -647,3 +647,79 @@ Deno.test("attributeRows: VID 推算发布时间卡在转移日附近 → HANDOV
   assertEquals(b.length, 1);
   assertEquals(b[0].reviewKey, "HND:PH|2026-07-20");
 });
+
+// ---------- 人工白名单（2026-12-01） ----------
+import { buildWhitelistIndex, matchWhitelist, whitelistKey, type WhitelistRule } from "./attribution.ts";
+
+function wlCtx(rules: WhitelistRule[], extra?: Partial<AttrContext>, handleNicks?: Map<string, Array<{ country: string; nick: string }>>, handleVids?: Map<string, string[]>): AttrContext {
+  return {
+    vidRegs: new Map(),
+    manualAlias: new Map(),
+    ownership: new Map(),
+    vidAlias: new Map(),
+    handovers: new Map(),
+    creatorActions: new Map(),
+    reviewOverrides: new Map(),
+    whitelist: buildWhitelistIndex(rules, handleNicks, handleVids),
+    month: "2026-10",
+    ...extra,
+  };
+}
+function wlRow(p: Partial<AttrInputRow>): AttrInputRow {
+  return { key: "r1", creativeType: "video", vid: "", accountName: "", country: "PH", postedAt: null, postedAtSource: null, currency: "USD", cost: 0, grossRevenue: 0, orders: 0, ...p };
+}
+const rule = (p: Partial<WhitelistRule>): WhitelistRule => ({ id: "w", dim: "VID", key: "", country: "", action: "ASSIGN", staff: "", role: "BD", monthFrom: null, monthTo: null, ...p });
+
+Deno.test("白名单①：VID 归给 A，A 没登记过也归 A，且优先于他人 VID 登记", () => {
+  const ctx = wlCtx([rule({ key: "111", staff: "A" })], {
+    vidRegs: new Map([["111", [{ staff: "B", role: "BD", registerDate: "2026-10-01", country: "PH" }]]]),
+  });
+  const r = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], ctx).rows[0];
+  assertEquals([r.bucket, r.staff, r.matchType], ["STAFF", "A", "MANUAL"]);
+});
+
+Deno.test("白名单②：达人不归给 B，B 登记了 VID 也不算 B → 落到昵称路径/无建联", () => {
+  const ctx = wlCtx([rule({ dim: "NICKNAME", key: "kuya", action: "EXCLUDE", staff: "B" })], {
+    vidRegs: new Map([["111", [{ staff: "B", role: "BD", registerDate: "2026-10-01", country: "PH" }]]]),
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "B", keyType: "NICKNAME", country: "PH" }]]),
+  });
+  const r = attributeRows([wlRow({ vid: "111", accountName: "Kuya" })], ctx).rows[0];
+  assertEquals(r.bucket, "UNMATCHED");
+});
+
+Deno.test("白名单②：排除 B 后有其他来源 → 归下一个来源", () => {
+  const ctx = wlCtx([rule({ dim: "NICKNAME", key: "kuya", action: "EXCLUDE", staff: "B" })], {
+    vidRegs: new Map([["111", [{ staff: "B", role: "BD", registerDate: "2026-10-01", country: "PH" }]]]),
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "C", keyType: "NICKNAME", country: "PH" }]]),
+  });
+  const r = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], ctx).rows[0];
+  assertEquals([r.staff, r.matchType], ["C", "REGISTRY"]);
+});
+
+Deno.test("白名单：用户名规则经 登记昵称 / co_vid 两条线命中", () => {
+  const ctx = wlCtx([rule({ dim: "HANDLE", key: "kuya_ph", staff: "A" })], {},
+    new Map([["kuya_ph", [{ country: "PH", nick: "kuya jewelry" }]]]), new Map([["kuya_ph", ["222"]]]));
+  const rows = attributeRows([wlRow({ key: "a", accountName: "Kuya Jewelry" }), wlRow({ key: "b", vid: "222", accountName: "other" })], ctx).rows;
+  assertEquals(rows.map((r) => r.staff), ["A", "A"]);
+});
+
+Deno.test("白名单：站点与月份范围、同维度冲突", () => {
+  const idx = buildWhitelistIndex([
+    rule({ id: "1", key: "111", staff: "A", country: "TH" }),
+    rule({ id: "2", key: "333", staff: "A", monthFrom: "2026-11" }),
+    rule({ id: "3", key: "444", staff: "A" }),
+    rule({ id: "4", key: "444", staff: "B" }),
+  ]);
+  assertEquals(matchWhitelist(idx, { vid: "111", accountName: "", country: "PH" }, "2026-10").assign, null);
+  assertEquals(matchWhitelist(idx, { vid: "333", accountName: "", country: "PH" }, "2026-10").assign, null);
+  assertEquals(matchWhitelist(idx, { vid: "333", accountName: "", country: "PH" }, "2026-11").assign?.staff, "A");
+  const c = matchWhitelist(idx, { vid: "444", accountName: "", country: "PH" }, "2026-10");
+  assertEquals([c.assign, c.conflict?.length], [null, 2]);
+  assertEquals(whitelistKey("HANDLE", " @Kuya_PH "), "kuya_ph");
+});
+
+Deno.test("白名单：VID 归给优先于昵称归给；商品卡不受影响", () => {
+  const ctx = wlCtx([rule({ key: "111", staff: "A" }), rule({ dim: "NICKNAME", key: "kuya", staff: "B" })]);
+  const rows = attributeRows([wlRow({ key: "a", vid: "111", accountName: "kuya" }), wlRow({ key: "b", accountName: "kuya" }), wlRow({ key: "c", creativeType: "product_card", accountName: "kuya" })], ctx).rows;
+  assertEquals(rows.map((r) => r.staff ?? r.bucket), ["A", "B", "PRODUCT_CARD"]);
+});

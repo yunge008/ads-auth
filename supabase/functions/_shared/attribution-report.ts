@@ -19,6 +19,9 @@ import {
   identityKey,
   normalizeCreativeType,
   normalizeName,
+  buildWhitelistIndex,
+  whitelistKey,
+  type WhitelistRule,
 } from "./attribution.ts";
 
 /**
@@ -75,6 +78,8 @@ export async function loadStaffMeta(db: SupabaseClient): Promise<StaffMeta> {
  */
 export type AttrContextScope = {
   country?: string;
+  /** YYYY-MM：白名单按月生效（快照按月跑） */
+  month?: string;
   extraVidRegs?: {
     registry: Array<{ vid: string; staff_name: string; role: string; register_date: string | null; country: string }>;
     vid_map: Array<{ vid: string; staff_name: string; source_type: string; country: string }>;
@@ -231,7 +236,63 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   );
   for (const r of rvRows) if (r.manual_bd) reviewOverrides.set(r.review_key, r.manual_bd);
 
-  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, reviewOverrides, sitePermissions };
+  // 8) 人工白名单（最高优先级）。表很小，不按站点收窄（规则可以「不限站点」）
+  const whitelist = await loadWhitelistIndex(db);
+
+  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, reviewOverrides, sitePermissions, whitelist, month: scope?.month };
+}
+
+/** 读启用中的白名单并建索引；用户名规则展开到登记昵称与 co_vid 的 VID。表不存在（migration 未跑）时视为空。 */
+export async function loadWhitelistIndex(db: SupabaseClient) {
+  const { data, error } = await db
+    .from("attribution_whitelist")
+    .select("id, dim, match_key, country, action, staff_name, month_from, month_to")
+    .eq("enabled", true);
+  if (error) {
+    if (/does not exist|schema cache/i.test(error.message)) return undefined;
+    throw new Error(`读取人工白名单失败：${error.message}`);
+  }
+  const rows = (data ?? []) as Array<{ id: string; dim: string; match_key: string; country: string; action: string; staff_name: string; month_from: string | null; month_to: string | null }>;
+  if (!rows.length) return undefined;
+  const { data: staff } = await db.from("staff_sheets").select("name, role");
+  const roleOf = new Map<string, Role>();
+  for (const r of (staff ?? []) as Array<{ name: string; role: string }>) if (!roleOf.has(r.name)) roleOf.set(r.name, r.role as Role);
+  const rules: WhitelistRule[] = rows.map((r) => ({
+    id: r.id,
+    dim: r.dim as WhitelistRule["dim"],
+    key: whitelistKey(r.dim as WhitelistRule["dim"], r.match_key),
+    country: r.country ?? "",
+    action: r.action as WhitelistRule["action"],
+    staff: r.staff_name,
+    role: roleOf.get(r.staff_name) ?? "BD",
+    monthFrom: r.month_from,
+    monthTo: r.month_to,
+  }));
+  const handles = [...new Set(rules.filter((r) => r.dim === "HANDLE").map((r) => r.key))];
+  const handleNicks = new Map<string, Array<{ country: string; nick: string }>>();
+  const handleVids = new Map<string, string[]>();
+  if (handles.length) {
+    const variants = handles.flatMap((h) => [h, `@${h}`]);
+    const reg = await pageAll<{ handle_norm: string; nickname_norm: string | null; country: string }>((f, t) =>
+      db.from("creator_registry").select("handle_norm, nickname_norm, country").in("handle_norm", variants).order("id").range(f, t),
+    );
+    for (const r of reg) {
+      const h = whitelistKey("HANDLE", r.handle_norm);
+      const nick = whitelistKey("NICKNAME", r.nickname_norm);
+      if (!nick) continue;
+      const arr = handleNicks.get(h) ?? [];
+      if (!arr.some((x) => x.country === r.country && x.nick === nick)) arr.push({ country: r.country ?? "", nick });
+      handleNicks.set(h, arr);
+    }
+    const cv = await pageAll<{ vid: string; handle: string }>((f, t) =>
+      db.from("co_vid").select("vid, handle").in("handle", variants).order("vid").range(f, t),
+    );
+    for (const r of cv) {
+      const h = whitelistKey("HANDLE", r.handle);
+      handleVids.set(h, [...(handleVids.get(h) ?? []), String(r.vid)]);
+    }
+  }
+  return buildWhitelistIndex(rules, handleNicks, handleVids);
 }
 
 // ---------- 引擎产物落库 ----------
@@ -844,7 +905,7 @@ export async function buildMonthlyReport(db: SupabaseClient, month: string): Pro
     };
   });
 
-  const ctx = await loadAttrContext(db);
+  const ctx = await loadAttrContext(db, { month });
   const run = attributeRows(inputs, ctx);
   const persisted = await persistRunArtifacts(db, run);
 

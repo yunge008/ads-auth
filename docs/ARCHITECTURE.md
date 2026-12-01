@@ -147,6 +147,13 @@
 ### 尚未做（阶段 3 起）
 发布时间改必填 + `posted_site_date`、归因弃用 VID 反推发布时间、引擎改读身份层与区间、站点权限校验、`PENDING`/`EXCLUDED` 两个桶、`pickVidOwner` 按 `staff+role` 去重、冲突表阻塞/提示分离、二级归属分类。这些都会改变归因数字，按计划 §八逐项单独提交、单独验收。
 
+## 人工归因白名单（2026-12-01，1201.423，最高优先级）
+- 表 `attribution_whitelist`（migration 20261201150000）：维度 VID / NICKNAME / HANDLE × 动作 ASSIGN（归给）/ EXCLUDE（不归给）× 同事，可选站点（'' = 全部）与起止月 YYYY-MM；自然键 (dim, match_key, country, action, staff_name) 唯一。原 `attribution_manual_rules` / `attribution_manual_decisions`（0 行、引擎从未读取）不再使用。
+- 引擎：`_shared/attribution.ts` `matchWhitelist` 在 `attributeRows` Pass 1 最前面执行（商品卡/其他类型不参与）。归给 → bucket STAFF、match_type **MANUAL**；同行多条归给取 VID > 用户名 > 昵称最具体一级，同级多人 = 不生效 + 审查项 `WHITELIST_CONFLICT`；不归给 → 该同事的 VID 登记不参与匹配，昵称路径依次跳过（人工别名 → 建联归属 → VID 推断别名，交接后落到他也跳过），都没有 → UNMATCHED；同一人归给与不归给同时命中，归给优先。用户名规则经 `creator_registry` 用户名↔昵称、`co_vid` VID↔用户名展开（`loadWhitelistIndex`）。月份按快照月（`AttrContext.month`）或行 month。
+- 飞书：「BD剪辑奖金表测算」表格（`WBFEsGC5PhM1e8tggr6crXy0nXb`）sheet「人工归因意见」A 维度 B 值 C 站点 D 动作 E 同事 F 起始月 G 结束月 H 状态 I 原因 J 填写人 K 系统校验。**飞书为主表**：`attribution-feishu` `whitelist-save`（网页改动：读飞书 → 改该行 → 整表写回 A:K → 按飞书重建库）、`sync-whitelist`（手动：读飞书 → 重建库 → 只写 K 列；cron：只读飞书重建库，不写飞书）、`whitelist-list`（只查库）。飞书 0 条有效行而库里有规则 → 拒绝同步（防误清空）。纯解析 `_shared/whitelist-sheet.ts`（单测 `whitelist-sheet.test.ts`）。每晚 23:00 `feishu-sync-cron` 第 ⑤ 步读一次，早于 23:30 快照。
+- 页面：归因管理 → 「人工白名单」TAB（`WhitelistPanel`）。
+- 绩效配置表同日迁到同一表格（sheet「绩效配置表」，id 2aLKCI，由旧 wiki 表格逐格复制）；`perfSpreadsheetToken()` 默认改为新表格，secret `FEISHU_PERF_SPREADSHEET_TOKEN` 若仍是旧表格 token 会被忽略。
+
 ## 保护期 = 90 自然天（2026-09-16 起全系统统一）
 
 - 常量与日期工具**只有一份实现**：`_shared/attribution.ts` 的 `PROTECTION_DAYS = 90` / `addDaysISO` / `diffDays`，

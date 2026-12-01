@@ -135,6 +135,7 @@ function aggToInput(r: AggRow): AttrInputRow {
     cost: num(r.cost),
     grossRevenue: num(r.gross_revenue),
     orders: Math.round(num(r.orders)),
+    month: r.month || undefined,
   };
 }
 
@@ -507,8 +508,11 @@ async function snapshotJudgeNext(
   });
   if (extraErr) throw new Error(`读取跨站点 VID 登记失败：${extraErr.message}`);
 
+  // 白名单按月生效：分片属于哪个月由快照决定
+  const { data: runRow } = await db.from("attribution_runs").select("month").eq("id", runId).maybeSingle();
   const ctx = await loadAttrContext(db, {
     country,
+    month: (runRow as { month?: string } | null)?.month ?? undefined,
     extraVidRegs: extra as AttrContextScope["extraVidRegs"],
   });
 

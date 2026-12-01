@@ -34,9 +34,11 @@ import { configuredSheetName, loadSheetConfig, makeSheetResolver, staffSheetName
 import { type SheetRename, renameSourceSheets } from "../_shared/sheetRename.ts";
 import { normalizeName, splitIdentityKey } from "../_shared/attribution.ts";
 import { buildMonthlyReport } from "../_shared/attribution-report.ts";
+import { naturalKey, parseWlSheet, toSheetCells, WL_HEADER, type WlRow } from "../_shared/whitelist-sheet.ts";
 
 /** cron 身份只放行这两个动作：纯读飞书配置表 + 写自己库，任何回写飞书的 action 仍必须带管理口令。 */
-const CRON_ACTIONS = new Set(["sync-targets", "sync-handovers"]);
+const CRON_ACTIONS = new Set(["sync-targets", "sync-handovers", "sync-whitelist"]);
+const SHEET_WHITELIST = "\u4eba\u5de5\u5f52\u56e0\u610f\u89c1"; // 人工归因意见
 
 /**
  * 站点交接表「原BD」列里表示「没有前任」的写法。命中这些值的行是初始分配而非交接，
@@ -53,9 +55,13 @@ const SHEET_CONFIG = "\u7ee9\u6548\u914d\u7f6e\u8868";
  * 「绩效配置表」（GMV 目标 A:F / 站点交接 H:L）在**另一个**飞书表格里，不是主表格。
  * 可用 secret FEISHU_PERF_SPREADSHEET_TOKEN 覆盖（填 token 或整条 sheets 链接都行）。
  */
-const PERF_SPREADSHEET_DEFAULT = "WOVdw1QOSiW4iVk1bYoclPEDnRe";
+// 2026-12-01 起绩效配置表迁到「BD剪辑奖金表测算」表格（与「人工归因意见」同表格）。
+// 旧 wiki 表格（WOVdw1… / obj MW6Gs…）的 secret 值直接忽略，免得 secret 没改时静默读旧表。
+const PERF_SPREADSHEET_DEFAULT = "WBFEsGC5PhM1e8tggr6crXy0nXb";
+const PERF_SPREADSHEET_RETIRED = ["WOVdw1QOSiW4iVk1bYoclPEDnRe", "MW6GsCj6UhAjWxtGigTcCZpDnSe"];
 function perfSpreadsheetToken(): string {
   const raw = (Deno.env.get("FEISHU_PERF_SPREADSHEET_TOKEN") ?? "").trim();
+  if (PERF_SPREADSHEET_RETIRED.some((t) => raw.includes(t))) return PERF_SPREADSHEET_DEFAULT;
   const m = raw.match(/\/sheets\/([A-Za-z0-9]+)/);
   return (m?.[1] ?? raw) || PERF_SPREADSHEET_DEFAULT;
 }
@@ -69,6 +75,7 @@ const TYPE_LABELS: Record<string, string> = {
   PROTECTION_GRAB: "保护期抢注",
   KEYTYPE_CONFLICT: "昵称/用户名冲突",
   HANDOVER_BOUNDARY: "交接边界提示",
+  WHITELIST_CONFLICT: "白名单冲突",
 };
 
 function round2(n: number): number {
@@ -218,15 +225,29 @@ Deno.serve(async (req) => {
       rows?: BulkRow[];
       dry_run?: boolean;
       configs?: Array<Record<string, unknown>>;
+      /** whitelist-save：要改/删的原行自然键（新增不传）与新值（删除传 null） */
+      wl_key?: string;
+      wl_row?: Partial<WlRow> | null;
+      allow_empty?: boolean;
     };
     const action = (body.action ?? "").trim();
-    if (isCron && !CRON_ACTIONS.has(action)) throw new Error("cron 只允许调用 sync-targets / sync-handovers");
+    if (isCron && !CRON_ACTIONS.has(action)) throw new Error("cron 只允许调用 sync-targets / sync-handovers / sync-whitelist");
     const account = isCron
       ? { id: "cron", name: "cron", isAdmin: true, tabs: [] }
       : await verifyPasscode(req, "gmv-attribution-admin");
     const db = admin();
 
     // 仅查库的 action 不访问飞书
+    if (action === "whitelist-list") {
+      const { data, error } = await db
+        .from("attribution_whitelist")
+        .select("id, dim, match_value, match_key, country, action, staff_name, month_from, month_to, enabled, reason, created_by, updated_by, updated_at")
+        .order("updated_at", { ascending: false });
+      if (error) throw new Error(error.message);
+      const { data: st } = await db.from("gmv_max_sync_state").select("note, last_synced_at").eq("id", "attribution_whitelist").maybeSingle();
+      return json({ rows: data ?? [], last_sync: st ?? null, sheet_url: `https://lnihysziqd.feishu.cn/sheets/${perfSpreadsheetToken()}` });
+    }
+
     if (action === "list-reviews") {
       // 不设上限：审查项常年几百上千条，截断会让人以为「只有这些」而漏判。
       // 分页在前端做（每页 10 条），这里一次把全量取回。
@@ -524,7 +545,8 @@ Deno.serve(async (req) => {
       const rows: unknown[][] = [];
       for (const s of report.staff) {
         const vidGmv = s.by_match.VID ?? 0;
-        const nickGmv = (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0);
+        // K 列含人工白名单「归给」（MANUAL），保证 J + K = 归因 GMV
+        const nickGmv = (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0) + (s.by_match.MANUAL ?? 0);
         for (const cell of s.by_country) {
           rows.push([
             ts, month, cell.country, s.staff_name, s.role === "BD" ? "BD" : "\u526a\u8f91",
@@ -712,6 +734,96 @@ Deno.serve(async (req) => {
       }
 
       return json({ applied: true, warning, mirrored, mirror_warning: mirrorWarning });
+    }
+
+    // ---------- 人工白名单（飞书为主，双向） ----------
+    if (action === "sync-whitelist" || action === "whitelist-save") {
+      const perf = await perfSheet();
+      const name = configuredSheetName(sheetCfg, "MANUAL_OVERRIDE", SHEET_WHITELIST) || SHEET_WHITELIST;
+      const sid = perf.sheetId(name);
+      const { data: staffRows } = await db.from("staff_sheets").select("name");
+      const staff = new Set(((staffRows ?? []) as Array<{ name: string }>).map((r) => r.name));
+      // 1) 读飞书（A2:K）
+      const raw = (await readRange(token, perf.ss, `${sid}!A2:K`)) as unknown[][];
+      const sheetRows: unknown[][] = raw.map((r) => (r ?? []).slice(0, 10));
+      const origLen = raw.length;
+      // 2) 网页改动：在飞书行上改
+      if (action === "whitelist-save") {
+        const editor = account.name ?? "";
+        const idx = body.wl_key
+          ? sheetRows.findIndex((cells) => {
+              const p = parseWlSheet([cells], staff).valid[0];
+              return p ? naturalKey(p) === body.wl_key : false;
+            })
+          : -1;
+        if (body.wl_key && idx < 0) throw new Error("飞书里找不到这一行（可能已在飞书改过），请先点「从飞书同步」再改");
+        if (body.wl_row === null) {
+          sheetRows.splice(idx, 1);
+        } else {
+          const w = body.wl_row ?? {};
+          const cells = toSheetCells({
+            dim: (w.dim ?? "VID") as WlRow["dim"],
+            match_value: String(w.match_value ?? "").trim(),
+            match_key: "",
+            country: String(w.country ?? "").trim().toUpperCase(),
+            action: (w.action ?? "ASSIGN") as WlRow["action"],
+            staff_name: String(w.staff_name ?? "").trim(),
+            month_from: w.month_from || null,
+            month_to: w.month_to || null,
+            enabled: w.enabled !== false,
+            reason: w.reason ? String(w.reason) : null,
+            created_by: (w.created_by ? String(w.created_by) : "") || editor || null,
+          });
+          const check = parseWlSheet([cells], staff);
+          if (check.errors.length) throw new Error(check.errors[0].error);
+          if (idx >= 0) sheetRows[idx] = cells;
+          else sheetRows.push(cells);
+        }
+      }
+      const parsed = parseWlSheet(sheetRows, staff);
+      // 防误清空：飞书读到 0 条有效行而库里有规则 → 不动库（读表异常或误删整表时保护）
+      const { count: dbCount } = await db.from("attribution_whitelist").select("id", { count: "exact", head: true });
+      if (!parsed.valid.length && (dbCount ?? 0) > 0 && !body.allow_empty) {
+        throw new Error(`飞书「${name}」没有有效行，但系统里有 ${dbCount} 条规则；疑似读表异常或误删，未同步。确认要清空请在网页逐条删除`);
+      }
+      // 3) 写回飞书：网页改动整表写回；手动同步只写 K 列校验结果；cron 不写飞书
+      if (!isCron) {
+        const writeLen = Math.max(origLen, sheetRows.length);
+        const values: string[][] = [];
+        for (let i = 0; i < writeLen; i++) {
+          if (i >= sheetRows.length) values.push(Array(11).fill(""));
+          else if (action === "whitelist-save") values.push([...Array.from({ length: 10 }, (_, j) => cellText((sheetRows[i] ?? [])[j])), parsed.notes[i] ?? ""]);
+        }
+        if (action === "whitelist-save") {
+          await writeValues(token, perf.ss, [
+            { range: `${sid}!A1:K1`, values: [WL_HEADER] },
+            ...(values.length ? [{ range: `${sid}!A2:K${writeLen + 1}`, values }] : []),
+          ]);
+        } else if (parsed.notes.length) {
+          await writeValues(token, perf.ss, [
+            { range: `${sid}!A1:K1`, values: [WL_HEADER] },
+            { range: `${sid}!K2:K${parsed.notes.length + 1}`, values: parsed.notes.map((n) => [n]) },
+          ]);
+        }
+      }
+      // 4) 按飞书重建数据库：upsert 有效行，删掉飞书里已没有的
+      const now = new Date().toISOString();
+      const payload = parsed.valid.map((r) => ({ ...r, updated_by: isCron ? "cron" : account.name ?? null, updated_at: now }));
+      if (payload.length) {
+        const { error } = await db.from("attribution_whitelist").upsert(payload, { onConflict: "dim,match_key,country,action,staff_name" });
+        if (error) throw new Error(`写入白名单失败：${error.message}`);
+      }
+      const keep = new Set(parsed.valid.map(naturalKey));
+      const { data: existing } = await db.from("attribution_whitelist").select("id, dim, match_key, country, action, staff_name");
+      const stale = ((existing ?? []) as Array<WlRow & { id: string }>).filter((r) => !keep.has(naturalKey(r))).map((r) => r.id);
+      if (stale.length) {
+        const { error } = await db.from("attribution_whitelist").delete().in("id", stale);
+        if (error) throw new Error(`删除已移除规则失败：${error.message}`);
+      }
+      const note = `有效 ${parsed.valid.length} 条（启用 ${parsed.valid.filter((r) => r.enabled).length}）· 删除 ${stale.length} · 有误 ${parsed.errors.length}` +
+        (parsed.errors.length ? `：${parsed.errors.slice(0, 5).map((e) => `第${e.line}行 ${e.error}`).join("；")}` : "");
+      await db.from("gmv_max_sync_state").upsert({ id: "attribution_whitelist", last_synced_at: now, note }, { onConflict: "id" });
+      return json({ valid: parsed.valid.length, removed: stale.length, errors: parsed.errors, note, spreadsheet: perf.ss, sheet: name });
     }
 
     // ---------- 目标同步 ----------

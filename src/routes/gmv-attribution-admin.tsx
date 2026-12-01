@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import { ProgressBoard } from "@/components/attribution/ProgressBoard";
 import { DetailTable } from "@/components/attribution/DetailTable";
 import { ReviewPanel } from "@/components/attribution/ReviewPanel";
+import { WhitelistPanel } from "@/components/attribution/WhitelistPanel";
 import { UploadView, type Viewing } from "@/components/attribution/UploadView";
 import { SiteMismatchTable } from "@/components/attribution/SiteMismatchTable";
 import { DiagnosePanel } from "@/components/attribution/DiagnosePanel";
@@ -526,6 +527,7 @@ function UploadResultView() {
         <TabsTrigger value="upload">Excel 上传</TabsTrigger>
         <TabsTrigger value="review">审查与回写</TabsTrigger>
         <TabsTrigger value="result">归因结果</TabsTrigger>
+        <TabsTrigger value="whitelist">人工白名单</TabsTrigger>
       </TabsList>
       <TabsContent value="monthly" className="mt-4">
         <MonthlyView />
@@ -536,6 +538,9 @@ function UploadResultView() {
       <TabsContent value="review" className="mt-4">
         {/* 人员名单从当月报表里取：导出的 Excel 要把合法同事名列进「可选值」页，填错才好当场拦下 */}
         <ReviewPanel staffNames={Array.from(new Set((result?.summary?.staff ?? []).map((s) => s.staff_name)))} />
+      </TabsContent>
+      <TabsContent value="whitelist" className="mt-4">
+        <WhitelistPanel />
       </TabsContent>
       <TabsContent value="result" className="mt-4 space-y-4">
         {/* 先放查询：这个 tab 最常用的问题是「这条 VID / 这个达人到底算给了谁」，

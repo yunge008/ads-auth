@@ -3,7 +3,7 @@ import { invokeFn } from "@/lib/api";
 import type { ParsedRow } from "@/lib/adExcel";
 
 export type Role = "BD" | "EDITOR";
-export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID";
+export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID" | "MANUAL";
 export type BucketKey = "PRODUCT_CARD" | "OTHER" | "UNMATCHED";
 
 /** vids / creators = 去重后的归因 VID 数与归因达人昵称数，和 GMV 并列。 */
@@ -150,6 +150,7 @@ export const MATCH_LABELS: Record<MatchType, string> = {
   REGISTRY: "建联昵称",
   ALIAS_VID: "别名推断",
   ALIAS_MANUAL: "人工判定",
+  MANUAL: "人工白名单",
 };
 
 export const REVIEW_TYPE_LABELS: Record<string, string> = {
@@ -158,6 +159,7 @@ export const REVIEW_TYPE_LABELS: Record<string, string> = {
   PROTECTION_GRAB: "保护期抢注",
   KEYTYPE_CONFLICT: "昵称/用户名冲突",
   HANDOVER_BOUNDARY: "交接边界提示",
+  WHITELIST_CONFLICT: "白名单冲突",
 };
 
 // ---------- API ----------

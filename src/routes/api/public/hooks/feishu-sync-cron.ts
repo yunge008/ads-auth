@@ -4,6 +4,7 @@
 //   ② GMV 归因·管理 →「同步达人登记」      （attribution-sync-creators）
 //   ③ GMV 归因·管理 →「同步 GMV 目标」     （attribution-feishu / sync-targets）
 //   ④ GMV 归因·管理 →「同步站点交接」      （attribution-feishu / sync-handovers）
+//   ⑤ 人工归因白名单（attribution-feishu / sync-whitelist，2026-12-01，只读飞书）
 //
 // 排在北京 23:00，比归因快照（attribution-cron，北京 23:30）早半小时：
 // 快照是拿「当下的登记数据」现算的，所以必须先把登记/目标/交接同步完，快照才用得上当天的新数据。
@@ -172,6 +173,16 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               const r = await callFn("attribution-feishu", { action: "sync-handovers" });
               const skipped = Array.isArray(r.skipped) ? (r.skipped as string[]) : [];
               return `${num(r.synced)} 条` + (skipped.length ? `（跳过 ${skipped.length} 条）` : "");
+            },
+          },
+          {
+            // 2026-12-01 新增：人工归因白名单（飞书「人工归因意见」→ attribution_whitelist，只读飞书，不写回）
+            key: "whitelist",
+            label: "同步人工归因白名单",
+            run: async () => {
+              const r = await callFn("attribution-feishu", { action: "sync-whitelist" });
+              const errs = Array.isArray(r.errors) ? r.errors.length : 0;
+              return `${num(r.valid)} 条` + (errs ? `（有误 ${errs} 行，见归因管理 → 人工白名单）` : "");
             },
           },
           {

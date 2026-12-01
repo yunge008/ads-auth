@@ -18,7 +18,8 @@
 // 单独列表出来供人工确认，不在归因里静默改判。
 
 export type Role = "BD" | "EDITOR";
-export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID";
+/** MANUAL = 人工白名单「归给」（最高优先级，2026-12-01 起） */
+export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID" | "MANUAL";
 export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED";
 export type CreativeType = "video" | "product_card" | "live" | "other";
 
@@ -180,7 +181,116 @@ export type AttrContext = {
   sitePermissions?: Map<string, SitePermission[]>;
   /** 判定「站点负责人」用哪一天，默认今天。重跑历史月份时由调用方传当月月末，保证可重放。 */
   asOfDate?: string;
+  /** 人工白名单索引（buildWhitelistIndex），最高优先级；不传 = 没有白名单 */
+  whitelist?: WhitelistIndex;
+  /** 本次判定的月份 YYYY-MM（快照按月跑），行上没有 month 时用它判白名单生效区间 */
+  month?: string;
 };
+
+// ---------- 人工白名单（2026-12-01，负责人要求：最高优先级） ----------
+
+export type WhitelistDim = "VID" | "NICKNAME" | "HANDLE";
+export type WhitelistAction = "ASSIGN" | "EXCLUDE";
+export type WhitelistRule = {
+  id: string;
+  dim: WhitelistDim;
+  /** 已归一化：VID 原样去空白；昵称/用户名 normalizeName 后去开头 @ */
+  key: string;
+  /** '' = 全部站点 */
+  country: string;
+  action: WhitelistAction;
+  staff: string;
+  role: Role;
+  /** YYYY-MM，含；null = 不限 */
+  monthFrom: string | null;
+  monthTo: string | null;
+};
+export type WhitelistIndex = {
+  byVid: Map<string, WhitelistRule[]>;
+  /** key = `${country}|${昵称}`，country 为 '*' 表示规则不限站点 */
+  byNick: Map<string, WhitelistRule[]>;
+};
+
+/** 白名单键归一化：昵称/用户名小写、去首尾空白、去开头 @；VID 只去空白 */
+export function whitelistKey(dim: WhitelistDim, raw: string | null | undefined): string {
+  if (dim === "VID") return String(raw ?? "").replace(/\s+/g, "").replace(/^'+/, "");
+  return normalizeName(raw).replace(/^@+/, "");
+}
+
+/**
+ * 建索引。用户名规则按两条线展开，因为 GMV MAX 导出表只有昵称：
+ *   · handleNicks：建联登记里同一行的「用户名 → 昵称」（带站点）
+ *   · handleVids：TikTok Shop 视频接口查到的「VID → 用户名」（co_vid）
+ * 用户名本身也当昵称再挂一次（不少达人昵称 = 用户名）。
+ */
+export function buildWhitelistIndex(
+  rules: WhitelistRule[],
+  handleNicks?: Map<string, Array<{ country: string; nick: string }>>,
+  handleVids?: Map<string, string[]>,
+): WhitelistIndex {
+  const byVid = new Map<string, WhitelistRule[]>();
+  const byNick = new Map<string, WhitelistRule[]>();
+  const push = <K>(m: Map<K, WhitelistRule[]>, k: K, r: WhitelistRule) => {
+    const arr = m.get(k) ?? [];
+    if (!arr.includes(r)) arr.push(r);
+    m.set(k, arr);
+  };
+  const nickKey = (country: string, nick: string) => `${country || "*"}|${nick}`;
+  for (const r of rules) {
+    if (!r.key) continue;
+    if (r.dim === "VID") push(byVid, r.key, r);
+    else if (r.dim === "NICKNAME") push(byNick, nickKey(r.country, r.key), r);
+    else {
+      push(byNick, nickKey(r.country, r.key), r);
+      for (const n of handleNicks?.get(r.key) ?? []) {
+        if (r.country && n.country && n.country !== r.country) continue;
+        push(byNick, nickKey(r.country || n.country, n.nick), r);
+      }
+      for (const v of handleVids?.get(r.key) ?? []) push(byVid, v, r);
+    }
+  }
+  return { byVid, byNick };
+}
+
+const DIM_RANK: Record<WhitelistDim, number> = { VID: 3, HANDLE: 2, NICKNAME: 1 };
+
+/**
+ * 一行命中的白名单：
+ *   assign   最具体维度（VID > 用户名 > 昵称）上的「归给」；同一维度指向多人 = 冲突，不归给任何人
+ *   exclude  所有命中的「不归给」同事（不分维度，全部生效）
+ * 「归给 A」与「不归给 A」同时命中时，「归给」优先。
+ */
+export function matchWhitelist(
+  idx: WhitelistIndex | undefined,
+  row: Pick<AttrInputRow, "vid" | "accountName" | "country" | "month">,
+  ctxMonth?: string,
+): { assign: WhitelistRule | null; exclude: Set<string>; conflict: WhitelistRule[] | null } {
+  const empty = { assign: null, exclude: new Set<string>(), conflict: null };
+  if (!idx) return empty;
+  const nick = whitelistKey("NICKNAME", row.accountName);
+  const hits = new Set<WhitelistRule>();
+  for (const r of (row.vid ? idx.byVid.get(row.vid) : undefined) ?? []) hits.add(r);
+  if (nick) {
+    for (const r of idx.byNick.get(`*|${nick}`) ?? []) hits.add(r);
+    if (row.country) for (const r of idx.byNick.get(`${row.country}|${nick}`) ?? []) hits.add(r);
+  }
+  if (!hits.size) return empty;
+  const month = row.month || ctxMonth || "";
+  const active = [...hits].filter((r) =>
+    (!r.country || !row.country || r.country === row.country) &&
+    (!month || ((!r.monthFrom || month >= r.monthFrom) && (!r.monthTo || month <= r.monthTo)))
+  );
+  const exclude = new Set(active.filter((r) => r.action === "EXCLUDE").map((r) => r.staff));
+  const assigns = active.filter((r) => r.action === "ASSIGN");
+  if (!assigns.length) return { assign: null, exclude, conflict: null };
+  // 「经 VID 命中的用户名规则」按 VID 级别算
+  const rankOf = (r: WhitelistRule) => (r.dim === "HANDLE" && row.vid && idx.byVid.get(row.vid)?.includes(r) ? DIM_RANK.VID : DIM_RANK[r.dim]);
+  const top = Math.max(...assigns.map(rankOf));
+  const best = assigns.filter((r) => rankOf(r) === top);
+  const staffs = new Set(best.map((r) => r.staff));
+  if (staffs.size > 1) return { assign: null, exclude, conflict: best };
+  return { assign: best[0], exclude, conflict: null };
+}
 
 export type AttrInputRow = {
   key: string; // 月度: `${vid}|${acct}|...`；上传: `${upload_id}:${row_no}`
@@ -201,6 +311,8 @@ export type AttrInputRow = {
   cost: number;
   grossRevenue: number;
   orders: number;
+  /** YYYY-MM，可选；白名单按月生效时用，没有就用 ctx.month */
+  month?: string;
 };
 
 export type AttrRowResult = {
@@ -216,7 +328,7 @@ export type AttrRowResult = {
 
 export type ReviewItem = {
   reviewKey: string;
-  type: "VID_DUAL_SOURCE" | "ALIAS_VOTE_CONFLICT" | "PROTECTION_GRAB" | "KEYTYPE_CONFLICT" | "HANDOVER_BOUNDARY";
+  type: "VID_DUAL_SOURCE" | "ALIAS_VOTE_CONFLICT" | "PROTECTION_GRAB" | "KEYTYPE_CONFLICT" | "HANDOVER_BOUNDARY" | "WHITELIST_CONFLICT";
   subject: string;
   detail: unknown;
   defaultResolution: string;
@@ -614,6 +726,9 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
   // 交接边界聚合：country|实际转移日 → 样本
   const boundaryAgg = new Map<string, { handover: Handover; transferDate: string; count: number; samples: string[] }>();
 
+  // 白名单「不归给」：行 key → 被排除的同事
+  const excludedByRow = new Map<string, Set<string>>();
+
   // ---- Pass 1 ----
   for (const row of rows) {
     // 商品卡与无法识别的类型：不归人，但金额已经在库里，报表按桶单独展示
@@ -625,12 +740,39 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       results.push({ key: row.key, bucket: "OTHER", country: row.country });
       continue;
     }
+    // 人工白名单：最高优先级，先于 VID 强匹配与一切自动规则
+    const wl = matchWhitelist(ctx.whitelist, row, ctx.month);
+    if (wl.conflict) {
+      const rk = `WL:${row.vid || `${row.country}|${normalizeName(row.accountName)}`}`;
+      reviewByKey.set(rk, {
+        reviewKey: rk,
+        type: "WHITELIST_CONFLICT",
+        subject: row.vid || row.accountName,
+        detail: { rules: wl.conflict.map((r) => ({ id: r.id, dim: r.dim, key: r.key, staff: r.staff })) },
+        defaultResolution: "白名单同一维度指向多人，本行不按白名单「归给」，走自动规则",
+      });
+    }
+    if (wl.assign) {
+      results.push({
+        key: row.key,
+        bucket: "STAFF",
+        staff: wl.assign.staff,
+        source: wl.assign.role,
+        matchType: "MANUAL",
+        country: row.country || wl.assign.country || "",
+      });
+      continue;
+    }
+    const excluded = wl.exclude;
+    if (excluded.size) excludedByRow.set(row.key, excluded);
     // 直播只按达人名称归 BD，不走 VID 强匹配（直播的 VID 不代表达人归属）
     if (row.creativeType === "live") {
       pending.push(row);
       continue;
     }
-    const regs = row.vid ? ctx.vidRegs.get(row.vid) : undefined;
+    const regsAll = row.vid ? ctx.vidRegs.get(row.vid) : undefined;
+    // 白名单「不归给 B」：B 的登记不参与 VID 匹配
+    const regs = regsAll && excluded.size ? regsAll.filter((r) => !excluded.has(r.staff)) : regsAll;
     if (regs?.length) {
       const picked = pickVidOwner(row.vid, regs, ctx, row.country);
       if (picked.review) reviewByKey.set(picked.review.reviewKey, picked.review);
@@ -740,39 +882,38 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       results.push({ key: row.key, bucket: "UNMATCHED", country: row.country });
       continue;
     }
-    let bd = "";
-    let matchType: MatchType | undefined;
-    let recCountry = "";
+    const excluded = excludedByRow.get(row.key);
     const manual = lookupIdentity(ctx.manualAlias, row.country, norm);
     const own = lookupIdentity(ctx.ownership, row.country, norm);
     const alias = lookupIdentity(ctx.vidAlias, row.country, norm) ?? lookupIdentity(newAliasMap, row.country, norm);
-    if (manual) {
-      bd = manual.bd;
-      matchType = "ALIAS_MANUAL";
-      recCountry = manual.country;
-    } else if (own) {
-      bd = own.bd;
-      matchType = "REGISTRY";
-      recCountry = own.country;
-    } else if (alias) {
-      bd = alias.bd;
-      matchType = "ALIAS_VID";
-      recCountry = alias.country;
+    // 依次取 人工别名 → 建联归属 → VID 推断别名；白名单「不归给」的同事（含交接后落到他）跳到下一个来源
+    const sources: Array<[AliasRecord | OwnershipRecord | undefined, MatchType]> = [
+      [manual, "ALIAS_MANUAL"],
+      [own, "REGISTRY"],
+      [alias, "ALIAS_VID"],
+    ];
+    let picked: null | {
+      matchType: MatchType;
+      country: string;
+      finalBd: string;
+      applied: boolean;
+      transferDate: string | null;
+      handover: Handover | null;
+    } = null;
+    for (const [rec, mt] of sources) {
+      if (!rec?.bd) continue;
+      if (excluded?.has(rec.bd)) continue;
+      const c = row.country || rec.country || "";
+      const h = applyHandover(rec.bd, c, norm, postedAt, ctx.handovers.get(c), ctx.creatorActions);
+      if (excluded?.has(h.bd)) continue;
+      picked = { matchType: mt, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
+      break;
     }
-    if (!bd) {
+    if (!picked) {
       results.push({ key: row.key, bucket: "UNMATCHED", country: row.country });
       continue;
     }
-    const country = row.country || recCountry || "";
-    const hs = ctx.handovers.get(country);
-    const { bd: finalBd, applied, transferDate, handover } = applyHandover(
-      bd,
-      country,
-      norm,
-      postedAt,
-      hs,
-      ctx.creatorActions,
-    );
+    const { matchType, country, finalBd, applied, transferDate, handover } = picked;
     // 发布时间是 VID 推算出来的、又正好卡在实际转移日附近 → 记一条抽查提示
     if (handover && transferDate && isHandoverBoundary(row.postedAt, row.postedAtSource, transferDate)) {
       const k = `${country}|${transferDate}`;
