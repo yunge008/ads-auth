@@ -685,6 +685,45 @@ function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
 }
 
 /**
+ * 秒开（1201.443）：同步每 5 分钟跑一次，会让 co_query_cache 几乎每次都判为过期，
+ * 首屏于是要等整份 co_query2 重算。这里直接读最近一份缓存（1 天内、不论是否过期）先出整页，
+ * 页面随后再取最新全量替换。没有缓存返回 null。
+ */
+export async function queryStale(
+  db: SupabaseClient,
+  start: string,
+  end: string,
+  countries: string[] | null,
+) {
+  // 与 co_query_cached 的 site_key 一致：站点排序后逗号连接，不筛站点时为空串
+  const k = countries ? [...countries].sort().join(",") : "";
+  const [{ data: c }, { data: st }, { data: states }] = await Promise.all([
+    db
+      .from("co_query_cache")
+      .select("built_at,data")
+      .eq("d_start", start)
+      .eq("d_end", end)
+      .eq("site_key", k)
+      .gt("built_at", new Date(Date.now() - 86400_000).toISOString())
+      .maybeSingle(),
+    db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
+    db
+      .from("co_state")
+      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+  ]);
+  if (!c?.data) return null;
+  const rows = mapRaw(c.data as unknown[][], String(st?.own_kw ?? "artphro"));
+  const ownerMs = await fillOwners(db, rows, end);
+  return {
+    rows,
+    ownerMs,
+    builtAt: String(c.built_at),
+    settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
+    states: states ?? [],
+  };
+}
+
+/**
  * 第一屏（1201.436，负责人 2026-12-01 定「先出第一屏」）：库内 co_query_top 只返回 合计 + 按日走势 + 订单前 limit 个达人的行
  * （商品卡只留前 10 个商品，其余合并为 spu = other:N），页面先渲染，全量随后再取。函数不存在（SQL 未执行）返回 null。
  */

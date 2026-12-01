@@ -126,6 +126,7 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
       .replace(/;dur=/g, " ")
       .replace(/,\s*/g, " · ")
       .replace(/^first 0/, "首屏")
+      .replace(/^stale 0/, "首屏(缓存)")
       .replace(/^full 0/, "全量");
     // 首屏与全量各记一行（1201.442：原只留最后一次，首屏耗时被全量覆盖）
     const line = `${st}${st ? " · " : ""}total ${Math.round(performance.now() - t0)} ms`;
@@ -522,7 +523,7 @@ function CreatorOrdersPage() {
   // 先出第一屏（1201.436）：①只取合计 + 走势 + 订单前几页达人 ②后台再取全量，到达后切换维度/排序/筛选才可用
   const load = React.useCallback(() => {
     const id = ++reqId.current;
-    type QR = Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed; partial?: FirstScreen | null };
+    type QR = Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed; partial?: FirstScreen | null; stale?: string | null };
     const apply = (r: QR) => {
       if (id !== reqId.current) return;
       setData({ ...r, rows: r.packed ? unpackRows(r.packed) : (r.rows ?? []) });
@@ -536,7 +537,8 @@ function CreatorOrdersPage() {
         if (id !== reqId.current) return;
         setPartial(r.partial ?? null);
         setLoading(false); // 第一屏出来即停转圈；全量在后台继续
-        if (!r.partial) return; // 服务端未建 co_query_top → 已是全量
+        // 旧缓存秒开（stale）或第一屏（partial）后，后台再取最新全量；两者都没有 = 已是最新全量
+        if (!r.partial && !r.stale) return;
         const full = await api<QR>({ action: "query", start, end });
         apply(full);
         if (id === reqId.current) setPartial(null);

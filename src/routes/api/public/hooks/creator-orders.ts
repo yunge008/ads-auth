@@ -13,6 +13,7 @@ import {
   enrichNames,
   packRows,
   queryRange,
+  queryStale,
   queryTop,
   sgDate,
   syncAll,
@@ -43,23 +44,31 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                   : null;
               // body.top = N：只要第一屏（合计 + 走势 + 订单前 N 个达人）；co_query_top 未建时回落全量
               const top = Number(body.top) > 0 ? Math.min(200, Math.round(Number(body.top))) : 0;
-              const t =
+              // 首屏优先用最近一份缓存秒开（stale=true，页面随后取最新全量）；没有缓存才走 co_query_top
+              const stale =
                 top > 0
+                  ? await queryStale(db, String(body.start), String(body.end), countries)
+                  : null;
+              const t =
+                top > 0 && !stale
                   ? await queryTop(db, String(body.start), String(body.end), countries, top)
                   : null;
               const r =
-                t ?? (await queryRange(db, String(body.start), String(body.end), countries));
+                stale ??
+                t ??
+                (await queryRange(db, String(body.start), String(body.end), countries));
               const tDb = Date.now();
               const payload = JSON.stringify({
                 packed: packRows(r.rows, String(body.start), String(body.end)),
                 partial: t?.partial ?? null,
+                stale: stale ? stale.builtAt : null,
                 settings: r.settings,
                 states: r.states,
               });
               // 各段耗时（毫秒）：页面悬停「更新于」可见，便于定位慢在哪
               // db = 查数据（不含归属）；owner = 归属同事（缓存未命中时跑归因引擎）
               const ownerMs = (r as { ownerMs?: number }).ownerMs ?? 0;
-              const timing = `${top > 0 && t ? "first" : "full"};dur=0, auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth - ownerMs}, owner;dur=${ownerMs}, pack;dur=${Date.now() - tDb}`;
+              const timing = `${stale ? "stale" : top > 0 && t ? "first" : "full"};dur=0, auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth - ownerMs}, owner;dur=${ownerMs}, pack;dur=${Date.now() - tDb}`;
               // 1201.419：撤回手动 gzip——经平台转发后浏览器解析失败、页面显示空（负责人 12-01 实测）；压缩交给平台
               return new Response(payload, {
                 headers: { "Content-Type": "application/json", "Server-Timing": timing },
