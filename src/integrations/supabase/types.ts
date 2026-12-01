@@ -242,6 +242,7 @@ export type Database = {
           period_end: string | null
           period_start: string | null
           row_count: number
+          source: string
           status: string
           total_cost: number
           total_revenue: number
@@ -259,6 +260,7 @@ export type Database = {
           period_end?: string | null
           period_start?: string | null
           row_count?: number
+          source?: string
           status?: string
           total_cost?: number
           total_revenue?: number
@@ -276,6 +278,7 @@ export type Database = {
           period_end?: string | null
           period_start?: string | null
           row_count?: number
+          source?: string
           status?: string
           total_cost?: number
           total_revenue?: number
@@ -933,6 +936,30 @@ export type Database = {
         }
         Relationships: []
       }
+      attribution_source_mode: {
+        Row: {
+          country: string
+          month: string
+          set_at: string
+          set_by: string | null
+          source: string
+        }
+        Insert: {
+          country: string
+          month: string
+          set_at?: string
+          set_by?: string | null
+          source: string
+        }
+        Update: {
+          country?: string
+          month?: string
+          set_at?: string
+          set_by?: string | null
+          source?: string
+        }
+        Relationships: []
+      }
       authorize_cron_state: {
         Row: {
           created_at: string
@@ -1170,6 +1197,36 @@ export type Database = {
           spu?: number
           stat_date?: string
           vid?: number
+        }
+        Relationships: []
+      }
+      co_own_accounts: {
+        Row: {
+          code: string | null
+          country: string
+          handle: string | null
+          hk: string | null
+          nickname: string | null
+          nk: string | null
+          synced_at: string
+        }
+        Insert: {
+          code?: string | null
+          country: string
+          handle?: string | null
+          hk?: string | null
+          nickname?: string | null
+          nk?: string | null
+          synced_at?: string
+        }
+        Update: {
+          code?: string | null
+          country?: string
+          handle?: string | null
+          hk?: string | null
+          nickname?: string | null
+          nk?: string | null
+          synced_at?: string
         }
         Relationships: []
       }
@@ -1818,6 +1875,66 @@ export type Database = {
           spreadsheet_label?: string
           updated_at?: string
           updated_by?: string | null
+        }
+        Relationships: []
+      }
+      gmv_api_daily: {
+        Row: {
+          batch_id: string | null
+          country: string
+          detail: Json
+          error: string | null
+          month: string
+          phase: string
+          run_date: string
+          tries: number
+          updated_at: string
+          upload_id: string | null
+        }
+        Insert: {
+          batch_id?: string | null
+          country: string
+          detail?: Json
+          error?: string | null
+          month: string
+          phase?: string
+          run_date: string
+          tries?: number
+          updated_at?: string
+          upload_id?: string | null
+        }
+        Update: {
+          batch_id?: string | null
+          country?: string
+          detail?: Json
+          error?: string | null
+          month?: string
+          phase?: string
+          run_date?: string
+          tries?: number
+          updated_at?: string
+          upload_id?: string | null
+        }
+        Relationships: []
+      }
+      gmv_api_daily_state: {
+        Row: {
+          auth_missing: string[]
+          id: number
+          lease_until: string | null
+          notified_date: string | null
+        }
+        Insert: {
+          auth_missing?: string[]
+          id?: number
+          lease_until?: string | null
+          notified_date?: string | null
+        }
+        Update: {
+          auth_missing?: string[]
+          id?: number
+          lease_until?: string | null
+          notified_date?: string | null
         }
         Relationships: []
       }
@@ -4218,6 +4335,15 @@ export type Database = {
         Args: { _chunk_size?: number; _month: string; _run_id: string }
         Returns: Json
       }
+      attribution_set_source: {
+        Args: {
+          _by?: string
+          _country: string
+          _month: string
+          _source: string
+        }
+        Returns: Json
+      }
       attribution_unmatched_trend: {
         Args: { _months: string[] }
         Returns: {
@@ -4282,9 +4408,14 @@ export type Database = {
           vid: string
         }[]
       }
+      co_query2: {
+        Args: { p_countries: string[]; p_end: string; p_start: string }
+        Returns: Json
+      }
       creator_registry_source_sheets: { Args: never; Returns: string[] }
       db_size_bytes: { Args: never; Returns: number }
       get_gmv_cron_secret: { Args: never; Returns: string }
+      gmv_api_upload_build: { Args: { _batch_id: string }; Returns: Json }
       gmv_attr_monthly_agg: {
         Args: {
           _end: string
