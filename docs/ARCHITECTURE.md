@@ -238,7 +238,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 页面 `/reviews`（tab key `reviews`）→ Edge Function `reviews`（verifyPasscode(req,'reviews')；step/reconcile 需管理员；cron 身份只放行 step / alert_scan）。
 - 表：`review_daily`（站点×商品×日×来源 crawl/api 的 1–5 星条数 + api 出单量；d ≤ `review_shops.crawl_until` 用 crawl，之后用 api）、`review_texts`（只存有留言/回复的评价）、`review_products`（卖家 SKU、提示状态 below_4）、`review_shops`（抓取覆盖 + 同步游标）、`review_settings`（评价数门槛、提示分数）、`review_uploads`。RPC：`review_series` / `review_table` / `review_alert_scan` / `review_texts_upsert` / `review_products_fill_sku`。
 - 每晚：pg_cron `reviews-nightly`（`35 16,17,18 * * *` = 北京 00:35/01:35/02:35）→ `/api/public/hooks/reviews-cron` → 循环 `reviews` step（每次 ≤ 约 100s，游标续跑）→ 全部完成后 `alert_scan`（新跌破门槛的合并发飞书 FEISHU_BOT_WEBHOOK）。
-- 抓取表自动采集（1130.392）：`tools/review-crawler`（Node + playwright-core，跑在负责人 Windows 电脑）→ 紫鸟 WebDriver 模式打开店铺 → Seller Center 评价页内部接口（复用 webscraper 插件 `tiktok_core.js` / `tiktok_capture_hook.js` 页面内重放）→ 调 `reviews` 的 upload_begin/daily/titles/sku/texts/end（与网页上传同一入口，后端未改）。默认近 14 天，crawl_until 更早时自动补齐；采集不完整不入库。
+- 抓取表自动采集（1130.392）：`tools/review-crawler`（Node + playwright-core，跑在负责人 Windows 电脑）→ 紫鸟 WebDriver 模式打开店铺 → Seller Center 评价页内部接口（复用 webscraper 插件 `tiktok_core.js` / `tiktok_capture_hook.js` 页面内重放）→ 调 `reviews` 的 upload_begin/daily/titles/sku/texts/end（与网页上传同一入口，后端未改）。默认近 14 天，crawl_until 更早时自动补齐；采集不完整不入库。每站点每天结果写 `review_crawl_runs`（action `crawl_log`），页面「数据 → 紫鸟爬取记录」读 `crawl_runs`。
 - 接口：Analytics 商品表现列表（选近 90 天有出单的商品）+ 商品表现详情（星级合计 + 逐日出单，整段比对后二分到天）；每周日补 Search Products 全部在售。
 
 ### 归因每晚快照驱动（1126.320 起）

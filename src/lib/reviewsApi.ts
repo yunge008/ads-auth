@@ -25,6 +25,8 @@ export type ShopStatus = {
   last_run_at: string | null; last_error: string | null; run_date: string | null; run_done: boolean; run_idx: number; run_total: number;
 };
 export type Upload = { shop_key: string; file_name: string; range_from: string; range_to: string; rows_total: number; rows_in_range: number; rows_text: number; products: number; status: string; uploaded_by: string | null; created_at: string };
+/** 紫鸟爬取记录：一天一个站点一行（新加坡日期），重跑覆盖为最后一次 */
+export type CrawlRun = { d: string; shop_key: string; ok: boolean; rows_in_range: number | null; rows_total: number | null; texts: number | null; products: number | null; range_from: string | null; range_to: string | null; msg: string | null; runs: number; updated_at: string };
 export type Meta = { shops: ShopStatus[]; api_sites: string[]; settings: { min_reviews: number; threshold: number; updated_at: string; updated_by: string | null } | null; uploads: Upload[]; is_admin: boolean };
 export type AlertItem = { site: string; pid: string; sku: string | null; title: string | null; avg: number; n: number; n30: number; bad30: number; alerted_at: string | null; new: boolean };
 export type Reconcile = {
@@ -50,6 +52,7 @@ export const reviewsApi = {
   skuTable: (site: string, pid: string, from: string, to: string) => call<SkuTable>({ action: "sku_table", site, product_id: pid, from, to }),
   uploadTexts: (shop_key: string, rows: unknown[]) => call<{ rows: number }>({ action: "upload_texts", shop_key, rows }, 120_000),
   uploadEnd: (shop_key: string, upload_id: string) => call<{ crawl_from: string; crawl_until: string }>({ action: "upload_end", shop_key, upload_id }),
+  crawlRuns: () => call<{ rows: CrawlRun[] }>({ action: "crawl_runs" }),
   reconcile: (shop_key: string, product_ids: string[]) => call<Reconcile>({ action: "reconcile", shop_key, product_ids }, 150_000),
   step: (shop_key: string) => call<{ finished: boolean; results: { shop: string; done: boolean; idx: number; total: number; calls: number; bf_done: boolean; bf_idx: number; titles_left: number; error?: string }[] }>({ action: "step", shop_key }, 150_000),
 };

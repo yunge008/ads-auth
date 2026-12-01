@@ -24,6 +24,8 @@ export function client({ functions_url, publishable_key, account_name, passcode 
   };
   return {
     meta: () => call({ action: "meta" }),
+    /** 记一个站点今天的结果（数据 →「紫鸟爬取记录」）；失败不影响主流程 */
+    log: (r) => call({ action: "crawl_log", ...r }, 30000).catch((e) => console.error(`记录爬取结果失败：${e.message}`)),
     async upload(p) {
       const { upload_id } = await call({
         action: "upload_begin", shop_key: p.shop_key, file_name: p.file, range_from: p.range_from, range_to: p.range_to,

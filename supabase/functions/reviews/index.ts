@@ -9,6 +9,7 @@
 // action：
 //   页面（口令 + 「reviews」页面权限）：meta / series / table / texts / alerts / save_settings
 //     upload_begin / upload_daily / upload_texts / upload_end（抓取表入库）
+//     crawl_log（自动采集脚本记每站点结果）/ crawl_runs（数据 → 紫鸟爬取记录）
 //   管理员：reconcile（接口当前累计 vs 本系统累计，逐商品）/ step（手动同步某站点）
 //   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
@@ -483,6 +484,34 @@ async function uploadEnd(b: Record<string, unknown>) {
   return { ok: true, crawl_from, crawl_until };
 }
 
+// ── 紫鸟爬取记录（tools/review-crawler 每站点每天的结果）──────────────────────
+async function crawlLog(b: Record<string, unknown>) {
+  const key = String(b.shop_key ?? "").toUpperCase();
+  if (!/^[A-Z]{2,3}\d?(-[A-Z]{2})?$/.test(key)) bad("站点无效");
+  const d = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10); // 新加坡日期
+  const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
+  const day = (v: unknown) => (DATE_RE.test(String(v ?? "")) ? String(v) : null);
+  const db = admin();
+  const { data: prev } = await db.from("review_crawl_runs").select("runs").eq("d", d).eq("shop_key", key).maybeSingle();
+  const { error } = await db.from("review_crawl_runs").upsert({
+    d, shop_key: key, ok: b.ok === true,
+    rows_in_range: num(b.rows_in_range), rows_total: num(b.rows_total), texts: num(b.texts), products: num(b.products),
+    range_from: day(b.range_from), range_to: day(b.range_to),
+    msg: b.ok === true ? null : String(b.msg ?? "").slice(0, 1000),
+    runs: (prev?.runs ?? 0) + 1, updated_at: new Date().toISOString(),
+  }, { onConflict: "d,shop_key" });
+  if (error) throw error;
+  return { ok: true, d };
+}
+async function crawlRuns() {
+  const since = addDays(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10), -365);
+  const { data, error } = await admin().from("review_crawl_runs")
+    .select("d,shop_key,ok,rows_in_range,rows_total,texts,products,range_from,range_to,msg,runs,updated_at")
+    .gte("d", since).order("d", { ascending: false }).limit(5000);
+  if (error) throw error;
+  return { rows: data ?? [] };
+}
+
 // ── 页面查询 ────────────────────────────────────────────────────────────────
 const shopsArg = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 async function rpc(name: string, args: Record<string, unknown>) {
@@ -570,6 +599,8 @@ Deno.serve(async (req) => {
       }
       case "upload_texts": return json(await uploadTexts(b));
       case "upload_end": return json(await uploadEnd(b));
+      case "crawl_log": return json(await crawlLog(b));
+      case "crawl_runs": return json(await crawlRuns());
     }
     bad("未知 action");
   } catch (error) {

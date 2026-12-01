@@ -5,9 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { parseCrawlFile, type CrawlParsed } from "@/lib/reviewCrawl";
-import { reviewsApi, type Meta, type Reconcile } from "@/lib/reviewsApi";
-import { Help } from "./shared";
+import { reviewsApi, type CrawlRun, type Meta, type Reconcile } from "@/lib/reviewsApi";
+import { Help, Pager, useFitRows } from "./shared";
 
 const DAILY_CHUNK = 4000;
 const TEXT_CHUNK = 1000;
@@ -70,6 +72,13 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
   }, [meta]);
 
   return (
+    <Tabs defaultValue="upload" className="grid gap-3">
+      <TabsList className="w-fit">
+        <TabsTrigger value="upload">上传评论表</TabsTrigger>
+        <TabsTrigger value="crawl">紫鸟爬取记录</TabsTrigger>
+      </TabsList>
+      <TabsContent value="crawl" className="mt-0"><CrawlRuns /></TabsContent>
+      <TabsContent value="upload" className="mt-0">
     <div className="grid gap-3">
       <Card><CardContent className="p-3 grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -154,6 +163,92 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
         </details>
       )}
     </div>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+// 紫鸟爬取记录：行 = 日期（新→旧），列 = 站点；PHL 不采集（评论查看无此站点）
+const CRAWL_SITES = ["PH", "PH2", "PHL", "TH", "VN", "MY", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ"] as const;
+const NOT_CRAWLED = new Set(["PHL"]);
+
+function CrawlRuns() {
+  const [rows, setRows] = React.useState<CrawlRun[] | null>(null);
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const per = useFitRows(boxRef, 37, 100);
+  const [page, setPage] = React.useState(0);
+  const load = React.useCallback(() => {
+    reviewsApi.crawlRuns().then((r) => setRows(r.rows)).catch((e) => { toast.error((e as Error).message); setRows([]); });
+  }, []);
+  React.useEffect(load, [load]);
+  const days = React.useMemo(() => {
+    const m = new Map<string, Map<string, CrawlRun>>();
+    for (const r of rows ?? []) {
+      if (!m.has(r.d)) m.set(r.d, new Map());
+      m.get(r.d)!.set(r.shop_key, r);
+    }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [rows]);
+  React.useEffect(() => setPage(0), [per, rows]);
+  const pages = Math.max(1, Math.ceil(days.length / per));
+  const shown = days.slice(page * per, page * per + per);
+
+  return (
+    <div ref={boxRef} className="grid gap-2">
+      <div className="rounded-md border overflow-x-auto">
+        <Table className="table-fixed min-w-[900px] tabular-nums text-sm">
+          <colgroup><col style={{ width: 104 }} />{CRAWL_SITES.map((k) => <col key={k} />)}</colgroup>
+          <TableHeader><TableRow>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">日期<Help label="紫鸟爬取记录说明" text={["日期 = 采集当天（新加坡时间）", "数字 = 入库评价条数（采集日期段内）", "红色 = 失败，悬停看原因", "同一天重跑只留最后一次", "试跑（--dry-run）不记录", "PHL：评论查看无此站点，不采集"]} /></span>
+            </TableHead>
+            {CRAWL_SITES.map((k) => <TableHead key={k} className="text-center">{k}</TableHead>)}
+          </TableRow></TableHeader>
+          <TableBody>
+            {rows === null && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">加载中…</TableCell></TableRow>}
+            {rows !== null && !days.length && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">暂无记录</TableCell></TableRow>}
+            {shown.map(([d, m]) => (
+              <TableRow key={d}>
+                <TableCell className="whitespace-nowrap">{d}</TableCell>
+                {CRAWL_SITES.map((k) => <TableCell key={k} className="text-center p-1"><CrawlCell site={k} d={d} r={m.get(k)} /></TableCell>)}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <div className="flex justify-end"><Pager page={page} pages={pages} total={days.length} onPage={setPage} /></div>
+    </div>
+  );
+}
+
+function CrawlCell({ site, d, r }: { site: string; d: string; r?: CrawlRun }) {
+  if (NOT_CRAWLED.has(site)) return <span className="text-muted-foreground" aria-label={`${site} 不采集`}>-</span>;
+  if (!r) return <span className="sr-only">{`${d} ${site} 无记录`}</span>;
+  const time = new Date(r.updated_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Singapore" });
+  const lines = [
+    r.range_from && r.range_to ? `日期段 ${r.range_from} ~ ${r.range_to}` : null,
+    r.ok ? `入库 ${r.rows_in_range ?? 0} · 接口返回 ${r.rows_total ?? 0} · 留言 ${r.texts ?? 0} · 商品 ${r.products ?? 0}` : r.msg,
+    `${time}${r.runs > 1 ? ` · 当天第 ${r.runs} 次` : ""}`,
+  ].filter(Boolean) as string[];
+  const label = `${d} ${site} ${r.ok ? `${r.rows_in_range ?? 0} 条` : "失败"}：${lines.join("；")}`;
+  return <CrawlTip label={label} lines={lines} ok={r.ok} text={r.ok ? (r.rows_in_range ?? 0).toLocaleString() : "失败"} />;
+}
+
+/** 悬停、键盘聚焦、点按（手机）都能显示明细 */
+function CrawlTip({ label, lines, ok, text }: { label: string; lines: string[]; ok: boolean; text: string }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={label} onClick={() => setOpen((o) => !o)}
+          className={`w-full rounded px-1 py-0.5 ${ok ? "hover:bg-muted" : "bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400"}`}>
+          {text}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-sm text-xs leading-relaxed">
+        <ul className="space-y-0.5">{lines.map((t, i) => <li key={i} className="break-words">{t}</li>)}</ul>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

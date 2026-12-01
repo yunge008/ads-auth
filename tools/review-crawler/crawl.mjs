@@ -58,6 +58,8 @@ const lookback = Number(opt("--days") || cfg.lookback_days || 14);
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
 
 const results = [];
+// 正式运行（非试跑、非学习）时，每个站点的结果写入系统「紫鸟爬取记录」
+const record = (site, ok, extra) => (api ? api.log({ shop_key: site, ok, ...extra }) : null);
 // 同一个紫鸟店铺（环境）下的多个站点：只打开一次紫鸟，同一个标签页依次打开各站点评价页，全部跑完再关（负责人 2026-12-01）
 const groups = [];
 for (const st of stores) {
@@ -68,7 +70,7 @@ for (const g of groups) {
   const tag = g.stores.map((s) => String(s.site).toUpperCase()).join("/");
   const zs = zStores.find((x) => x.browserName === g.name);
   if (!zs) {
-    for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `紫鸟里找不到店铺「${g.name}」（用 --list-stores 看准确名称）` });
+    for (const st of g.stores) { results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `紫鸟里找不到店铺「${g.name}」（用 --list-stores 看准确名称）` }); await record(results.at(-1).site, false, { msg: results.at(-1).msg }); }
     log(tag, results.at(-1).msg);
     continue;
   }
@@ -80,7 +82,7 @@ for (const g of groups) {
     context = browser.contexts()[0] ?? (await browser.newContext());
     await prepareContext(context);
   } catch (e) {
-    for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `打开紫鸟店铺失败：${e.message}` });
+    for (const st of g.stores) { results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `打开紫鸟店铺失败：${e.message}` }); await record(results.at(-1).site, false, { msg: results.at(-1).msg }); }
     log(tag, results.at(-1).msg);
     if (!flag("--keep-open")) await zn.close(zs);
     if (browser) await browser.close().catch(() => {});
@@ -88,6 +90,7 @@ for (const g of groups) {
   }
   for (const st of g.stores) {
     const site = String(st.site).toUpperCase();
+    let from = null, to = null;
     try {
       // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
       //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
@@ -124,8 +127,8 @@ for (const g of groups) {
         continue;
       }
       // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-      const to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
-      let from = opt("--from") || addDays(to, -(lookback - 1));
+      to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
+      from = opt("--from") || addDays(to, -(lookback - 1));
       const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
       if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
       if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
@@ -142,11 +145,13 @@ for (const g of groups) {
       else {
         const end = await api.upload(p);
         results.push({ site, ok: true, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
+        await record(site, true, { rows_in_range: p.rows_in_range, rows_total: r.rows.length, texts: p.texts.length, products: p.products, range_from: from, range_to: to });
       }
       log(site, results.at(-1).msg);
     } catch (e) {
       results.push({ site, ok: false, msg: e.message });
       log(site, `失败：${e.message}`);
+      if (!learnMode) await record(site, false, { msg: e.message, range_from: from, range_to: to });
     }
   }
   // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
