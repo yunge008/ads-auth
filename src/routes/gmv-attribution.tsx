@@ -1,5 +1,5 @@
 // GMV 归因 · 归因结果（2026-12-01 改版，原型 https://claude.ai/artifact/KvsctV87ymYF3akLjY1ZTy 第 4 版）
-// 一屏：月份多选 + 站点 → KPI + 5 类环形图 → 同事表 | 未归因达人（并排等高，块内不滚动）→ 同事月度图。
+// 两栏：左 KPI → 同事表 → 同事月度图（近 12 个月）；右 环形图 → 未归因达人（拉到底，块内滚动）。
 // 数据全部来自每晚 23:30 的归因快照（attribution-upload report），不在前端重算归因。
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -161,7 +161,7 @@ function GmvAttributionPage() {
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const anchor = [...months].sort().at(-1)!;
-  const trendMonths = recentMonths(anchor, 6);
+  const trendMonths = recentMonths(anchor, 12);
 
   const load = React.useCallback(async (ms: string[], force = false) => {
     setLoading(true);
@@ -170,7 +170,7 @@ function GmvAttributionPage() {
       const rs = await Promise.all(ms.map(async (m) => ({ month: m, ...(await getReport(m, force)) })));
       setReps(rs);
       attributionView.patch("user", { month: a });
-      const tms = recentMonths(a, 6);
+      const tms = recentMonths(a, 12);
       const tr = await Promise.all(tms.map(async (m) => [m, (await getReport(m).catch(() => ({ run: null, summary: null }))).summary] as const));
       setTrendReps(Object.fromEntries(tr));
       unmatchedTrend(a).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
@@ -271,15 +271,19 @@ function GmvAttributionPage() {
   });
   const pickedKey = picked && staffRows.some((r) => r.s.key === picked) ? picked : staffRows[0]?.s.key ?? "";
   const pickedRow = staffRows.find((r) => r.s.key === pickedKey);
-  const pickedTrend = pickedRow ? trendOf(pickedRow.s.staff_name, pickedRow.s.role) : [];
+  const pickedTrendAll = pickedRow ? trendOf(pickedRow.s.staff_name, pickedRow.s.role) : [];
+  // 大图：近 12 个月，去掉开头没有快照/没有数据的月份
+  const firstIdx = Math.max(0, trendMonths.findIndex((m, i) => !!trendReps[m] && (pickedTrendAll[i]?.gmv ?? 0) > 0));
+  const chartMonths = trendMonths.slice(firstIdx);
+  const pickedTrend = pickedTrendAll.slice(firstIdx);
 
-  // 未归因达人：所选月份 GMV + 近 6 个月走势；与同事表等高（行数对齐，块内不滚动）
+  // 未归因达人：所选月份 GMV + 近 12 个月走势；右栏拉到底，块内滚动
   const unRows = (unmatched?.rows ?? [])
     .filter((r) => !site || r.country === site)
     .map((r) => ({ ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0) }))
     .filter((r) => r.cur > 0)
     .sort((a, b) => b.cur - a.cur);
-  const unShow = unRows.slice(0, Math.max(10, staffRows.length));
+  const unShow = unRows.slice(0, 500);
   const run = reps.find((r) => r.month === anchor)?.run ?? null;
   const refreshing = view.refreshing;
 
@@ -304,140 +308,144 @@ function GmvAttributionPage() {
           </Button>
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
-          <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-4 sm:divide-y-0">
-            <Kpi label="广告 GMV" value={fmtMoney(tot.gmv)} help={["来源：上传的 GMV MAX 导出表（每月）", "阶段 B 切换后 = BC-GMV MAX /gmv_max/report/get/", "只含 GMV Max 归因订单 ≠ 店铺 GMV"]} />
-            <Kpi label="花费" value={fmtMoney(tot.cost)} help={["来源：导出表 Cost 列", "不含 Cost (affiliate)"]} />
-            <Kpi label="ROI" value={fmtRoi(tot.gmv, tot.cost)} help={["广告 GMV ÷ 花费"]} />
-            <Kpi label="订单" value={fmtInt(tot.orders)} />
-          </div>
-          <div className="flex items-center gap-4 rounded-lg border px-4 py-2">
-            <Donut slices={slices} centerLabel="归到人" centerValue={tot.gmv ? `${((people / tot.gmv) * 100).toFixed(1)}%` : "—"} />
-            <div className="grid flex-1 gap-1 text-xs tabular-nums">
-              {slices.map((x) => (
-                <div key={x.label} className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: x.color }} />{x.label}<Help label={x.label} text={[sliceHelp[x.label]]} /></span>
-                  <span>{fmtMoney(x.value)} <span className="text-muted-foreground">{tot.gmv ? `${((x.value / tot.gmv) * 100).toFixed(1)}%` : ""}</span></span>
-                </div>
-              ))}
+        <div className="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1fr)_420px]">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-4 sm:divide-y-0">
+              <Kpi label="广告 GMV" value={fmtMoney(tot.gmv)} help={["来源：上传的 GMV MAX 导出表（每月）", "阶段 B 切换后 = BC-GMV MAX /gmv_max/report/get/", "只含 GMV Max 归因订单 ≠ 店铺 GMV"]} />
+              <Kpi label="花费" value={fmtMoney(tot.cost)} help={["来源：导出表 Cost 列", "不含 Cost (affiliate)"]} />
+              <Kpi label="ROI" value={fmtRoi(tot.gmv, tot.cost)} help={["广告 GMV ÷ 花费"]} />
+              <Kpi label="订单" value={fmtInt(tot.orders)} />
             </div>
-          </div>
-        </div>
-
-        <div className="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1fr)_400px]">
-          <div className="rounded-lg border">
-            <table className="w-full text-sm tabular-nums">
-              <thead className="bg-muted/50 text-xs text-muted-foreground">
-                <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
-                  <th className="text-left">同事</th>
-                  <th className="text-right">广告 GMV</th>
-                  <th className="text-right">花费</th>
-                  <th className="text-right">ROI</th>
-                  <th className="text-right">订单</th>
-                  <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、人工白名单）", "按站点筛选时不拆"]} /></span></th>
-                  <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中", "按站点筛选时不拆"]} /></span></th>
-                  <th className="text-right"><span className="inline-flex items-center gap-1">无素材<Help label="无素材说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
-                  <th className="text-left"><span className="inline-flex items-center gap-1">站点分布<Help label="站点分布说明" text={["负责站点在前、亮色；其他站点灰色", "负责站点 = 飞书「绩效配置表」左侧；剪辑 = 全部", "悬停按行看各站点金额"]} /></span></th>
-                  <th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="走势说明" text={["近 6 个月广告 GMV，点开看下方大图", "来源：各月最新快照"]} /></span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {staffRows.map(({ s, gmv, cost, orders }) => {
-                  const series = trendOf(s.staff_name, s.role).map((x) => x.gmv);
-                  return (
-                    <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
-                      <td className="whitespace-nowrap">{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
-                      <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
-                      <td className="text-right">{fmtMoney(cost)}</td>
-                      <td className="text-right">{fmtRoi(gmv, cost)}</td>
-                      <td className="text-right">{fmtInt(orders)}</td>
-                      <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
-                      <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
-                      <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
-                      <td><SiteBar s={s} site={site} main={mainSites[`${s.staff_name}|${s.role}`] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
-                      <td>
-                        <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
-                          <Sparkline values={series} color={s.active ? "#16675a" : "#8d9692"} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {!staffRows.length && (
-                  <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "暂无归因数据"}</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex flex-col rounded-lg border">
-            <div className="flex items-center gap-2 px-3 pt-2 text-sm font-medium">
-              <div className="inline-flex overflow-hidden rounded-md border text-xs font-normal" role="tablist" aria-label="达人列表">
-                <button type="button" role="tab" aria-selected={panel === "unmatched"} className={`px-2 py-0.5 ${panel === "unmatched" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("unmatched")}>未归因达人</button>
-                <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>无素材达人</button>
-              </div>
-              {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
-              <Help label="达人列表说明" text={panel === "unmatched"
-                ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计；走势 = 近 6 个月"]
-                : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
-            </div>
-            {panel === "novid" ? (
-              <table className="mt-1 w-full text-xs tabular-nums">
-                <thead className="bg-muted/50 text-muted-foreground">
-                  <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-left">同事</th><th className="text-right">GMV</th></tr>
+            <div className="rounded-lg border">
+              <table className="w-full text-sm tabular-nums">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+                    <th className="text-left">同事</th>
+                    <th className="text-right">广告 GMV</th>
+                    <th className="text-right">花费</th>
+                    <th className="text-right">ROI</th>
+                    <th className="text-right">订单</th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、人工白名单）", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">无素材<Help label="无素材说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-left"><span className="inline-flex items-center gap-1">站点分布<Help label="站点分布说明" text={["负责站点在前、亮色；其他站点灰色", "负责站点 = 飞书「绩效配置表」左侧；剪辑 = 全部", "悬停按行看各站点金额"]} /></span></th>
+                    <th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="走势说明" text={["近 12 个月广告 GMV，点开看下方大图", "来源：各月最新快照"]} /></span></th>
+                  </tr>
                 </thead>
                 <tbody>
-                  {(novid ?? []).filter((r) => !site || r.country === site).slice(0, Math.max(10, staffRows.length)).map((r) => (
-                    <tr key={`${r.country}|${r.account_name}|${r.staff}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
-                      <td>{r.country}</td>
-                      <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
-                      <td>{r.staff}</td>
-                      <td className="text-right">{fmtMoney(r.gmv)}</td>
-                    </tr>
-                  ))}
-                  {!(novid ?? []).filter((r) => !site || r.country === site).length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : "读取中…"}</td></tr>}
+                  {staffRows.map(({ s, gmv, cost, orders }) => {
+                    const series = trendOf(s.staff_name, s.role).map((x) => x.gmv);
+                    return (
+                      <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
+                        <td className="whitespace-nowrap">{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
+                        <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
+                        <td className="text-right">{fmtMoney(cost)}</td>
+                        <td className="text-right">{fmtRoi(gmv, cost)}</td>
+                        <td className="text-right">{fmtInt(orders)}</td>
+                        <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
+                        <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
+                        <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
+                        <td><SiteBar s={s} site={site} main={mainSites[`${s.staff_name}|${s.role}`] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
+                        <td>
+                          <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
+                            <Sparkline values={series} color={s.active ? "#16675a" : "#8d9692"} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!staffRows.length && (
+                    <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "暂无归因数据"}</td></tr>
+                  )}
                 </tbody>
               </table>
-            ) : (
-            <table className="mt-1 w-full text-xs tabular-nums">
-              <thead className="bg-muted/50 text-muted-foreground">
-                <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
-              </thead>
-              <tbody>
-                {unShow.map((r) => (
-                  <tr key={`${r.country}|${r.account_name}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
-                    <td>{r.country}</td>
-                    <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
-                    <td className="text-right">{fmtMoney(r.cur)}</td>
-                    <td>
-                      <Tooltip>
-                        <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 6 个月`}><Sparkline values={r.series} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
-                        <TooltipContent className="text-xs tabular-nums">{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
-                      </Tooltip>
-                    </td>
-                  </tr>
+            </div>
+
+          {pickedRow && (
+            <div className="rounded-lg border px-4 py-2">
+              <div className="flex items-center gap-1 text-sm font-medium">
+                {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
+                <Help label="月度图说明" text={["点同事表「走势」切换人", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "来源：各月最新快照"]} />
+              </div>
+              <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} />
+            </div>
+          )}
+          </div>
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex items-center gap-4 rounded-lg border px-4 py-2">
+              <Donut slices={slices} centerLabel="归到人" centerValue={tot.gmv ? `${((people / tot.gmv) * 100).toFixed(1)}%` : "—"} />
+              <div className="grid flex-1 gap-1 text-xs tabular-nums">
+                {slices.filter((x) => x.value > 0).map((x) => (
+                  <div key={x.label} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: x.color }} />{x.label}<Help label={x.label} text={[sliceHelp[x.label]]} /></span>
+                    <span>{fmtMoney(x.value)} <span className="text-muted-foreground">{tot.gmv ? `${((x.value / tot.gmv) * 100).toFixed(1)}%` : ""}</span></span>
+                  </div>
                 ))}
-                {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : "读取中…"}</td></tr>}
-              </tbody>
-            </table>
-            )}
-            <div className="mt-auto border-t px-3 py-1.5 text-xs text-muted-foreground">
-              {panel === "unmatched"
-                ? `共 ${fmtInt(unRows.length)} 个达人${unRows.length > unShow.length ? `，显示前 ${unShow.length}` : ""}`
-                : `共 ${fmtInt((novid ?? []).filter((r) => !site || r.country === site).length)} 个 · ${fmtMoney((novid ?? []).filter((r) => !site || r.country === site).reduce((a, r) => a + r.gmv, 0))}`}
+              </div>
+            </div>
+            <div className="flex min-h-[320px] flex-1 flex-col rounded-lg border">
+              <div className="flex items-center gap-2 px-3 pt-2 text-sm font-medium">
+                <div className="inline-flex overflow-hidden rounded-md border text-xs font-normal" role="tablist" aria-label="达人列表">
+                  <button type="button" role="tab" aria-selected={panel === "unmatched"} className={`px-2 py-0.5 ${panel === "unmatched" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("unmatched")}>未归因达人</button>
+                  <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>无素材达人</button>
+                </div>
+                {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
+                <Help label="达人列表说明" text={panel === "unmatched"
+                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计；走势 = 近 12 个月"]
+                  : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
+              </div>
+              <div className="relative flex-1">
+              <div className="absolute inset-0 overflow-auto">
+              {panel === "novid" ? (
+                <table className="w-full text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-muted text-muted-foreground">
+                    <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-left">同事</th><th className="text-right">GMV</th></tr>
+                  </thead>
+                  <tbody>
+                    {(novid ?? []).filter((r) => !site || r.country === site).slice(0, 500).map((r) => (
+                      <tr key={`${r.country}|${r.account_name}|${r.staff}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
+                        <td>{r.country}</td>
+                        <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
+                        <td>{r.staff}</td>
+                        <td className="text-right">{fmtMoney(r.gmv)}</td>
+                      </tr>
+                    ))}
+                    {!(novid ?? []).filter((r) => !site || r.country === site).length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : "读取中…"}</td></tr>}
+                  </tbody>
+                </table>
+              ) : (
+              <table className="w-full text-xs tabular-nums">
+                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                  <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
+                </thead>
+                <tbody>
+                  {unShow.map((r) => (
+                    <tr key={`${r.country}|${r.account_name}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
+                      <td>{r.country}</td>
+                      <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
+                      <td className="text-right">{fmtMoney(r.cur)}</td>
+                      <td>
+                        <Tooltip>
+                          <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 12 个月`}><Sparkline values={r.series} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
+                          <TooltipContent className="text-xs tabular-nums">{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
+                        </Tooltip>
+                      </td>
+                    </tr>
+                  ))}
+                  {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : "读取中…"}</td></tr>}
+                </tbody>
+              </table>
+              )}
+              </div>
+              </div>
+              <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">
+                {panel === "unmatched"
+                  ? `共 ${fmtInt(unRows.length)} 个达人${unRows.length > unShow.length ? `，显示前 ${unShow.length}` : ""}`
+                  : `共 ${fmtInt((novid ?? []).filter((r) => !site || r.country === site).length)} 个 · ${fmtMoney((novid ?? []).filter((r) => !site || r.country === site).reduce((a, r) => a + r.gmv, 0))}`}
+              </div>
             </div>
           </div>
         </div>
-
-        {pickedRow && (
-          <div className="rounded-lg border px-4 py-2">
-            <div className="flex items-center gap-1 text-sm font-medium">
-              {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
-              <Help label="月度图说明" text={["点同事表「走势」切换人", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "来源：各月最新快照"]} />
-            </div>
-            <TrendChart months={trendMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} />
-          </div>
-        )}
       </div>
     </TooltipProvider>
   );

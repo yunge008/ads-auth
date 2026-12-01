@@ -1,36 +1,47 @@
 // GMV Max 日报（2026-12-01 起取代「素材成效」与「数据查阅 · GMV Max」，tab key 沿用 material-performance）。
-// 数据：co_daily（达人出单每 5 分钟同步，BC-GMV MAX /gmv_max/report/get/ 素材 × 商品 × 天，USD）→ Edge Function gmv-max-daily。
+// 数据：co_daily（达人出单同步，BC-GMV MAX /gmv_max/report/get/ 素材 × 商品 × 天，USD）→ Edge Function gmv-max-daily → RPC gmv_daily_view。
+// 1201.439 改版：站点 / 素材 / 商品 三个 TAB；站点行展开下钻 广告组 / 达人 / 素材；商品行展开到 VID。
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Download, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
-import { TrendChart } from "@/components/attribution/ResultCharts";
+import { Sparkline, TrendChart } from "@/components/attribution/ResultCharts";
 import { ListingTitle } from "@/components/ListingTitle";
 import { invokeFn } from "@/lib/api";
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
-import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
+import { fmtInt, fmtMoney } from "@/lib/format";
 
 export const Route = createFileRoute("/material-performance")({
   head: () => ({ meta: [{ title: "GMV Max 日报 - TikTok授权工具" }] }),
   component: GmvMaxDailyPage,
 });
 
-type Dim = "country" | "advertiser" | "vid" | "spu" | "day";
-type Row = { k: string; name: string | null; sub: string | null; country: string; sites: number; gmv: number; cost: number; orders: number; vids: number; days: number };
-type Resp = {
-  rows: Row[];
-  row_count: number;
+type Tab = "country" | "vid" | "spu";
+type View = "country" | "campaign" | "creator" | "vid" | "spu";
+type Metrics = { gmv: number; cost: number; orders: number; imps: number; clicks: number; vids: number };
+type CountryRow = Metrics & { k: string };
+type CountryResp = {
+  rows: CountryRow[];
   days: Array<{ d: string; gmv: number; cost: number; orders: number }>;
-  total: { gmv: number; cost: number; orders: number; vids: number };
+  total: Metrics;
   sites: string[];
   coverage: { min: string | null; max: string | null };
   synced_at: string | null;
 };
-const DIM_LABEL: Record<Dim, string> = { country: "站点", advertiser: "广告户", vid: "素材", spu: "商品", day: "日期" };
+type CampaignRow = Metrics & { k: string; country: string; spus: number; name: string | null; status: string | null; specific_type: string | null; roas_bid: number | null; adv_name: string | null };
+type CreatorRow = Metrics & { k: string; country: string; name: string | null };
+type ItemRow = Metrics & {
+  k: string; country: string; sites: number; n_other: number; spu: string | null; title: string | null; sku: string | null;
+  handle: string | null; nickname: string | null; series: Array<[string, number]> | null;
+};
+type ListResp<R> = { rows: R[]; row_count: number; series_start?: string; error?: string };
+
+const TAB_LABEL: Record<Tab, string> = { country: "站点", vid: "素材", spu: "商品" };
+const PAGE = 20;
 
 /** 新加坡日期（广告户多为 UTC+8 自然日） */
 function sgDate(offset = 0) {
@@ -43,46 +54,80 @@ const QUICK: Array<{ k: string; label: string; range: () => [string, string] }> 
   { k: "7", label: "近 7 天", range: () => [sgDate(-7), sgDate(-1)] },
   { k: "month", label: "本月", range: () => [`${sgDate(0).slice(0, 8)}01`, sgDate(0)] },
 ];
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` : "—");
+const roiOf = (m: Metrics) => (m.cost > 0 ? m.gmv / m.cost : null);
+
+/** 结果缓存：同一组参数只请求一次（刷新按钮清空） */
+const cache = new Map<string, Promise<unknown>>();
+function fetchView<T>(body: Record<string, unknown>): Promise<T> {
+  const key = JSON.stringify(body);
+  let p = cache.get(key) as Promise<T> | undefined;
+  if (!p) {
+    p = invokeFn<T>("gmv-max-daily", body, { timeout: 90000 });
+    cache.set(key, p);
+    p.catch(() => cache.delete(key));
+  }
+  return p;
+}
+function useView<T>(body: Record<string, unknown> | null, nonce: number) {
+  const [state, setState] = React.useState<{ data: T | null; loading: boolean; error: string | null }>({ data: null, loading: !!body, error: null });
+  const key = body ? JSON.stringify(body) : "";
+  React.useEffect(() => {
+    if (!body) return;
+    let live = true;
+    setState((s) => ({ ...s, loading: true, error: null }));
+    fetchView<T>(body).then(
+      (d) => live && setState({ data: d, loading: false, error: null }),
+      (e) => live && setState({ data: null, loading: false, error: (e as Error).message }),
+    );
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, nonce]);
+  return state;
+}
+
+function csv(name: string, head: string[], lines: unknown[][]) {
+  const esc = (v: unknown) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const blob = new Blob(["﻿" + [head, ...lines].map((l) => l.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+const metricCsv = (m: Metrics) => [m.gmv.toFixed(2), m.cost.toFixed(2), m.cost ? (m.gmv / m.cost).toFixed(2) : "", m.orders, m.imps ? (m.clicks / m.imps).toFixed(4) : "", m.clicks ? (m.orders / m.clicks).toFixed(4) : ""];
+const METRIC_HEAD = ["广告GMV", "消耗", "ROI", "订单", "CTR", "CVR"];
 
 function GmvMaxDailyPage() {
   const [range, setRange] = React.useState<[string, string]>(QUICK[2].range());
   const [quick, setQuick] = React.useState("7");
-  const [dim, setDim] = React.useState<Dim>("country");
+  const [tab, setTab] = React.useState<Tab>("country");
   const [sites, setSites] = React.useState<string[]>([]);
-  const [data, setData] = React.useState<Resp | null>(null);
-  const [loading, setLoading] = React.useState(false);
-
-  const load = React.useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await invokeFn<Resp>("gmv-max-daily", { start: range[0], end: range[1], dim, countries: sites }, { timeout: 90000 });
-      setData(r);
-    } catch (e) {
-      toast.error(`读取失败：${(e as Error).message}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [range, dim, sites]);
-  React.useEffect(() => { load(); }, [load]);
-
+  const [nonce, setNonce] = React.useState(0);
+  const base = React.useMemo(() => ({ start: range[0], end: range[1], countries: sites }), [range, sites]);
+  const top = useView<CountryResp>({ ...base, view: "country" }, nonce);
+  const list = useView<ListResp<ItemRow>>(tab === "country" ? null : { ...base, view: tab }, nonce);
+  React.useEffect(() => { if (top.error) toast.error(`读取失败：${top.error}`); }, [top.error]);
+  React.useEffect(() => { if (list.error) toast.error(`读取失败：${list.error}`); }, [list.error]);
+  const data = top.data;
   const t = data?.total;
-  const rows = data?.rows ?? [];
-  const label = (r: Row) =>
-    dim === "vid" ? (r.k === "-1" ? "商品卡" : r.name || r.k)
-    : dim === "spu" ? r.sub || r.k
-    : dim === "advertiser" ? r.name || r.k
-    : r.k;
+  const loading = top.loading || list.loading;
+  const refresh = () => { cache.clear(); setNonce((n) => n + 1); };
+  const fileBase = `GMV_Max日报_${TAB_LABEL[tab]}_${range[0]}_${range[1]}.csv`;
   const exportCsv = () => {
-    const head = [DIM_LABEL[dim], "ID", "站点", "广告GMV", "花费", "ROI", "订单", "有消耗素材"];
-    const lines = rows.map((r) => [label(r), r.k, r.sites > 1 ? `${r.sites} 个站点` : r.country, r.gmv.toFixed(2), r.cost.toFixed(2), r.cost ? (r.gmv / r.cost).toFixed(2) : "", r.orders, r.vids]);
-    const esc = (v: unknown) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const blob = new Blob(["﻿" + [head, ...lines].map((l) => l.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `GMV_Max日报_${DIM_LABEL[dim]}_${range[0]}_${range[1]}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    if (tab === "country") {
+      csv(fileBase, ["站点", ...METRIC_HEAD, "有消耗素材"], (data?.rows ?? []).map((r) => [r.k, ...metricCsv(r), r.vids]));
+    } else {
+      const rows = list.data?.rows ?? [];
+      csv(fileBase,
+        tab === "vid" ? ["VID", "达人昵称", "用户名", "站点", "SKU", "PID", "listing", ...METRIC_HEAD] : ["PID", "listing", "SKU", "站点", ...METRIC_HEAD, "有消耗素材"],
+        rows.map((r) => tab === "vid"
+          ? [r.k === "-1" ? "商品卡" : r.k, r.nickname, r.handle, r.sites > 1 ? `${r.sites} 个站点` : r.country, r.sku, r.spu, r.title, ...metricCsv(r)]
+          : [r.k, r.title, r.sku, r.sites > 1 ? `${r.sites} 个站点` : r.country, ...metricCsv(r), r.vids]));
+    }
   };
+  const canExport = tab === "country" ? !!data?.rows.length : !!list.data?.rows.length;
 
   return (
     <TooltipProvider delayDuration={120}>
@@ -96,23 +141,24 @@ function GmvMaxDailyPage() {
           <Input aria-label="开始日期" type="date" className="h-8 w-36" value={range[0]} onChange={(e) => { setQuick(""); setRange([e.target.value, range[1]]); }} />
           <span className="text-muted-foreground">~</span>
           <Input aria-label="结束日期" type="date" className="h-8 w-36" value={range[1]} onChange={(e) => { setQuick(""); setRange([range[0], e.target.value]); }} />
-          <div className="inline-flex overflow-hidden rounded-md border" role="group" aria-label="维度">
-            {(Object.keys(DIM_LABEL) as Dim[]).map((d) => (
-              <button key={d} type="button" className={`px-3 py-1 text-sm ${dim === d ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setDim(d)}>{DIM_LABEL[d]}</button>
+          <div className="inline-flex overflow-hidden rounded-md border" role="tablist" aria-label="维度">
+            {(Object.keys(TAB_LABEL) as Tab[]).map((d) => (
+              <button key={d} type="button" role="tab" aria-selected={tab === d} className={`px-3 py-1 text-sm ${tab === d ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setTab(d)}>{TAB_LABEL[d]}</button>
             ))}
           </div>
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
             {data?.synced_at ? `同步至 ${new Date(data.synced_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}
             <Help label="数据说明" text={[
               "来源：BC-GMV MAX /gmv_max/report/get/（素材 × 商品 × 天，USD）",
-              "达人出单任务同步：今天每小时、昨天每 6 小时、前天每天 2 次；只含当天启用的广告户",
+              "同步：今天每小时、昨天每 6 小时、前天每天 2 次；只含当天启用的广告户",
               `数据起点 ${data?.coverage.min ?? "—"}；更早的历史待回补`,
               "广告 GMV 只含 GMV Max 归因订单 ≠ 店铺 GMV",
               "日期 = 广告户时区自然日",
+              "CTR = 点击 ÷ 曝光 · CVR = 订单 ÷ 点击",
             ]} />
           </span>
-          <Button size="sm" variant="outline" className="h-8" onClick={load} disabled={loading}><RefreshCw className={`mr-1 h-4 w-4 ${loading ? "animate-spin" : ""}`} />刷新</Button>
-          <Button size="sm" variant="outline" className="h-8" onClick={exportCsv} disabled={!rows.length}><Download className="mr-1 h-4 w-4" />导出</Button>
+          <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading}><RefreshCw className={`mr-1 h-4 w-4 ${loading ? "animate-spin" : ""}`} />刷新</Button>
+          <Button size="sm" variant="outline" className="h-8" onClick={exportCsv} disabled={!canExport}><Download className="mr-1 h-4 w-4" />导出</Button>
         </div>
 
         <div className="flex flex-wrap gap-1" role="group" aria-label="站点">
@@ -127,83 +173,319 @@ function GmvMaxDailyPage() {
           })}
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-          <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-3">
-            {[
-              ["广告 GMV", fmtMoney(t?.gmv), ["来源：BC-GMV MAX gross_revenue"]],
-              ["花费", fmtMoney(t?.cost), ["来源：BC-GMV MAX cost"]],
-              ["ROI", t ? fmtRoi(t.gmv, t.cost) : "—", ["广告 GMV ÷ 花费"]],
-              ["订单", fmtInt(t?.orders), ["来源：BC-GMV MAX orders"]],
-              ["有消耗素材", fmtInt(t?.vids), ["花费 > 0 的 VID 去重"]],
-              ["客单价", t && t.orders ? fmtMoney(t.gmv / t.orders) : "—", ["广告 GMV ÷ 订单"]],
-            ].map(([l, v, h]) => (
-              <div key={l as string} className="grid gap-0.5 px-4 py-3">
-                <div className="flex items-center gap-1 text-xs text-muted-foreground">{l as string}<Help label={`${l}说明`} text={h as string[]} /></div>
-                <div className="text-xl font-semibold tabular-nums">{v as string}</div>
-              </div>
-            ))}
-          </div>
-          <div className="rounded-lg border px-3 py-1">
-            {data?.days.length ? (
-              <TrendChart width={720} months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} />
-            ) : (
-              <div className="py-16 text-center text-sm text-muted-foreground">{loading ? "读取中…" : "所选日期没有数据"}</div>
-            )}
-          </div>
+        <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-4 lg:grid-cols-8 lg:divide-y-0">
+          {([
+            ["广告 GMV", fmtMoney(t?.gmv), ["来源：BC-GMV MAX gross_revenue"]],
+            ["花费", fmtMoney(t?.cost), ["来源：BC-GMV MAX cost"]],
+            ["ROI", t && t.cost ? (t.gmv / t.cost).toFixed(2) : "—", ["广告 GMV ÷ 花费"]],
+            ["订单", fmtInt(t?.orders), ["来源：BC-GMV MAX orders"]],
+            ["CTR", t ? pct(t.clicks, t.imps) : "—", ["点击 ÷ 曝光"]],
+            ["CVR", t ? pct(t.orders, t.clicks) : "—", ["订单 ÷ 点击"]],
+            ["有消耗素材", fmtInt(t?.vids), ["花费 > 0 的 VID 去重"]],
+            ["客单价", t && t.orders ? fmtMoney(t.gmv / t.orders) : "—", ["广告 GMV ÷ 订单"]],
+          ] as Array<[string, string, string[]]>).map(([l, v, h]) => (
+            <div key={l} className="grid gap-0.5 px-4 py-3">
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">{l}<Help label={`${l}说明`} text={h} /></div>
+              <div className="text-xl font-semibold tabular-nums">{v}</div>
+            </div>
+          ))}
         </div>
 
-        <div className="rounded-lg border">
-          <table className="w-full text-sm tabular-nums">
-            <thead className="bg-muted/50 text-xs text-muted-foreground">
-              <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
-                <th className="text-left">{DIM_LABEL[dim]}</th>
-                {dim !== "country" && <th className="text-left">站点</th>}
-                <th className="text-right">广告 GMV</th>
-                <th className="text-right">花费</th>
-                <th className="text-right">ROI</th>
-                <th className="text-right">订单</th>
-                {dim !== "vid" && <th className="text-right">有消耗素材</th>}
-                <th className="text-left">GMV 占比</th>
-                <th className="text-right">客单价</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const roi = r.cost ? r.gmv / r.cost : null;
-                return (
-                  <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
-                    <td className="max-w-[28rem]">
-                      {dim === "spu" ? (
-                        <div className="min-w-0">
-                          <div className="font-medium">{r.sub || r.k}</div>
-                          <div className="truncate text-xs text-muted-foreground" title={r.name ?? ""}><ListingTitle title={r.name} fallback={r.k} /></div>
-                        </div>
-                      ) : dim === "vid" ? (
-                        <div className="min-w-0">
-                          <div className="font-medium">{label(r)}</div>
-                          {r.k !== "-1" && <div className="font-mono text-[11px] text-muted-foreground">{r.k}{r.sub ? ` · @${r.sub}` : ""}</div>}
-                        </div>
-                      ) : (
-                        <span className="font-medium">{label(r)}</span>
-                      )}
-                    </td>
-                    {dim !== "country" && <td>{r.sites > 1 ? `${r.sites} 个站点` : r.country}</td>}
-                    <td className="text-right font-semibold">{fmtMoney(r.gmv)}</td>
-                    <td className="text-right">{fmtMoney(r.cost)}</td>
-                    <td className={`text-right ${roi != null && roi < 3 ? "text-amber-600 dark:text-amber-400" : ""}`}>{roi == null ? "—" : roi.toFixed(2)}</td>
-                    <td className="text-right">{fmtInt(r.orders)}</td>
-                    {dim !== "vid" && <td className="text-right">{fmtInt(r.vids)}</td>}
-                    <td><div className="h-2 w-32 overflow-hidden rounded bg-muted"><div className="h-full bg-[#16675a]" style={{ width: `${t?.gmv ? (r.gmv / t.gmv) * 100 : 0}%` }} /></div></td>
-                    <td className="text-right">{r.orders ? fmtMoney(r.gmv / r.orders) : "—"}</td>
-                  </tr>
-                );
-              })}
-              {!rows.length && <tr><td colSpan={9} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
-            </tbody>
-          </table>
-          {data && data.row_count > rows.length && <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">共 {fmtInt(data.row_count)} 行，按 GMV 显示前 {rows.length}；导出同样为前 {rows.length} 行</div>}
+        <div className="rounded-lg border px-3 py-1">
+          {data?.days.length ? (
+            <TrendChart months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} />
+          ) : (
+            <div className="py-16 text-center text-sm text-muted-foreground">{top.loading ? "读取中…" : "所选日期没有数据"}</div>
+          )}
         </div>
+
+        {tab === "country" ? (
+          <CountryTable rows={data?.rows ?? []} total={t} loading={top.loading} base={base} nonce={nonce} />
+        ) : (
+          <ItemTable kind={tab} resp={list.data} loading={list.loading} end={range[1]} base={base} nonce={nonce} />
+        )}
       </div>
     </TooltipProvider>
+  );
+}
+
+/* ---------------- 通用小件 ---------------- */
+
+const TH = "sticky top-0 z-10 bg-muted px-3 py-2 font-medium";
+function MetricHeads({ vids = false }: { vids?: boolean }) {
+  return (
+    <>
+      <th className={`${TH} text-right`}>广告 GMV</th>
+      <th className={`${TH} text-right`}>消耗</th>
+      <th className={`${TH} text-right`}>ROI</th>
+      <th className={`${TH} text-right`}>订单</th>
+      <th className={`${TH} text-right`}>CTR</th>
+      <th className={`${TH} text-right`}>CVR</th>
+      {vids && <th className={`${TH} text-right`}>素材</th>}
+    </>
+  );
+}
+function MetricCells({ m, vids = false }: { m: Metrics; vids?: boolean }) {
+  const roi = roiOf(m);
+  return (
+    <>
+      <td className="text-right font-semibold">{fmtMoney(m.gmv)}</td>
+      <td className="text-right">{fmtMoney(m.cost)}</td>
+      <td className={`text-right ${roi != null && roi < 3 ? "text-amber-600 dark:text-amber-400" : ""}`}>{roi == null ? "—" : roi.toFixed(2)}</td>
+      <td className="text-right">{fmtInt(m.orders)}</td>
+      <td className="text-right">{pct(m.clicks, m.imps)}</td>
+      <td className="text-right">{pct(m.orders, m.clicks)}</td>
+      {vids && <td className="text-right">{fmtInt(m.vids)}</td>}
+    </>
+  );
+}
+function Pager({ page, total, setPage, size = PAGE }: { page: number; total: number; setPage: (p: number) => void; size?: number }) {
+  const pages = Math.ceil(total / size);
+  if (pages <= 1) return null;
+  return (
+    <div className="flex items-center justify-end gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+      <span>{page * size + 1}–{Math.min(total, (page + 1) * size)} / {fmtInt(total)}</span>
+      <Button size="sm" variant="outline" className="h-6 px-2" disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="上一页">‹</Button>
+      <span>{page + 1}/{pages}</span>
+      <Button size="sm" variant="outline" className="h-6 px-2" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="下一页">›</Button>
+    </div>
+  );
+}
+function Truncated({ shown, total }: { shown: number; total: number }) {
+  return total > shown ? <div className="px-3 py-1 text-xs text-muted-foreground">共 {fmtInt(total)} 行，按 GMV 取前 {fmtInt(shown)}（导出同样）</div> : null;
+}
+function Expander({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) {
+  return (
+    <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} aria-expanded={open} aria-label={label} className="mr-1 inline-flex align-middle text-muted-foreground hover:text-foreground">
+      {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+    </button>
+  );
+}
+
+/* ---------------- 站点 TAB ---------------- */
+
+function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[]; total?: Metrics; loading: boolean; base: Record<string, unknown>; nonce: number }) {
+  const [open, setOpen] = React.useState<string | null>(null);
+  return (
+    <div className="rounded-lg border">
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr>
+            <th className={`${TH} text-left`}>站点</th>
+            <MetricHeads vids />
+            <th className={`${TH} text-left`}>GMV 占比</th>
+            <th className={`${TH} text-right`}>客单价</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <React.Fragment key={r.k}>
+              <tr className="cursor-pointer border-t hover:bg-muted/40 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setOpen(open === r.k ? null : r.k)}>
+                <td className="font-medium"><Expander open={open === r.k} onClick={() => setOpen(open === r.k ? null : r.k)} label={`展开 ${r.k}`} />{r.k}</td>
+                <MetricCells m={r} vids />
+                <td><div className="h-2 w-32 overflow-hidden rounded bg-muted"><div className="h-full bg-[#16675a]" style={{ width: `${total?.gmv ? (r.gmv / total.gmv) * 100 : 0}%` }} /></div></td>
+                <td className="text-right">{r.orders ? fmtMoney(r.gmv / r.orders) : "—"}</td>
+              </tr>
+              {open === r.k && (
+                <tr className="border-t bg-muted/20"><td colSpan={10} className="p-2"><SiteDrill site={r.k} base={base} nonce={nonce} /></td></tr>
+              )}
+            </React.Fragment>
+          ))}
+          {!rows.length && <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type Drill = "campaign" | "creator" | "vid";
+const DRILL_LABEL: Record<Drill, string> = { campaign: "广告组", creator: "达人", vid: "素材" };
+function SiteDrill({ site, base, nonce }: { site: string; base: Record<string, unknown>; nonce: number }) {
+  const [d, setD] = React.useState<Drill>("campaign");
+  const body = { ...base, countries: [site], view: d };
+  const res = useView<ListResp<CampaignRow & CreatorRow & ItemRow>>(body, nonce);
+  return (
+    <div className="rounded-md border bg-background [&_th]:static">
+      <div className="flex items-center gap-1 border-b px-2 py-1" role="tablist" aria-label={`${site} 下钻`}>
+        {(Object.keys(DRILL_LABEL) as Drill[]).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{DRILL_LABEL[k]}</button>
+        ))}
+        {d === "campaign" && <Help label="广告组说明" text={["按监控规则页的组商品列表把商品归组（商品换组前的数据也算到现组）", "不在任何指定商品组的商品 → 该广告户全店组", "只覆盖监控规则「设置」里开了的站点"]} />}
+      </div>
+      {res.error ? (
+        <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
+      ) : res.data?.error ? (
+        <div className="px-3 py-4 text-xs text-destructive">{res.data.error}</div>
+      ) : d === "campaign" ? (
+        <CampaignTable resp={res.data} loading={res.loading} />
+      ) : d === "creator" ? (
+        <CreatorTable resp={res.data} loading={res.loading} />
+      ) : (
+        <ItemTable kind="vid" resp={res.data} loading={res.loading} end={String(base.end)} base={base} nonce={nonce} nested />
+      )}
+    </div>
+  );
+}
+
+function CampaignTable({ resp, loading }: { resp: ListResp<CampaignRow> | null; loading: boolean }) {
+  const [page, setPage] = React.useState(0);
+  const rows = resp?.rows ?? [];
+  return (
+    <>
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr><th className={`${TH} text-left`}>广告组</th><MetricHeads vids /><th className={`${TH} text-right`}>商品</th></tr>
+        </thead>
+        <tbody>
+          {rows.slice(page * PAGE, (page + 1) * PAGE).map((r) => (
+            <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
+              <td className="max-w-[26rem]">
+                <div className="truncate font-medium" title={r.name ?? ""}>{r.k === "none" ? "未匹配到组" : r.name || r.k}</div>
+                {r.k !== "none" && (
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    {r.specific_type === "ALL" ? "全店" : "指定商品"}{r.status && r.status !== "ENABLE" ? ` · ${r.status}` : ""}{r.roas_bid ? ` · 目标 ${r.roas_bid}` : ""} · {r.adv_name ?? ""} · <span className="font-mono">{r.k}</span>
+                  </div>
+                )}
+              </td>
+              <MetricCells m={r} vids />
+              <td className="text-right">{fmtInt(r.spus)}</td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={9} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+        </tbody>
+      </table>
+      <Pager page={page} total={rows.length} setPage={setPage} />
+    </>
+  );
+}
+
+function CreatorTable({ resp, loading }: { resp: ListResp<CreatorRow> | null; loading: boolean }) {
+  const [page, setPage] = React.useState(0);
+  const rows = resp?.rows ?? [];
+  return (
+    <>
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          <tr><th className={`${TH} text-left`}>达人</th><MetricHeads vids /></tr>
+        </thead>
+        <tbody>
+          {rows.slice(page * PAGE, (page + 1) * PAGE).map((r) => (
+            <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
+              <td className="max-w-[22rem]">
+                <div className="truncate font-medium">{r.k === "#card" ? "商品卡" : r.k === "#unknown" ? "未识别达人" : r.name || r.k}</div>
+                {!r.k.startsWith("#") && <div className="truncate text-[11px] text-muted-foreground">@{r.k}</div>}
+              </td>
+              <MetricCells m={r} vids />
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+        </tbody>
+      </table>
+      <Pager page={page} total={rows.length} setPage={setPage} />
+      {resp && <Truncated shown={rows.length} total={resp.row_count} />}
+    </>
+  );
+}
+
+/* ---------------- 素材 / 商品 TAB ---------------- */
+
+function Trend({ series, start, end }: { series: Array<[string, number]> | null; start?: string; end: string }) {
+  const values = React.useMemo(() => {
+    if (!start) return [];
+    const m = new Map((series ?? []).map(([d, v]) => [d, v]));
+    const out: number[] = [];
+    for (let d = start; d <= end; d = addDays(d, 1)) out.push(m.get(d) ?? 0);
+    return out;
+  }, [series, start, end]);
+  return <Sparkline values={values} width={88} color="#16675a" />;
+}
+function PidCell({ r }: { r: ItemRow }) {
+  if (!r.spu) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="min-w-0 max-w-[22rem]">
+      <div className="font-mono text-xs">{r.spu}{r.n_other > 1 && <span className="ml-1 text-muted-foreground">+{r.n_other - 1}</span>}</div>
+      <div className="truncate text-[11px] text-muted-foreground" title={r.title ?? ""}><ListingTitle title={r.title} fallback="—" /></div>
+    </div>
+  );
+}
+
+function ItemTable({ kind, resp, loading, end, base, nonce, nested = false }: {
+  kind: "vid" | "spu"; resp: ListResp<ItemRow> | null; loading: boolean; end: string; base: Record<string, unknown>; nonce: number; nested?: boolean;
+}) {
+  const [page, setPage] = React.useState(0);
+  const [open, setOpen] = React.useState<string | null>(null);
+  const rows = resp?.rows ?? [];
+  React.useEffect(() => { setPage(0); setOpen(null); }, [resp]);
+  const size = nested ? PAGE : 50;
+  const cols = 13;
+  const site = (r: ItemRow) => (r.sites > 1 ? `${r.sites} 个站点` : r.country);
+  return (
+    <div className={nested ? "" : "rounded-lg border"}>
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-xs text-muted-foreground">
+          {kind === "vid" ? (
+            <tr>
+              <th className={`${TH} text-left`}>VID</th>
+              <th className={`${TH} text-left`}>达人</th>
+              <th className={`${TH} text-left`}>站点</th>
+              <th className={`${TH} text-left`}>SKU</th>
+              <th className={`${TH} text-left`}>PID</th>
+              <MetricHeads />
+              <th className={`${TH} text-left`}>走势</th>
+            </tr>
+          ) : (
+            <tr>
+              <th className={`${TH} text-left`}>PID</th>
+              <th className={`${TH} text-left`}>SKU</th>
+              <th className={`${TH} text-left`}>站点</th>
+              <MetricHeads vids />
+              <th className={`${TH} text-left`}>走势</th>
+            </tr>
+          )}
+        </thead>
+        <tbody>
+          {rows.slice(page * size, (page + 1) * size).map((r) => kind === "vid" ? (
+            <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
+              <td className="font-mono text-xs">{r.k === "-1" ? <span className="font-sans text-sm font-medium">商品卡</span> : r.k}</td>
+              <td className="max-w-[14rem]">
+                <div className="truncate font-medium">{r.nickname || (r.k === "-1" ? "—" : r.handle || "未识别")}</div>
+                {r.handle && <div className="truncate text-[11px] text-muted-foreground">@{r.handle}</div>}
+              </td>
+              <td>{site(r)}</td>
+              <td className="max-w-[10rem] truncate text-xs" title={r.sku ?? ""}>{r.sku ?? "—"}</td>
+              <td><PidCell r={r} /></td>
+              <MetricCells m={r} />
+              <td><Trend series={r.series} start={resp?.series_start} end={end} /></td>
+            </tr>
+          ) : (
+            <React.Fragment key={r.k}>
+              <tr className="cursor-pointer border-t hover:bg-muted/40 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setOpen(open === r.k ? null : r.k)}>
+                <td><div className="flex"><Expander open={open === r.k} onClick={() => setOpen(open === r.k ? null : r.k)} label={`展开 ${r.k} 的素材`} /><PidCell r={{ ...r, n_other: 0 }} /></div></td>
+                <td className="max-w-[10rem] truncate text-xs" title={r.sku ?? ""}>{r.sku ?? "—"}</td>
+                <td>{site(r)}</td>
+                <MetricCells m={r} vids />
+                <td><Trend series={r.series} start={resp?.series_start} end={end} /></td>
+              </tr>
+              {open === r.k && (
+                <tr className="border-t bg-muted/20"><td colSpan={cols} className="p-2"><SpuVids spu={r.k} base={base} nonce={nonce} end={end} /></td></tr>
+              )}
+            </React.Fragment>
+          ))}
+          {!rows.length && <tr><td colSpan={cols} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+        </tbody>
+      </table>
+      <Pager page={page} total={rows.length} setPage={setPage} size={size} />
+      {resp && <Truncated shown={rows.length} total={resp.row_count} />}
+    </div>
+  );
+}
+
+function SpuVids({ spu, base, nonce, end }: { spu: string; base: Record<string, unknown>; nonce: number; end: string }) {
+  const res = useView<ListResp<ItemRow>>({ ...base, view: "vid", spu }, nonce);
+  return (
+    <div className="rounded-md border bg-background [&_th]:static">
+      {res.error ? <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
+        : <ItemTable kind="vid" resp={res.data} loading={res.loading} end={end} base={base} nonce={nonce} nested />}
+    </div>
   );
 }

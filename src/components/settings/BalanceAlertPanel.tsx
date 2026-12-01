@@ -280,6 +280,11 @@ export function BalanceAlertPanel() {
     });
     toast.success(`已按 ${BALANCE_STEP} 的倍数平衡 ${res.size} 户（负数=转出）`);
   };
+  // 条形图统一刻度：最长 = 表内最大可用天数（至少 X 的 2 倍）
+  const maxDays = Math.max(
+    X * 2,
+    ...rows.map((a) => plan.get(a.advertiser_id)?.days ?? a.days_left ?? 0).filter(Number.isFinite),
+  );
   const alertCount = accounts.filter(
     (a) => !isFolded(a) && a.enabled && a.days_left != null && a.days_left < X,
   ).length;
@@ -418,7 +423,7 @@ export function BalanceAlertPanel() {
                   </TableHead>
                   <TableHead className="text-right">近10天正常日均</TableHead>
                   <TableHead className="text-right">正常天数</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">
+                  <TableHead className="whitespace-nowrap w-full min-w-[200px]">
                     {planActive ? "充值后可用天数" : "可用天数"}
                   </TableHead>
                   <TableHead>更新时间</TableHead>
@@ -455,12 +460,13 @@ export function BalanceAlertPanel() {
                       </TableCell>
                       <TableCell className="text-right">{fmt(summary.avg)}</TableCell>
                       <TableCell />
-                      <TableCell className="text-right">
-                        <span
+                      <TableCell>
+                        <DaysBar
+                          days={summary.weightedDays}
+                          x={X}
+                          max={maxDays}
                           title={`加权：(Σ余额+Σ计划充值)÷Σ日耗；各户简单平均 ${fmt(summary.meanDays, 1)} 天`}
-                        >
-                          {fmt(summary.weightedDays, 1)}
-                        </span>
+                        />
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         可用天数为加权平均
@@ -562,18 +568,8 @@ export function BalanceAlertPanel() {
                           <TableCell className="text-right">
                             {a.valid_days == null ? "—" : `${a.valid_days}/10`}
                           </TableCell>
-                          <TableCell
-                            className={`text-right font-medium ${low ? "text-destructive" : near ? "text-amber-600" : ""}`}
-                          >
-                            {shownDays == null ? (
-                              "—"
-                            ) : (
-                              <span
-                                className={`inline-block rounded px-1.5 py-0.5 ${low ? "bg-red-100 dark:bg-red-950" : near ? "bg-yellow-100 dark:bg-yellow-950" : ""}`}
-                              >
-                                {fmt(shownDays, 1)}
-                              </span>
-                            )}
+                          <TableCell>
+                            <DaysBar days={shownDays} x={X} max={maxDays} />
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">
                             {a.checked_at ? new Date(a.checked_at).toLocaleString() : "未刷新"}
@@ -619,5 +615,43 @@ export function BalanceAlertPanel() {
         </CardContent>
       </Card>
     </TooltipProvider>
+  );
+}
+
+// 可用天数：数字 + 条形（灰 = 预警线 X 以内，彩色 = 超出部分；红 < X，黄 < X+5，绿 其余）
+function DaysBar({
+  days,
+  x,
+  max,
+  title,
+}: {
+  days: number | null | undefined;
+  x: number;
+  max: number;
+  title?: string;
+}) {
+  if (days == null || !Number.isFinite(days)) return <span className="text-muted-foreground">—</span>;
+  const low = days < x;
+  const near = !low && days < x + 5;
+  const tone = low ? "bg-red-500" : near ? "bg-amber-500" : "bg-emerald-600";
+  const text = low ? "text-destructive" : near ? "text-amber-600" : "text-emerald-700 dark:text-emerald-400";
+  const pct = (v: number) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+  return (
+    <div className="flex items-center gap-2" title={title}>
+      <span className={`w-12 shrink-0 text-right font-medium tabular-nums ${text}`}>
+        {fmt(days, 1)}
+      </span>
+      <div
+        className="relative h-2 flex-1 min-w-[120px] overflow-hidden rounded-full bg-muted"
+        role="img"
+        aria-label={`可用 ${fmt(days, 1)} 天，预警线 ${x} 天`}
+      >
+        <div className={`absolute inset-y-0 left-0 ${low ? tone : "bg-slate-400"}`} style={{ width: pct(Math.min(days, x)) }} />
+        {!low && (
+          <div className={`absolute inset-y-0 ${tone}`} style={{ left: pct(x), width: pct(days - x) }} />
+        )}
+        <div className="absolute inset-y-0 w-px bg-foreground/40" style={{ left: pct(x) }} />
+      </div>
+    </div>
   );
 }

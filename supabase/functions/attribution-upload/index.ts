@@ -1400,19 +1400,17 @@ Deno.serve(async (req) => {
           }
         }
       }
-      for (const trendMonth of months) {
+      // 12 个月并行读（原逐月串行约 1 分钟+）；聚合仍按月份顺序做，结果与串行一致
+      type UnmatchedRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
+      const perMonth = await Promise.all(months.map(async (trendMonth) => {
         const run = await latestRun(db, trendMonth);
-        if (!run) {
-          missingSnapshots.push(trendMonth);
-          continue;
-        }
+        if (!run) return { trendMonth, rows: null as UnmatchedRow[] | null };
         // 库内直接按 (站点, 归一化昵称) 聚合，不再「取前 5000 条明细」——
         // 一个月的无建联明细有几万条，截断会把长尾整段砍掉，月度数字偏小、跨月还不可比。
         //
         // 必须走 JSON 分页版：行集版会被 PostgREST 的 1000 行上限截断，而这个聚合的输出
         // 按 (站点, 归一化昵称) 有序，前 1000 行会被字母序最靠前的站点（JP、MX-AR）吃满，
         // 表现就是「其它站点的无建联达人整片消失」。
-        type UnmatchedRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
         const rows: UnmatchedRow[] = [];
         {
           const PAGE_JSON = 20000;
@@ -1429,6 +1427,13 @@ Deno.serve(async (req) => {
             offset += page.length;
             if (page.length < PAGE_JSON) break;
           }
+        }
+        return { trendMonth, rows };
+      }));
+      for (const { trendMonth, rows } of perMonth) {
+        if (!rows) {
+          missingSnapshots.push(trendMonth);
+          continue;
         }
         for (const r of rows) {
           const name = (r.account_name ?? "").trim();

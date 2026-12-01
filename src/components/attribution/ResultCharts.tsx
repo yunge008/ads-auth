@@ -53,13 +53,17 @@ export function Sparkline({ values, width = 72, height = 18, color = "currentCol
 export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string[]; gmv: number[]; cost: number[]; width?: number }) {
   const W = width, L = 70, R = width - 55, top = 26, base = 168;
   const bmax = Math.max(...gmv, ...cost, 1);
-  const step = Math.pow(10, Math.floor(Math.log10(bmax)));
-  const gmx = Math.ceil((bmax * 1.6) / step) * step;
+  // 轴顶取「好看的整数」（1/2/2.5/5 × 10^n），不再按 10^n 取整导致柱子只占一半高
+  const raw = bmax * 1.6;
+  const p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+  const gmx = ([1, 2, 2.5, 5, 10].find((m) => m * p10 >= raw) ?? 10) * p10;
   const rois = gmv.map((g, i) => (cost[i] > 0 ? g / cost[i] : null));
   const rv = rois.filter((x): x is number => x != null);
   const rlo = rv.length ? Math.max(0, Math.floor((Math.min(...rv) - 0.5) * 2) / 2) : 0;
   const rhi = rv.length ? Math.ceil((Math.max(...rv) + 0.3) * 2) / 2 : 1;
-  const bandTop = top, bandBot = top + (base - top) * 0.34;
+  // ROI 带紧贴最高柱的数据标签上方（留 18px 给柱标签），带高 ≤ 46px
+  const hmax = (bmax / gmx) * (base - top);
+  const bandBot = Math.max(top + 20, base - hmax - 18), bandTop = Math.max(top, bandBot - 46);
   const ry = (r: number) => bandBot - ((r - rlo) / (rhi - rlo || 1)) * (bandBot - bandTop);
   const st = (R - L) / Math.max(1, months.length);
   const bw = Math.min(34, st * 0.2);
