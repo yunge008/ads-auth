@@ -1,6 +1,7 @@
 // 上传状态矩阵：行=月份（新→旧），列=站点，格子=该站点该月的上传/入库状态。
 // 格子左侧的数字 = 该格已入库（归并完成）的文件数；状态文字始终按整格居中，不受数字宽度影响。
 // COUNTRY_ORDER 里的站点是固定列，即使一条上传记录都没有也保留列（格子留空），方便一眼看出哪个站点整月没传。
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { UploadRec } from "@/lib/attributionApi";
@@ -24,10 +25,7 @@ const STATUS_CLASS: Record<CellStatus, string> = {
 };
 
 // 固定站点列顺序：业务要求始终按此顺序显示。
-const COUNTRY_ORDER = [
-  "PH", "TH", "VN", "MY", "SG", "PHL", "PH2",
-  "MX-AR", "MX-NE", "MX-SJ", "US", "JP",
-];
+const COUNTRY_ORDER: string[] = SITE_ORDER.filter((c) => c !== "BR");
 
 function countryRank(c: string): number {
   const idx = COUNTRY_ORDER.indexOf(c);

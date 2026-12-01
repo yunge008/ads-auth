@@ -1,0 +1,24 @@
+// GMV Max 日报（2026-12-01，1201.429）：页面「投放 → GMV Max 日报」（tab key material-performance）。
+// 只读：调 RPC gmv_daily_agg 聚合 co_daily（达人出单每 5 分钟同步的 BC-GMV MAX 素材 × 商品 × 天）。
+// Body: { start: 'YYYY-MM-DD', end, dim: 'country'|'advertiser'|'vid'|'spu'|'day', countries?: string[] }
+import { corsHeaders } from "../_shared/feishu.ts";
+import { admin, verifyPasscode } from "../_shared/auth.ts";
+
+const DIMS = new Set(["country", "advertiser", "vid", "spu", "day"]);
+const isDate = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    await verifyPasscode(req, "material-performance");
+    const body = (await req.json().catch(() => ({}))) as { start?: string; end?: string; dim?: string; countries?: string[] };
+    if (!isDate(body.start) || !isDate(body.end)) throw new Error("start / end 需为 YYYY-MM-DD");
+    const dim = DIMS.has(String(body.dim)) ? String(body.dim) : "country";
+    const countries = Array.isArray(body.countries) && body.countries.length ? body.countries.map(String) : null;
+    const { data, error } = await admin().rpc("gmv_daily_agg", { _start: body.start, _end: body.end, _dim: dim, _countries: countries, _limit: 300 });
+    if (error) throw new Error(/function .* does not exist|schema cache/i.test(error.message) ? "数据库函数 gmv_daily_agg 未创建（需执行 migration 20261201180000）" : error.message);
+    return new Response(JSON.stringify(data ?? {}), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  }
+});

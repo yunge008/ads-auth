@@ -4,6 +4,7 @@
 //   1. 身份层把多少组名字判成了同一个达人？其中多少是靠 GMV MAX 昵称才连上的（达人改名）？
 //   2. 换成「按发布日期查归属区间」之后，有多少达人的归属会和现在的单值归属不一样？
 // 阶段 3 切引擎前，这两个数字就是影响面。
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +30,7 @@ function Stat({ label, value, hint }: { label: string; value: React.ReactNode; h
 }
 
 // 与 DataPrepPanel / UploadStatusMatrix 的站点清单一致
-const IDENTITY_SITES = ["PH", "TH", "VN", "MY", "SG", "PH2", "PHL", "MX-AR", "MX-NE", "MX-SJ", "US", "JP"];
+const IDENTITY_SITES = SITE_ORDER.filter((c) => c !== "BR");
 
 const NUM_KEYS = [
   "components", "components_multi_name", "components_linked_via_gmv_nickname", "stages",

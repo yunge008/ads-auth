@@ -4,17 +4,17 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, Wallet, Boxes, Database, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Wallet, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
 
-export type NavGroupKey = "material" | "gmv-max" | "attribution" | "creator" | "shop";
+export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
 
 export type NavGroup = { key: NavGroupKey; label: string; icon: LucideIcon };
 
+// 2026-12-01 负责人定：按业务主线分 达人 / 投放 / 业绩 / 店铺（+ 底部设置）。tab key 是权限键，一律不改名。
 export const NAV_GROUPS: NavGroup[] = [
-  { key: "material", label: "素材授权", icon: Zap },
-  { key: "gmv-max", label: "GMV Max", icon: Megaphone },
-  { key: "attribution", label: "GMV 归因", icon: Target },
-  { key: "creator", label: "达人管理", icon: Handshake },
+  { key: "creator", label: "达人", icon: Handshake },
+  { key: "gmv-max", label: "投放", icon: Megaphone },
+  { key: "attribution", label: "业绩", icon: Target },
   { key: "shop", label: "店铺", icon: Store },
 ];
 
@@ -29,23 +29,21 @@ export type TabDef = {
 };
 
 export const TABS: TabDef[] = [
-  { key: "home", label: "执行授权", to: "/", icon: Zap, group: "material" },
-  // 评论内容暂时隐藏，相关 API 暂不支持
-  // { key: "comments", label: "评论内容", to: "/comments", icon: MessageSquare },
-  { key: "connection-stats", label: "发样及素材统计", to: "/connection-stats", icon: Users, group: "material" },
-  { key: "material-performance", label: "素材成效", to: "/material-performance", icon: TrendingUp, group: "material" },
+  { key: "outreach", label: "达人建联", to: "/outreach", icon: Handshake, group: "creator" },
+  { key: "connection-stats", label: "发样与素材", to: "/connection-stats", icon: Users, group: "creator" },
+  { key: "creator-orders", label: "达人出单日报", navLabel: "达人出单", to: "/creator-orders", icon: Flame, group: "creator" },
+  { key: "home", label: "素材授权", to: "/", icon: Zap, group: "gmv-max" },
+  // 2026-12-01：素材成效 + 数据查阅·GMV Max 合并为「GMV Max 日报」（读 co_daily），沿用 material-performance 权限键
+  { key: "material-performance", label: "GMV Max 日报", to: "/material-performance", icon: TrendingUp, group: "gmv-max" },
   { key: "gmv-max-create", label: "GMV MAX新建", navLabel: "新建广告组", to: "/gmv-max-create", icon: PlusCircle, group: "gmv-max" },
-  { key: "feishu-data", label: "已获取数据查阅", navLabel: "数据查阅", to: "/feishu-data", icon: Database, group: "gmv-max" },
   { key: "gmv-max-monitor", label: "GMV MAX监控规则", navLabel: "监控规则", to: "/gmv-max-monitor", icon: BellRing, group: "gmv-max" },
-  // 2026-12-01 负责人定：从「设置」移入 GMV Max 组；后端 balance-alert 同时认 balance-alert 与 settings 权限
   { key: "balance-alert", label: "账户余额预警", navLabel: "余额预警", to: "/balance-alert", icon: Wallet, group: "gmv-max" },
   { key: "gmv-attribution", label: "GMV 归因", navLabel: "归因结果", to: "/gmv-attribution", icon: Target, group: "attribution" },
   { key: "gmv-attribution-admin", label: "GMV 归因·管理", navLabel: "归因管理", to: "/gmv-attribution-admin", icon: Target, group: "attribution" },
-  { key: "outreach", label: "达人建联", to: "/outreach", icon: Handshake, group: "creator" },
-  { key: "creator-orders", label: "达人出单日报", navLabel: "达人出单", to: "/creator-orders", icon: Flame, group: "creator" },
-  { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText },
   { key: "tts-export", label: "店铺数据导出", navLabel: "数据导出", to: "/tts-export", icon: FileDown, group: "shop" },
+  { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText, group: "shop" },
   { key: "sea-inventory", label: "SEA库存监控", navLabel: "SEA 库存", to: "/sea-inventory", icon: Boxes, group: "shop" },
+  // 「数据查阅」（feishu-data）不再进导航：两张飞书表预览移到 设置 → 飞书数据；路由保留，旧权限键保留
   { key: "settings", label: "设置", to: "/settings", icon: Settings, position: "bottom" },
   { key: "api-test", label: "API测试", to: "/api-test", icon: TerminalSquare, position: "bottom" },
 ];

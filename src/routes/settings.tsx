@@ -7,6 +7,8 @@ import { useCurrentAccount } from "@/lib/account";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FeishuSheetConfigPanel } from "@/components/settings/FeishuSheetConfigPanel";
 import { TtsShopsPanel } from "@/components/settings/TtsShopsPanel";
+// 2026-12-01：原「数据查阅」页的两张飞书同步表预览移到这里（GMV Max 日报改为独立页）
+import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -31,6 +33,7 @@ function SettingsPage() {
           {account?.isAdmin && <TabsTrigger value="accounts">账号管理</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="exchange-rates">汇率设置</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="feishu-sheets">飞书表名称</TabsTrigger>}
+          {account?.isAdmin && <TabsTrigger value="feishu-data">飞书数据</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="tts-shops">TikTok Shop 授权</TabsTrigger>}
         </TabsList>
         <TabsContent value="auth">
@@ -52,6 +55,12 @@ function SettingsPage() {
         {account?.isAdmin && (
           <TabsContent value="feishu-sheets">
             <FeishuSheetConfigPanel />
+          </TabsContent>
+        )}
+        {account?.isAdmin && (
+          <TabsContent value="feishu-data" className="space-y-4">
+            <StaffVidPreview />
+            <SkuPreview />
           </TabsContent>
         )}
         {account?.isAdmin && (

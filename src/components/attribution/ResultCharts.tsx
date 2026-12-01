@@ -50,8 +50,8 @@ export function Sparkline({ values, width = 72, height = 18, color = "currentCol
  * 同事月度图：左轴 GMV / 消耗柱，右轴 ROI 线。
  * 柱子只占下方约 62%，ROI 画在上方 34% 的带里 → 数据标签互不遮挡；ROI 轴按数据范围取，不从 0 起。
  */
-export function TrendChart({ months, gmv, cost }: { months: string[]; gmv: number[]; cost: number[] }) {
-  const W = 1240, L = 70, R = 1185, top = 26, base = 168;
+export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string[]; gmv: number[]; cost: number[]; width?: number }) {
+  const W = width, L = 70, R = width - 55, top = 26, base = 168;
   const bmax = Math.max(...gmv, ...cost, 1);
   const step = Math.pow(10, Math.floor(Math.log10(bmax)));
   const gmx = Math.ceil((bmax * 1.6) / step) * step;

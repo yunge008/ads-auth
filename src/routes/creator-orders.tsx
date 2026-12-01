@@ -1,4 +1,5 @@
 import * as React from "react";
+import { bySiteOrder } from "@/lib/sites";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ChevronRight, RefreshCw } from "lucide-react";
@@ -135,7 +136,7 @@ const SPANS: { k: string; label: string; range: () => [string, string] }[] = [
   { k: "7", label: "近 7 天", range: () => [sgDate(-6), sgDate(0)] },
   { k: "30", label: "近 30 天", range: () => [sgDate(-29), sgDate(0)] },
 ];
-const SITE_ORDER = ["PH", "PH2", "TH", "MY", "VN", "SG", "JP", "MX-AR", "MX-NE", "MX-SJ", "US"];
+// 站点顺序统一用 src/lib/sites.ts（负责人 2026-12-01）
 
 const f = (n: number | null | undefined, dp?: number) =>
   n == null || !Number.isFinite(n)
@@ -524,11 +525,7 @@ function CreatorOrdersPage() {
       ...(data?.rows ?? []).map((r) => r.site),
       ...(data?.states ?? []).map((x) => x.country),
     ]);
-    return [...s].sort(
-      (a, b) =>
-        ((SITE_ORDER.indexOf(a) + 99) % 199) - ((SITE_ORDER.indexOf(b) + 99) % 199) ||
-        a.localeCompare(b),
-    );
+    return [...s].sort(bySiteOrder);
   }, [data]);
   const on = React.useMemo(() => sites ?? new Set(allSites), [sites, allSites]);
   const st = data?.settings ?? { t_vid: 10, t_cr: 20, own_kw: "artphro" };
@@ -1311,7 +1308,7 @@ function CreatorOrdersPage() {
               </thead>
               <tbody>
                 {(data?.states ?? [])
-                  .sort((a, b) => a.country.localeCompare(b.country))
+                  .sort((a, b) => bySiteOrder(a.country, b.country))
                   .map((s) => (
                     <tr key={s.advertiser_id}>
                       <td className="border px-2 py-1">{s.country}</td>

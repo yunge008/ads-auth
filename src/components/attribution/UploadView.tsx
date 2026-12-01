@@ -1,4 +1,5 @@
 // Excel 上传归因：多文件选择（文件名「站点 MAX yyyymm.xlsx」）→ 解析预览 → 分批上传 → 归因汇总。
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,7 +93,7 @@ export function UploadView({
   const countryOptions = React.useMemo(() => {
     const set = new Set<string>();
     history.forEach((u) => { if (u.country) set.add(u.country); });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"));
+    return Array.from(set).sort(bySiteOrder);
   }, [history]);
   const countryCounts = React.useMemo(() => {
     const counts: Record<string, number> = {};

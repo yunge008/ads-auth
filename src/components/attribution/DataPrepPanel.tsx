@@ -1,5 +1,6 @@
 // 数据准备进度：把「同步达人登记 / GMV 目标 / 站点交接」三块基础数据的现状摊在页面上，
 // 不用去飞书或数据库里翻，就能知道同步到什么程度、哪个人哪个站点是空的。
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +19,7 @@ import {
 } from "@/lib/attributionApi";
 
 /** 站点固定顺序：没有数据也占位，一眼看出谁在哪个站点还没登记。 */
-const COUNTRY_ORDER = ["PH", "TH", "VN", "MY", "SG", "PH2", "PHL", "MX-AR", "MX-NE", "MX-SJ", "US", "JP"];
+const COUNTRY_ORDER: string[] = SITE_ORDER.filter((c) => c !== "BR");
 
 type Data = {
   matrix: RegistryMatrixRow[];

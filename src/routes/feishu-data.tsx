@@ -72,7 +72,7 @@ function FeishuDataPage() {
   );
 }
 
-function StaffVidPreview() {
+export function StaffVidPreview() {
   const { rows, count, page, loading, reload, setPage } = usePreview<StaffVidRow>("staff_vid_map");
   return (
     <PreviewCard title={`素材映射（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage}>
@@ -84,7 +84,7 @@ function StaffVidPreview() {
   );
 }
 
-function SkuPreview() {
+export function SkuPreview() {
   const { rows, count, page, loading, reload, setPage } = usePreview<SkuRow>("sku_product_map");
   return (
     <PreviewCard title={`SKU匹配（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage}>

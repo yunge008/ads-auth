@@ -12,6 +12,8 @@
 
 ## 页面（src/routes/）
 
+> 2026-12-01（1201.429）导航改为 **达人**（达人建联 · 发样与素材 · 达人出单）/ **投放**（素材授权 · GMV Max 日报 · 新建广告组 · 监控规则 · 余额预警）/ **业绩**（归因结果 · 归因管理）/ **店铺**（数据导出 · 评论查看 · SEA 库存）+ 底部设置 · API测试；tab key 未改。`/material-performance` 改为「GMV Max 日报」：Edge Function `gmv-max-daily` → RPC `gmv_daily_agg`（migration 20261201180000）聚合 `co_daily`，维度 站点/广告户/素材/商品/日期。「数据查阅」`/feishu-data` 不再进导航，两张飞书表预览移到 设置 → 飞书数据（管理员）。全站站点顺序 `src/lib/sites.ts`、金额格式 `src/lib/format.ts`。
+
 | 路由 | 功能 |
 | --- | --- |
 | `/` index.tsx | 执行授权：拉飞书素材 → 批量授权 TikTok 广告户 → 回写状态 |

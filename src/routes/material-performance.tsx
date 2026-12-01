@@ -1,435 +1,209 @@
+// GMV Max 日报（2026-12-01 起取代「素材成效」与「数据查阅 · GMV Max」，tab key 沿用 material-performance）。
+// 数据：co_daily（达人出单每 5 分钟同步，BC-GMV MAX /gmv_max/report/get/ 素材 × 商品 × 天，USD）→ Edge Function gmv-max-daily。
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { Download, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import { Checkbox } from "@/components/ui/checkbox";
-import { RotateCw, ChevronLeft, ChevronRight, Download, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
-import { toast } from "sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Help } from "@/components/reviews/shared";
+import { TrendChart } from "@/components/attribution/ResultCharts";
+import { ListingTitle } from "@/components/ListingTitle";
 import { invokeFn } from "@/lib/api";
-import { MultiSelect } from "@/components/MultiSelect";
-import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
-import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid,
-} from "recharts";
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
+import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 
 export const Route = createFileRoute("/material-performance")({
-  head: () => ({ meta: [{ title: "素材成效 - TikTok授权工具" }] }),
-  component: MaterialPerformancePage,
+  head: () => ({ meta: [{ title: "GMV Max 日报 - TikTok授权工具" }] }),
+  component: GmvMaxDailyPage,
 });
 
-type Row = {
-  country: string;
-  staff_name: string;
-  source_type: string;
-  vid: string;
-  item_group_id: string;
-  advertiser_id: string;
-  advertiser_name: string;
-  registered_sku: string;
-  merchant_sku: string;
-  product_id: string;
-  cost: number;
-  gross_revenue: number;
-  orders: number;
-  product_impressions: number;
-  product_clicks: number;
-  roi: number | null;
-  ctr: number | null;
-  cvr: number | null;
-  cpm: number | null;
-  cpa: number | null;
+type Dim = "country" | "advertiser" | "vid" | "spu" | "day";
+type Row = { k: string; name: string | null; sub: string | null; country: string; sites: number; gmv: number; cost: number; orders: number; vids: number; days: number };
+type Resp = {
+  rows: Row[];
+  row_count: number;
+  days: Array<{ d: string; gmv: number; cost: number; orders: number }>;
+  total: { gmv: number; cost: number; orders: number; vids: number };
+  sites: string[];
+  coverage: { min: string | null; max: string | null };
+  synced_at: string | null;
 };
-type SeriesPoint = {
-  stat_date: string;
-  cost: number;
-  gross_revenue: number;
-  orders: number;
-  product_impressions: number;
-  product_clicks: number;
-  roi: number | null;
-  ctr: number | null;
-  cvr: number | null;
-  cpm: number | null;
-  cpa: number | null;
-};
+const DIM_LABEL: Record<Dim, string> = { country: "站点", advertiser: "广告户", vid: "素材", spu: "商品", day: "日期" };
 
-const METRICS = [
-  { key: "cost", label: "消耗", color: "#ef4444", axis: "left" as const, defaultOn: false },
-  { key: "gross_revenue", label: "收入", color: "#10b981", axis: "left" as const, defaultOn: true },
-  { key: "orders", label: "订单", color: "#3b82f6", axis: "right" as const, defaultOn: false },
-  { key: "roi", label: "ROI", color: "#f59e0b", axis: "right" as const, defaultOn: true },
-  { key: "ctr", label: "CTR", color: "#a855f7", axis: "right" as const, defaultOn: false },
-  { key: "cvr", label: "CVR", color: "#ec4899", axis: "right" as const, defaultOn: false },
-  { key: "cpm", label: "CPM", color: "#14b8a6", axis: "left" as const, defaultOn: false },
-  { key: "cpa", label: "CPA", color: "#f97316", axis: "left" as const, defaultOn: false },
-  { key: "product_impressions", label: "PV", color: "#6366f1", axis: "left" as const, defaultOn: false },
-  { key: "product_clicks", label: "Click", color: "#06b6d4", axis: "right" as const, defaultOn: false },
+/** 新加坡日期（广告户多为 UTC+8 自然日） */
+function sgDate(offset = 0) {
+  const t = new Date(Date.now() + 8 * 3600_000 + offset * 86400_000);
+  return t.toISOString().slice(0, 10);
+}
+const QUICK: Array<{ k: string; label: string; range: () => [string, string] }> = [
+  { k: "today", label: "今天", range: () => [sgDate(0), sgDate(0)] },
+  { k: "yday", label: "昨天", range: () => [sgDate(-1), sgDate(-1)] },
+  { k: "7", label: "近 7 天", range: () => [sgDate(-7), sgDate(-1)] },
+  { k: "month", label: "本月", range: () => [`${sgDate(0).slice(0, 8)}01`, sgDate(0)] },
 ];
 
-const PAGE_SIZE = 20;
-const fmtNum = (n: number) => (n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
-const fmtPct = (n: number | null) => (n == null ? "—" : (n * 100).toFixed(2) + "%");
-const fmtRoi = (n: number | null) => (n == null ? "—" : n.toFixed(2));
-
-function SortTH({
-  k, label, align = "left", sortKey, sortDir, onSort,
-}: {
-  k: keyof Row;
-  label: string;
-  align?: "left" | "right";
-  sortKey: keyof Row | null;
-  sortDir: "asc" | "desc";
-  onSort: (k: keyof Row) => void;
-}) {
-  const active = sortKey === k;
-  const Icon = !active ? ArrowUpDown : sortDir === "asc" ? ArrowUp : ArrowDown;
-  return (
-    <TableHead className={align === "right" ? "text-right" : ""}>
-      <button
-        type="button"
-        onClick={() => onSort(k)}
-        className={`inline-flex items-center gap-1 hover:text-foreground ${active ? "text-foreground" : ""} ${align === "right" ? "flex-row-reverse" : ""}`}
-      >
-        <span>{label}</span>
-        <Icon className={`h-3 w-3 ${active ? "opacity-100" : "opacity-40"}`} />
-      </button>
-    </TableHead>
-  );
-}
-
-function MaterialPerformancePage() {
-  const today = new Date().toISOString().slice(0, 10);
-  const ago30 = new Date(Date.now() - 30 * 86400 * 1000).toISOString().slice(0, 10);
-  const [startDate, setStartDate] = React.useState(ago30);
-  const [endDate, setEndDate] = React.useState(today);
-
-  const [rows, setRows] = React.useState<Row[]>([]);
-  const [series, setSeries] = React.useState<SeriesPoint[]>([]);
-  const [lastSyncedAt, setLastSyncedAt] = React.useState<string | null>(null);
+function GmvMaxDailyPage() {
+  const [range, setRange] = React.useState<[string, string]>(QUICK[2].range());
+  const [quick, setQuick] = React.useState("7");
+  const [dim, setDim] = React.useState<Dim>("country");
+  const [sites, setSites] = React.useState<string[]>([]);
+  const [data, setData] = React.useState<Resp | null>(null);
   const [loading, setLoading] = React.useState(false);
 
-  const [fCountry, setFCountry] = React.useState<string[]>([]);
-  const [fStaff, setFStaff] = React.useState<string[]>([]);
-  const [fSource, setFSource] = React.useState<string[]>([]);
-  const [fVid, setFVid] = React.useState("");
-  const [fSku, setFSku] = React.useState("");
-  const [fPid, setFPid] = React.useState("");
-
-  const [enabledMetrics, setEnabledMetrics] = React.useState<string[]>(
-    METRICS.filter((m) => m.defaultOn).map((m) => m.key),
-  );
-  const [page, setPage] = React.useState(1);
-  const [sortKey, setSortKey] = React.useState<keyof Row | null>(null);
-  const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
-  const toggleSort = (k: keyof Row) => {
-    if (sortKey === k) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else { setSortKey(k); setSortDir("desc"); }
-  };
-
-  const runQuery = React.useCallback(async () => {
+  const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const r = await invokeFn<{ rows: Row[]; series: SeriesPoint[]; last_synced_at: string | null }>("gmv-max-query", {
-        start_date: startDate,
-        end_date: endDate,
-      });
-      setRows(r.rows ?? []);
-      setSeries(r.series ?? []);
-      setLastSyncedAt(r.last_synced_at ?? null);
-      setPage(1);
+      const r = await invokeFn<Resp>("gmv-max-daily", { start: range[0], end: range[1], dim, countries: sites }, { timeout: 90000 });
+      setData(r);
     } catch (e) {
-      toast.error(`查询失败：${(e as Error).message}`);
-    } finally { setLoading(false); }
-  }, [startDate, endDate]);
-
-  React.useEffect(() => { runQuery(); }, []); // auto on mount
-
-  const countries = React.useMemo(() => Array.from(new Set(rows.map((r) => r.country).filter(Boolean))), [rows]);
-  const staffs = React.useMemo(() => Array.from(new Set(rows.map((r) => r.staff_name).filter(Boolean))), [rows]);
-  const sources = React.useMemo(() => Array.from(new Set(rows.map((r) => r.source_type).filter(Boolean))), [rows]);
-
-  const filteredRows = React.useMemo(() => {
-    const vids = fVid.trim() ? fVid.split(/[\s,，]+/).filter(Boolean) : null;
-    const skus = fSku.trim() ? fSku.split(/[\s,，]+/).filter(Boolean) : null;
-    const pids = fPid.trim() ? fPid.split(/[\s,，]+/).filter(Boolean) : null;
-    return rows.filter((r) => {
-      if (fCountry.length && !fCountry.includes(r.country)) return false;
-      if (fStaff.length && !fStaff.includes(r.staff_name)) return false;
-      if (fSource.length && !fSource.includes(r.source_type)) return false;
-      if (vids && !vids.some((v) => r.vid?.includes(v))) return false;
-      if (skus && !skus.some((s) => r.merchant_sku?.includes(s))) return false;
-      if (pids && !pids.some((p) => r.product_id?.includes(p))) return false;
-      return true;
-    });
-  }, [rows, fCountry, fStaff, fSource, fVid, fSku, fPid]);
-
-  React.useEffect(() => { setPage(1); }, [filteredRows.length]);
-
-  const sortedRows = React.useMemo(() => {
-    if (!sortKey) return filteredRows;
-    const arr = [...filteredRows];
-    const dir = sortDir === "asc" ? 1 : -1;
-    arr.sort((a, b) => {
-      const av = a[sortKey] as unknown;
-      const bv = b[sortKey] as unknown;
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
-      return String(av).localeCompare(String(bv)) * dir;
-    });
-    return arr;
-  }, [filteredRows, sortKey, sortDir]);
-
-  const totals = React.useMemo(() => {
-    const t = { cost: 0, gross_revenue: 0, orders: 0, product_impressions: 0, product_clicks: 0 };
-    for (const r of filteredRows) {
-      t.cost += r.cost ?? 0;
-      t.gross_revenue += r.gross_revenue ?? 0;
-      t.orders += r.orders ?? 0;
-      t.product_impressions += r.product_impressions ?? 0;
-      t.product_clicks += r.product_clicks ?? 0;
+      toast.error(`读取失败：${(e as Error).message}`);
+    } finally {
+      setLoading(false);
     }
-    const roi = t.cost > 0 ? t.gross_revenue / t.cost : null;
-    const ctr = t.product_impressions > 0 ? t.product_clicks / t.product_impressions : null;
-    const cvr = t.product_clicks > 0 ? t.orders / t.product_clicks : null;
-    const cpm = t.product_impressions > 0 ? (t.cost / t.product_impressions) * 1000 : null;
-    const cpa = t.orders > 0 ? t.cost / t.orders : null;
-    return { ...t, roi, ctr, cvr, cpm, cpa };
-  }, [filteredRows]);
+  }, [range, dim, sites]);
+  React.useEffect(() => { load(); }, [load]);
 
-  const paged = sortedRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const pageCount = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
-
-
+  const t = data?.total;
+  const rows = data?.rows ?? [];
+  const label = (r: Row) =>
+    dim === "vid" ? (r.k === "-1" ? "商品卡" : r.name || r.k)
+    : dim === "spu" ? r.sub || r.k
+    : dim === "advertiser" ? r.name || r.k
+    : r.k;
   const exportCsv = () => {
-    const headers = [
-      "国家", "广告户", "同事", "来源", "VID", "商品ID", "登记SKU", "商家SKU",
-      "消耗", "收入", "订单", "展现", "点击", "ROI", "CTR", "CVR", "CPM", "CPA",
-    ];
-    const csv = [headers.join(",")]
-      .concat(filteredRows.map((r) => [
-        r.country, r.advertiser_name || r.advertiser_id, r.staff_name, r.source_type, r.vid, r.item_group_id, r.registered_sku, r.merchant_sku,
-        r.cost, r.gross_revenue, r.orders, r.product_impressions, r.product_clicks,
-        r.roi ?? "", r.ctr ?? "", r.cvr ?? "", r.cpm ?? "", r.cpa ?? "",
-      ].map((x) => {
-        let v = String(x ?? "");
-        if (/^[=+\-@\t\r]/.test(v) && !/^[+-]?\d+(\.\d+)?$/.test(v)) v = "'" + v;
-        return `"${v.replace(/"/g, '""')}"`;
-      }).join(",")))
-      .join("\n");
-
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+    const head = [DIM_LABEL[dim], "ID", "站点", "广告GMV", "花费", "ROI", "订单", "有消耗素材"];
+    const lines = rows.map((r) => [label(r), r.k, r.sites > 1 ? `${r.sites} 个站点` : r.country, r.gmv.toFixed(2), r.cost.toFixed(2), r.cost ? (r.gmv / r.cost).toFixed(2) : "", r.orders, r.vids]);
+    const esc = (v: unknown) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `'${s}` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const blob = new Blob(["﻿" + [head, ...lines].map((l) => l.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `material-performance-${startDate}_${endDate}.csv`;
+    a.href = URL.createObjectURL(blob);
+    a.download = `GMV_Max日报_${DIM_LABEL[dim]}_${range[0]}_${range[1]}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    URL.revokeObjectURL(a.href);
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">素材成效</h2>
-          <p className="text-sm text-muted-foreground mt-1">GMV Max VID 维度数据 · 关联剪辑/BD 飞书表与 SKU 匹配表</p>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">起始</span>
-            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-8 w-40" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">结束</span>
-            <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-8 w-40" />
-          </div>
-          <DateRangeQuickSelect onPick={(s, e) => { setStartDate(s); setEndDate(e); }} />
-          <Button size="sm" onClick={runQuery} disabled={loading}>
-            <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />查询
-          </Button>
-          <Button size="sm" variant="outline" onClick={exportCsv} disabled={filteredRows.length === 0}>
-            <Download className="h-4 w-4 mr-1.5" />导出CSV
-          </Button>
-          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-            <span>最近刷新</span>
-            <span className="tabular-nums">{lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : "—"}</span>
-          </div>
-
-        </div>
-      </div>
-
-
-      <Card>
-        <CardHeader className="pb-3 space-y-2">
-          <CardTitle className="text-base">日趋势图</CardTitle>
-          <div className="flex flex-wrap items-center gap-3">
-            {METRICS.map((m) => (
-              <label key={m.key} className="flex items-center gap-1.5 text-xs cursor-pointer">
-                <Checkbox
-                  checked={enabledMetrics.includes(m.key)}
-                  onCheckedChange={(v) => {
-                    setEnabledMetrics((prev) =>
-                      v ? Array.from(new Set([...prev, m.key])) : prev.filter((x) => x !== m.key),
-                    );
-                  }}
-                />
-                <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: m.color }} />
-                {m.label}
-              </label>
+    <TooltipProvider delayDuration={120}>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex overflow-hidden rounded-md border" role="group" aria-label="日期">
+            {QUICK.map((q) => (
+              <button key={q.k} type="button" className={`px-3 py-1 text-sm ${quick === q.k ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => { setQuick(q.k); setRange(q.range()); }}>{q.label}</button>
             ))}
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={series} margin={{ top: 10, right: 30, left: 10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="stat_date" tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
-                <Tooltip
-                  formatter={(value: number | string, name: string) => {
-                    const n = Number(value);
-                    if (!Number.isFinite(n)) return [String(value), name];
-                    if (name === "CTR" || name === "CVR") return [(n * 100).toFixed(2) + "%", name];
-                    return [n.toFixed(2), name];
-                  }}
-                />
-                <Legend />
-                {METRICS.filter((m) => enabledMetrics.includes(m.key)).map((m) => (
-                  <Line
-                    key={m.key}
-                    yAxisId={m.axis}
-                    type="monotone"
-                    dataKey={m.key}
-                    name={m.label}
-                    stroke={m.color}
-                    dot={false}
-                    strokeWidth={2}
-                    connectNulls
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
+          <Input aria-label="开始日期" type="date" className="h-8 w-36" value={range[0]} onChange={(e) => { setQuick(""); setRange([e.target.value, range[1]]); }} />
+          <span className="text-muted-foreground">~</span>
+          <Input aria-label="结束日期" type="date" className="h-8 w-36" value={range[1]} onChange={(e) => { setQuick(""); setRange([range[0], e.target.value]); }} />
+          <div className="inline-flex overflow-hidden rounded-md border" role="group" aria-label="维度">
+            {(Object.keys(DIM_LABEL) as Dim[]).map((d) => (
+              <button key={d} type="button" className={`px-3 py-1 text-sm ${dim === d ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setDim(d)}>{DIM_LABEL[d]}</button>
+            ))}
           </div>
-        </CardContent>
-      </Card>
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+            {data?.synced_at ? `同步至 ${new Date(data.synced_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}
+            <Help label="数据说明" text={[
+              "来源：BC-GMV MAX /gmv_max/report/get/（素材 × 商品 × 天，USD）",
+              "达人出单任务同步：今天每小时、昨天每 6 小时、前天每天 2 次；只含当天启用的广告户",
+              `数据起点 ${data?.coverage.min ?? "—"}；更早的历史待回补`,
+              "广告 GMV 只含 GMV Max 归因订单 ≠ 店铺 GMV",
+              "日期 = 广告户时区自然日",
+            ]} />
+          </span>
+          <Button size="sm" variant="outline" className="h-8" onClick={load} disabled={loading}><RefreshCw className={`mr-1 h-4 w-4 ${loading ? "animate-spin" : ""}`} />刷新</Button>
+          <Button size="sm" variant="outline" className="h-8" onClick={exportCsv} disabled={!rows.length}><Download className="mr-1 h-4 w-4" />导出</Button>
+        </div>
 
-      <Card>
-        <CardHeader className="pb-3 space-y-3">
-          <CardTitle className="text-base">
-            汇总表 <span className="text-xs font-normal text-muted-foreground ml-1">（筛选后 {filteredRows.length} / 共 {rows.length} 行）</span>
-          </CardTitle>
-          <div className="flex flex-wrap items-end gap-2">
-            <MultiSelect label="国家" options={countries} value={fCountry} onChange={setFCountry} />
-            <MultiSelect label="同事" options={staffs} value={fStaff} onChange={setFStaff} />
-            <MultiSelect label="来源" options={sources} value={fSource} onChange={setFSource} />
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">VID</span>
-              <Input value={fVid} onChange={(e) => setFVid(e.target.value)} placeholder="可多个，逗号分隔" className="h-8 w-48" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">商家SKU</span>
-              <Input value={fSku} onChange={(e) => setFSku(e.target.value)} placeholder="可多个" className="h-8 w-40" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">商品ID</span>
-              <Input value={fPid} onChange={(e) => setFPid(e.target.value)} placeholder="可多个" className="h-8 w-40" />
-            </div>
-            {(fCountry.length || fStaff.length || fSource.length || fVid || fSku || fPid) ? (
-              <Button size="sm" variant="ghost" onClick={() => { setFCountry([]); setFStaff([]); setFSource([]); setFVid(""); setFSku(""); setFPid(""); }}>
-                清空筛选
-              </Button>
-            ) : null}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="border rounded-md overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <SortTH k="country" label="国家" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="advertiser_name" label="广告户" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="staff_name" label="同事" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="source_type" label="来源" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="vid" label="VID" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="registered_sku" label="登记SKU" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="merchant_sku" label="商家SKU" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="item_group_id" label="商品ID" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="orders" label="订单" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="roi" label="ROI" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="cost" label="消耗" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="gross_revenue" label="收入" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="ctr" label="CTR" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="cvr" label="CVR" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="cpm" label="CPM" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="cpa" label="CPA" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="product_impressions" label="展现" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortTH k="product_clicks" label="点击" align="right" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                <TableRow className="bg-muted/40 font-medium sticky top-0">
-                  <TableCell colSpan={8} className="text-xs">汇总（{filteredRows.length} 行）</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtNum(totals.orders)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtRoi(totals.roi)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtNum(totals.cost)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtNum(totals.gross_revenue)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtPct(totals.ctr)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtPct(totals.cvr)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtRoi(totals.cpm)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtRoi(totals.cpa)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtNum(totals.product_impressions)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{fmtNum(totals.product_clicks)}</TableCell>
-                </TableRow>
-                {loading ? (
-                  <TableRow><TableCell colSpan={18} className="h-20 text-center text-sm text-muted-foreground">加载中…</TableCell></TableRow>
-                ) : paged.length === 0 ? (
-                  <TableRow><TableCell colSpan={18} className="h-20 text-center text-sm text-muted-foreground">暂无数据</TableCell></TableRow>
-                ) : paged.map((r, i) => (
-                  <TableRow key={`${r.country}-${r.staff_name}-${r.source_type}-${r.vid}-${r.item_group_id}-${r.advertiser_id}-${i}`}>
-                    <TableCell>{r.country || "—"}</TableCell>
-                    <TableCell className="text-xs" title={r.advertiser_id}>{r.advertiser_name || r.advertiser_id || "—"}</TableCell>
-                    <TableCell>{r.staff_name}</TableCell>
-                    <TableCell className="text-xs">{r.source_type}</TableCell>
-                    <TableCell className="font-mono text-xs">{r.vid}</TableCell>
-                    <TableCell>{r.registered_sku || "—"}</TableCell>
-                    <TableCell>{r.merchant_sku || "未匹配"}</TableCell>
-                    <TableCell className="font-mono text-xs">{r.item_group_id || "—"}</TableCell>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="站点">
+          <Button size="sm" variant={sites.length ? "outline" : "secondary"} className="h-7 px-2.5" onClick={() => setSites([])}>全部站点</Button>
+          {SITE_ORDER.map((c) => {
+            const has = (data?.sites ?? []).includes(c);
+            const on = sites.includes(c);
+            return (
+              <Button key={c} size="sm" variant={on ? "secondary" : "outline"} className="h-7 px-2.5" disabled={!has && !on}
+                onClick={() => setSites(on ? sites.filter((x) => x !== c) : [...sites, c].sort(bySiteOrder))}>{c}</Button>
+            );
+          })}
+        </div>
 
-                    <TableCell className="text-right tabular-nums">{fmtNum(r.orders)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtRoi(r.roi)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(r.cost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(r.gross_revenue)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtPct(r.ctr)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtPct(r.cvr)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtRoi(r.cpm)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtRoi(r.cpa)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(r.product_impressions)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{fmtNum(r.product_clicks)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-
-            </Table>
-          </div>
-          {filteredRows.length > PAGE_SIZE && (
-            <div className="flex items-center justify-between mt-3 text-xs text-muted-foreground">
-              <div>第 {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, filteredRows.length)} / 共 {filteredRows.length} 行</div>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="h-3.5 w-3.5" /></Button>
-                <span>{page} / {pageCount}</span>
-                <Button size="sm" variant="outline" className="h-7" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}><ChevronRight className="h-3.5 w-3.5" /></Button>
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-3">
+            {[
+              ["广告 GMV", fmtMoney(t?.gmv), ["来源：BC-GMV MAX gross_revenue"]],
+              ["花费", fmtMoney(t?.cost), ["来源：BC-GMV MAX cost"]],
+              ["ROI", t ? fmtRoi(t.gmv, t.cost) : "—", ["广告 GMV ÷ 花费"]],
+              ["订单", fmtInt(t?.orders), ["来源：BC-GMV MAX orders"]],
+              ["有消耗素材", fmtInt(t?.vids), ["花费 > 0 的 VID 去重"]],
+              ["客单价", t && t.orders ? fmtMoney(t.gmv / t.orders) : "—", ["广告 GMV ÷ 订单"]],
+            ].map(([l, v, h]) => (
+              <div key={l as string} className="grid gap-0.5 px-4 py-3">
+                <div className="flex items-center gap-1 text-xs text-muted-foreground">{l as string}<Help label={`${l}说明`} text={h as string[]} /></div>
+                <div className="text-xl font-semibold tabular-nums">{v as string}</div>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+            ))}
+          </div>
+          <div className="rounded-lg border px-3 py-1">
+            {data?.days.length ? (
+              <TrendChart width={720} months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} />
+            ) : (
+              <div className="py-16 text-center text-sm text-muted-foreground">{loading ? "读取中…" : "所选日期没有数据"}</div>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border">
+          <table className="w-full text-sm tabular-nums">
+            <thead className="bg-muted/50 text-xs text-muted-foreground">
+              <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+                <th className="text-left">{DIM_LABEL[dim]}</th>
+                {dim !== "country" && <th className="text-left">站点</th>}
+                <th className="text-right">广告 GMV</th>
+                <th className="text-right">花费</th>
+                <th className="text-right">ROI</th>
+                <th className="text-right">订单</th>
+                {dim !== "vid" && <th className="text-right">有消耗素材</th>}
+                <th className="text-left">GMV 占比</th>
+                <th className="text-right">客单价</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const roi = r.cost ? r.gmv / r.cost : null;
+                return (
+                  <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
+                    <td className="max-w-[28rem]">
+                      {dim === "spu" ? (
+                        <div className="min-w-0">
+                          <div className="font-medium">{r.sub || r.k}</div>
+                          <div className="truncate text-xs text-muted-foreground" title={r.name ?? ""}><ListingTitle title={r.name} fallback={r.k} /></div>
+                        </div>
+                      ) : dim === "vid" ? (
+                        <div className="min-w-0">
+                          <div className="font-medium">{label(r)}</div>
+                          {r.k !== "-1" && <div className="font-mono text-[11px] text-muted-foreground">{r.k}{r.sub ? ` · @${r.sub}` : ""}</div>}
+                        </div>
+                      ) : (
+                        <span className="font-medium">{label(r)}</span>
+                      )}
+                    </td>
+                    {dim !== "country" && <td>{r.sites > 1 ? `${r.sites} 个站点` : r.country}</td>}
+                    <td className="text-right font-semibold">{fmtMoney(r.gmv)}</td>
+                    <td className="text-right">{fmtMoney(r.cost)}</td>
+                    <td className={`text-right ${roi != null && roi < 3 ? "text-amber-600 dark:text-amber-400" : ""}`}>{roi == null ? "—" : roi.toFixed(2)}</td>
+                    <td className="text-right">{fmtInt(r.orders)}</td>
+                    {dim !== "vid" && <td className="text-right">{fmtInt(r.vids)}</td>}
+                    <td><div className="h-2 w-32 overflow-hidden rounded bg-muted"><div className="h-full bg-[#16675a]" style={{ width: `${t?.gmv ? (r.gmv / t.gmv) * 100 : 0}%` }} /></div></td>
+                    <td className="text-right">{r.orders ? fmtMoney(r.gmv / r.orders) : "—"}</td>
+                  </tr>
+                );
+              })}
+              {!rows.length && <tr><td colSpan={9} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+            </tbody>
+          </table>
+          {data && data.row_count > rows.length && <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">共 {fmtInt(data.row_count)} 行，按 GMV 显示前 {rows.length}；导出同样为前 {rows.length} 行</div>}
+        </div>
+      </div>
+    </TooltipProvider>
   );
 }
