@@ -1,6 +1,7 @@
 // Scan BD feishu sheets -> upsert staff_vid_map (source_type='BD').
 // Uses staff_sheets where role='BD' AND active=true.
 // BD sheet columns (1-indexed, 建联-xxx layout): C=地区/国家 K=SKU P=VID (same as feishu-read).
+import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -41,7 +42,7 @@ Deno.serve(async (req) => {
       .eq("active", true)
       .eq("role", "BD");
     if (error) throw new Error(error.message);
-    const targets = (sheetsRow ?? []).map((d) => ({ name: d.name, sheet_name: d.sheet_name }));
+    const targets = (sheetsRow ?? []).filter((d) => !isAuthOnlyStaff(d.name)).map((d) => ({ name: d.name, sheet_name: d.sheet_name }));
     if (!targets.length) {
       return new Response(JSON.stringify({ upserted: 0, missing_sheets: [] }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },

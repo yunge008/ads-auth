@@ -20,6 +20,7 @@
 // - 粉丝分层：每个达人按"自己所在国家"的门槛表定档（MX 用 MX 门槛，其余国家统一用"其他地区"门槛），
 //   然后把各国家算出来的同一档人数相加，得到跨国家合并后的 5 档饼图 —— 和当前筛选/下钻的国家无关
 // - BD 日均回收素材 / 剪辑日均产出 都用等效工作日（周一至周五各 1 天、周六 0.5 天、周日 0 天）折算
+import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { admin, checkAdminPasscode } from "../_shared/auth.ts";
 
@@ -125,7 +126,7 @@ Deno.serve(async (req) => {
         .in("role", ["BD", "EDITOR"]);
       if (staffErr) throw new Error(staffErr.message);
       return {
-        bd: (staffRows ?? []).filter((s) => s.role === "BD").map((s) => s.name as string),
+        bd: (staffRows ?? []).filter((s) => s.role === "BD" && !isAuthOnlyStaff(s.name as string)).map((s) => s.name as string),
         editor: (staffRows ?? []).filter((s) => s.role === "EDITOR").map((s) => s.name as string),
       };
     };

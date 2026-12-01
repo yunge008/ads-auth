@@ -8,6 +8,7 @@
 //   K=SKU N=视频登记日期 O=视频发布日期 P=VID Q=授权码
 // EDITOR sheet columns (1-indexed, same as feishu-read-editors):
 //   B=同事 C=日期(发布日期) D=国家 E=账号 F=SKU G=VID
+import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -62,7 +63,7 @@ Deno.serve(async (req) => {
       .eq("active", true)
       .in("role", ["BD", "EDITOR"]);
     if (staffErr) throw new Error(staffErr.message);
-    const staff = (staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: "BD" | "EDITOR" }[];
+    const staff = ((staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: "BD" | "EDITOR" }[]).filter((s) => !isAuthOnlyStaff(s.name));
     const bdTargets = staff.filter((s) => s.role === "BD");
     const editorTargets = staff.filter((s) => s.role === "EDITOR");
 

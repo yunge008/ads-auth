@@ -154,6 +154,11 @@
 - 页面：归因管理 → 「人工白名单」TAB（`WhitelistPanel`）。
 - 绩效配置表同日迁到同一表格（sheet「绩效配置表」，id 2aLKCI，由旧 wiki 表格逐格复制）；`perfSpreadsheetToken()` 默认改为新表格，secret `FEISHU_PERF_SPREADSHEET_TOKEN` 若仍是旧表格 token 会被忽略。
 
+## 未归因自有素材 / 手动授权表（2026-12-01，1201.427，变更）
+- 桶 `OWN`（未归因自有素材）：没归到任何同事、且账号在 `co_own_accounts`（主号/小号/渠道号，按 站点+昵称/用户名）的行；原先算 UNMATCHED。剪辑表登记了 VID 的自有账号素材照旧归剪辑（延续）。汇总 `summary.own`；`unmatched_trend` 同时剔除自有账号（旧快照也生效）。
+- 「手动授权」sheet（`_shared/authOnly.ts` `AUTH_ONLY_STAFF`）只供执行授权：归因上下文、达人登记同步、发样统计、素材成效 BD VID、白名单同事下拉都跳过它。
+- 归因结果 5 类：VID 直接（match VID / ALIAS_VID / MANUAL）· 达人（REGISTRY / ALIAS_MANUAL）· 未归因达人（UNMATCHED）· 未归因自有素材（OWN）· 非达人素材（PRODUCT_CARD + OTHER）。
+
 ## 保护期 = 90 自然天（2026-09-16 起全系统统一）
 
 - 常量与日期工具**只有一份实现**：`_shared/attribution.ts` 的 `PROTECTION_DAYS = 90` / `addDaysISO` / `diffDays`，

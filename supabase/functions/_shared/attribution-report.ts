@@ -2,6 +2,7 @@
 // attribution-run 与 attribution-feishu(write-progress)、attribution-upload(finalize/get) 共用，
 // 避免 Edge Function 之间 HTTP 互调。
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { isAuthOnlyStaff } from "./authOnly.ts";
 import {
   type AttrContext,
   type CreatorActions,
@@ -64,7 +65,7 @@ export async function loadStaffMeta(db: SupabaseClient): Promise<StaffMeta> {
     db.from("staff_sheets").select("name, role, active").order("id").range(f, t),
   );
   const m: StaffMeta = new Map();
-  for (const r of rows) m.set(`${r.name}|${r.role}`, { role: r.role as Role, active: !!r.active });
+  for (const r of rows) if (!isAuthOnlyStaff(r.name)) m.set(`${r.name}|${r.role}`, { role: r.role as Role, active: !!r.active });
   return m;
 }
 
@@ -110,6 +111,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   );
   for (const r of scope?.extraVidRegs?.vid_map ?? []) svm.push(r);
   for (const r of svm) {
+    if (isAuthOnlyStaff(r.staff_name)) continue; // 「手动授权」只供执行授权，不参与归因
     addReg(r.vid, { staff: r.staff_name, role: r.source_type as Role, registerDate: null, country: r.country ?? "" });
   }
   const regRows = await pageAll<{
@@ -126,6 +128,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   );
   for (const r of scope?.extraVidRegs?.registry ?? []) regRows.push(r);
   for (const r of regRows) {
+    if (isAuthOnlyStaff(r.staff_name)) continue;
     addReg(r.vid, {
       staff: r.staff_name,
       role: r.role as Role,
@@ -140,12 +143,12 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     scoped(db.from("creator_ownership").select("key_type, match_key, owner_bd, country")).order("id").range(f, t),
   );
   for (const r of ownRows) {
-    if (r.key_type !== "NICKNAME") continue;
+    if (r.key_type !== "NICKNAME" || isAuthOnlyStaff(r.owner_bd)) continue;
     ownership.set(identityKey(r.country, r.match_key), { bd: r.owner_bd, keyType: "NICKNAME", country: r.country ?? "" });
   }
   for (const r of ownRows) {
     const scoped = identityKey(r.country, r.match_key);
-    if (r.key_type !== "HANDLE" || ownership.has(scoped)) continue;
+    if (r.key_type !== "HANDLE" || ownership.has(scoped) || isAuthOnlyStaff(r.owner_bd)) continue;
     ownership.set(scoped, { bd: r.owner_bd, keyType: "HANDLE", country: r.country ?? "" });
   }
 
@@ -156,6 +159,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     scoped(db.from("creator_alias").select("alias_norm, bd_name, country, source")).order("id").range(f, t),
   );
   for (const r of aliasRows) {
+    if (isAuthOnlyStaff(r.bd_name)) continue;
     const rec = { bd: r.bd_name, country: r.country ?? "" };
     const scoped = identityKey(r.country, r.alias_norm);
     if (r.source === "MANUAL") manualAlias.set(scoped, rec);
@@ -192,7 +196,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     );
     for (const r of rows) {
       const date = r.register_date ?? r.sample_date;
-      if (!date || !r.staff_name) continue;
+      if (!date || !r.staff_name || isAuthOnlyStaff(r.staff_name)) continue;
       for (const norm of [r.nickname_norm, r.handle_norm]) {
         if (!norm) continue;
         const key = identityKey(r.country, norm);
@@ -239,7 +243,20 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   // 8) 人工白名单（最高优先级）。表很小，不按站点收窄（规则可以「不限站点」）
   const whitelist = await loadWhitelistIndex(db);
 
-  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, reviewOverrides, sitePermissions, whitelist, month: scope?.month };
+  // 9) 自有账号（剪辑表「发布账号表」→ co_own_accounts）：没归到人的这类素材进「未归因自有素材」
+  const ownAccounts = new Set<string>();
+  {
+    const { data, error } = await db.from("co_own_accounts").select("country, nickname, nk, handle, hk");
+    if (error && !/does not exist|schema cache/i.test(error.message)) throw new Error(`读取自有账号失败：${error.message}`);
+    for (const r of (data ?? []) as Array<{ country: string; nickname: string | null; nk: string | null; handle: string | null; hk: string | null }>) {
+      for (const v of [r.nickname, r.nk, r.handle, r.hk]) {
+        const k = whitelistKey("NICKNAME", v);
+        if (k) ownAccounts.add(identityKey(r.country, k));
+      }
+    }
+  }
+
+  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
 }
 
 /** 读启用中的白名单并建索引；用户名规则展开到登记昵称与 co_vid 的 VID。表不存在（migration 未跑）时视为空。 */
@@ -397,6 +414,8 @@ export type AttributionReport = {
   product_card: BucketAgg;
   /** 无法识别的创意类型（不归人，但金额照样统计） */
   other: BucketAgg;
+  /** 未归因自有素材（2026-12-01 起；旧快照没有此字段） */
+  own?: BucketAgg;
   unmatched: BucketAgg & { top: Array<{ country?: string; account_name: string; gmv: number; rows: number }> };
   /**
    * 每个非美元币种一行。`usd_rate` 为 null = 缺汇率、这些行未计入任何汇总；
@@ -453,6 +472,7 @@ export function aggregateResults(
   const cellMap = new Map<string, StaffCell>(); // `${staff}|${role}|${country}`
   const productCard: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0 };
   const other: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0 };
+  const own: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0 };
   const unmatched: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0 };
   const unmatchedTop = new Map<string, { account_name: string; gmv: number; rows: number }>();
   const nonUsd = new Map<string, { currency: string; gmv: number; cost: number; rows: number; usd_rate: number | null; gmv_usd: number }>();
@@ -497,6 +517,13 @@ export function aggregateResults(
       other.cost += costUsd;
       other.orders += input.orders;
       other.rows++;
+      continue;
+    }
+    if (result.bucket === "OWN") {
+      own.gmv += gmvUsd;
+      own.cost += costUsd;
+      own.orders += input.orders;
+      own.rows++;
       continue;
     }
     if (result.bucket === "UNMATCHED") {
@@ -582,6 +609,7 @@ export function aggregateResults(
     staff,
     product_card: productCard,
     other,
+    own,
     unmatched: { ...unmatched, top },
     non_usd: Array.from(nonUsd.values()).sort((a, b) => b.gmv - a.gmv),
     totals,
@@ -666,6 +694,7 @@ export function buildReportFromCompact(
   }
   const productCard: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0, vids: 0, creators: 0 };
   const other: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0, vids: 0, creators: 0 };
+  const own: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0, vids: 0, creators: 0 };
   const unmatched: BucketAgg = { gmv: 0, cost: 0, orders: 0, rows: 0, vids: 0, creators: 0 };
   const nonUsd = new Map<string, { currency: string; gmv: number; cost: number; rows: number; usd_rate: number | null; gmv_usd: number }>();
   const totals = { gmv: 0, cost: 0, orders: 0, rows: 0, vids: 0, creators: 0 };
@@ -712,6 +741,13 @@ export function buildReportFromCompact(
       other.cost += costUsd;
       other.orders += n(r.orders);
       other.rows += rowsCount;
+      continue;
+    }
+    if (r.bucket === "OWN") {
+      own.gmv += gmvUsd;
+      own.cost += costUsd;
+      own.orders += n(r.orders);
+      own.rows += rowsCount;
       continue;
     }
     if (r.bucket !== "STAFF" || !r.staff) {
@@ -801,6 +837,7 @@ export function buildReportFromCompact(
     staff: Array.from(staffMap.values()).sort((a, b) => b.gmv - a.gmv),
     product_card: productCard,
     other,
+    own,
     unmatched: { ...unmatched, top: opts.unmatchedTop ?? [] },
     non_usd: Array.from(nonUsd.values()).sort((a, b) => b.gmv - a.gmv),
     totals,
@@ -822,6 +859,7 @@ export function applyUserView(report: AttributionReport): AttributionReport {
       .filter((s) => s.by_country.length > 0),
     product_card: { gmv: 0, cost: 0, orders: 0, rows: 0 },
     other: { gmv: 0, cost: 0, orders: 0, rows: 0 },
+    own: { gmv: 0, cost: 0, orders: 0, rows: 0 },
     unmatched: { gmv: 0, cost: 0, orders: 0, rows: 0, top: [] },
     non_usd: [],
   };

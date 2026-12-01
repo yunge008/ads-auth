@@ -19,6 +19,7 @@
 //   submit-judgment { review_key, manual_bd, manual_note? } → 网页端直接判定：立即写 attribution_review（+ 昵称类型顺带写
 //     creator_alias source=MANUAL），并尽力把同一条判定同步进飞书「归因审查」表对应行（J/K/L，找不到该行则连同判定一起补一行）；
 //     飞书同步失败不影响数据库判定已生效，只在返回里带 mirror_warning。
+import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -355,7 +356,7 @@ Deno.serve(async (req) => {
       const staff: Array<{ name: string; role: string; active: boolean }> = [];
       for (const r of (data ?? []) as Array<{ name: string; role: string; active: boolean }>) {
         // 同一个人可能有 BD 与 EDITOR 两行（阿南），下拉里只出现一次
-        if (seen.has(r.name)) continue;
+        if (seen.has(r.name) || isAuthOnlyStaff(r.name)) continue;
         seen.add(r.name);
         staff.push({ name: r.name, role: r.role, active: !!r.active });
       }

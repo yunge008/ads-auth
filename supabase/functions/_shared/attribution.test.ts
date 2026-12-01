@@ -732,3 +732,13 @@ Deno.test("白名单：不归给任何人 → 无建联；VID 级压过昵称级
   const b = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], wlCtx([rule({ dim: "NICKNAME", key: "kuya", action: "EXCLUDE", staff: "任何人" }), rule({ key: "111", staff: "A" })], { vidRegs: regs, ownership: own })).rows[0];
   assertEquals([b.staff, b.matchType], ["A", "MANUAL"]);
 });
+
+Deno.test("未归因自有素材：自有账号没归到人 → OWN；归到剪辑的不变；其他达人仍 UNMATCHED", () => {
+  const ctx = wlCtx([], {
+    vidRegs: new Map([["9", [{ staff: "小莫", role: "EDITOR", registerDate: "2026-10-01", country: "PH" }]]]),
+    ownAccounts: new Set([identityKey("PH", "eagle")]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", accountName: "Eagle" }), wlRow({ key: "b", vid: "9", accountName: "Eagle" }), wlRow({ key: "c", accountName: "Kuya" }), wlRow({ key: "d", accountName: "Eagle", country: "TH" })], ctx).rows;
+  const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
+  assertEquals(["a", "b", "c", "d"].map((k) => by.get(k)), ["OWN", "小莫", "UNMATCHED", "UNMATCHED"]);
+});

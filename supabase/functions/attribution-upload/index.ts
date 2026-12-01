@@ -1359,6 +1359,17 @@ Deno.serve(async (req) => {
       type Agg = { country: string; account_name: string; byMonth: Map<string, number> };
       const aggMap = new Map<string, Agg>();
       const missingSnapshots: string[] = [];
+      // 自有账号不算「未归因达人」（2026-12-01 起单列为「未归因自有素材」）；旧快照里它们还在 UNMATCHED，这里统一剔除
+      const ownSet = new Set<string>();
+      {
+        const { data: own } = await db.from("co_own_accounts").select("country, nickname, nk, handle, hk");
+        for (const r of (own ?? []) as Array<{ country: string; nickname: string | null; nk: string | null; handle: string | null; hk: string | null }>) {
+          for (const v of [r.nickname, r.nk, r.handle, r.hk]) {
+            const k = normalizeName(v).replace(/^@+/, "");
+            if (k) ownSet.add(`${r.country}|${k}`);
+          }
+        }
+      }
       for (const trendMonth of months) {
         const run = await latestRun(db, trendMonth);
         if (!run) {
@@ -1393,6 +1404,7 @@ Deno.serve(async (req) => {
           const name = (r.account_name ?? "").trim();
           const norm = r.name_norm || normalizeName(name);
           if (!norm) continue;
+          if (ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
           const key = `${r.country}|${norm}`;
           let agg = aggMap.get(key);
           if (!agg) {

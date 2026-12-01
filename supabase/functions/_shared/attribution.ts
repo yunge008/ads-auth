@@ -20,7 +20,8 @@
 export type Role = "BD" | "EDITOR";
 /** MANUAL = 人工白名单「归给」（最高优先级，2026-12-01 起） */
 export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID" | "MANUAL";
-export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED";
+/** OWN = 未归因自有素材（自有主号/小号/渠道号的素材，剪辑表没登记 VID；2026-12-01 起，原先算 UNMATCHED） */
+export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
 export type CreativeType = "video" | "product_card" | "live" | "other";
 
 // ---------- 归一化 ----------
@@ -185,6 +186,8 @@ export type AttrContext = {
   whitelist?: WhitelistIndex;
   /** 本次判定的月份 YYYY-MM（快照按月跑），行上没有 month 时用它判白名单生效区间 */
   month?: string;
+  /** 自有账号（co_own_accounts），key = identityKey(站点, 归一化昵称/用户名)；没归到人的这类行进 OWN 桶 */
+  ownAccounts?: Set<string>;
 };
 
 // ---------- 人工白名单（2026-12-01，负责人要求：最高优先级） ----------
@@ -869,6 +872,13 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     newAliasMap.set(scoped, { bd, country });
   }
 
+  /** 没归到人：自有账号 → OWN（未归因自有素材），其余 → UNMATCHED（未归因达人） */
+  const unmatchedBucket = (row: AttrInputRow): Bucket => {
+    if (!ctx.ownAccounts?.size) return "UNMATCHED";
+    const k = whitelistKey("NICKNAME", row.accountName);
+    return k && ctx.ownAccounts.has(identityKey(row.country, k)) ? "OWN" : "UNMATCHED";
+  };
+
   // ---- Pass 2：昵称路径（仅 BD）----
   for (const row of pending) {
     const norm = normalizeName(row.accountName);
@@ -889,7 +899,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       if (dates.length) postedAt = dates.sort()[0];
     }
     if (!norm) {
-      results.push({ key: row.key, bucket: "UNMATCHED", country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
       continue;
     }
     const excluded = excludedByRow.get(row.key);
@@ -920,7 +930,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       break;
     }
     if (!picked) {
-      results.push({ key: row.key, bucket: "UNMATCHED", country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
       continue;
     }
     const { matchType, country, finalBd, applied, transferDate, handover } = picked;

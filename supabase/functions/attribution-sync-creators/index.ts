@@ -14,6 +14,7 @@
 // 「读十来个飞书 sheet + 全量重建登记表 + 解析归属 + 重建归属表」一次做完必然超时。
 // 现在按 sheet 分片：每片先删后插自己那个 source_sheet 的行（粒度安全，中断不会留下半张表），
 // 时间预算用完就返回 remaining，由调用方（前端/cron）继续调，全部 sheet 处理完才做归属解析。
+import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -115,7 +116,8 @@ Deno.serve(async (req) => {
       .from("staff_sheets")
       .select("name, sheet_name, active, role");
     if (staffErr) throw new Error(staffErr.message);
-    const staff = (staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: string }[];
+    // 「手动授权」只供执行授权，不是达人表（负责人 2026-12-01）
+    const staff = ((staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: string }[]).filter((s) => !isAuthOnlyStaff(s.name));
     const activeByName = new Map(staff.map((s) => [s.name, !!s.active]));
 
     const token = await getTenantAccessToken();
