@@ -1236,10 +1236,10 @@ Deno.serve(async (req) => {
       const month = str(body.month);
       let q = db
         .from("gmv_targets")
-        .select("month, staff_name, role, target_usd, note")
+        .select("month, staff_name, role, target_usd, note, sites, material_target")
         .order("staff_name", { ascending: true })
         .limit(1000);
-      if (month) q = q.eq("month", month);
+      if (month) q = q.in("month", [month, "*"]);
       const { data, error } = await q;
       if (error) throw new Error(error.message);
       return json({ targets: data ?? [] });

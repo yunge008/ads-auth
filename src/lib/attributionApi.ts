@@ -4,7 +4,7 @@ import type { ParsedRow } from "@/lib/adExcel";
 
 export type Role = "BD" | "EDITOR";
 export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "ALIAS_VID" | "MANUAL";
-export type BucketKey = "PRODUCT_CARD" | "OTHER" | "UNMATCHED";
+export type BucketKey = "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
 
 /** vids / creators = 去重后的归因 VID 数与归因达人昵称数，和 GMV 并列。 */
 export type StaffCell = {
@@ -43,6 +43,8 @@ export type AttributionReport = {
   /** 内容类型占比：站点 × 内容类型 × 桶。所有行都入库，这里是分类汇总 */
   by_type?: TypeMixRow[];
   unmatched: BucketAgg & { top: Array<{ country?: string; account_name: string; gmv: number; rows: number }> };
+  /** 未归因自有素材（2026-12-01 起；之前的快照没有，自有账号仍在 unmatched 里） */
+  own?: BucketAgg;
   // usd_rate=null → 缺汇率、未计入任何汇总；有值 → 已折美元计入，gmv_usd 是折算结果
   non_usd: Array<{ currency: string; gmv: number; cost: number; rows: number; usd_rate: number | null; gmv_usd: number }>;
   totals: { gmv: number; cost: number; orders: number; rows: number; vids: number; creators: number };
@@ -657,7 +659,7 @@ export const snapshotApi = {
 
 export type RegistryMatrixRow = { staff_name: string; role: string; country: string; vids: number; creators: number };
 export type StaffRow = { name: string; role: string; active: boolean };
-export type TargetRow = { month: string; staff_name: string; role: string; target_usd: number; note: string | null };
+export type TargetRow = { month: string; staff_name: string; role: string; target_usd: number; note: string | null; sites?: string[] | null; material_target?: number | null };
 export type HandoverRow = { country: string; from_bd: string; to_bd: string; handover_date: string; note: string | null };
 
 export const dataPrepApi = {
@@ -783,8 +785,12 @@ export function identityBuild(action: "build" | "report", opts?: { country?: str
 
 // ---------- 格式化 ----------
 
-export const fmtUsd = (n: number | null | undefined) =>
-  n == null ? "—" : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+/** 金额：取整；|n| < 1 且非 0 时保留 2 位（负责人 2026-12-01 全站规则） */
+export const fmtUsd = (n: number | null | undefined) => {
+  if (n == null || !isFinite(n)) return "—";
+  const a = Math.abs(n);
+  return a > 0 && a < 1 ? n.toFixed(2) : Math.round(n).toLocaleString("en-US");
+};
 export const fmtUsd2 = (n: number | null | undefined) =>
   n == null ? "—" : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 export const fmtPct = (n: number | null | undefined) => (n == null ? "—" : `${(n * 100).toFixed(1)}%`);

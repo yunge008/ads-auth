@@ -1,190 +1,402 @@
-// GMV 归因：读取 Excel 上传归因（按月合并全部站点），管理者视角查看全部同事（含离职）归因 GMV。
-// 不做 2000 美元 KPI 阈值相关的过滤/展示，只呈现归因结果本身；同事专属查看页留待后续单独加 tab。
+// GMV 归因 · 归因结果（2026-12-01 改版，原型 https://claude.ai/artifact/KvsctV87ymYF3akLjY1ZTy 第 4 版）
+// 一屏：月份多选 + 站点 → KPI + 5 类环形图 → 同事表 | 未归因达人（并排等高，块内不滚动）→ 同事月度图。
+// 数据全部来自每晚 23:30 的归因快照（attribution-upload report），不在前端重算归因。
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { RotateCw, RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { UnmatchedTrendTable } from "@/components/attribution/UnmatchedTrendTable";
-import { StaffCountryTable } from "@/components/attribution/StaffCountryTable";
-import { type AttributionReport, fmtUsd, snapshotApi } from "@/lib/attributionApi";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Help } from "@/components/reviews/shared";
+import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, type Slice } from "@/components/attribution/ResultCharts";
+import { type AttributionReport, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
+import { bySiteOrder } from "@/lib/sites";
+import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 
 export const Route = createFileRoute("/gmv-attribution")({
   head: () => ({ meta: [{ title: "GMV 归因 - TikTok授权工具" }] }),
   component: GmvAttributionPage,
 });
 
-function UnmatchedSection({ month }: { report: AttributionReport; month: string }) {
+// ---------- 数据 ----------
+
+const reportCache = new Map<string, { run: RunMeta | null; summary: AttributionReport | null }>();
+async function getReport(m: string, force = false) {
+  if (!force && reportCache.has(m)) return reportCache.get(m)!;
+  const r = await snapshotApi.report(m);
+  reportCache.set(m, r);
+  return r;
+}
+function shiftMonth(m: string, d: number) {
+  const [y, mo] = m.split("-").map(Number);
+  const t = new Date(Date.UTC(y, mo - 1 + d, 1));
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+const recentMonths = (anchor: string, n: number) => Array.from({ length: n }, (_, i) => shiftMonth(anchor, i - n + 1));
+
+type Merged = {
+  staff: Array<StaffAgg & { key: string }>;
+  totals: { gmv: number; cost: number; orders: number };
+  productCard: number;
+  other: number;
+  unmatched: number;
+  own: number;
+  ownSplit: boolean; // 所选月份的快照是否都已拆出自有素材
+  byType: Array<{ country: string; bucket: string; gmv: number; cost: number; orders: number }>;
+};
+function merge(reps: AttributionReport[]): Merged {
+  const staff = new Map<string, StaffAgg & { key: string }>();
+  const out: Merged = { staff: [], totals: { gmv: 0, cost: 0, orders: 0 }, productCard: 0, other: 0, unmatched: 0, own: 0, ownSplit: true, byType: [] };
+  for (const r of reps) {
+    out.totals.gmv += r.totals.gmv; out.totals.cost += r.totals.cost; out.totals.orders += r.totals.orders;
+    out.productCard += r.product_card.gmv; out.other += r.other?.gmv ?? 0; out.unmatched += r.unmatched.gmv;
+    if (r.own) out.own += r.own.gmv; else out.ownSplit = false;
+    for (const t of r.by_type ?? []) out.byType.push(t);
+    for (const s of r.staff) {
+      const key = `${s.staff_name}|${s.role}`;
+      const e = staff.get(key) ?? { ...s, key, gmv: 0, cost: 0, orders: 0, by_match: {}, by_country: [] };
+      e.active = s.active;
+      e.gmv += s.gmv; e.cost += s.cost; e.orders += s.orders;
+      for (const [k, v] of Object.entries(s.by_match)) e.by_match[k as keyof typeof e.by_match] = (e.by_match[k as keyof typeof e.by_match] ?? 0) + (v ?? 0);
+      for (const c of s.by_country) {
+        const x = e.by_country.find((y) => y.country === c.country);
+        if (x) { x.gmv += c.gmv; x.cost += c.cost; x.orders += c.orders; } else e.by_country.push({ ...c });
+      }
+      staff.set(key, e);
+    }
+  }
+  out.staff = [...staff.values()];
+  return out;
+}
+const vidGmv = (s: StaffAgg) => (s.by_match.VID ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.MANUAL ?? 0);
+const regGmv = (s: StaffAgg) => (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0);
+
+// ---------- 小部件 ----------
+
+function MonthPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [open, setOpen] = React.useState(false);
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, []);
+  const opts = recentMonths(lastMonth(), 12).concat(shiftMonth(lastMonth(), 1)).reverse();
+  const label = value.length === 1 ? value[0] : `${[...value].sort()[0]} 等 ${value.length} 个月`;
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">无建联达人（当月 GMV + 近 12 个月）</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <UnmatchedTrendTable month={month} />
-      </CardContent>
-    </Card>
+    <div ref={ref} className="relative">
+      <Button size="sm" variant="outline" className="h-8" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {label}<ChevronDown className="ml-1 h-3.5 w-3.5" />
+      </Button>
+      {open && (
+        <div role="listbox" aria-multiselectable="true" className="absolute z-20 mt-1 grid w-40 gap-0.5 rounded-md border bg-popover p-2 text-sm shadow-md">
+          {opts.map((m) => (
+            <label key={m} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-muted">
+              <input type="checkbox" checked={value.includes(m)} onChange={(e) => {
+                const next = e.target.checked ? [...value, m] : value.filter((x) => x !== m);
+                if (next.length) onChange(next.sort());
+              }} />
+              {m}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
-function GmvAttributionPage() {
-  // 视图状态放模块级 store：切路由/切标签页回来不用重查（查一次要跑服务端）
-  const views = React.useSyncExternalStore(
-    attributionView.subscribe,
-    attributionView.getSnapshot,
-    attributionView.getServerSnapshot,
+function Kpi({ label, value, help }: { label: string; value: string; help?: string[] }) {
+  return (
+    <div className="grid gap-0.5 px-4 py-3">
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">{label}{help && <Help label={`${label}说明`} text={help} />}</div>
+      <div className="text-xl font-semibold tabular-nums">{value}</div>
+    </div>
   );
+}
+
+function SiteBar({ s, site, main }: { s: StaffAgg; site: string; main: string[] | "ALL" }) {
+  const isMain = (c: string) => main === "ALL" || main.includes(c);
+  const ent = s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
+  const total = ent.reduce((a, c) => a + c.gmv, 0) || 1;
+  const ord = [...ent].sort((a, b) => Number(isMain(b.country)) - Number(isMain(a.country)) || b.gmv - a.gmv);
+  let gi = 0;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={`${s.staff_name} 站点分布`} className="flex h-2.5 w-32 overflow-hidden rounded bg-muted">
+          {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: isMain(c.country) ? SITE_COLOR[c.country] ?? "#5d6a65" : GREYS[gi++ % GREYS.length] }} />)}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs">
+        <div className="grid grid-cols-[auto_auto_auto] gap-x-3 tabular-nums">
+          {ord.map((c) => (
+            <React.Fragment key={c.country}>
+              <span className={isMain(c.country) ? "font-semibold" : "text-muted-foreground"}>{isMain(c.country) ? "●" : "○"} {c.country}</span>
+              <span className="text-right">{fmtMoney(c.gmv)}</span>
+              <span className="text-right text-muted-foreground">{((c.gmv / total) * 100).toFixed(1)}%</span>
+            </React.Fragment>
+          ))}
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ---------- 页面 ----------
+
+function GmvAttributionPage() {
+  const views = React.useSyncExternalStore(attributionView.subscribe, attributionView.getSnapshot, attributionView.getServerSnapshot);
   const view = views.user;
-  const { month, report, run, refreshing, refreshSecs, refreshStartedAt, refreshProgress } = view;
-
-  // 已等待时间每秒本地走一次。服务端回调是「判完一片」才来一次，间隔可能几十秒，
-  // 光靠它刷新会让人以为卡死（之前就一直停在 0:00）。
-  const [, tick] = React.useState(0);
-  React.useEffect(() => {
-    if (!refreshing) return;
-    const t = window.setInterval(() => tick((n) => n + 1), 1000);
-    return () => window.clearInterval(t);
-  }, [refreshing]);
-  const waitedSecs = refreshStartedAt ? Math.max(0, Math.round((Date.now() - refreshStartedAt) / 1000)) : refreshSecs;
-  const setMonth = (m: string) => attributionView.patch("user", { month: m });
+  const [months, setMonths] = React.useState<string[]>([view.month]);
+  const [site, setSite] = React.useState("");
+  const [reps, setReps] = React.useState<Array<{ month: string; run: RunMeta | null; summary: AttributionReport | null }>>([]);
+  const [trendReps, setTrendReps] = React.useState<Record<string, AttributionReport | null>>({});
+  const [mainSites, setMainSites] = React.useState<Record<string, string[] | "ALL">>({});
+  const [unmatched, setUnmatched] = React.useState<{ months: string[]; rows: UnmatchedTrendRow[] } | null>(null);
+  const [picked, setPicked] = React.useState<string>("");
   const [loading, setLoading] = React.useState(false);
+  const anchor = [...months].sort().at(-1)!;
+  const trendMonths = recentMonths(anchor, 6);
 
-  /** 默认读最新快照（秒开），不做即时全量重算。 */
-  const load = React.useCallback(async (m: string) => {
-    if (!/^\d{4}-\d{2}$/.test(m)) return;
+  const load = React.useCallback(async (ms: string[], force = false) => {
     setLoading(true);
     try {
-      const r = await snapshotApi.report(m);
-      attributionView.patch("user", { report: r.summary, run: r.run, loadedAt: Date.now() });
-      if (!r.run) toast.info(`${m} 还没有归因快照，点「重新计算」生成一次（之后每晚会自动刷新）`);
+      const a = [...ms].sort().at(-1)!;
+      const rs = await Promise.all(ms.map(async (m) => ({ month: m, ...(await getReport(m, force)) })));
+      setReps(rs);
+      attributionView.patch("user", { month: a });
+      const tms = recentMonths(a, 6);
+      const tr = await Promise.all(tms.map(async (m) => [m, (await getReport(m).catch(() => ({ run: null, summary: null }))).summary] as const));
+      setTrendReps(Object.fromEntries(tr));
+      unmatchedTrend(a).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
+      dataPrepApi.targets(a).then((r) => {
+        const m: Record<string, string[] | "ALL"> = {};
+        for (const t of r.targets) {
+          const sites = (t.sites ?? []).map((x) => x.toUpperCase());
+          if (t.month !== "*" || !m[t.staff_name]) m[t.staff_name] = sites.includes("ALL") ? "ALL" : sites;
+        }
+        setMainSites(m);
+      }).catch(() => undefined);
     } catch (e) {
       toast.error(`加载失败：${(e as Error).message}`);
     } finally {
       setLoading(false);
     }
   }, []);
+  React.useEffect(() => { load(months); }, [load, months]);
+  // 默认月份（上月）还没数据时自动往前退，最多 3 个月；用户自己选过月份后不再自动改
+  const autoBack = React.useRef(0);
+  const [userPicked, setUserPicked] = React.useState(false);
+  React.useEffect(() => {
+    if (userPicked || loading || months.length !== 1 || !reps.length || autoBack.current >= 3) return;
+    const r = reps[0];
+    if (r.month === months[0] && (!r.summary || !r.summary.totals.gmv)) {
+      autoBack.current++;
+      setMonths([shiftMonth(months[0], -1)]);
+    }
+  }, [reps, loading, months, userPicked]);
 
-  /** 手动重算：按当下的飞书登记数据重跑该月全站点全人员归因，生成一条新快照。 */
   const refresh = async () => {
-    if (!/^\d{4}-\d{2}$/.test(month)) return;
     attributionView.patch("user", { refreshing: true, refreshStartedAt: Date.now(), refreshSecs: 0, refreshProgress: null });
     try {
-      await snapshotApi.refreshAsync(month, "MANUAL", (s, progress) =>
-        attributionView.patch("user", { refreshSecs: s, refreshProgress: progress ?? null }),
-      );
-      toast.success(`${month} 归因快照已更新`);
-      await load(month);
+      await snapshotApi.refreshAsync(anchor, "MANUAL", (s, progress) => attributionView.patch("user", { refreshSecs: s, refreshProgress: progress ?? null }));
+      toast.success(`${anchor} 归因快照已更新`);
     } catch (e) {
       toast.error(`重新计算失败：${(e as Error).message}`);
     } finally {
       attributionView.patch("user", { refreshing: false, refreshProgress: null });
-      // 不管前面成没成功都再读一次快照：收尾请求可能被网关掐断，但服务端已经把结果写完了，
-      // 这时候只是前端拿不到返回值，不该让用户对着空页面。
-      await load(month);
+      await load(months, true);
     }
   };
 
-  // 首次进入且还没查过时才自动加载；已有缓存就直接用
-  const bootRef = React.useRef(false);
-  React.useEffect(() => {
-    if (bootRef.current || view.report) return;
-    bootRef.current = true;
-    load(view.month);
-  }, [load, view.month, view.report]);
+  const summaries = reps.map((r) => r.summary).filter((x): x is AttributionReport => !!x);
+  const missing = reps.filter((r) => !r.summary).map((r) => r.month);
+  const M = merge(summaries);
+  const sitesWithData = [...new Set(M.byType.filter((t) => t.gmv > 0).map((t) => t.country).filter(Boolean))].sort(bySiteOrder);
 
-  const bds = (report?.staff ?? []).filter((s) => s.role === "BD" && s.staff_name?.trim());
-  const editors = (report?.staff ?? []).filter((s) => s.role === "EDITOR" && s.staff_name?.trim());
+  // 站点筛选：KPI 与类别按 by_type（站点 × 桶）汇总；同事按 by_country
+  const bt = site ? M.byType.filter((t) => t.country === site) : M.byType;
+  const sumB = (b: string[]) => bt.filter((t) => b.includes(t.bucket)).reduce((a, t) => a + t.gmv, 0);
+  const tot = site ? { gmv: bt.reduce((a, t) => a + t.gmv, 0), cost: bt.reduce((a, t) => a + t.cost, 0), orders: bt.reduce((a, t) => a + t.orders, 0) } : M.totals;
+  const staffRows = M.staff
+    .map((s) => {
+      const c = site ? s.by_country.find((x) => x.country === site) : null;
+      return { s, gmv: site ? c?.gmv ?? 0 : s.gmv, cost: site ? c?.cost ?? 0 : s.cost, orders: site ? c?.orders ?? 0 : s.orders };
+    })
+    .filter((r) => r.gmv > 0)
+    .sort((a, b) => b.gmv - a.gmv);
+  const vidAll = M.staff.reduce((a, s) => a + vidGmv(s), 0);
+  const regAll = M.staff.reduce((a, s) => a + regGmv(s), 0);
+  const slices: Slice[] = site
+    ? [
+        { label: "归到同事", value: sumB(["STAFF"]), color: "#16675a" },
+        { label: "未归因达人", value: sumB(["UNMATCHED"]), color: "#b7791f" },
+        { label: "未归因自有素材", value: sumB(["OWN"]), color: "#8d9692" },
+        { label: "非达人素材", value: sumB(["PRODUCT_CARD", "OTHER"]), color: "#2f5fd0" },
+      ]
+    : [
+        { label: "VID 直接归因", value: vidAll, color: "#16675a" },
+        { label: "达人归因", value: regAll, color: "#4aa596" },
+        { label: "未归因达人", value: M.unmatched, color: "#b7791f" },
+        { label: "未归因自有素材", value: M.own, color: "#8d9692" },
+        { label: "非达人素材", value: M.productCard + M.other, color: "#2f5fd0" },
+      ];
+  const sliceHelp: Record<string, string> = {
+    "VID 直接归因": "视频 ID 命中同事登记 / 剪辑表（含 VID 推断别名、人工白名单）",
+    "达人归因": "按登记的达人昵称/用户名命中",
+    "归到同事": "按站点筛选时不拆 VID / 达人",
+    "未归因达人": "达人账号不在任何同事登记里（可建联）",
+    "未归因自有素材": M.ownSplit ? "自有主号/小号/渠道号素材，剪辑表没登记 VID" : "12-01 前生成的快照未拆出，仍在「未归因达人」里；重算后拆出",
+    "非达人素材": "商品卡 + 图片/直播等无 VID",
+  };
+  const people = slices.slice(0, site ? 1 : 2).reduce((a, x) => a + x.value, 0);
 
+  // 同事月度走势
+  const trendOf = (name: string, role: string) => trendMonths.map((m) => {
+    const st = trendReps[m]?.staff.find((x) => x.staff_name === name && x.role === role);
+    const c = site ? st?.by_country.find((x) => x.country === site) : null;
+    return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0 };
+  });
+  const pickedKey = picked && staffRows.some((r) => r.s.key === picked) ? picked : staffRows[0]?.s.key ?? "";
+  const pickedRow = staffRows.find((r) => r.s.key === pickedKey);
+  const pickedTrend = pickedRow ? trendOf(pickedRow.s.staff_name, pickedRow.s.role) : [];
+
+  // 未归因达人：所选月份 GMV + 近 6 个月走势；与同事表等高（行数对齐，块内不滚动）
+  const unRows = (unmatched?.rows ?? [])
+    .filter((r) => !site || r.country === site)
+    .map((r) => ({ ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0) }))
+    .filter((r) => r.cur > 0)
+    .sort((a, b) => b.cur - a.cur);
+  const unShow = unRows.slice(0, Math.max(10, staffRows.length));
+  const run = reps.find((r) => r.month === anchor)?.run ?? null;
+  const refreshing = view.refreshing;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">GMV 归因</h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            月度归因进度 · 展示每晚自动刷新的归因快照；需要立刻用上最新的飞书登记数据时点「重新计算」
-          </p>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">月份</span>
-            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="h-8 w-40" />
+    <TooltipProvider delayDuration={120}>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <MonthPicker value={months} onChange={(v) => { setUserPicked(true); setMonths(v); }} />
+          <div className="flex flex-wrap gap-1" role="group" aria-label="站点">
+            <Button size="sm" variant={site ? "outline" : "secondary"} className="h-8 px-2.5" onClick={() => setSite("")}>全部站点</Button>
+            {sitesWithData.map((c) => (
+              <Button key={c} size="sm" variant={site === c ? "secondary" : "outline"} className="h-8 px-2.5" onClick={() => setSite(c)}>{c}</Button>
+            ))}
           </div>
-          <Button size="sm" onClick={() => load(month)} disabled={loading || refreshing}>
-            <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />查询
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+            <span className={`inline-block h-2 w-2 rounded-full ${run?.status === "READY" ? "bg-emerald-500" : "bg-amber-500"}`} />
+            {run?.finished_at ? `快照 ${new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "无快照"}
+            <Help label="快照说明" text={["来源：每晚 23:30 归因快照（最近 3 个月）", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
+          </span>
+          <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading || refreshing}>
+            <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />{refreshing ? `计算中 ${view.refreshProgress?.total ? `${Math.round(((view.refreshProgress.total - view.refreshProgress.remaining) / view.refreshProgress.total) * 100)}%` : ""}` : "重算"}
           </Button>
-          <Button size="sm" variant="outline" onClick={refresh} disabled={loading || refreshing} title="按当下的飞书登记数据重跑该月归因，生成一条新快照">
-            <RefreshCw className={`h-4 w-4 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />重新计算
-          </Button>
-          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-            <span>归因快照时间</span>
-            <span className="tabular-nums">
-              {run?.finished_at ? new Date(run.finished_at).toLocaleString() : "—"}
-              {run ? `（${run.source === "CRON" ? "每晚自动" : run.source === "UPLOAD" ? "上传后" : "手动"}）` : ""}
-            </span>
-          </div>
         </div>
-      </div>
 
-      {refreshing ? (
-        <div className="text-sm text-muted-foreground text-center py-16 space-y-1">
-          <div>
-            正在重新计算该月全站点归因，请稍候…（已等待 {Math.floor(waitedSecs / 60)}:{String(waitedSecs % 60).padStart(2, "0")}）
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
+          <div className="grid grid-cols-2 divide-x divide-y rounded-lg border sm:grid-cols-4 sm:divide-y-0">
+            <Kpi label="广告 GMV" value={fmtMoney(tot.gmv)} help={["来源：上传的 GMV MAX 导出表（每月）", "阶段 B 切换后 = BC-GMV MAX /gmv_max/report/get/", "只含 GMV Max 归因订单 ≠ 店铺 GMV"]} />
+            <Kpi label="花费" value={fmtMoney(tot.cost)} help={["来源：导出表 Cost 列", "不含 Cost (affiliate)"]} />
+            <Kpi label="ROI" value={fmtRoi(tot.gmv, tot.cost)} help={["广告 GMV ÷ 花费"]} />
+            <Kpi label="订单" value={fmtInt(tot.orders)} />
           </div>
-          {refreshProgress ? (
-            <div className="text-xs space-y-1">
-              <div>
-                {refreshProgress.country
-                  ? `已判完 ${refreshProgress.country} 第 ${refreshProgress.chunks} 片`
-                  : "正在切分判定分片"}
-                {refreshProgress.total
-                  ? ` · 剩 ${refreshProgress.remaining.toLocaleString()} / ${refreshProgress.total.toLocaleString()} 个待判定`
-                  : ""}
-              </div>
-              {refreshProgress.total ? (
-                <div className="mx-auto w-64 h-1.5 rounded bg-muted overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all"
-                    style={{
-                      width: `${Math.round(((refreshProgress.total - refreshProgress.remaining) / refreshProgress.total) * 100)}%`,
-                    }}
-                  />
+          <div className="flex items-center gap-4 rounded-lg border px-4 py-2">
+            <Donut slices={slices} centerLabel="归到人" centerValue={tot.gmv ? `${((people / tot.gmv) * 100).toFixed(1)}%` : "—"} />
+            <div className="grid flex-1 gap-1 text-xs tabular-nums">
+              {slices.map((x) => (
+                <div key={x.label} className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: x.color }} />{x.label}<Help label={x.label} text={[sliceHelp[x.label]]} /></span>
+                  <span>{fmtMoney(x.value)} <span className="text-muted-foreground">{tot.gmv ? `${((x.value / tot.gmv) * 100).toFixed(1)}%` : ""}</span></span>
                 </div>
-              ) : null}
+              ))}
             </div>
-          ) : null}
-          <div className="text-xs">判定按站点分片执行，判完一片就存库；中途离开本页也不会白跑。</div>
-        </div>
-      ) : loading && !report ? (
-        <div className="text-sm text-muted-foreground text-center py-16">读取归因快照…</div>
-      ) : report ? (
-        <div className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-2 grid-cols-1">
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs font-normal text-muted-foreground">总归因 GMV（USD）</CardTitle>
-              </CardHeader>
-              <CardContent className="text-xl font-semibold tabular-nums">${fmtUsd(report.totals.gmv)}</CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs font-normal text-muted-foreground">统计范围</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm tabular-nums">{report.period.start} ~ {report.period.end}</CardContent>
-            </Card>
           </div>
-          <StaffCountryTable title="BD" rows={bds} mode="user" />
-          <StaffCountryTable title="剪辑" rows={editors} mode="user" />
-
-          {!bds.length && !editors.length ? (
-            <div className="text-sm text-muted-foreground text-center py-8">暂无归因数据</div>
-          ) : null}
-          <UnmatchedSection report={report} month={month} />
         </div>
-      ) : null}
-    </div>
+
+        <div className="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1fr)_400px]">
+          <div className="rounded-lg border">
+            <table className="w-full text-sm tabular-nums">
+              <thead className="bg-muted/50 text-xs text-muted-foreground">
+                <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+                  <th className="text-left">同事</th>
+                  <th className="text-right">广告 GMV</th>
+                  <th className="text-right">花费</th>
+                  <th className="text-right">ROI</th>
+                  <th className="text-right">订单</th>
+                  <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因 GMV<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、人工白名单）", "按站点筛选时不拆"]} /></span></th>
+                  <th className="text-right"><span className="inline-flex items-center gap-1">达人归因 GMV<Help label="达人归因说明" text={["按登记的昵称/用户名命中", "按站点筛选时不拆"]} /></span></th>
+                  <th className="text-left"><span className="inline-flex items-center gap-1">站点分布<Help label="站点分布说明" text={["负责站点在前、亮色；其他站点灰色", "负责站点 = 飞书「绩效配置表」左侧；剪辑 = 全部", "悬停按行看各站点金额"]} /></span></th>
+                  <th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="走势说明" text={["近 6 个月广告 GMV，点开看下方大图", "来源：各月最新快照"]} /></span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {staffRows.map(({ s, gmv, cost, orders }) => {
+                  const series = trendOf(s.staff_name, s.role).map((x) => x.gmv);
+                  return (
+                    <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
+                      <td className="whitespace-nowrap">{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
+                      <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
+                      <td className="text-right">{fmtMoney(cost)}</td>
+                      <td className="text-right">{fmtRoi(gmv, cost)}</td>
+                      <td className="text-right">{fmtInt(orders)}</td>
+                      <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
+                      <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
+                      <td><SiteBar s={s} site={site} main={mainSites[s.staff_name] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
+                      <td>
+                        <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
+                          <Sparkline values={series} color={s.active ? "#16675a" : "#8d9692"} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!staffRows.length && (
+                  <tr><td colSpan={9} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "暂无归因数据"}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-col rounded-lg border">
+            <div className="flex items-center gap-1 px-3 pt-2 text-sm font-medium">
+              未归因达人{site ? ` · ${site}` : ""}
+              <Help label="未归因达人说明" text={["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计；走势 = 近 6 个月"]} />
+            </div>
+            <table className="mt-1 w-full text-xs tabular-nums">
+              <thead className="bg-muted/50 text-muted-foreground">
+                <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
+              </thead>
+              <tbody>
+                {unShow.map((r) => (
+                  <tr key={`${r.country}|${r.account_name}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
+                    <td>{r.country}</td>
+                    <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
+                    <td className="text-right">{fmtMoney(r.cur)}</td>
+                    <td>
+                      <Tooltip>
+                        <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 6 个月`}><Sparkline values={r.series} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
+                        <TooltipContent className="text-xs tabular-nums">{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
+                      </Tooltip>
+                    </td>
+                  </tr>
+                ))}
+                {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : "读取中…"}</td></tr>}
+              </tbody>
+            </table>
+            <div className="mt-auto border-t px-3 py-1.5 text-xs text-muted-foreground">共 {fmtInt(unRows.length)} 个达人{unRows.length > unShow.length ? `，显示前 ${unShow.length}` : ""}</div>
+          </div>
+        </div>
+
+        {pickedRow && (
+          <div className="rounded-lg border px-4 py-2">
+            <div className="flex items-center gap-1 text-sm font-medium">
+              {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
+              <Help label="月度图说明" text={["点同事表「走势」切换人", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "来源：各月最新快照"]} />
+            </div>
+            <TrendChart months={trendMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} />
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }

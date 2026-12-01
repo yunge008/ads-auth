@@ -443,11 +443,13 @@ export async function loadExchangeRates(db: SupabaseClient): Promise<ExchangeRat
 
 
 export async function loadTargets(db: SupabaseClient, month: string): Promise<TargetMap> {
-  const rows = await pageAll<{ staff_name: string; role: string; target_usd: number }>((f, t) =>
-    db.from("gmv_targets").select("staff_name, role, target_usd").eq("month", month).order("id").range(f, t),
+  // month='*' = 每月沿用（绩效配置表无月份列时）；同一人同月有按月的行以按月为准
+  const rows = await pageAll<{ staff_name: string; role: string; target_usd: number; month: string }>((f, t) =>
+    db.from("gmv_targets").select("staff_name, role, target_usd, month").in("month", [month, "*"]).order("id").range(f, t),
   );
   const m: TargetMap = new Map();
-  for (const r of rows) m.set(`${r.staff_name}|${r.role}`, Number(r.target_usd) || 0);
+  for (const r of rows) if (r.month === "*") m.set(`${r.staff_name}|${r.role}`, Number(r.target_usd) || 0);
+  for (const r of rows) if (r.month !== "*") m.set(`${r.staff_name}|${r.role}`, Number(r.target_usd) || 0);
   return m;
 }
 

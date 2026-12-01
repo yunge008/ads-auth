@@ -834,7 +834,23 @@ Deno.serve(async (req) => {
       const rows = await readRange(token, perf.ss, `${sid}!A2:F`);
       const payload: Array<{ month: string; staff_name: string; role: string; target_usd: number; material_target: number; sites: string[]; target_group_id: string; note: string | null }> = [];
       const skipped: string[] = [];
-      for (let i = 0; i < rows.length; i++) {
+      // 2026-12 起表格左侧是「姓名 | 角色 | 国家/站点 | 在职 | GMV目标 | 素材目标」（无月份列）：
+      // 读成 month='*'（每月沿用；某月单独填了按月的行时以按月为准），国家/站点 = 负责站点（「ALL」= 全部）。
+      const standing = rows.some((r) => cellText((r ?? [])[0]) === "\u59d3\u540d"); // 姓名
+      if (standing) {
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i] ?? [];
+          const name = cellText(r[0]);
+          if (!name || name === "\u59d3\u540d") continue;
+          const roleRaw = cellText(r[1]);
+          const role = roleRaw.includes("\u526a") || roleRaw.toUpperCase().includes("EDITOR") ? "EDITOR" : "BD";
+          const sites = cellText(r[2]).split(/[,，、\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+          const target = Number(cellText(r[4]).replace(/,/g, "")) || 0;
+          const material = Math.round(Number(cellText(r[5]).replace(/,/g, "")) || 0);
+          payload.push({ month: "*", staff_name: name, role, target_usd: target, material_target: material, sites, target_group_id: "", note: cellText(r[3]) ? `在职：${cellText(r[3])}` : null });
+        }
+      }
+      for (let i = 0; !standing && i < rows.length; i++) {
         const r = rows[i] ?? [];
         const monthRaw = cellText(r[0]);
         const name = cellText(r[1]);
