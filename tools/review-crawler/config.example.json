@@ -12,6 +12,7 @@
     "account_name": "评论自动采集",
     "passcode": "设置→账号管理里给这个账号设的密码"
   },
+  "schedule": { "times": ["03:20"], "catch_up_hours": 1, "autostart": true },
   "feishu_webhook": "",
   "lookback_days": 14,
   "max_catch_up_days": 120,
