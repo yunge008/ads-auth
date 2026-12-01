@@ -2621,6 +2621,51 @@ export type Database = {
         }
         Relationships: []
       }
+      review_crawl_runs: {
+        Row: {
+          d: string
+          msg: string | null
+          ok: boolean
+          products: number | null
+          range_from: string | null
+          range_to: string | null
+          rows_in_range: number | null
+          rows_total: number | null
+          runs: number
+          shop_key: string
+          texts: number | null
+          updated_at: string
+        }
+        Insert: {
+          d: string
+          msg?: string | null
+          ok: boolean
+          products?: number | null
+          range_from?: string | null
+          range_to?: string | null
+          rows_in_range?: number | null
+          rows_total?: number | null
+          runs?: number
+          shop_key: string
+          texts?: number | null
+          updated_at?: string
+        }
+        Update: {
+          d?: string
+          msg?: string | null
+          ok?: boolean
+          products?: number | null
+          range_from?: string | null
+          range_to?: string | null
+          rows_in_range?: number | null
+          rows_total?: number | null
+          runs?: number
+          shop_key?: string
+          texts?: number | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       review_daily: {
         Row: {
           d: string
