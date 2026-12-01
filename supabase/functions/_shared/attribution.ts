@@ -487,6 +487,11 @@ export type RegistryEntry = {
   rowNumber: number | null;
   display: string; // 原文昵称/用户名
   country: string;
+  /**
+   * 该 BD 对这个达人是否回收过素材（登记过 VID）。false = 只发样没回收 → 不参与归属（1201.435，变更）。
+   * undefined = 调用方没给（旧调用/单测），按「参与」处理。
+   */
+  recovered?: boolean;
 };
 
 export type OwnershipResolution = {
@@ -519,8 +524,10 @@ export function resolveOwnership(
     // 会凭空抢到归属；而且 owner 无日期时无法主张保护期，后面任何人一登记就转移。
     // 现在直接跳过：没有日期就没有可比较的先后，宁可不判，也不要判错。
     const skipped = entriesRaw.filter((e) => !e.date);
+    // 1201.435（负责人 2026-12-01）：只发样、没回收过素材的 BD 不参与达人归属
+    const sampleOnly = entriesRaw.filter((e) => e.recovered === false);
     const entries = entriesRaw
-      .filter((e) => !!e.date)
+      .filter((e) => !!e.date && e.recovered !== false)
       .sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : 0));
     if (!entries.length) continue;
     let owner = "";
@@ -562,7 +569,12 @@ export function resolveOwnership(
       firstDate,
       ownerLastDate: ownerLast,
       transferCount,
-      evidence: { timeline, grabs, skippedNoDate: skipped.map((e) => ({ bd: e.staff, sheet: e.sheet, row: e.rowNumber })) },
+      evidence: {
+        timeline,
+        grabs,
+        skippedNoDate: skipped.map((e) => ({ bd: e.staff, sheet: e.sheet, row: e.rowNumber })),
+        skippedSampleOnly: [...new Set(sampleOnly.map((e) => e.staff))],
+      },
     });
 
     if (grabs.length) {

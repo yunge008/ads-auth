@@ -753,3 +753,16 @@ Deno.test("自有账号不按达人维度归因：BD 发过样（建联归属）
   const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
   assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["OWN", "OWN", "王诗蔓"]);
 });
+
+Deno.test("建联归属：只发样没回收素材的 BD 不参与；回收过的 BD 发样日期照常参与先后", () => {
+  const g = new Map([
+    ["PH\u001fkuya", [
+      { matchKey: "kuya", staff: "A", date: "2026-01-01", sheet: "建联-A", rowNumber: 1, display: "kuya", country: "PH", recovered: false },
+      { matchKey: "kuya", staff: "B", date: "2026-02-01", sheet: "建联-B", rowNumber: 2, display: "kuya", country: "PH", recovered: true },
+      { matchKey: "kuya", staff: "B", date: "2026-03-01", sheet: "建联-B", rowNumber: 3, display: "kuya", country: "PH", recovered: true },
+    ]],
+    ["PH\u001fsolo", [{ matchKey: "solo", staff: "A", date: "2026-01-01", sheet: "建联-A", rowNumber: 4, display: "solo", country: "PH", recovered: false }]],
+  ]);
+  const { owners } = resolveOwnership(g, "NICKNAME");
+  assertEquals(owners.map((o) => [o.matchKey, o.ownerBd, o.firstDate]), [["kuya", "B", "2026-02-01"]]);
+});

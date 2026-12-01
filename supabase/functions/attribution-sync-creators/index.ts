@@ -417,11 +417,12 @@ Deno.serve(async (req) => {
       source_sheet: string;
       row_number: number | null;
       follower_count: number | null;
+      vid: string | null;
     }> = [];
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await db
         .from("creator_registry")
-        .select("staff_name, country, nickname_raw, nickname_norm, handle_raw, handle_norm, register_date, sample_date, source_sheet, row_number, follower_count")
+        .select("staff_name, country, nickname_raw, nickname_norm, handle_raw, handle_norm, register_date, sample_date, source_sheet, row_number, follower_count, vid")
         .eq("role", "BD")
         .order("id")
         .range(from, from + PAGE - 1);
@@ -431,6 +432,26 @@ Deno.serve(async (req) => {
       if (page.length < PAGE) break;
     }
 
+    // ---- 「回收过素材」判定（1201.435，负责人 2026-12-01：只发样没回收素材的不归因到达人）----
+    // 同一 BD、同一站点下，出现在同一行里的昵称与用户名视为同一个达人（并查集连起来）；
+    // 这个达人只要有一行登记了 VID（回收素材），该 BD 的全部动作（含发样日期）照常参与归属；一行都没有 → 不参与。
+    const parent = new Map<string, string>();
+    const find = (x: string): string => { let p = parent.get(x) ?? x; if (p !== x) { p = find(p); parent.set(x, p); } return p; };
+    const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+    const nodeOf = (r: { staff_name: string; country: string }, t: "N" | "H", k: string) => `${r.staff_name}\u001f${r.country}\u001f${t}:${k}`;
+    for (const r of bdRows) {
+      const ks = [r.nickname_norm ? nodeOf(r, "N", r.nickname_norm) : "", r.handle_norm ? nodeOf(r, "H", r.handle_norm) : ""].filter(Boolean);
+      for (const k of ks) if (!parent.has(k)) parent.set(k, k);
+      if (ks.length === 2) union(ks[0], ks[1]);
+    }
+    const recoveredRoots = new Set<string>();
+    for (const r of bdRows) {
+      if (!r.vid) continue;
+      const k = r.nickname_norm ? nodeOf(r, "N", r.nickname_norm) : r.handle_norm ? nodeOf(r, "H", r.handle_norm) : "";
+      if (k) recoveredRoots.add(find(k));
+    }
+    const recoveredOf = (r: (typeof bdRows)[number], t: "N" | "H", k: string) => recoveredRoots.has(find(nodeOf(r, t, k)));
+
     // ---- 保护期归属解析（仅 BD 行；NICKNAME / HANDLE 各一遍）----
     const nickGroups = new Map<string, RegistryEntry[]>();
     const handleGroups = new Map<string, RegistryEntry[]>();
@@ -439,13 +460,13 @@ Deno.serve(async (req) => {
       if (r.nickname_norm) {
         const groupKey = identityKey(r.country, r.nickname_norm);
         const arr = nickGroups.get(groupKey) ?? [];
-        arr.push({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country });
+        arr.push({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
         nickGroups.set(groupKey, arr);
       }
       if (r.handle_norm) {
         const groupKey = identityKey(r.country, r.handle_norm);
         const arr = handleGroups.get(groupKey) ?? [];
-        arr.push({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country });
+        arr.push({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
         handleGroups.set(groupKey, arr);
       }
     }
