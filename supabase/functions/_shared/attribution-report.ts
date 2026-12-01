@@ -199,10 +199,24 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
         .order("id")
         .range(f, t),
     );
-    for (const r of rows) {
-      if (r.vid && r.staff_name && r.role !== "EDITOR" && !isAuthOnlyStaff(r.staff_name)) {
-        for (const norm of [r.nickname_norm, r.handle_norm]) if (norm) creatorRecovered.add(`${identityKey(r.country, norm)}\u001f${r.staff_name}`);
+    // 回收判定与 attribution-sync-creators 同口径：同一 BD + 站点下，同一行出现的昵称与用户名连成同一个达人（并查集），
+    // 这个达人任一行登记了 VID 就算该 BD 回收过 —— 昵称、用户名都认（负责人 2026-12-01）
+    {
+      const parent = new Map<string, string>();
+      const find = (x: string): string => { let p = parent.get(x) ?? x; if (p !== x) { p = find(p); parent.set(x, p); } return p; };
+      const nodes = (r: (typeof rows)[number]) =>
+        [r.nickname_norm, r.handle_norm].filter((n): n is string => !!n).map((n) => `${identityKey(r.country, n)}\u001f${r.staff_name}`);
+      const bdRows = rows.filter((r) => r.staff_name && r.role !== "EDITOR" && !isAuthOnlyStaff(r.staff_name));
+      for (const r of bdRows) {
+        const ks = nodes(r);
+        for (const k of ks) if (!parent.has(k)) parent.set(k, k);
+        if (ks.length === 2) { const a = find(ks[0]), b = find(ks[1]); if (a !== b) parent.set(a, b); }
       }
+      const roots = new Set<string>();
+      for (const r of bdRows) if (r.vid) for (const k of nodes(r)) roots.add(find(k));
+      for (const k of parent.keys()) if (roots.has(find(k))) creatorRecovered.add(k);
+    }
+    for (const r of rows) {
       const date = r.register_date ?? r.sample_date;
       if (!date || !r.staff_name || isAuthOnlyStaff(r.staff_name)) continue;
       for (const norm of [r.nickname_norm, r.handle_norm]) {

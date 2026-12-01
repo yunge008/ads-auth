@@ -164,7 +164,7 @@
 - 达人出单「归属同事」与归因同口径（1201.433）：`src/lib/attribution-owner.server.ts` `attributeOwners` 对 co_query2 结果直接调用 `attributeRows`；上下文只取本次涉及的 VID/名字（RPC `attr_ctx_for_keys`，migration 20261201200000；未建时回退分批 .in()）+ 白名单 / 交接 / 站点权限 / 人工判定 / 自有账号；昵称判不出再按用户名判一次。没归到人的官号仍显示「官号」。
 - 归因结果类别：VID 直接（match VID / ALIAS_VID / MANUAL）· 达人（REGISTRY / ALIAS_MANUAL）· 达人（无素材，REGISTRY_NOVID）· 未归因达人（UNMATCHED，= 未建联达人）· 未归因自有素材（OWN）· 商品卡（PRODUCT_CARD）· 图片/直播（OTHER，含认不出的创意类型）。1201.444 起环形图把原「非达人素材」拆成商品卡、图片/直播两块。
 - 创意类型与瀑布（1201.444，**变更**，负责人 2026-12-01 口径）：新增 `image`（图片 / Images；原先算 other 直接进 OTHER）；视频 / 图片 / 直播都先过 VID 强匹配（原先直播不走 VID），再走昵称/用户名；都没命中 → 图片/直播进 OTHER（自有账号的图片也是 OTHER，不进 OWN），视频按自有账号进 OWN、否则 UNMATCHED。白名单全部剔除 / 「任何人」同理。
-- 无素材判定看「当前归属 BD 本人」（1201.444，变更）：站点交接后归属落到新 BD 时，按新 BD 对该达人（站点 + 昵称/用户名）有没有登记过 VID（creator_registry 全部历史，`ctx.creatorRecovered`）判 REGISTRY_NOVID；原先交接后一律不判无素材。
+- 无素材判定看「当前归属 BD 本人」（1201.444，变更）：站点交接后归属落到新 BD 时，按新 BD 对该达人（站点 + 昵称/用户名）有没有登记过 VID（creator_registry 全部历史，`ctx.creatorRecovered`；1201.446 起与同步端同口径：同一 BD + 站点下同一行的昵称与用户名连成同一达人，任一行有 VID 即算回收，昵称、用户名都认）判 REGISTRY_NOVID；原先交接后一律不判无素材。
 
 ## 保护期 = 90 自然天（2026-09-16 起全系统统一）
 

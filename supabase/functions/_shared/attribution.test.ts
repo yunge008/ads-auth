@@ -828,3 +828,21 @@ Deno.test("白名单全部剔除：达人视频 → UNMATCHED，自有账号视�
   const rows = attributeRows([wlRow({ key: "a", accountName: "kuya" }), wlRow({ key: "b", accountName: "Eagle" })], c).rows;
   assertEquals(rows.map((x) => x.bucket), ["UNMATCHED", "OWN"]);
 });
+
+Deno.test("交接 4 案例（负责人 2026-12-01）：BD1 只发样 → 无素材；BD2 无动作仍归 BD1；BD2 回收 → BD2 正常；BD2 只发样 → BD2 无素材", () => {
+  const K = identityKey("PH", "kuya");
+  const run = (bActs: string[] | null, bRecovered: boolean) =>
+    attributeRows(
+      [wlRow({ key: "a", vid: "1", accountName: "kuya", postedAt: "2026-08-01T00:00:00Z" })],
+      wlCtx([], {
+        ownership: new Map([[K, { bd: "BD1", keyType: "NICKNAME" as const, country: "PH", recovered: false }]]),
+        handovers: new Map([["PH", [{ fromBd: "BD1", toBd: "BD2", date: "2026-07-01" }]]]),
+        creatorActions: new Map([[K, new Map([["BD1", ["2026-01-01"]], ...(bActs ? [["BD2", bActs] as [string, string[]]] : [])])]]),
+        creatorRecovered: new Set(bRecovered ? [`${K}\u001fBD2`] : []),
+      }),
+    ).rows[0];
+  const f = (r: { staff?: string; matchType?: string }) => `${r.staff}/${r.matchType}`;
+  assertEquals(f(run(null, false)), "BD1/REGISTRY_NOVID"); // ① + ② BD2 没动作 → 仍归 BD1（无素材）
+  assertEquals(f(run(["2026-07-10"], true)), "BD2/REGISTRY"); // ③ BD2 回收（登记 VID 也是动作）→ BD2 正常
+  assertEquals(f(run(["2026-07-10"], false)), "BD2/REGISTRY_NOVID"); // ④ BD2 只发样 → BD2 无素材；回收后重算即为正常
+});
