@@ -82,6 +82,16 @@ function unpackRows(p: Packed): Row[] {
     };
   });
 }
+/** 第一屏汇总（服务端 co_query_top）：全量到达前用它显示指标卡、走势与总行数 */
+type FirstScreen = {
+  o: number;
+  g: number;
+  c: number;
+  imp: number;
+  clk: number;
+  daily: Record<string, [number, number, number]>;
+  groups: number;
+};
 type Resp = {
   rows: Row[];
   settings: { t_vid: number; t_cr: number; own_kw: string };
@@ -487,6 +497,8 @@ function CreatorOrdersPage() {
   const [subPage, setSubPage] = React.useState<Record<string, number>>({});
   const [pick, setPick] = React.useState<MetKey[]>(["o", "roi"]);
   const [data, setData] = React.useState<Resp | null>(null);
+  const [partial, setPartial] = React.useState<FirstScreen | null>(null);
+  const reqId = React.useRef(0);
   const [loading, setLoading] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [setForm, setSetForm] = React.useState({ t_vid: 10, t_cr: 20, own_kw: "artphro" });
@@ -499,15 +511,35 @@ function CreatorOrdersPage() {
 
   const [start, end] = (SPANS.find((s) => s.k === span) ?? SPANS[2]).range();
   const days = React.useMemo(() => daysBetween(start, end), [start, end]);
+  // 先出第一屏（1201.436）：①只取合计 + 走势 + 订单前几页达人 ②后台再取全量，到达后切换维度/排序/筛选才可用
   const load = React.useCallback(() => {
+    const id = ++reqId.current;
+    type QR = Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed; partial?: FirstScreen | null };
+    const apply = (r: QR) => {
+      if (id !== reqId.current) return;
+      setData({ ...r, rows: r.packed ? unpackRows(r.packed) : (r.rows ?? []) });
+      setSetForm(r.settings);
+    };
     setLoading(true);
-    api<Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed }>({ action: "query", start, end })
-      .then((r) => {
-        setData({ ...r, rows: r.packed ? unpackRows(r.packed) : (r.rows ?? []) });
-        setSetForm(r.settings);
+    const topN = Math.max(30, pageSize * 3);
+    api<QR>({ action: "query", start, end, top: topN })
+      .then(async (r) => {
+        apply(r);
+        if (id !== reqId.current) return;
+        setPartial(r.partial ?? null);
+        if (!r.partial) return; // 服务端未建 co_query_top → 已是全量
+        const full = await api<QR>({ action: "query", start, end });
+        apply(full);
+        if (id === reqId.current) setPartial(null);
       })
-      .catch((e) => toast.error(`读取失败：${(e as Error).message}`))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (id === reqId.current) toast.error(`读取失败：${(e as Error).message}`);
+      })
+      .finally(() => {
+        if (id === reqId.current) setLoading(false);
+      });
+    // pageSize 只用于第一屏取多少，不因窗口大小变化重新读取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start, end]);
   React.useEffect(load, [load]);
   const [own, setOwn] = React.useState<{ n: number; at: string | null } | null>(null);
@@ -529,8 +561,19 @@ function CreatorOrdersPage() {
   }, [data]);
   const on = React.useMemo(() => sites ?? new Set(allSites), [sites, allSites]);
   const st = data?.settings ?? { t_vid: 10, t_cr: 20, own_kw: "artphro" };
+  // 第一屏数据只对默认视图（达人维度、按订单降序、不筛选）成立；其他视图等全量
+  const defaultView =
+    dim === "creator" &&
+    sort.k === "o" &&
+    sort.dir === -1 &&
+    !sites &&
+    !acct &&
+    !owner &&
+    !q.trim();
+  const waitFull = !!partial && !defaultView;
   const rows = React.useMemo(() => {
     const qq = q.trim().toLowerCase();
+    if (waitFull) return [];
     return (data?.rows ?? []).filter(
       (r) =>
         on.has(r.site) &&
@@ -543,12 +586,33 @@ function CreatorOrdersPage() {
               .includes(qq),
           )),
     );
-  }, [data, on, acct, owner, q]);
+  }, [data, on, acct, owner, q, waitFull]);
   const owners = React.useMemo(
     () => [...new Set((data?.rows ?? []).map((r) => r.owner).filter(Boolean) as string[])].sort(),
     [data],
   );
-  const tot = React.useMemo(() => agg(rows, days), [rows, days]);
+  const tot = React.useMemo((): Agg => {
+    if (!partial || waitFull) return agg(rows, days);
+    const p = partial;
+    const daily = days.map((d) => {
+      const v = p.daily[d] ?? [0, 0, 0];
+      return { o: v[0], g: v[1], c: v[2], roi: v[2] ? v[1] / v[2] : null };
+    });
+    return {
+      o: p.o,
+      g: p.g,
+      c: p.c,
+      imp: p.imp,
+      clk: p.clk,
+      daily,
+      roi: p.c ? p.g / p.c : null,
+      ctr: p.imp ? p.clk / p.imp : null,
+      cvr: p.clk ? p.o / p.clk : null,
+      cpm: p.imp ? (p.c / p.imp) * 1000 : null,
+      cpa: p.o ? p.c / p.o : null,
+      peak: Math.max(0, ...daily.map((d) => d.o)),
+    };
+  }, [rows, days, partial, waitFull]);
   const crG = React.useMemo(() => by(rows, creatorKey, days), [rows, days]);
   const vidG = React.useMemo(
     () => by(rows, (r) => `${r.site}|${r.vid}|${r.vid === "-1" ? r.spu : ""}`, days),
@@ -595,7 +659,10 @@ function CreatorOrdersPage() {
     window.addEventListener("resize", calc);
     return () => window.removeEventListener("resize", calc);
   }, [data, dim, tab]);
-  const pages = Math.max(1, Math.ceil(groups.length / pageSize));
+  const totalGroups = partial && !waitFull ? partial.groups : groups.length;
+  const pages = Math.max(1, Math.ceil(totalGroups / pageSize));
+  // 第一屏只带了前几页：翻到未加载的页先等全量
+  const loadedPages = Math.max(1, Math.ceil(groups.length / pageSize));
   const cur = Math.min(page, pages - 1);
   const goPage = (n: number) => {
     setPage(n);
@@ -793,7 +860,14 @@ function CreatorOrdersPage() {
       );
       if (open.has(g.k) && r.acct === "card") {
         // 商品卡：按商品订单量取前 10，其余合并为「其他」
-        const ps = by(g.rows, (y) => y.spu, days).sort((a, b) => b.o - a.o);
+        // 第一屏时库内已把第 11 名以后合并成 spu = other:N 的一行
+        const isOther = (y: Row) => y.spu.startsWith("other:");
+        const ps = by(
+          g.rows.filter((y) => !isOther(y)),
+          (y) => y.spu,
+          days,
+        ).sort((a, b) => b.o - a.o);
+        const merged = g.rows.filter(isOther);
         for (const x of ps.slice(0, 10))
           body.push(
             tr(
@@ -803,15 +877,16 @@ function CreatorOrdersPage() {
             ),
           );
         const rest = ps.slice(10);
-        if (rest.length) {
-          const restRows = rest.flatMap((x) => x.rows);
+        const restN = rest.length + merged.reduce((n, y) => n + (Number(y.spu.slice(6)) || 0), 0);
+        if (restN) {
+          const restRows = [...rest.flatMap((x) => x.rows), ...merged];
           body.push(
             tr(
               [
                 "",
                 "",
                 "",
-                <span className="text-muted-foreground">其他 {rest.length} 个商品</span>,
+                <span className="text-muted-foreground">其他 {restN} 个商品</span>,
                 ownerCell(restRows),
                 ...metrics(agg(restRows, days), false),
               ],
@@ -1093,11 +1168,13 @@ function CreatorOrdersPage() {
               {plain("CTR", pct(tot.ctr))}
               {plain("CVR", pct(tot.cvr))}
               {plain("CPA", f(tot.cpa, 2))}
-              {plain(
-                "爆单",
-                String(hotC.size + hotV.size),
-                `达人 ${hotC.size} · 素材 ${hotV.size}`,
-              )}
+              {partial
+                ? plain("爆单", "—", "读取全部数据中…")
+                : plain(
+                    "爆单",
+                    String(hotC.size + hotV.size),
+                    `达人 ${hotC.size} · 素材 ${hotV.size}`,
+                  )}
             </section>
 
             {multi && <Chart tot={tot} days={days} pick={pick} />}
@@ -1146,7 +1223,7 @@ function CreatorOrdersPage() {
                 ref={footRef}
                 className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs text-muted-foreground"
               >
-                <span>{groups.length} 行</span>
+                <span>{totalGroups} 行</span>
                 <span className="ml-auto flex items-center gap-1" aria-label="分页">
                   <button
                     type="button"
@@ -1161,7 +1238,7 @@ function CreatorOrdersPage() {
                   </span>
                   <button
                     type="button"
-                    disabled={cur >= pages - 1}
+                    disabled={cur >= pages - 1 || (!!partial && cur >= loadedPages - 1)}
                     onClick={() => goPage(cur + 1)}
                     className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
                   >

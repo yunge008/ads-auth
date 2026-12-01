@@ -632,37 +632,10 @@ const dayMap = (days: Record<string, [number, number, number]> | null) =>
     Object.entries(days ?? {}).map(([k, v]) => [k, [num(v[0]), num(v[1]) / 100, num(v[2]) / 100]]),
   ) as Record<string, [number, number, number]>;
 
-/**
- * 页面查询（1130.399）：一次 RPC co_query2 在库里完成聚合 + 达人名 + 主 SKU + 归属 + 自有账号，
- * 取代原来约 115 次串行请求。co_query2 未建（SQL 未执行）时回落到旧路径 queryRangeLegacy。
- * 账号类型：发布账号表代号含「主号」或 TikTok 标官号 / 用户名含官号关键词 → 官号；表里其他代号 → 自有渠道号（oc）。
- */
-export async function queryRange(
-  db: SupabaseClient,
-  start: string,
-  end: string,
-  countries: string[] | null,
-) {
-  // 优先读缓存函数（1201.418，SQL 未执行时回落 co_query2）
-  const rpcArgs = { p_start: start, p_end: end, p_countries: countries };
-  const cached = await db.rpc("co_query_cached", rpcArgs);
-  const missing = (m: string) => /PGRST202|schema cache|does not exist|Could not find/i.test(m);
-  const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
-    cached.error && missing(cached.error.message)
-      ? db.rpc("co_query2", rpcArgs)
-      : Promise.resolve(cached),
-    db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
-    db
-      .from("co_state")
-      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
-  ]);
-  if (error) {
-    if (/co_query2/i.test(error.message) && missing(error.message))
-      return queryRangeLegacy(db, start, end, countries);
-    throw new Error(error.message);
-  }
-  const ownKw = String(st?.own_kw ?? "artphro").toLowerCase();
-  const rows: CoRow[] = ((data ?? []) as unknown[][]).map((a) => {
+/** co_query2 原始行 → CoRow（账号类型判定：发布账号表代号 / 接口官号 / 官号关键词） */
+function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
+  const ownKw = ownKwRaw.toLowerCase();
+  return raw.map((a) => {
     const [country, vid, spu, cost, gmv, orders, imps, clicks, days] = a as [
       string,
       string,
@@ -709,6 +682,90 @@ export async function queryRange(
       d: dayMap(days),
     };
   });
+}
+
+/**
+ * 第一屏（1201.436，负责人 2026-12-01 定「先出第一屏」）：库内 co_query_top 只返回 合计 + 按日走势 + 订单前 limit 个达人的行
+ * （商品卡只留前 10 个商品，其余合并为 spu = other:N），页面先渲染，全量随后再取。函数不存在（SQL 未执行）返回 null。
+ */
+export async function queryTop(
+  db: SupabaseClient,
+  start: string,
+  end: string,
+  countries: string[] | null,
+  limit: number,
+) {
+  const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
+    db.rpc("co_query_top", { p_start: start, p_end: end, p_countries: countries, p_limit: limit }),
+    db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
+    db
+      .from("co_state")
+      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+  ]);
+  if (error) {
+    if (/PGRST202|schema cache|does not exist|Could not find/i.test(error.message)) return null;
+    throw new Error(error.message);
+  }
+  const r = (data ?? {}) as {
+    tot?: number[];
+    daily?: Record<string, number[]>;
+    groups?: number;
+    rows?: unknown[][];
+  };
+  const rows = mapRaw(r.rows ?? [], String(st?.own_kw ?? "artphro"));
+  await fillOwners(db, rows, end);
+  const t = r.tot ?? [0, 0, 0, 0, 0];
+  return {
+    rows,
+    partial: {
+      o: num(t[0]),
+      g: num(t[1]) / 100,
+      c: num(t[2]) / 100,
+      imp: num(t[3]),
+      clk: num(t[4]),
+      daily: Object.fromEntries(
+        Object.entries(r.daily ?? {}).map(([k, v]) => [
+          k,
+          [num(v[0]), num(v[1]) / 100, num(v[2]) / 100],
+        ]),
+      ),
+      groups: num(r.groups),
+    },
+    settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
+    states: states ?? [],
+  };
+}
+
+/**
+ * 页面查询（1130.399）：一次 RPC co_query2 在库里完成聚合 + 达人名 + 主 SKU + 归属 + 自有账号，
+ * 取代原来约 115 次串行请求。co_query2 未建（SQL 未执行）时回落到旧路径 queryRangeLegacy。
+ * 账号类型：发布账号表代号含「主号」或 TikTok 标官号 / 用户名含官号关键词 → 官号；表里其他代号 → 自有渠道号（oc）。
+ */
+export async function queryRange(
+  db: SupabaseClient,
+  start: string,
+  end: string,
+  countries: string[] | null,
+) {
+  // 优先读缓存函数（1201.418，SQL 未执行时回落 co_query2）
+  const rpcArgs = { p_start: start, p_end: end, p_countries: countries };
+  const cached = await db.rpc("co_query_cached", rpcArgs);
+  const missing = (m: string) => /PGRST202|schema cache|does not exist|Could not find/i.test(m);
+  const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
+    cached.error && missing(cached.error.message)
+      ? db.rpc("co_query2", rpcArgs)
+      : Promise.resolve(cached),
+    db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
+    db
+      .from("co_state")
+      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+  ]);
+  if (error) {
+    if (/co_query2/i.test(error.message) && missing(error.message))
+      return queryRangeLegacy(db, start, end, countries);
+    throw new Error(error.message);
+  }
+  const rows = mapRaw((data ?? []) as unknown[][], String(st?.own_kw ?? "artphro"));
   await fillOwners(db, rows, end);
   return {
     rows,
@@ -722,9 +779,30 @@ export async function queryRange(
  * （原规则：VID 登记 → 用户名 → 昵称，不含白名单 / 多人登记判定 / 站点交接 / 手动授权排除 / 自有素材）。
  * 没归到人的官号仍显示「官号」，其余没归到人 = 未归属。引擎失败时保留原归属并打日志，不让页面整体报错。
  */
-async function fillOwners(db: SupabaseClient, rows: Array<{ site: string; vid: string; handle: string | null; nick: string | null; acct: string; owner: string | null }>, end: string) {
+async function fillOwners(
+  db: SupabaseClient,
+  rows: Array<{
+    site: string;
+    vid: string;
+    handle: string | null;
+    nick: string | null;
+    acct: string;
+    owner: string | null;
+  }>,
+  end: string,
+) {
   try {
-    const res = await attributeOwners(db, rows.map((r) => ({ key: `${r.site}|${r.vid}`, site: r.site, vid: r.vid, handle: r.handle, nick: r.nick })), end.slice(0, 7));
+    const res = await attributeOwners(
+      db,
+      rows.map((r) => ({
+        key: `${r.site}|${r.vid}`,
+        site: r.site,
+        vid: r.vid,
+        handle: r.handle,
+        nick: r.nick,
+      })),
+      end.slice(0, 7),
+    );
     for (const r of rows) {
       if (r.vid === "-1") continue;
       const a = res.get(`${r.site}|${r.vid}`);

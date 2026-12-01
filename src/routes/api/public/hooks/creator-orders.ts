@@ -13,6 +13,7 @@ import {
   enrichNames,
   packRows,
   queryRange,
+  queryTop,
   sgDate,
   syncAll,
 } from "@/lib/creator-orders.server";
@@ -40,10 +41,18 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 Array.isArray(body.countries) && body.countries.length
                   ? (body.countries as unknown[]).map(String)
                   : null;
-              const r = await queryRange(db, String(body.start), String(body.end), countries);
+              // body.top = N：只要第一屏（合计 + 走势 + 订单前 N 个达人）；co_query_top 未建时回落全量
+              const top = Number(body.top) > 0 ? Math.min(200, Math.round(Number(body.top))) : 0;
+              const t =
+                top > 0
+                  ? await queryTop(db, String(body.start), String(body.end), countries, top)
+                  : null;
+              const r =
+                t ?? (await queryRange(db, String(body.start), String(body.end), countries));
               const tDb = Date.now();
               const payload = JSON.stringify({
                 packed: packRows(r.rows, String(body.start), String(body.end)),
+                partial: t?.partial ?? null,
                 settings: r.settings,
                 states: r.states,
               });
