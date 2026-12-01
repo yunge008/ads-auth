@@ -31,23 +31,53 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const yymmdd = (s) => s.slice(2).replace(/-/g, "");
 
-const zn = ziniao(cfg.ziniao);
-await zn.start((m) => log("紫鸟", m));
-const zStores = await zn.list();
-
 // 结束：设退出码让 Node 自然退出（Windows 上直接 process.exit 偶发 UV_HANDLE_CLOSING 断言）；10 秒后仍未退出再强制退出
 const finish = (code) => { process.exitCode = code; setTimeout(() => process.exit(code), 10000).unref(); };
-if (flag("--list-stores")) {
-  for (const s of zStores) console.log(`${s.browserName}\t(id ${s.browserId ?? ""})`);
+const zn = ziniao(cfg.ziniao);
+const zlog = (m) => log("紫鸟", m);
+let closedNormal = false, zStores = [];
+// 跑完（含中途出错）：退出自动化模式的紫鸟，重新打开普通模式（只在本次关过普通模式时；config.ziniao.reopen_after=false 或 --keep-open 不重开）
+const restore = async () => {
+  if (!closedNormal || cfg.ziniao.reopen_after === false || flag("--keep-open")) return;
+  closedNormal = false;
+  await zn.exitWebdriver(zlog);
+  zn.openNormal(zlog);
+};
+
+if (flag("--close-ziniao")) {
+  // 单独关紫鸟（任务计划程序「X 点关」）：普通模式或自动化模式都关
+  if (!(await zn.running())) zlog("紫鸟没有在运行");
+  else if (!(await zn.closeNormal(zlog))) await zn.exitWebdriver(zlog);
   finish(0);
-} else await main();
+} else if (flag("--open-ziniao")) {
+  // 单独开紫鸟（任务计划程序「X 点开」）
+  if (await zn.running()) zlog("紫鸟已在运行"); else zn.openNormal(zlog);
+  finish(0);
+} else {
+  try {
+    // 普通模式的紫鸟开着时先关掉（config.ziniao.close_normal=false 可关闭此行为）
+    closedNormal = cfg.ziniao.close_normal !== false ? await zn.closeNormal(zlog) : false;
+    await zn.start(zlog);
+    zStores = await zn.list();
+    if (flag("--list-stores")) {
+      for (const s of zStores) console.log(`${s.browserName}\t(id ${s.browserId ?? ""})`);
+      await restore();
+      finish(0);
+    } else await main();
+  } catch (e) {
+    log("汇总", `失败：${e.message}`);
+    await feishu(cfg.feishu_webhook, `【评价自动采集】启动失败：${e.message}\n日志：${logFile}`);
+    await restore();
+    finish(1);
+  }
+}
 
 async function main() {
 
 const sites = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 // 不带 --site：跑全部 "enabled" 不为 false 的店铺（计划任务用）；带 --site：只跑点名的站点，不管 enabled
 const stores = (cfg.stores || []).filter((s) => (sites.length ? sites.includes(String(s.site).toUpperCase()) : s.enabled !== false));
-if (!stores.length) { console.error(sites.length ? `config.stores 里没有站点 ${sites.join("、")}（看 "site" 是否写对）` : "config.stores 里没有启用的店铺（都写了 \"enabled\": false）"); return finish(2); }
+if (!stores.length) { await restore(); console.error(sites.length ? `config.stores 里没有站点 ${sites.join("、")}（看 "site" 是否写对）` : "config.stores 里没有启用的店铺（都写了 \"enabled\": false）"); return finish(2); }
 const learnFile = path.join(here, "time-fields.json");
 const learned = fs.existsSync(learnFile) ? JSON.parse(fs.readFileSync(learnFile, "utf8")) : {};
 const learnMode = flag("--learn-time");
@@ -162,5 +192,6 @@ for (const g of groups) {
 const failed = results.filter((r) => !r.ok);
 log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length}`);
 if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}\n日志：${logFile}`);
+await restore();
 finish(failed.length ? 1 : 0);
 }
