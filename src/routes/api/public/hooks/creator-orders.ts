@@ -49,19 +49,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
               });
               // 各段耗时（毫秒）：页面悬停「更新于」可见，便于定位慢在哪
               const timing = `auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth}, pack;dur=${Date.now() - tDb}`;
-              // gzip（1201.418）：浏览器自动解压；全站点 7 天实测 5.1MB → 0.5MB
-              if (/\bgzip\b/.test(request.headers.get("accept-encoding") ?? ""))
-                return new Response(
-                  new Blob([payload]).stream().pipeThrough(new CompressionStream("gzip")),
-                  {
-                    headers: {
-                      "Content-Type": "application/json",
-                      "Content-Encoding": "gzip",
-                      Vary: "Accept-Encoding",
-                      "Server-Timing": timing,
-                    },
-                  },
-                );
+              // 1201.419：撤回手动 gzip——经平台转发后浏览器解析失败、页面显示空（负责人 12-01 实测）；压缩交给平台
               return new Response(payload, {
                 headers: { "Content-Type": "application/json", "Server-Timing": timing },
               });

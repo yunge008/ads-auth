@@ -33,8 +33,11 @@ export async function checkCoPasscode(
   } catch {
     /* keep raw */
   }
+  // Root 救援口令（与 _shared/auth.ts 一致：env ADMIN_PASSCODE 始终是管理员；1201.419 补，原只认库内账号致 Root 登录报「请输入用户名」）
+  const envCode = process.env.ADMIN_PASSCODE;
+  const isRoot = !!envCode && got === envCode;
   // 用户名 + 密码一起校验（负责人 2026-11-30）：用户名唯一、密码可重复
-  if (!name) return "请输入用户名";
+  if (!name) return isRoot ? null : "请输入用户名";
   const { data, error } = await db
     .from("app_accounts")
     .select("is_admin,tab_permissions,active,passcode,passcode_hash")
@@ -42,7 +45,8 @@ export async function checkCoPasscode(
     .maybeSingle();
   if (error) throw new Error(error.message);
   const hash = createHash("sha256").update(got).digest("hex");
-  if (!data || !(data.passcode === got || data.passcode_hash === hash)) return "用户名或密码错误";
+  if (!data || !(data.passcode === got || data.passcode_hash === hash))
+    return isRoot ? null : "用户名或密码错误";
   const a = data as { is_admin: boolean; tab_permissions: unknown; active: boolean };
   if (!a.active) return "账号已停用";
   const tabs = Array.isArray(a.tab_permissions) ? (a.tab_permissions as string[]) : [];

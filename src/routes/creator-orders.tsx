@@ -99,7 +99,16 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
     },
     body: JSON.stringify(body),
   });
-  const j = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const text = await res.text();
+  let j: T & { error?: string };
+  try {
+    j = JSON.parse(text) as T & { error?: string };
+  } catch {
+    // 解析失败必须报错，不能当成空数据静默显示（1201.418 曾因此整页空白）
+    throw new Error(
+      `返回内容无法解析（HTTP ${res.status}，${res.headers.get("content-type") ?? "无类型"}，${text.length} 字节）`,
+    );
+  }
   if (body.action === "query") {
     const st = (res.headers.get("server-timing") ?? "")
       .replace(/;dur=/g, " ")
