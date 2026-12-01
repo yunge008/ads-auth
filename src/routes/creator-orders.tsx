@@ -583,13 +583,14 @@ function CreatorOrdersPage() {
   // 每页行数：表头贴住屏幕顶部、拉到底刚好看到本页最后一行和页脚
   React.useLayoutEffect(() => {
     const calc = () => {
-      const row = tableRef.current?.querySelector("tbody tr:not(.co-child)") as HTMLElement | null;
-      const rowH = row?.offsetHeight || 46;
+      // 主行固定 42px（两行字的达人行也一样高）；一页 = 表头 + 全部行 + 页脚 正好一屏（负责人 2026-12-01）
+      const rows = tableRef.current?.querySelectorAll("tbody tr:not(.co-child)") ?? [];
+      const rowH = Math.max(42, ...[...rows].map((r) => (r as HTMLElement).offsetHeight));
       const avail =
         window.innerHeight -
         (theadRef.current?.offsetHeight ?? 36) -
         (footRef.current?.offsetHeight ?? 36) -
-        8;
+        16;
       setPageSize(Math.max(5, Math.floor(avail / rowH)));
     };
     calc();
@@ -612,14 +613,41 @@ function CreatorOrdersPage() {
       else n.add(k);
       return n;
     });
+  // 归属：显示最新素材（VID 越大发布越晚）的归属同事；多位时悬停 / 聚焦列出全部（新 → 旧）（负责人 2026-12-01）
   const ownerCell = (rs: Row[]) => {
-    const u = [...new Set(rs.map((r) => r.owner))],
-      k = u.filter(Boolean) as string[];
-    return k.length ? (
-      <span title={k.join("、")}>
-        {k[0]}
-        {k.length > 1 && <span className="text-muted-foreground"> +{k.length - 1}</span>}
-      </span>
+    const vidNum = (v: string) => (/^\d+$/.test(v) ? BigInt(v) : 0n);
+    const k = [
+      ...new Set(
+        rs
+          .filter((r) => r.owner)
+          .sort((a, b) =>
+            vidNum(b.vid) > vidNum(a.vid) ? 1 : vidNum(b.vid) < vidNum(a.vid) ? -1 : 0,
+          )
+          .map((r) => r.owner as string),
+      ),
+    ];
+    return k.length > 1 ? (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            aria-label={`归属：${k.join("、")}`}
+            className="cursor-default underline decoration-dotted decoration-muted-foreground underline-offset-4"
+          >
+            {k[0]}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="text-xs">
+          {k.map((x, i) => (
+            <div key={x}>
+              {x}
+              {i === 0 ? <span className="text-muted-foreground">（最新）</span> : null}
+            </div>
+          ))}
+        </TooltipContent>
+      </Tooltip>
+    ) : k.length ? (
+      <span>{k[0]}</span>
     ) : (
       <span className="text-amber-600">未归属</span>
     );
@@ -642,7 +670,12 @@ function CreatorOrdersPage() {
     ) : (
       <span className="inline-flex min-w-0 flex-col leading-tight select-text">
         <span className="truncate font-mono text-[12.5px]">{r.vid}</span>
-        <small className="truncate text-[11.5px] text-muted-foreground">{r.pname ?? ""}</small>
+        <small
+          className="truncate text-[11.5px] text-muted-foreground"
+          title={r.pname ?? undefined}
+        >
+          {r.pname ?? ""}
+        </small>
       </span>
     );
   const skuCell = (r: Row) => (
@@ -691,7 +724,7 @@ function CreatorOrdersPage() {
     <Spark daily={x.daily} hot={hot} />,
   ];
   const tr = (cells: React.ReactNode[], cls: string, key: string) => (
-    <tr key={key} className={cls}>
+    <tr key={key} className={`${cls.includes("co-child") ? "" : "h-[42px]"} ${cls}`}>
       {cells.map((c, i) => (
         <td
           key={i}
