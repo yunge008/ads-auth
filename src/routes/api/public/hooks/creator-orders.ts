@@ -57,7 +57,9 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 states: r.states,
               });
               // 各段耗时（毫秒）：页面悬停「更新于」可见，便于定位慢在哪
-              const timing = `auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth}, pack;dur=${Date.now() - tDb}`;
+              // db = 查数据（不含归属）；owner = 归属同事（缓存未命中时跑归因引擎）
+              const ownerMs = (r as { ownerMs?: number }).ownerMs ?? 0;
+              const timing = `${top > 0 && t ? "first" : "full"};dur=0, auth;dur=${tAuth - t0}, db;dur=${tDb - tAuth - ownerMs}, owner;dur=${ownerMs}, pack;dur=${Date.now() - tDb}`;
               // 1201.419：撤回手动 gzip——经平台转发后浏览器解析失败、页面显示空（负责人 12-01 实测）；压缩交给平台
               return new Response(payload, {
                 headers: { "Content-Type": "application/json", "Server-Timing": timing },

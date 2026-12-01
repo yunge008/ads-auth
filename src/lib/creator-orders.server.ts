@@ -713,7 +713,7 @@ export async function queryTop(
     rows?: unknown[][];
   };
   const rows = mapRaw(r.rows ?? [], String(st?.own_kw ?? "artphro"));
-  await fillOwners(db, rows, end);
+  const ownerMs = await fillOwners(db, rows, end);
   const t = r.tot ?? [0, 0, 0, 0, 0];
   return {
     rows,
@@ -731,6 +731,7 @@ export async function queryTop(
       ),
       groups: num(r.groups),
     },
+    ownerMs,
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
   };
@@ -766,9 +767,10 @@ export async function queryRange(
     throw new Error(error.message);
   }
   const rows = mapRaw((data ?? []) as unknown[][], String(st?.own_kw ?? "artphro"));
-  await fillOwners(db, rows, end);
+  const ownerMs = await fillOwners(db, rows, end);
   return {
     rows,
+    ownerMs,
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
   };
@@ -790,27 +792,85 @@ async function fillOwners(
     owner: string | null;
   }>,
   end: string,
-) {
-  try {
-    const res = await attributeOwners(
-      db,
-      rows.map((r) => ({
-        key: `${r.site}|${r.vid}`,
-        site: r.site,
-        vid: r.vid,
-        handle: r.handle,
-        nick: r.nick,
-      })),
-      end.slice(0, 7),
-    );
+): Promise<number> {
+  const t0 = Date.now();
+  const month = end.slice(0, 7);
+  const apply = (staffOf: Map<string, string | null>) => {
     for (const r of rows) {
       if (r.vid === "-1") continue;
-      const a = res.get(`${r.site}|${r.vid}`);
-      if (a) r.owner = a.staff ?? (r.acct === "own" ? "官号" : null);
+      const k = `${r.site}|${r.vid}`;
+      if (staffOf.has(k)) r.owner = staffOf.get(k) ?? (r.acct === "own" ? "官号" : null);
     }
+  };
+  try {
+    // 1201.442：先读缓存（1 小时内 + 用户名/昵称未变），只对缺的 VID 跑归因引擎
+    const items = new Map<
+      string,
+      { site: string; vid: string; handle: string | null; nick: string | null }
+    >();
+    for (const r of rows)
+      if (r.vid !== "-1")
+        items.set(`${r.site}|${r.vid}`, {
+          site: r.site,
+          vid: r.vid,
+          handle: r.handle,
+          nick: r.nick,
+        });
+    const staffOf = new Map<string, string | null>();
+    const cached = await db.rpc("co_owner_cache_get", {
+      p_month: month,
+      p_keys: [...items.keys()],
+    });
+    const cacheOk = !cached.error;
+    if (cacheOk)
+      for (const [k, h, n, st] of (cached.data ?? []) as [
+        string,
+        string | null,
+        string | null,
+        string | null,
+      ][]) {
+        const it = items.get(k);
+        if (it && (it.handle ?? null) === (h ?? null) && (it.nick ?? null) === (n ?? null))
+          staffOf.set(k, st);
+      }
+    const todo = [...items.entries()].filter(([k]) => !staffOf.has(k));
+    if (todo.length) {
+      const res = await attributeOwners(
+        db,
+        todo.map(([key, it]) => ({ key, ...it })),
+        month,
+      );
+      const up: Record<string, unknown>[] = [];
+      const now = new Date().toISOString();
+      for (const [k, it] of todo) {
+        const st = res.get(k)?.staff ?? null;
+        staffOf.set(k, st);
+        up.push({
+          month,
+          site: it.site,
+          vid: it.vid,
+          handle: it.handle,
+          nick: it.nick,
+          staff: st,
+          computed_at: now,
+        });
+      }
+      if (cacheOk)
+        for (const part of chunk(up, 1000)) {
+          const { error } = await db
+            .from("co_owner_cache")
+            .upsert(part, { onConflict: "month,site,vid" });
+          if (error) {
+            console.error("[creator-orders] 归属缓存写入失败", error.message);
+            break;
+          }
+        }
+    }
+    apply(staffOf);
   } catch (e) {
     console.error("[creator-orders] 归因口径归属失败，保留原归属", e);
   }
+  return Date.now() - t0;
 }
 
 /**
@@ -1026,9 +1086,10 @@ async function queryRangeLegacy(
   const { data: states } = await db
     .from("co_state")
     .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows");
-  await fillOwners(db, out, end);
+  const ownerMs = await fillOwners(db, out, end);
   return {
     rows: out,
+    ownerMs,
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
   };

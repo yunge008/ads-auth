@@ -124,8 +124,16 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
   if (body.action === "query") {
     const st = (res.headers.get("server-timing") ?? "")
       .replace(/;dur=/g, " ")
-      .replace(/,\s*/g, " · ");
-    lastTiming = `${st}${st ? " · " : ""}total ${Math.round(performance.now() - t0)} ms`;
+      .replace(/,\s*/g, " · ")
+      .replace(/^first 0/, "首屏")
+      .replace(/^full 0/, "全量");
+    // 首屏与全量各记一行（1201.442：原只留最后一次，首屏耗时被全量覆盖）
+    const line = `${st}${st ? " · " : ""}total ${Math.round(performance.now() - t0)} ms`;
+    lastTiming = body.top
+      ? line
+      : lastTiming.split("\n")[0].startsWith("首屏")
+        ? `${lastTiming.split("\n")[0]}\n${line}`
+        : line;
     console.info("[creator-orders] query", lastTiming);
   }
   if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
@@ -527,6 +535,7 @@ function CreatorOrdersPage() {
         apply(r);
         if (id !== reqId.current) return;
         setPartial(r.partial ?? null);
+        setLoading(false); // 第一屏出来即停转圈；全量在后台继续
         if (!r.partial) return; // 服务端未建 co_query_top → 已是全量
         const full = await api<QR>({ action: "query", start, end });
         apply(full);
