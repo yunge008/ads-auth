@@ -4642,6 +4642,15 @@ export type Database = {
         Args: { p_countries: string[]; p_end: string; p_start: string }
         Returns: Json
       }
+      co_query_top: {
+        Args: {
+          p_countries: string[]
+          p_end: string
+          p_limit: number
+          p_start: string
+        }
+        Returns: Json
+      }
       co_query2: {
         Args: { p_countries: string[]; p_end: string; p_start: string }
         Returns: Json
