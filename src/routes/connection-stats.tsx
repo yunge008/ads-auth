@@ -481,23 +481,24 @@ function ConnectionStatsPage() {
               {(meta?.staff.editor ?? []).map((n) => (
                 <Pill key={n} on={selStaff.includes(n)} color={staffColor(n)} onClick={() => toggleOne(n)}>{n}</Pill>
               ))}
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold text-foreground flex-none w-9">SKU</span>
-              <Input
-                value={skuInput}
-                onChange={(e) => setSkuInput(e.target.value)}
-                placeholder="如 333&B"
-                aria-label="SKU 搜索"
-                className="h-8 flex-1 min-w-0 text-xs"
-              />
-              <HelpTip label="SKU 搜索">
-                <Bullets items={[
-                  "数字整段匹配：333 → 333-A、AR333 ✓ · 3331 ✗",
-                  "字母子串匹配：B → 所有含 B 的 SKU",
-                  "& 合并多个条件：333&B",
-                ]} />
-              </HelpTip>
+              {/* SKU 搜索并入剪辑行右侧（剪辑人数少），省一行纵向空间 */}
+              <div className="ml-auto flex items-center gap-1.5 min-w-[220px] flex-1 max-w-[360px]">
+                <span className="text-xs font-bold text-foreground flex-none">SKU</span>
+                <Input
+                  value={skuInput}
+                  onChange={(e) => setSkuInput(e.target.value)}
+                  placeholder="如 333&B"
+                  aria-label="SKU 搜索"
+                  className="h-7 flex-1 min-w-0 text-xs"
+                />
+                <HelpTip label="SKU 搜索">
+                  <Bullets items={[
+                    "数字整段匹配：333 → 333-A、AR333 ✓ · 3331 ✗",
+                    "字母子串匹配：B → 所有含 B 的 SKU",
+                    "& 合并多个条件：333&B",
+                  ]} />
+                </HelpTip>
+              </div>
             </div>
           </div>
         </CardContent>

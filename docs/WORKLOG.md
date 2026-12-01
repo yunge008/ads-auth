@@ -498,3 +498,4 @@
 2026-12-01 | claude | [1201.403] 达人出单：GMV、花费（表格、指标卡、走势悬停）改为整数显示，绝对值 < 1 保留两位小数（负责人定）；ROI/CPM/CPA 不变。 | src/routes/creator-orders.tsx、docs/WORKLOG.md、src/lib/version.ts
 2026-12-01 | lovable | [1201.404] 按 main 4b5a22d 仅重新部署 balance-alert（1201.402 认 balance-alert 或 settings 权限），source_sha256 74668a6c684f4e90b7e1da09f69ad882ca3b2b48ac7faf0a32b620c8ddf6df17，401 核验正常；已点 Publish；未跑 migration、未动其他函数。（原记 1201.403 与 claude 撞号，顺延）
 2026-12-01 | lovable | [1201.405] 按 main 0bf791f 重新部署全部 41 个函数（_shared/auth.ts 用户名+密码一起校验，1130.397），均回执成功，app-accounts 401 核验正常；已点 Publish（creator-orders 服务端路由校验同步上线）；未跑 migration、未改代码。 | src/lib/version.ts、docs/WORKLOG.md、docs/PLAN.md
+2026-12-01 | claude | [1201.406] 发样及素材统计：SKU 搜索并入「剪辑」行右侧，筛选区三行 → 两行（负责人 2026-12-01）。副标题进「?」、整页不滚动已在 1201.400 完成（负责人截图为 v1130.398 旧版）。tsc 通过；本地 mock 2000×970 截图核对页面无滚动。 | src/routes/connection-stats.tsx、src/lib/version.ts、docs/{WORKLOG,ROADMAP}.md
