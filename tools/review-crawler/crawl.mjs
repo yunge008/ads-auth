@@ -58,80 +58,100 @@ const lookback = Number(opt("--days") || cfg.lookback_days || 14);
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
 
 const results = [];
+// 同一个紫鸟店铺（环境）下的多个站点：只打开一次紫鸟，同一个标签页依次打开各站点评价页，全部跑完再关（负责人 2026-12-01）
+const groups = [];
 for (const st of stores) {
-  const site = String(st.site).toUpperCase();
-  const zs = zStores.find((x) => x.browserName === st.ziniao_store);
-  if (!zs) { results.push({ site, ok: false, msg: `紫鸟里找不到店铺「${st.ziniao_store}」（用 --list-stores 看准确名称）` }); log(site, results.at(-1).msg); continue; }
-  let page = null, browser = null;
+  const g = groups.find((x) => x.name === st.ziniao_store);
+  if (g) g.stores.push(st); else groups.push({ name: st.ziniao_store, stores: [st] });
+}
+for (const g of groups) {
+  const tag = g.stores.map((s) => String(s.site).toUpperCase()).join("/");
+  const zs = zStores.find((x) => x.browserName === g.name);
+  if (!zs) {
+    for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `紫鸟里找不到店铺「${g.name}」（用 --list-stores 看准确名称）` });
+    log(tag, results.at(-1).msg);
+    continue;
+  }
+  let page = null, browser = null, context = null;
   try {
-    log(site, `打开紫鸟店铺「${st.ziniao_store}」`);
+    log(tag, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
     const port = await zn.open(zs);
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
-    const context = browser.contexts()[0] ?? (await browser.newContext());
+    context = browser.contexts()[0] ?? (await browser.newContext());
     await prepareContext(context);
-    // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
-    //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
-    const pick = async (attempt) => {
-      if (attempt >= 2) await settle(context, { log: (m) => log(site, m) });
-      let pg;
-      if (attempt < 3) pg = await context.newPage();
-      else {
-        const open = context.pages().filter((p) => !p.isClosed());
-        pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
-        log(site, `借用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
-      }
-      await pg.bringToFront().catch(() => {});
-      return pg;
-    };
-    const withPage = async (fn) => {
-      for (let i = 1; ; i++) {
-        if (!page || page.isClosed()) page = await pick(i);
-        try { return await fn(page); }
-        catch (e) {
-          if (!isPageClosed(e) || i >= 3) throw e;
-          log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
-          page = null;
-        }
-      }
-    };
-    page = await pick(1);
-    if (learnMode) {
-      const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
-      learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
-      fs.writeFileSync(learnFile, JSON.stringify(learned, null, 1));
-      results.push({ site, ok: true, msg: `已学到时间字段 ${lt.keys}（${lt.unit}）${lt.extras.length ? `，另有新增筛选键 ${lt.extras.map((e) => (e.key ? e.key + "." : "") + e.sub.join(".")).join("、")}` : ""}；保存在 time-fields.json` });
-      log(site, results.at(-1).msg);
-      continue;
-    }
-    // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-    const to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
-    let from = opt("--from") || addDays(to, -(lookback - 1));
-    const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
-    if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
-    if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
-    log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-    const r = await withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) }));
-    const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
-    const out = path.join(logDir, `${site} ${from}_${to}.json`);
-    fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
-    const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
-    log(site, summary);
-    if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
-    if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
-    if (dry) { results.push({ site, ok: true, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
-    else {
-      const end = await api.upload(p);
-      results.push({ site, ok: true, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
-    }
-    log(site, results.at(-1).msg);
   } catch (e) {
-    results.push({ site, ok: false, msg: e.message });
-    log(site, `失败：${e.message}`);
-  } finally {
-    // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
+    for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `打开紫鸟店铺失败：${e.message}` });
+    log(tag, results.at(-1).msg);
     if (!flag("--keep-open")) await zn.close(zs);
     if (browser) await browser.close().catch(() => {});
+    continue;
   }
+  for (const st of g.stores) {
+    const site = String(st.site).toUpperCase();
+    try {
+      // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
+      //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
+      const pick = async (attempt) => {
+        if (attempt >= 2) await settle(context, { log: (m) => log(site, m) });
+        let pg;
+        if (attempt < 3) pg = await context.newPage();
+        else {
+          const open = context.pages().filter((p) => !p.isClosed());
+          pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
+          log(site, `借用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
+        }
+        await pg.bringToFront().catch(() => {});
+        return pg;
+      };
+      // 同组站点共用同一个标签：上一个站点留下的标签还在就直接用（只换评价页地址）
+      const withPage = async (fn) => {
+        for (let i = 1; ; i++) {
+          if (!page || page.isClosed()) page = await pick(i);
+          try { return await fn(page); }
+          catch (e) {
+            if (!isPageClosed(e) || i >= 3) throw e;
+            log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
+            page = null;
+          }
+        }
+      };
+      if (learnMode) {
+        const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
+        learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
+        fs.writeFileSync(learnFile, JSON.stringify(learned, null, 1));
+        results.push({ site, ok: true, msg: `已学到时间字段 ${lt.keys}（${lt.unit}）${lt.extras.length ? `，另有新增筛选键 ${lt.extras.map((e) => (e.key ? e.key + "." : "") + e.sub.join(".")).join("、")}` : ""}；保存在 time-fields.json` });
+        log(site, results.at(-1).msg);
+        continue;
+      }
+      // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+      const to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
+      let from = opt("--from") || addDays(to, -(lookback - 1));
+      const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
+      if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
+      if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
+      log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
+      const r = await withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) }));
+      const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+      const out = path.join(logDir, `${site} ${from}_${to}.json`);
+      fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
+      const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
+      log(site, summary);
+      if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
+      if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
+      if (dry) { results.push({ site, ok: true, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
+      else {
+        const end = await api.upload(p);
+        results.push({ site, ok: true, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
+      }
+      log(site, results.at(-1).msg);
+    } catch (e) {
+      results.push({ site, ok: false, msg: e.message });
+      log(site, `失败：${e.message}`);
+    }
+  }
+  // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
+  if (!flag("--keep-open")) await zn.close(zs);
+  if (browser) await browser.close().catch(() => {});
 }
 
 const failed = results.filter((r) => !r.ok);
