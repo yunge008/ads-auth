@@ -8,7 +8,7 @@
 //   K=SKU N=视频登记日期 O=视频发布日期 P=VID Q=授权码
 // EDITOR sheet columns (1-indexed, same as feishu-read-editors):
 //   B=同事 C=日期(发布日期) D=国家 E=账号 F=SKU G=VID
-import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
+import { AUTH_ONLY_STAFF, isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -169,6 +169,11 @@ Deno.serve(async (req) => {
     }
 
     let inserted = 0;
+    // 「手动授权」只供执行授权：不读，也清掉以前写进来的行
+    {
+      const { error } = await db.from("connection_material_registry").delete().in("staff_name", [...AUTH_ONLY_STAFF]);
+      if (error) throw new Error(error.message);
+    }
     if (touchedSheets.size) {
       const { error: delErr } = await db
         .from("connection_material_registry")

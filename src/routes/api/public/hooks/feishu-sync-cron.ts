@@ -139,21 +139,25 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               // 函数会返回 done:false + next，这里带着 next 继续调直到 done。
               let r = await callFn("attribution-sync-creators", {});
               let rounds = 1;
+              // 含 VID 行数要逐批累加：最后一批是 resolve_only（只解析归属、不写登记行），它返回的 registry_vid_rows 恒为 0；
+              // 之前只取最后一批，备注里永远是「含 VID 0 行 ⚠ VID 强匹配会完全失效」的误报（1201.433 修）
+              let vidRows = num(r.registry_vid_rows);
               const unfinished = (x: Record<string, unknown>) => x.done === false;
               while (unfinished(r) && rounds < 40) {
                 const next = (r.next as Record<string, unknown> | undefined) ?? { resolve_only: true };
                 r = await callFn("attribution-sync-creators", next);
+                vidRows += num(r.registry_vid_rows);
                 rounds++;
               }
               if (unfinished(r)) throw new Error(`分片轮数超过上限（${rounds} 轮）仍未完成`);
               const missing = Array.isArray(r.missing_sheets) ? (r.missing_sheets as string[]) : [];
-              let s = `登记 ${num(r.registry_rows)} 行（含 VID ${num(r.registry_vid_rows)} 行）· 归属 ${num(r.ownership_keys)} 键 · 待审查 ${num(r.reviews_open)} · 分 ${rounds} 批`;
+              let s = `登记 ${num(r.registry_rows)} 行（含 VID ${vidRows} 行）· 归属 ${num(r.ownership_keys)} 键 · 待审查 ${num(r.reviews_open)} · 分 ${rounds} 批`;
               if (missing.length) s += `（缺失 sheet：${missing.join("、")}）`;
               // 这两项会让归因静默失准，必须冒到通知里，不能只留在返回体里没人看。
               if (num(r.vid_precision_lost)) {
                 s += `⚠ ${num(r.vid_precision_lost)} 个 VID 被飞书当数字返回、精度丢失已丢弃，请把对应列改成「文本」格式`;
               }
-              if (!num(r.registry_vid_rows)) s += "⚠ 本次没读到任何有效 VID，VID 强匹配会完全失效";
+              if (!vidRows) s += "⚠ 本次没读到任何有效 VID，VID 强匹配会完全失效";
               return s;
             },
           },

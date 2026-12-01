@@ -14,7 +14,7 @@
 // 「读十来个飞书 sheet + 全量重建登记表 + 解析归属 + 重建归属表」一次做完必然超时。
 // 现在按 sheet 分片：每片先删后插自己那个 source_sheet 的行（粒度安全，中断不会留下半张表），
 // 时间预算用完就返回 remaining，由调用方（前端/cron）继续调，全部 sheet 处理完才做归属解析。
-import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
+import { AUTH_ONLY_STAFF, isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
   getSpreadsheetToken,
@@ -221,6 +221,11 @@ Deno.serve(async (req) => {
         await withRetry(`写入 ${sheetName} 登记行失败`, async () => await db.from("creator_registry").insert(chunk));
       }
     };
+
+    // 「手动授权」等只供执行授权的表不读，也把它以前写进来的登记行清掉（归属由下一次解析按登记表重建，自然一并消失）
+    await withRetry("清理只供授权用的登记行失败", async () =>
+      await db.from("creator_registry").delete().in("staff_name", [...AUTH_ONLY_STAFF]),
+    );
 
     const processed: string[] = [];
     let remaining: string[] = [];

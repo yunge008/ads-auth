@@ -4,6 +4,7 @@
 // - query：页面查询（区间聚合 + 达人名 + 主 SKU + 归属同事）。
 // TikTok Business 调用复用 _shared 的 ttGet / fetchReport / fetchCampaigns（限速 + 退避 + 无效 metric 剔除）。
 // TikTok Shop 调用只用 GET（只读），签名算法与 supabase/functions/_shared/tts.ts 的 ttsSign 相同（那边依赖 Deno，不能在这里 import）。
+import { attributeOwners } from "./attribution-owner.server";
 import { createHash, createHmac } from "node:crypto";
 import process from "node:process";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -708,11 +709,30 @@ export async function queryRange(
       d: dayMap(days),
     };
   });
+  await fillOwners(db, rows, end);
   return {
     rows,
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
   };
+}
+
+/**
+ * 归属同事与 GMV 归因统一口径（1201.433，**变更**）：用归因引擎重判 co_query2 给的简化归属
+ * （原规则：VID 登记 → 用户名 → 昵称，不含白名单 / 多人登记判定 / 站点交接 / 手动授权排除 / 自有素材）。
+ * 没归到人的官号仍显示「官号」，其余没归到人 = 未归属。引擎失败时保留原归属并打日志，不让页面整体报错。
+ */
+async function fillOwners(db: SupabaseClient, rows: Array<{ site: string; vid: string; handle: string | null; nick: string | null; acct: string; owner: string | null }>, end: string) {
+  try {
+    const res = await attributeOwners(db, rows.map((r) => ({ key: `${r.site}|${r.vid}`, site: r.site, vid: r.vid, handle: r.handle, nick: r.nick })), end.slice(0, 7));
+    for (const r of rows) {
+      if (r.vid === "-1") continue;
+      const a = res.get(`${r.site}|${r.vid}`);
+      if (a) r.owner = a.staff ?? (r.acct === "own" ? "官号" : null);
+    }
+  } catch (e) {
+    console.error("[creator-orders] 归因口径归属失败，保留原归属", e);
+  }
 }
 
 /**
@@ -928,6 +948,7 @@ async function queryRangeLegacy(
   const { data: states } = await db
     .from("co_state")
     .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows");
+  await fillOwners(db, out, end);
   return {
     rows: out,
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },

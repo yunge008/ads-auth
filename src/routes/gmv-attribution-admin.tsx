@@ -369,9 +369,25 @@ function MonthlyView() {
     uploadApi.list().then((r) => setUploads(r.uploads ?? [])).catch(() => undefined);
   }, [run?.id]);
   React.useEffect(() => { load(month); }, [load, month]);
+  // 「同步全部并重算」进度：第 i 步 / 共 n 步：在做什么（重算这一步再叠加分片进度）
+  const [allStep, setAllStep] = React.useState<{ i: number; n: number; label: string } | null>(null);
   const syncAll = async () => {
-    for (const k of ["creators", "targets", "handovers"] as const) await doSync(k);
-    await refresh();
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ["同步达人登记（飞书建联表 / 剪辑表）", () => doSync("creators")],
+      ["同步 GMV 目标 · 负责站点", () => doSync("targets")],
+      ["同步站点交接", () => doSync("handovers")],
+      ["同步人工白名单", () => feishuAction("sync-whitelist").catch((e) => toast.error(`白名单同步失败：${(e as Error).message}`))],
+      [`重算 ${month} 归因快照`, () => refresh()],
+    ];
+    try {
+      for (const [i, [label, fn]] of steps.entries()) {
+        setAllStep({ i: i + 1, n: steps.length, label });
+        await fn();
+      }
+      toast.success(`${month} 全部同步并重算完成`);
+    } finally {
+      setAllStep(null);
+    }
   };
 
   const monthOpts = Array.from({ length: 14 }, (_, i) => {
@@ -402,10 +418,19 @@ function MonthlyView() {
             <select aria-label="月份" className="h-7 rounded-md border bg-background px-2 text-sm font-normal" value={month} onChange={(e) => setMonth(e.target.value)}>
               {monthOpts.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            <Button size="sm" variant="outline" className="ml-auto h-7" onClick={syncAll} disabled={!!busy || refreshing}>
-              <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />同步全部并重算
+            <Button size="sm" variant="outline" className="ml-auto h-7" onClick={syncAll} disabled={!!busy || refreshing || !!allStep}>
+              <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy || allStep ? "animate-spin" : ""}`} />同步全部并重算
             </Button>
           </div>
+          {allStep && (
+            <div className="border-b bg-muted/20 px-3 py-1 text-xs text-muted-foreground" role="status" aria-live="polite">
+              {allStep.i}/{allStep.n}：{allStep.label}
+              {allStep.i === allStep.n && refreshProgress?.total
+                ? ` · ${Math.round(((refreshProgress.total - refreshProgress.remaining) / refreshProgress.total) * 100)}%（剩 ${refreshProgress.remaining.toLocaleString()} / ${refreshProgress.total.toLocaleString()}${refreshProgress.country ? ` · ${refreshProgress.country}` : ""}）`
+                : ""}
+              {" · 请勿关闭本页"}
+            </div>
+          )}
           <table className="w-full text-sm">
             <tbody>
               <tr className={rowCls}>
