@@ -160,6 +160,7 @@ function normCreativeType(raw: string): string {
   if (s === "视频" || s === "video") return "video";
   if (s === "商品卡片" || s === "product card" || s === "商品卡") return "product_card";
   if (s === "直播" || s === "live") return "live";
+  if (s === "图片" || s === "image" || s === "images") return "image";
   return raw.trim();
 }
 

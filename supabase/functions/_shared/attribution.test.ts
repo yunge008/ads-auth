@@ -117,7 +117,8 @@ Deno.test("normalizeCreativeType: 只认精确值，不做包含式兜底", () =
   assertEquals(normalizeCreativeType("直播带货"), "other");
   assertEquals(normalizeCreativeType("商品卡片推广"), "other");
   assertEquals(normalizeCreativeType("图文"), "other");
-  assertEquals(normalizeCreativeType("图片"), "other");
+  assertEquals(normalizeCreativeType("图片"), "image");
+  assertEquals(normalizeCreativeType("Images"), "image");
   assertEquals(normalizeCreativeType(""), "other");
   assertEquals(normalizeCreativeType(null), "other");
 });
@@ -436,13 +437,14 @@ Deno.test("attributeRows: VID 强归因全局生效（登记站点与行站点�
   // V3 §3.5：VID 强归因维持全局，身份层才按站点隔离 —— 这是有意保留的差异
 });
 
-Deno.test("attributeRows: 直播不走 VID 强归因，只走昵称路径", () => {
+Deno.test("attributeRows: 直播/图片也先过 VID 强归因（2026-12-01 变更）；没命中 → OTHER（图片/直播）", () => {
   const vidRegs = new Map([[
     "7400000000000000000",
     [{ staff: "阿南", role: "EDITOR" as const, registerDate: "2026-05-01", country: "PH" }],
   ]]);
-  const { rows } = attributeRows([row({ creativeType: "live" })], ctx({ vidRegs }));
-  assertEquals(rows[0].bucket, "UNMATCHED");
+  const { rows } = attributeRows([row({ key: "a", creativeType: "live" }), row({ key: "b", creativeType: "image" }), row({ key: "c", creativeType: "image", vid: "" }), row({ key: "d", creativeType: "live", vid: "" })], ctx({ vidRegs }));
+  const by = new Map(rows.map((r) => [r.key, r.staff ? `${r.staff}/${r.source}` : r.bucket]));
+  assertEquals(["a", "b", "c", "d"].map((k) => by.get(k)), ["阿南/EDITOR", "阿南/EDITOR", "OTHER", "OTHER"]);
 });
 
 const DUAL_REGS = new Map([[
@@ -783,4 +785,46 @@ Deno.test("自有账号：BD 的 VID 登记不算（只认剪辑）→ 没剪辑
   const rows = attributeRows([wlRow({ key: "a", vid: "1", accountName: "Accessoryplug" }), wlRow({ key: "b", vid: "2", accountName: "Accessoryplug" }), wlRow({ key: "c", vid: "3", accountName: "realcreator" })], ctx).rows;
   const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
   assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["OWN", "小莫", "阿木"]);
+});
+
+Deno.test("图片按用户名归 BD；自有账号的图片没命中 → OTHER（不是 OWN）", () => {
+  const c = wlCtx([], {
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "A", keyType: "NICKNAME", country: "PH", recovered: true }]]),
+    ownAccounts: new Set([identityKey("PH", "eagle")]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", creativeType: "image", accountName: "kuya" }), wlRow({ key: "b", creativeType: "image", accountName: "Eagle" }), wlRow({ key: "c", accountName: "Eagle" })], c).rows;
+  const by = new Map(rows.map((r) => [r.key, r.staff ?? r.bucket]));
+  assertEquals(["a", "b", "c"].map((k) => by.get(k)), ["A", "OTHER", "OWN"]);
+});
+
+Deno.test("同一人 BD + 剪辑：剪辑登记的 VID 记剪辑角色，达人归属记 BD 角色", () => {
+  const c = wlCtx([], {
+    vidRegs: new Map([["9", [{ staff: "阿南", role: "EDITOR", registerDate: "2026-10-01", country: "PH" }]]]),
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "阿南", keyType: "NICKNAME", country: "PH", recovered: true }]]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", vid: "9", accountName: "x" }), wlRow({ key: "b", vid: "1", accountName: "kuya" })], c).rows;
+  const by = new Map(rows.map((r) => [r.key, `${r.staff}/${r.source}`]));
+  assertEquals([by.get("a"), by.get("b")], ["阿南/EDITOR", "阿南/BD"]);
+});
+
+Deno.test("无素材看当前归属 BD 本人：交接后落到新 BD，新 BD 没登记过 VID → REGISTRY_NOVID", () => {
+  const base = {
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "A", keyType: "NICKNAME" as const, country: "PH", recovered: true }]]),
+    handovers: new Map([["PH", [{ fromBd: "A", toBd: "B", date: "2026-07-01" }]]]),
+    creatorActions: new Map([[identityKey("PH", "kuya"), new Map([["A", ["2026-01-01"]], ["B", ["2026-07-05"]]])]]),
+  };
+  const r = (rec?: Set<string>) => attributeRows([wlRow({ key: "a", vid: "1", accountName: "kuya", postedAt: "2026-08-01T00:00:00Z" })], wlCtx([], { ...base, creatorRecovered: rec })).rows[0];
+  const a = r(new Set());
+  assertEquals([a.staff, a.matchType], ["B", "REGISTRY_NOVID"]);
+  const b = r(new Set([`${identityKey("PH", "kuya")}\u001fB`]));
+  assertEquals([b.staff, b.matchType], ["B", "REGISTRY"]);
+});
+
+Deno.test("白名单全部剔除：达人视频 → UNMATCHED，自有账号视频 → OWN", () => {
+  const c = wlCtx([rule({ dim: "NICKNAME", key: "kuya", action: "EXCLUDE", staff: "任何人" }), rule({ dim: "NICKNAME", key: "eagle", action: "EXCLUDE", staff: "任何人" })], {
+    ownership: new Map([[identityKey("PH", "kuya"), { bd: "A", keyType: "NICKNAME", country: "PH" }]]),
+    ownAccounts: new Set([identityKey("PH", "eagle")]),
+  });
+  const rows = attributeRows([wlRow({ key: "a", accountName: "kuya" }), wlRow({ key: "b", accountName: "Eagle" })], c).rows;
+  assertEquals(rows.map((x) => x.bucket), ["UNMATCHED", "OWN"]);
 });

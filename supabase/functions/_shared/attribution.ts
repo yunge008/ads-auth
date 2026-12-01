@@ -2,15 +2,17 @@
 //
 // 【入库口径】广告表的每一行都入库，不筛掉任何内容类型，只是按「创意作品类型」分四类走不同的归因路径：
 //   · 商品卡片 → PRODUCT_CARD 桶：不归人，但 GMV/成本照样统计，可按站点看占比
-//   · 直播     → 只走达人昵称路径，且只归 BD（不走 VID 强匹配）
-//   · 视频     → VID 强匹配（BD 与剪辑都可）+ 达人昵称路径（仅 BD）
+//   · 视频 / 图片 / 直播 → VID 强匹配（BD 与剪辑都可）+ 达人昵称/用户名路径（仅 BD）（2026-12-01 起直播、图片也先过 VID）
 //   · 其他     → OTHER 桶：不归人，同样保留 GMV/成本（类型无法识别时落这里，不再默认当成视频）
 //
-// 归因瀑布（一行数据全局只归一个人）：
-//   1. 商品卡 → PRODUCT_CARD 桶；无法识别的类型 → OTHER 桶（都不归人）
-//   2. VID 强匹配（staff_vid_map ∪ 授权记录归档，BD/EDITOR）→ 该同事；双登记冲突进审查表（直播不走这层）
-//   3. 昵称路径（仅 BD）：人工别名 > 建联表归属（保护期解析）> VID 推断别名；再叠加站点交接分段
-//   4. 都不中 → UNMATCHED（无建联达人）
+// 归因瀑布（一行数据全局只归一个人；2026-12-01 负责人口径）：
+//   0. 人工白名单（人工归因意见）最高优先级
+//   1. VID 强匹配（BD/EDITOR）→ 该同事；双登记冲突进审查表。自有账号（剪辑表「发布账号表」）只认剪辑登记
+//   2. 商品卡 → PRODUCT_CARD 桶（代码里先分出：商品卡行没有 VID，10 月实测 10 行 VID 全空，顺序不影响结果）
+//   3. 昵称/用户名路径（仅 BD，自有账号不走）：人工别名 > 建联表归属（保护期解析）> VID 推断别名；再叠加站点交接分段。
+//      当前归属 BD 本人对该达人从没登记过 VID → REGISTRY_NOVID（BD-账号（无素材），照常归 BD、单列）
+//   4. 都不中 → 自有账号的视频 OWN（未归因自有素材）/ 其他视频 UNMATCHED（未建联达人）/ 图片、直播 OTHER（图片/直播）
+//   「手动授权」表只供执行授权，不参与任何一步（_shared/authOnly.ts）
 //
 // 站点匹配：昵称类查表 key = 「站点\u001f归一化名」，站点按字母精确匹配，**不做任何跨站点兜底**。
 // 飞书建联表 C 列、剪辑表 D 列填的都是站点代码（PH / TH / VN / US / MX-AR…），与上传文件名解析出的站点同源。
@@ -23,7 +25,8 @@ export type Role = "BD" | "EDITOR";
 export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL";
 /** OWN = 未归因自有素材（自有主号/小号/渠道号的素材，剪辑表没登记 VID；2026-12-01 起，原先算 UNMATCHED） */
 export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
-export type CreativeType = "video" | "product_card" | "live" | "other";
+/** image = 图片（2026-12-01 起单列；原先算 other）。other = 认不出的类型 */
+export type CreativeType = "video" | "product_card" | "live" | "image" | "other";
 
 // ---------- 归一化 ----------
 
@@ -113,6 +116,7 @@ export function normalizeCreativeType(raw: string | null | undefined): CreativeT
   if (low === "视频" || low === "video") return "video";
   if (low === "商品卡片" || low === "product card" || low === "product_card" || low === "商品卡") return "product_card";
   if (low === "直播" || low === "live") return "live";
+  if (low === "图片" || low === "image" || low === "images") return "image";
   return "other";
 }
 
@@ -190,6 +194,11 @@ export type AttrContext = {
   month?: string;
   /** 自有账号（co_own_accounts），key = identityKey(站点, 归一化昵称/用户名)；没归到人的这类行进 OWN 桶 */
   ownAccounts?: Set<string>;
+  /**
+   * 达人 × BD 是否回收过素材：key = identityKey(站点, 归一化昵称/用户名) + "\u001f" + BD 名，
+   * 该 BD 在这个达人上登记过 VID 就在集合里（全部历史）。站点交接后归属落到新 BD 时用它判「无素材」；不传 = 交接后不判。
+   */
+  creatorRecovered?: Set<string>;
 };
 
 // ---------- 人工白名单（2026-12-01，负责人要求：最高优先级） ----------
@@ -800,11 +809,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     }
     const excluded = wl.exclude;
     if (excluded.size) excludedByRow.set(row.key, excluded);
-    // 直播只按达人名称归 BD，不走 VID 强匹配（直播的 VID 不代表达人归属）
-    if (row.creativeType === "live") {
-      pending.push(row);
-      continue;
-    }
+    // 2026-12-01（变更，负责人口径）：任何创意类型都先过 VID 这一步（原先直播不走 VID 强匹配）；图片同视频走 VID → 用户名
     const regsAll = row.vid ? ctx.vidRegs.get(row.vid) : undefined;
     // 白名单「不归给 B」：B 的登记不参与 VID 匹配；
     // 自有账号的素材只认剪辑登记，BD 的 VID 登记一律不算（1201.436，负责人 2026-12-01：自有号不会出现 BD）
@@ -898,8 +903,9 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     newAliasMap.set(scoped, { bd, country });
   }
 
-  /** 没归到人：自有账号 → OWN（未归因自有素材），其余 → UNMATCHED（未归因达人） */
+  /** 没归到人：图片/直播 → OTHER（图片/直播）；自有账号的视频 → OWN（未归因自有素材）；其余 → UNMATCHED（未建联达人） */
   const unmatchedBucket = (row: AttrInputRow): Bucket => {
+    if (row.creativeType === "image" || row.creativeType === "live") return "OTHER";
     if (!ctx.ownAccounts?.size) return "UNMATCHED";
     const k = whitelistKey("NICKNAME", row.accountName);
     return k && ctx.ownAccounts.has(identityKey(row.country, k)) ? "OWN" : "UNMATCHED";
@@ -930,7 +936,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     }
     // 自有账号：达人维度（人工别名 / 建联归属 / VID 推断别名）一律不用 → 未归因自有素材（1201.434，变更）
     if (isOwnRow(row)) {
-      results.push({ key: row.key, bucket: "OWN", country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
       continue;
     }
     const excluded = excludedByRow.get(row.key);
@@ -958,7 +964,12 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       const h = applyHandover(rec.bd, c, norm, postedAt, ctx.handovers.get(c), ctx.creatorActions);
       if (wlExcluded(excluded, h.bd)) continue;
       // 建联归属的 BD 只发样没回收过素材 → 照常归他，但单列为「达人归因（无素材）」
-      const mt2: MatchType = mt === "REGISTRY" && (rec as OwnershipRecord).recovered === false && h.bd === rec.bd ? "REGISTRY_NOVID" : mt;
+      // 只看「当前归属 BD」本人：交接后落到新 BD → 看新 BD 对这个达人是否登记过 VID（全部历史）
+      const novid = mt === "REGISTRY" &&
+        (h.bd === rec.bd
+          ? (rec as OwnershipRecord).recovered === false
+          : !!ctx.creatorRecovered && !ctx.creatorRecovered.has(`${identityKey(c, norm)}\u001f${h.bd}`));
+      const mt2: MatchType = novid ? "REGISTRY_NOVID" : mt;
       picked = { matchType: mt2, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
       break;
     }

@@ -242,7 +242,8 @@ function GmvAttributionPage() {
         { label: "归到同事", value: sumB(["STAFF"]), color: "#16675a" },
         { label: "未归因达人", value: sumB(["UNMATCHED"]), color: "#b7791f" },
         { label: "未归因自有素材", value: sumB(["OWN"]), color: "#8d9692" },
-        { label: "非达人素材", value: sumB(["PRODUCT_CARD", "OTHER"]), color: "#2f5fd0" },
+        { label: "商品卡", value: sumB(["PRODUCT_CARD"]), color: "#2f5fd0" },
+        { label: "图片/直播", value: sumB(["OTHER"]), color: "#8aa6e8" },
       ]
     : [
         { label: "VID 直接归因", value: vidAll, color: "#16675a" },
@@ -250,16 +251,18 @@ function GmvAttributionPage() {
         { label: "达人归因（无素材）", value: novidAll, color: "#9dd1c6" },
         { label: "未归因达人", value: M.unmatched, color: "#b7791f" },
         { label: "未归因自有素材", value: M.own, color: "#8d9692" },
-        { label: "非达人素材", value: M.productCard + M.other, color: "#2f5fd0" },
+        { label: "商品卡", value: M.productCard, color: "#2f5fd0" },
+        { label: "图片/直播", value: M.other, color: "#8aa6e8" },
       ];
   const sliceHelp: Record<string, string> = {
     "VID 直接归因": "视频 ID 命中同事登记 / 剪辑表（含 VID 推断别名、人工白名单）",
     "达人归因": "按登记的达人昵称/用户名命中，归属 BD 回收过该达人素材",
-    "达人归因（无素材）": "按建联归属归到 BD，但该 BD 对这个达人只发样、没回收过素材；右侧「无素材达人」看明细",
+    "达人归因（无素材）": "按建联归属归到 BD（含交接后的新 BD），但该 BD 本人对这个达人从没登记过 VID（看全部历史）；右侧「无素材达人」看明细",
     "归到同事": "按站点筛选时不拆 VID / 达人",
-    "未归因达人": "达人账号不在任何同事登记里（可建联）",
-    "未归因自有素材": M.ownSplit ? "自有主号/小号/渠道号素材，剪辑表没登记 VID" : "12-01 前生成的快照未拆出，仍在「未归因达人」里；重算后拆出",
-    "非达人素材": "商品卡 + 图片/直播等无 VID",
+    "未归因达人": "未建联达人：达人视频没命中 VID 和达人登记（含白名单全部剔除），可建联",
+    "未归因自有素材": M.ownSplit ? "剪辑表「发布账号表」里的账号（主号/小号/渠道号/橱窗号）的视频，剪辑没登记 VID；BD 登记的 VID、达人登记都不算" : "12-01 前生成的快照未拆出，仍在「未归因达人」里；重算后拆出",
+    "商品卡": "创意类型 = 商品卡片，不归人",
+    "图片/直播": "图片、直播素材没命中 VID 和达人用户名（含认不出的创意类型）",
   };
   const people = slices.slice(0, site ? 1 : 3).reduce((a, x) => a + x.value, 0);
 

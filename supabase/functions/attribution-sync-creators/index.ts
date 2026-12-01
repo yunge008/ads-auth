@@ -434,9 +434,9 @@ Deno.serve(async (req) => {
       if (page.length < PAGE) break;
     }
 
-    // ---- 「回收过素材」判定（1201.435，负责人 2026-12-01：只发样没回收素材的不归因到达人）----
+    // ---- 「回收过素材」判定（1201.439：只发样没回收素材的照常归 BD，记 evidence.ownerRecovered=false，归因单列「BD-账号（无素材）」）----
     // 同一 BD、同一站点下，出现在同一行里的昵称与用户名视为同一个达人（并查集连起来）；
-    // 这个达人只要有一行登记了 VID（回收素材），该 BD 的全部动作（含发样日期）照常参与归属；一行都没有 → 不参与。
+    // 看全部历史：这个达人只要有一行登记了 VID 就算回收过。
     const parent = new Map<string, string>();
     const find = (x: string): string => { let p = parent.get(x) ?? x; if (p !== x) { p = find(p); parent.set(x, p); } return p; };
     const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };

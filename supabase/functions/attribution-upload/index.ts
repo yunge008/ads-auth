@@ -1569,8 +1569,8 @@ Deno.serve(async (req) => {
               bump("other_type");
               continue;
             }
-            // 直播只走昵称路径，不参与 VID 强匹配
-            if (ctype !== "live" && r.vid) {
+            // 2026-12-01 起任何类型都先过 VID（含直播、图片）
+            if (r.vid) {
               bump("vid_keys");
               if (ctx.vidRegs.has(r.vid)) {
                 bump("vid_hit");

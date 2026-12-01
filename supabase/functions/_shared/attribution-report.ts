@@ -182,6 +182,8 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   // 5) 达人登记动作时间线：站点交接要按「新 BD 何时真正接手这个达人」判定，
   //    光有交接日不够，得知道 toBd 对这个具体达人在交接日之后有没有动过手。
   const creatorActions: CreatorActions = new Map();
+  // 达人 × BD 回收过素材（登记过 VID，全部历史）：交接后归属落到新 BD 时判「无素材」用
+  const creatorRecovered = new Set<string>();
   {
     const rows = await pageAll<{
       staff_name: string;
@@ -190,12 +192,17 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
       handle_norm: string | null;
       register_date: string | null;
       sample_date: string | null;
+      vid: string | null;
+      role: string | null;
     }>((f, t) =>
-      scoped(db.from("creator_registry").select("staff_name, country, nickname_norm, handle_norm, register_date, sample_date"))
+      scoped(db.from("creator_registry").select("staff_name, country, nickname_norm, handle_norm, register_date, sample_date, vid, role"))
         .order("id")
         .range(f, t),
     );
     for (const r of rows) {
+      if (r.vid && r.staff_name && r.role !== "EDITOR" && !isAuthOnlyStaff(r.staff_name)) {
+        for (const norm of [r.nickname_norm, r.handle_norm]) if (norm) creatorRecovered.add(`${identityKey(r.country, norm)}\u001f${r.staff_name}`);
+      }
       const date = r.register_date ?? r.sample_date;
       if (!date || !r.staff_name || isAuthOnlyStaff(r.staff_name)) continue;
       for (const norm of [r.nickname_norm, r.handle_norm]) {
@@ -257,7 +264,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     }
   }
 
-  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
+  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, creatorRecovered, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
 }
 
 /** 读启用中的白名单并建索引；用户名规则展开到登记昵称与 co_vid 的 VID。表不存在（migration 未跑）时视为空。 */
@@ -413,7 +420,7 @@ export type AttributionReport = {
   kpi_threshold: number;
   staff: StaffAgg[];
   product_card: BucketAgg;
-  /** 无法识别的创意类型（不归人，但金额照样统计） */
+  /** 图片/直播（没归到人的；2026-12-01 起）+ 无法识别的创意类型（不归人，但金额照样统计） */
   other: BucketAgg;
   /** 未归因自有素材（2026-12-01 起；旧快照没有此字段） */
   own?: BucketAgg;
