@@ -362,6 +362,28 @@ export type Database = {
         }
         Relationships: []
       }
+      attr_view_cache: {
+        Row: {
+          built_at: string
+          key: string
+          payload: NonNullable<Json>
+          sig: string
+        }
+        ComputedFields: never
+        Insert: {
+          built_at?: string
+          key: string
+          payload: NonNullable<Json>
+          sig: string
+        }
+        Update: {
+          built_at?: string
+          key?: string
+          payload?: NonNullable<Json>
+          sig?: string
+        }
+        Relationships: []
+      }
       attribution_batch_details: {
         Row: {
           active_days: number
