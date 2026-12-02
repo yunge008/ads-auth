@@ -16,6 +16,7 @@
   "feishu_webhook": "",
   "lookback_days": 14,
   "lag_days": 2,
+  "site_timeout_min": 10,
   "max_catch_up_days": 120,
   "page_size": 100,
   "delay_ms": 800,

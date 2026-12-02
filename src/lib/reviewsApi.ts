@@ -20,7 +20,7 @@ export type ListItem = {
   img_count: number; imgs: [string, string][] | null;
 };
 export type ShopStatus = {
-  shop_key: string; crawl_from: string | null; crawl_until: string | null; api_until: string | null; orders_from: string | null; latest_available_date: string | null;
+  shop_key: string; crawl_from: string | null; crawl_until: string | null; texts_until: string | null; api_until: string | null; orders_from: string | null; latest_available_date: string | null;
   bf_done: boolean; bf_idx: number;
   last_run_at: string | null; last_error: string | null; run_date: string | null; run_done: boolean; run_idx: number; run_total: number;
 };

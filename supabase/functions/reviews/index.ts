@@ -11,7 +11,7 @@
 //     upload_begin / upload_daily / upload_texts / upload_end（抓取表入库）
 //     crawl_log（自动采集脚本记每站点结果）/ crawl_runs（数据 → 紫鸟爬取记录）
 //   管理员：reconcile（接口当前累计 vs 本系统累计，逐商品）/ step（手动同步某站点）
-//   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）
+//   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）/ crawl_check（3 天前抓取 vs 接口条数核对）
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
@@ -474,14 +474,56 @@ async function uploadEnd(b: Record<string, unknown>) {
   const db = admin();
   const { data: up } = await db.from("review_uploads").select("range_from,range_to").eq("id", String(b.upload_id ?? "")).maybeSingle();
   if (!up) bad("upload_id 不存在");
-  const { data: row } = await db.from("review_shops").select("crawl_from,crawl_until").eq("shop_key", key).maybeSingle();
+  const { data: row } = await db.from("review_shops").select("crawl_from,crawl_until,texts_until").eq("shop_key", key).maybeSingle();
+  // 星级条数认接口（负责人 2026-12-02，1202.453 变更）：已有接口快照的站点，crawl_until 固定为接口起点前一天，上传/抓取不再推进；
+  // 抓取只提供留言、订单号、图片（texts_until = 留言覆盖至），抓取的逐日星级只留作每晚 3 天前核对（crawl_check）
+  const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", key);
+  const hasApi = (snaps ?? 0) > 0;
   const crawl_from = [row?.crawl_from, up.range_from].filter(Boolean).sort()[0];
-  const crawl_until = [row?.crawl_until, up.range_to].filter(Boolean).sort().reverse()[0];
-  const { error } = await db.from("review_shops").upsert({ shop_key: key, crawl_from, crawl_until }, { onConflict: "shop_key" });
+  const crawl_until = hasApi ? (row?.crawl_until ?? null) : [row?.crawl_until, up.range_to].filter(Boolean).sort().reverse()[0];
+  const texts_until = [row?.texts_until, up.range_to].filter(Boolean).sort().reverse()[0];
+  const { error } = await db.from("review_shops").upsert({ shop_key: key, crawl_from, crawl_until, texts_until }, { onConflict: "shop_key" });
   if (error) throw error;
   await db.from("review_uploads").update({ status: "READY" }).eq("id", String(b.upload_id));
   await db.rpc("review_products_fill_sku");
-  return { ok: true, crawl_from, crawl_until };
+  return { ok: true, crawl_from, crawl_until: texts_until, stars_until: crawl_until };
+}
+
+/**
+ * 抓取 vs 接口核对（1202.453，每晚评论同步跑完后）：北京日期 − 3 天那一天，逐站点比较抓取（按评价时间）与接口（快照增量）的逐星条数。
+ * 只核有接口快照、且留言已覆盖到该日的站点；返回有差异的站点及差异最大的 5 个商品。
+ */
+async function crawlCheck() {
+  const db = admin();
+  const d = addDays(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10), -3);
+  const { data: shops, error } = await db.from("review_shops").select("shop_key,texts_until,crawl_until");
+  if (error) throw error;
+  const items = [];
+  for (const sh of shops ?? []) {
+    if (!sh.texts_until || sh.texts_until < d) continue;
+    const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", sh.shop_key);
+    if (!snaps) continue;
+    const { data: rows, error: e2 } = await db.from("review_daily").select("product_id,source,s1,s2,s3,s4,s5")
+      .eq("shop_key", sh.shop_key).eq("d", d).in("source", ["crawl", "api", "api_init"]);
+    if (e2) throw e2;
+    const crawl: Stars = [0, 0, 0, 0, 0], api: Stars = [0, 0, 0, 0, 0];
+    const byPid = new Map<string, { c: number; a: number }>();
+    for (const r of rows ?? []) {
+      const v: Stars = [r.s1, r.s2, r.s3, r.s4, r.s5];
+      const t = r.source === "crawl" ? crawl : api;
+      v.forEach((x, i) => (t[i] += x));
+      const n = v.reduce((a, c) => a + c, 0);
+      const p = byPid.get(r.product_id) ?? { c: 0, a: 0 };
+      if (r.source === "crawl") p.c += n; else p.a += n;
+      byPid.set(r.product_id, p);
+    }
+    if (crawl.every((x, i) => x === api[i])) continue;
+    const products = [...byPid.entries()].filter(([, p]) => p.c !== p.a)
+      .sort((x, y) => Math.abs(y[1].c - y[1].a) - Math.abs(x[1].c - x[1].a)).slice(0, 5)
+      .map(([pid, p]) => ({ pid, crawl: p.c, api: p.a }));
+    items.push({ site: sh.shop_key, d, crawl, api, products, diff_products: [...byPid.values()].filter((p) => p.c !== p.a).length });
+  }
+  return { d, items };
 }
 
 // ── 紫鸟爬取记录（tools/review-crawler 每站点每天的结果）──────────────────────
@@ -534,8 +576,9 @@ Deno.serve(async (req) => {
     const action = String(b.action ?? "");
     const db = admin();
     // cron 只放行 step / alert_scan
-    if ((action === "step" || action === "alert_scan") && (await cronAuthed(req))) {
+    if ((action === "step" || action === "alert_scan" || action === "crawl_check") && (await cronAuthed(req))) {
       if (action === "step") return json(await step(b, started));
+      if (action === "crawl_check") return json(await crawlCheck());
       return json(await rpc("review_alert_scan", { p_commit: true }));
     }
     if (action === "step" || action === "reconcile") {
@@ -549,7 +592,7 @@ Deno.serve(async (req) => {
     switch (action) {
       case "meta": {
         const [shops, settings, uploads, tts] = await Promise.all([
-          db.from("review_shops").select("shop_key,crawl_from,crawl_until,api_until,orders_from,latest_available_date,last_run_at,last_error,state"),
+          db.from("review_shops").select("shop_key,crawl_from,crawl_until,texts_until,api_until,orders_from,latest_available_date,last_run_at,last_error,state"),
           db.from("review_settings").select("min_reviews,threshold,updated_at,updated_by").eq("id", 1).maybeSingle(),
           db.from("review_uploads").select("shop_key,file_name,range_from,range_to,rows_total,rows_in_range,rows_text,products,status,uploaded_by,created_at").order("created_at", { ascending: false }).limit(50),
           loadShops(),

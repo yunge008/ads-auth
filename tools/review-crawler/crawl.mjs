@@ -162,11 +162,17 @@ for (const g of groups) {
       // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
       to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
       from = opt("--from") || addDays(to, -(lookback - 1));
-      const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
+      const shopMeta = meta?.shops?.find((s) => s.shop_key === site);
+      const cu = shopMeta?.texts_until ?? shopMeta?.crawl_until; // 留言覆盖至（1202.453：有接口的站点 crawl_until 固定为接口起点，不能拿来续采）
       if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
       if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
       log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-      const r = await withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) }));
+      // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
+      const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
+      let timer;
+      const r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
+      ]).finally(() => clearTimeout(timer));
       const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
       const out = path.join(logDir, `${site} ${from}_${to}.json`);
       fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
@@ -184,6 +190,8 @@ for (const g of groups) {
     } catch (e) {
       results.push({ site, ok: false, msg: e.message });
       log(site, `失败：${e.message}`);
+      // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
+      if (page && /分钟未完成/.test(e.message)) { await page.close().catch(() => {}); page = null; }
       if (!learnMode) await record(site, false, { msg: e.message, range_from: from, range_to: to });
     }
   }
