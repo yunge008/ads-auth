@@ -1341,6 +1341,31 @@ export type Database = {
         }
         Relationships: []
       }
+      co_payload_cache: {
+        Row: {
+          built_at: string
+          d_end: string
+          d_start: string
+          payload: string
+          site_key: string
+        }
+        ComputedFields: never
+        Insert: {
+          built_at?: string
+          d_end: string
+          d_start: string
+          payload: string
+          site_key?: string
+        }
+        Update: {
+          built_at?: string
+          d_end?: string
+          d_start?: string
+          payload?: string
+          site_key?: string
+        }
+        Relationships: []
+      }
       co_query_cache: {
         Row: {
           built_at: string
@@ -3257,6 +3282,64 @@ export type Database = {
         }
         Relationships: []
       }
+      review_text_edits: {
+        Row: {
+          detected_at: string
+          id: number
+          new_content: string | null
+          new_img_count: number | null
+          new_review_at: string | null
+          new_star: number | null
+          old_content: string | null
+          old_img_count: number | null
+          old_review_at: string | null
+          old_star: number | null
+          order_id: string | null
+          product_id: string | null
+          review_id: string
+          shop_key: string
+          sku_id: string | null
+          user_name: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          detected_at?: string
+          id?: number
+          new_content?: string | null
+          new_img_count?: number | null
+          new_review_at?: string | null
+          new_star?: number | null
+          old_content?: string | null
+          old_img_count?: number | null
+          old_review_at?: string | null
+          old_star?: number | null
+          order_id?: string | null
+          product_id?: string | null
+          review_id: string
+          shop_key: string
+          sku_id?: string | null
+          user_name?: string | null
+        }
+        Update: {
+          detected_at?: string
+          id?: number
+          new_content?: string | null
+          new_img_count?: number | null
+          new_review_at?: string | null
+          new_star?: number | null
+          old_content?: string | null
+          old_img_count?: number | null
+          old_review_at?: string | null
+          old_star?: number | null
+          order_id?: string | null
+          product_id?: string | null
+          review_id?: string
+          shop_key?: string
+          sku_id?: string | null
+          user_name?: string | null
+        }
+        Relationships: []
+      }
       review_texts: {
         Row: {
           content: string | null
@@ -3274,6 +3357,7 @@ export type Database = {
           sku_id: string | null
           star: number
           updated_at: string
+          user_name: string | null
         }
         ComputedFields: never
         Insert: {
@@ -3292,6 +3376,7 @@ export type Database = {
           sku_id?: string | null
           star: number
           updated_at?: string
+          user_name?: string | null
         }
         Update: {
           content?: string | null
@@ -3309,6 +3394,7 @@ export type Database = {
           sku_id?: string | null
           star?: number
           updated_at?: string
+          user_name?: string | null
         }
         Relationships: []
       }
@@ -4934,6 +5020,17 @@ export type Database = {
         Returns: Json
       }
       review_alert_scan: { Args: { p_commit?: boolean }; Returns: Json }
+      review_edit_list: {
+        Args: {
+          p_from: string
+          p_limit: number
+          p_offset: number
+          p_q: string
+          p_shops: string[]
+          p_to: string
+        }
+        Returns: Json
+      }
       review_effective: {
         Args: { p_q: string; p_shops: string[]; p_to: string }
         Returns: {
