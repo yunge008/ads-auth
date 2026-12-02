@@ -12,7 +12,7 @@
 // 登记行按 source_sheet 先删后插，旧名字那批行没人再删，会和新名字那批并存，
 // 归属解析把同一批登记当成两次独立建联去算保护期 —— 数字照出，不报错，极难发现。
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { admin, checkAdminPasscode, requireAdmin } from "../_shared/auth.ts";
 import { loadSheetConfig, staffSheetName } from "../_shared/sheetConfig.ts";
 import { type SheetRename, renameSourceSheets } from "../_shared/sheetRename.ts";
 
@@ -65,6 +65,8 @@ Deno.serve(async (req) => {
     }
 
     if (action === "replace") {
+      // 同事姓名/角色/sheet 决定达人登记归属 → 只有管理员能改（有设置页权限的普通账号只能看）。
+      await requireAdmin(req);
       const next = Array.isArray(body.staff) ? body.staff : [];
 
       // 先记下改动前每个人实际读的是哪张 sheet：下面是整表删了重插，删完就问不到了。
