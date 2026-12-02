@@ -3132,6 +3132,7 @@ export type Database = {
           orders_from: string | null
           shop_key: string
           state: NonNullable<Json>
+          texts_until: string | null
         }
         ComputedFields: never
         Insert: {
@@ -3144,6 +3145,7 @@ export type Database = {
           orders_from?: string | null
           shop_key: string
           state?: NonNullable<Json>
+          texts_until?: string | null
         }
         Update: {
           api_until?: string | null
@@ -3155,6 +3157,7 @@ export type Database = {
           orders_from?: string | null
           shop_key?: string
           state?: NonNullable<Json>
+          texts_until?: string | null
         }
         Relationships: []
       }
