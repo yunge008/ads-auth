@@ -86,6 +86,9 @@ const api = dry ? null : client(cfg.ads_auth);
 const meta = api ? await api.meta() : null;
 const lookback = Number(opt("--days") || cfg.lookback_days || 14);
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
+// 截止日 = 页面时区今天往前 lag 天（1202.451）：Seller Center 评价页约晚 1 天多才出现评价
+// （12-02 03:21 采集时各店最新一条都停在 11-30 晚上，12-01 一条没有），截到昨天会把昨天记成 0 并挡掉接口数。
+const lagDays = Math.max(1, Number(opt("--lag") || cfg.lag_days || 2));
 
 const results = [];
 // 正式运行（非试跑、非学习）时，每个站点的结果写入系统「紫鸟爬取记录」
@@ -156,8 +159,8 @@ for (const g of groups) {
         log(site, results.at(-1).msg);
         continue;
       }
-      // 日期段：默认 = 店铺页面时区的昨天往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-      to = opt("--to") || await withPage((pg) => pageDay(pg, -1));
+      // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+      to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
       from = opt("--from") || addDays(to, -(lookback - 1));
       const cu = meta?.shops?.find((s) => s.shop_key === site)?.crawl_until;
       if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];

@@ -145,7 +145,15 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               const unfinished = (x: Record<string, unknown>) => x.done === false;
               while (unfinished(r) && rounds < 40) {
                 const next = (r.next as Record<string, unknown> | undefined) ?? { resolve_only: true };
-                r = await callFn("attribution-sync-creators", next);
+                try {
+                  r = await callFn("attribution-sync-creators", next);
+                } catch (e) {
+                  // 归属解析（resolve_only）只读库 + 原子替换，重跑无副作用；网关超时/资源超限重试一次（1202.451）
+                  const msg = (e as Error).message;
+                  if (!next.resolve_only || !/IDLE_TIMEOUT|WORKER_RESOURCE_LIMIT| 50[234]:| 546:/.test(msg)) throw e;
+                  console.warn(`[feishu-sync-cron] resolve_only 失败重试一次：${msg.slice(0, 200)}`);
+                  r = await callFn("attribution-sync-creators", next);
+                }
                 vidRows += num(r.registry_vid_rows);
                 rounds++;
               }

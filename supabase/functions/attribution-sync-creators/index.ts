@@ -421,18 +421,41 @@ Deno.serve(async (req) => {
       follower_count: number | null;
       vid: string | null;
     }> = [];
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await db
-        .from("creator_registry")
-        .select("staff_name, country, nickname_raw, nickname_norm, handle_raw, handle_norm, register_date, sample_date, source_sheet, row_number, follower_count, vid")
-        .eq("role", "BD")
-        .order("id")
-        .range(from, from + PAGE - 1);
-      if (error) throw new Error(`读取登记表失败：${error.message}`);
-      const page = data ?? [];
-      bdRows.push(...(page as typeof bdRows));
-      if (page.length < PAGE) break;
-    }
+    // 1202.451：原来 60 页串行读（6 万行 BD 登记）+ 解析 + 写暂存超过 150 秒，12-01 23:05 定时同步 504 IDLE_TIMEOUT、
+    // 22:59 手动那次暂存写到 33,000 键被掐断 → 归属表停在 12-01 16:53 那版。先 count，再 6 路并发按页读，顺序仍按 id。
+    const BD_COLS = "staff_name, country, nickname_raw, nickname_norm, handle_raw, handle_norm, register_date, sample_date, source_sheet, row_number, follower_count, vid";
+    const { count: bdTotal, error: cntErr } = await db
+      .from("creator_registry")
+      .select("id", { count: "exact", head: true })
+      .eq("role", "BD");
+    if (cntErr) throw new Error(`统计登记表行数失败：${cntErr.message}`);
+    // 多读一页兜底：count 与读取之间若有新行写入，最后一页不满即说明已读完
+    const pageCount = Math.ceil((bdTotal ?? 0) / PAGE) + 1;
+    const pages: (typeof bdRows)[] = new Array(pageCount);
+    let nextPage = 0;
+    const readPage = async () => {
+      while (nextPage < pageCount) {
+        const p = nextPage++;
+        const from = p * PAGE;
+        let lastErr = "";
+        for (let a = 0; a < 3; a++) {
+          const { data, error } = await db
+            .from("creator_registry")
+            .select(BD_COLS)
+            .eq("role", "BD")
+            .order("id")
+            .range(from, from + PAGE - 1);
+          if (!error) { pages[p] = (data ?? []) as typeof bdRows; lastErr = ""; break; }
+          lastErr = error.message;
+          if (!isTransient(lastErr)) break;
+          await new Promise((r) => setTimeout(r, 1000 * 2 ** a));
+        }
+        if (lastErr) throw new Error(`读取登记表失败：${lastErr}`);
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, readPage));
+    if ((pages[pageCount - 1]?.length ?? 0) === PAGE) throw new Error("读取登记表时行数在变（有别的同步正在写），请稍后重试");
+    for (const pg of pages) bdRows.push(...(pg ?? []));
 
     // ---- 「回收过素材」判定（1201.439：只发样没回收素材的照常归 BD，记 evidence.ownerRecovered=false，归因单列「BD-账号（无素材）」）----
     // 同一 BD、同一站点下，出现在同一行里的昵称与用户名视为同一个达人（并查集连起来）；
