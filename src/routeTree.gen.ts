@@ -33,6 +33,7 @@ import { Route as ApiPublicHooksAuthorizeCronRouteImport } from './routes/api/pu
 import { Route as ApiPublicHooksBalanceAlertCronRouteImport } from './routes/api/public/hooks/balance-alert-cron'
 import { Route as ApiPublicHooksCreatorOrdersRouteImport } from './routes/api/public/hooks/creator-orders'
 import { Route as ApiPublicHooksCreatorOrdersCronRouteImport } from './routes/api/public/hooks/creator-orders-cron'
+import { Route as ApiPublicHooksCronOverviewRouteImport } from './routes/api/public/hooks/cron-overview'
 import { Route as ApiPublicHooksEcoRouteImport } from './routes/api/public/hooks/eco'
 import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/hooks/eco-ping'
 import { Route as ApiPublicHooksFeishuSyncCronRouteImport } from './routes/api/public/hooks/feishu-sync-cron'
@@ -174,6 +175,12 @@ const ApiPublicHooksCreatorOrdersCronRoute =
     path: '/api/public/hooks/creator-orders-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksCronOverviewRoute =
+  ApiPublicHooksCronOverviewRouteImport.update({
+    id: '/api/public/hooks/cron-overview',
+    path: '/api/public/hooks/cron-overview',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksEcoRoute = ApiPublicHooksEcoRouteImport.update({
   id: '/api/public/hooks/eco',
   path: '/api/public/hooks/eco',
@@ -287,6 +294,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
+  '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
@@ -328,6 +336,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
+  '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
@@ -370,6 +379,7 @@ export interface FileRoutesById {
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
+  '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
@@ -413,6 +423,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/balance-alert-cron'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
+    | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/feishu-sync-cron'
@@ -454,6 +465,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/balance-alert-cron'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
+    | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/feishu-sync-cron'
@@ -495,6 +507,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/balance-alert-cron'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
+    | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/feishu-sync-cron'
@@ -537,6 +550,7 @@ export interface RootRouteChildren {
   ApiPublicHooksBalanceAlertCronRoute: typeof ApiPublicHooksBalanceAlertCronRoute
   ApiPublicHooksCreatorOrdersRoute: typeof ApiPublicHooksCreatorOrdersRoute
   ApiPublicHooksCreatorOrdersCronRoute: typeof ApiPublicHooksCreatorOrdersCronRoute
+  ApiPublicHooksCronOverviewRoute: typeof ApiPublicHooksCronOverviewRoute
   ApiPublicHooksEcoRoute: typeof ApiPublicHooksEcoRoute
   ApiPublicHooksEcoPingRoute: typeof ApiPublicHooksEcoPingRoute
   ApiPublicHooksFeishuSyncCronRoute: typeof ApiPublicHooksFeishuSyncCronRoute
@@ -724,6 +738,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksCreatorOrdersCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/cron-overview': {
+      id: '/api/public/hooks/cron-overview'
+      path: '/api/public/hooks/cron-overview'
+      fullPath: '/api/public/hooks/cron-overview'
+      preLoaderRoute: typeof ApiPublicHooksCronOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/eco': {
       id: '/api/public/hooks/eco'
       path: '/api/public/hooks/eco'
@@ -857,6 +878,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksBalanceAlertCronRoute: ApiPublicHooksBalanceAlertCronRoute,
   ApiPublicHooksCreatorOrdersRoute: ApiPublicHooksCreatorOrdersRoute,
   ApiPublicHooksCreatorOrdersCronRoute: ApiPublicHooksCreatorOrdersCronRoute,
+  ApiPublicHooksCronOverviewRoute: ApiPublicHooksCronOverviewRoute,
   ApiPublicHooksEcoRoute: ApiPublicHooksEcoRoute,
   ApiPublicHooksEcoPingRoute: ApiPublicHooksEcoPingRoute,
   ApiPublicHooksFeishuSyncCronRoute: ApiPublicHooksFeishuSyncCronRoute,

@@ -745,6 +745,13 @@ async function snapshotFinish(
     if (updErr) throw new Error(updErr.message);
 
     await db.rpc("attribution_runs_prune", { _month: month, _keep: keep });
+    // 快照完成即预算「未归因达人」本月结果（1203.470）：白天打开归因结果页直接读缓存，不再现算。
+    // 失败不影响快照（已 READY），页面打开时会再算。
+    try {
+      await unmatchedMonthRows(db, month, runId);
+    } catch (e) {
+      console.warn(`buildSnapshot ${month}: 预算未归因达人失败`, (e as Error).message);
+    }
     console.log(`buildSnapshot ${month}: 总耗时 ${Date.now() - t0}ms`);
     return { run: done as RunMeta, summary };
   } catch (e) {
@@ -757,6 +764,30 @@ async function snapshotFinish(
 }
 
 /** 某月最新一次成功的快照。 */
+/** 某月某快照的「未归因达人」按 (站点, 归一化昵称) 汇总；按快照 id 缓存（unmatched_month:<月份>）。
+ *  页面 unmatched_trend 与快照完成后的预算（1203.470）共用。 */
+type UnmatchedMonthRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
+async function unmatchedMonthRows(db: ReturnType<typeof admin>, month: string, runId: string): Promise<UnmatchedMonthRow[]> {
+  const mKey = `unmatched_month:${month}`;
+  const hit = (await viewCacheGet(db, mKey, runId)) as UnmatchedMonthRow[] | null;
+  if (hit) return hit;
+  // 必须走 JSON 分页版：行集版会被 PostgREST 1000 行上限截断（按站点字母序，后面的站点整片消失）
+  const rows: UnmatchedMonthRow[] = [];
+  const PAGE_JSON = 20000;
+  for (let offset = 0; ; ) {
+    const { data, error } = await db.rpc("attribution_run_unmatched_by_creator_json", { _run_id: runId, _limit: PAGE_JSON, _offset: offset });
+    if (error) throw new Error(`读取无建联汇总失败：${error.message}`);
+    const page = (data ?? []) as UnmatchedMonthRow[];
+    if (!page.length) break;
+    rows.push(...page);
+    offset += page.length;
+    if (page.length < PAGE_JSON) break;
+  }
+  const kept = rows.filter((r) => num(r.gmv_usd) > 0);
+  await viewCacheSet(db, mKey, runId, kept);
+  return kept;
+}
+
 /** 页面结果缓存（attr_view_cache，migration 20261202120000）；表未建时读写都静默跳过 */
 async function viewCacheGet(db: ReturnType<typeof admin>, key: string, sig: string): Promise<unknown | null> {
   const { data, error } = await db.from("attr_view_cache").select("sig, payload").eq("key", key).maybeSingle();
@@ -1459,34 +1490,7 @@ Deno.serve(async (req) => {
       const loadMonth = async (trendMonth: string) => {
         const run = await latestRun(db, trendMonth);
         if (!run) return { trendMonth, rows: null as UnmatchedRow[] | null };
-        const mKey = `unmatched_month:${trendMonth}`;
-        const mHit = (await viewCacheGet(db, mKey, run.id)) as UnmatchedRow[] | null;
-        if (mHit) return { trendMonth, rows: mHit };
-        // 库内直接按 (站点, 归一化昵称) 聚合，不再「取前 5000 条明细」——
-        // 一个月的无建联明细有几万条，截断会把长尾整段砍掉，月度数字偏小、跨月还不可比。
-        //
-        // 必须走 JSON 分页版：行集版会被 PostgREST 的 1000 行上限截断，而这个聚合的输出
-        // 按 (站点, 归一化昵称) 有序，前 1000 行会被字母序最靠前的站点（JP、MX-AR）吃满，
-        // 表现就是「其它站点的无建联达人整片消失」。
-        const rows: UnmatchedRow[] = [];
-        {
-          const PAGE_JSON = 20000;
-          for (let offset = 0; ; ) {
-            const { data: aggRows, error: aggErr } = await db.rpc("attribution_run_unmatched_by_creator_json", {
-              _run_id: run.id,
-              _limit: PAGE_JSON,
-              _offset: offset,
-            });
-            if (aggErr) throw new Error(`读取无建联汇总失败：${aggErr.message}`);
-            const page = (aggRows ?? []) as UnmatchedRow[];
-            if (!page.length) break;
-            rows.push(...page);
-            offset += page.length;
-            if (page.length < PAGE_JSON) break;
-          }
-        }
-        await viewCacheSet(db, mKey, run.id, rows.filter((r) => num(r.gmv_usd) > 0));
-        return { trendMonth, rows };
+        return { trendMonth, rows: await unmatchedMonthRows(db, trendMonth, run.id) };
       };
       await Promise.all([worker(), worker()]);
       if (pending.length) return json({ months, rows: [], pending, missing_snapshots: [] });

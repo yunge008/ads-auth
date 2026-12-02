@@ -7,6 +7,7 @@ import { useCurrentAccount } from "@/lib/account";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FeishuSheetConfigPanel } from "@/components/settings/FeishuSheetConfigPanel";
 import { TtsShopsPanel } from "@/components/settings/TtsShopsPanel";
+import { CronJobsPanel } from "@/components/settings/CronJobsPanel";
 // 2026-12-01：原「数据查阅」页的两张飞书同步表预览移到这里（GMV Max 日报改为独立页）
 import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
 
@@ -35,6 +36,7 @@ function SettingsPage() {
           {account?.isAdmin && <TabsTrigger value="feishu-sheets">飞书表名称</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="feishu-data">飞书数据</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="tts-shops">TikTok Shop 授权</TabsTrigger>}
+          {account?.isAdmin && <TabsTrigger value="cron">定时任务</TabsTrigger>}
         </TabsList>
         <TabsContent value="auth">
           <AccountsTable />
@@ -66,6 +68,11 @@ function SettingsPage() {
         {account?.isAdmin && (
           <TabsContent value="tts-shops">
             <TtsShopsPanel />
+          </TabsContent>
+        )}
+        {account?.isAdmin && (
+          <TabsContent value="cron">
+            <CronJobsPanel />
           </TabsContent>
         )}
       </Tabs>
