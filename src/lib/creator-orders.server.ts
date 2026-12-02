@@ -19,7 +19,7 @@ export function adminDb(): SupabaseClient {
   });
 }
 
-/** 口令校验（与 _shared/auth.ts verifyPasscode 的数据库路径一致：先明文、再 sha256；需启用且有本页权限或管理员）。 */
+/** 口令校验（与 _shared/auth.ts verifyPasscode 的数据库路径一致：先明文、再 sha256；需启用且有本页权限或管理员）。tab 传 "" = 仅管理员。 */
 export async function checkCoPasscode(
   db: SupabaseClient,
   request: Request,
@@ -51,6 +51,7 @@ export async function checkCoPasscode(
   const a = data as { is_admin: boolean; tab_permissions: unknown; active: boolean };
   if (!a.active) return "账号已停用";
   const tabs = Array.isArray(a.tab_permissions) ? (a.tab_permissions as string[]) : [];
+  if (!a.is_admin && !tab) return "仅管理员可执行该操作";
   if (!a.is_admin && !tabs.includes(tab)) return `没有「${tabLabel}」页面权限`;
   return null;
 }

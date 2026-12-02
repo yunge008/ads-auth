@@ -1281,6 +1281,10 @@ Deno.serve(async (req) => {
     }
 
     if (action === "save_exchange_rate") {
+      // 汇率影响所有财务金额：只许管理员改（1202.448 安全扫描修；原来有归因管理页权限即可改）
+      if (!("isAdmin" in account && account.isAdmin)) {
+        throw Object.assign(new Error("仅管理员可修改汇率"), { status: 403 });
+      }
       const currency = str(body.currency).toUpperCase();
       const usdRate = Number(body.usd_rate);
       if (!currency) throw new Error("currency 必填");

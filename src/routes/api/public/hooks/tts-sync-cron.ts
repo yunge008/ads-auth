@@ -9,6 +9,7 @@
 // 空间监控（负责人 2026-11-25：明细永久保存，到 80% 提示）：每轮查数据库大小，≥ 上限 80% 时发飞书，每天最多一次。
 //   上限 = 环境变量 DB_DISK_LIMIT_BYTES，未设时 7.6e9（Lovable Cloud 数据盘 8GB − 约 0.4GB 非数据库开销）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { checkCoPasscode } from "@/lib/creator-orders.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -46,7 +47,9 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
 
         let authHeaders: Record<string, string>;
         if (passcode) {
-          // 口令由 tts-export 自己校验（requireAdmin），这里只转发
+          // 先在本路由校验管理员口令再读 tts_shops（1202.448 安全扫描修：原来任意非空口令就能拿到店铺名）；tts-export 仍会再校验一次
+          const authErr = await checkCoPasscode(db, request, "", "管理员");
+          if (authErr) return jsonRes({ error: authErr }, 401);
           authHeaders = { "x-admin-passcode": passcode, "x-admin-name": request.headers.get("x-admin-name") ?? "" };
         } else {
           if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
