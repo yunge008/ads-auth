@@ -746,9 +746,9 @@ export function novidCreators(months: string[]) {
   );
 }
 
-/** 服务端每次最多算 90 秒，没算完返回 pending（已算月份已缓存），这里接着调，最多 6 轮（1202.465） */
+/** 服务端每次最多算 90 秒，没算完返回 pending（已算月份已缓存），这里接着调，最多 14 轮（1202.465；1203.471 改 14：首次要逐月预汇总） */
 export async function unmatchedTrend(month: string) {
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 14; round++) {
     const r = await invokeFn<{ months: string[]; rows: UnmatchedTrendRow[]; pending?: string[] }>(
       "attribution-upload",
       { action: "unmatched_trend", month },

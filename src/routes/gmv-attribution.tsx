@@ -183,6 +183,7 @@ function GmvAttributionPage() {
   const [panel, setPanel] = React.useState<"unmatched" | "novid">("unmatched");
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [showOthers, setShowOthers] = React.useState(false);
   const [chartSpan, setChartSpan] = React.useState<6 | 12 | 24>(12);
   const [chartReps, setChartReps] = React.useState<Record<string, AttributionReport | null>>({});
   React.useEffect(() => {
@@ -274,6 +275,10 @@ function GmvAttributionPage() {
     })
     .filter((r) => r.gmv > 0)
     .sort((a, b) => b.gmv - a.gmv);
+  // 离职同事收进最后一行「其他」，点开才显示（1203.471 负责人定）
+  const activeRows = staffRows.filter((r) => r.s.active);
+  const otherRows = staffRows.filter((r) => !r.s.active);
+  const otherSum = otherRows.reduce((a, r) => ({ gmv: a.gmv + r.gmv, cost: a.cost + r.cost, orders: a.orders + r.orders }), { gmv: 0, cost: 0, orders: 0 });
   const vidAll = M.staff.reduce((a, s) => a + vidGmv(s), 0);
   const regAll = M.staff.reduce((a, s) => a + regGmv(s), 0);
   const novidAll = M.staff.reduce((a, s) => a + novidGmv(s), 0);
@@ -381,7 +386,7 @@ function GmvAttributionPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {staffRows.map(({ s, gmv, cost, orders }) => {
+                  {[...activeRows, ...(showOthers ? otherRows : [])].map(({ s, gmv, cost, orders }) => {
                     // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
                     const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
                     return (
@@ -403,6 +408,19 @@ function GmvAttributionPage() {
                       </tr>
                     );
                   })}
+                  {otherRows.length > 0 && (
+                    <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
+                      <td className="whitespace-nowrap">
+                        <button type="button" aria-expanded={showOthers} className="mr-1 align-middle" onClick={(e) => { e.stopPropagation(); setShowOthers((v) => !v); }}>{showOthers ? "▾" : "▸"}</button>
+                        其他<span className="ml-1.5 text-[11px]">离职 {otherRows.length} 人</span>
+                      </td>
+                      <td className="text-right font-semibold">{fmtMoney(otherSum.gmv)}</td>
+                      <td className="text-right">{fmtMoney(otherSum.cost)}</td>
+                      <td className="text-right">{fmtRoi(otherSum.gmv, otherSum.cost)}</td>
+                      <td className="text-right">{fmtInt(otherSum.orders)}</td>
+                      <td colSpan={5} />
+                    </tr>
+                  )}
                   {!staffRows.length && (
                     <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "暂无归因数据"}</td></tr>
                   )}

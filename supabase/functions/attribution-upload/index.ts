@@ -748,7 +748,8 @@ async function snapshotFinish(
     // 快照完成即预算「未归因达人」本月结果（1203.470）：白天打开归因结果页直接读缓存，不再现算。
     // 失败不影响快照（已 READY），页面打开时会再算。
     try {
-      await unmatchedMonthRows(db, month, runId);
+      const { error: fillErr } = await db.rpc("attr_unmatched_fill", { _run_id: runId });
+      if (fillErr) throw new Error(fillErr.message);
     } catch (e) {
       console.warn(`buildSnapshot ${month}: 预算未归因达人失败`, (e as Error).message);
     }
@@ -764,30 +765,6 @@ async function snapshotFinish(
 }
 
 /** 某月最新一次成功的快照。 */
-/** 某月某快照的「未归因达人」按 (站点, 归一化昵称) 汇总；按快照 id 缓存（unmatched_month:<月份>）。
- *  页面 unmatched_trend 与快照完成后的预算（1203.470）共用。 */
-type UnmatchedMonthRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
-async function unmatchedMonthRows(db: ReturnType<typeof admin>, month: string, runId: string): Promise<UnmatchedMonthRow[]> {
-  const mKey = `unmatched_month:${month}`;
-  const hit = (await viewCacheGet(db, mKey, runId)) as UnmatchedMonthRow[] | null;
-  if (hit) return hit;
-  // 必须走 JSON 分页版：行集版会被 PostgREST 1000 行上限截断（按站点字母序，后面的站点整片消失）
-  const rows: UnmatchedMonthRow[] = [];
-  const PAGE_JSON = 20000;
-  for (let offset = 0; ; ) {
-    const { data, error } = await db.rpc("attribution_run_unmatched_by_creator_json", { _run_id: runId, _limit: PAGE_JSON, _offset: offset });
-    if (error) throw new Error(`读取无建联汇总失败：${error.message}`);
-    const page = (data ?? []) as UnmatchedMonthRow[];
-    if (!page.length) break;
-    rows.push(...page);
-    offset += page.length;
-    if (page.length < PAGE_JSON) break;
-  }
-  const kept = rows.filter((r) => num(r.gmv_usd) > 0);
-  await viewCacheSet(db, mKey, runId, kept);
-  return kept;
-}
-
 /** 页面结果缓存（attr_view_cache，migration 20261202120000）；表未建时读写都静默跳过 */
 async function viewCacheGet(db: ReturnType<typeof admin>, key: string, sig: string): Promise<unknown | null> {
   const { data, error } = await db.from("attr_view_cache").select("sig, payload").eq("key", key).maybeSingle();
@@ -1471,48 +1448,28 @@ Deno.serve(async (req) => {
           }
         }
       }
-      // 12 个月按并发 3 读（原逐月串行约 1 分钟+）；聚合仍按月份顺序做，结果与串行一致
-      type UnmatchedRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
-      // 并发 2（1202.465 再降：库为 Tiny 档，3 路仍会压满）
-      // 1202.465：每个月的结果按快照 id 单独缓存，且整次请求限时 90 秒——没算完就返回 pending，
-      // 页面再调一次接着算（已算好的月份直接读缓存）。原来 12 个月必须一次算完才写缓存，
-      // 库慢时次次超时、次次从头算，反而把库压得更满。
+      // 1203.471：汇总改在库里做（attr_unmatched_month 预汇总小表 + attr_unmatched_trend），
+      // 原来在函数里拉 12 个月几万行逐行汇总 → 超时 / HTTP 546 计算资源不足。
+      // 缺预汇总的快照这里逐个补（每次请求限时 90 秒，没补完返回 pending，页面续调）。
       const deadline = Date.now() + 90_000;
-      const pending: string[] = [];
-      const perMonth: Array<{ trendMonth: string; rows: UnmatchedRow[] | null }> = [];
-      const queue = [...months];
-      const worker = async () => {
-        for (let m = queue.shift(); m; m = queue.shift()) {
-          if (Date.now() > deadline) { pending.push(m); continue; }
-          perMonth.push(await loadMonth(m));
-        }
+      const trendRpc = async () => {
+        const { data, error } = await db.rpc("attr_unmatched_trend", { _months: months });
+        if (error) throw new Error(/attr_unmatched_trend|schema cache|does not exist/i.test(error.message) ? "库函数 attr_unmatched_trend 未创建（需执行 migration 20261203120000）" : error.message);
+        return data as { months_ready: string[]; runs_unfilled: Array<{ month: string; id: string }>; rows: Array<{ country: string; name_norm: string; account_name: string | null; by_month: Record<string, number> }> };
       };
-      const loadMonth = async (trendMonth: string) => {
-        const run = await latestRun(db, trendMonth);
-        if (!run) return { trendMonth, rows: null as UnmatchedRow[] | null };
-        return { trendMonth, rows: await unmatchedMonthRows(db, trendMonth, run.id) };
-      };
-      await Promise.all([worker(), worker()]);
-      if (pending.length) return json({ months, rows: [], pending, missing_snapshots: [] });
-      perMonth.sort((a, b) => months.indexOf(a.trendMonth) - months.indexOf(b.trendMonth));
-      for (const { trendMonth, rows } of perMonth) {
-        if (!rows) {
-          missingSnapshots.push(trendMonth);
-          continue;
-        }
-        for (const r of rows) {
-          const name = (r.account_name ?? "").trim();
-          const norm = r.name_norm || normalizeName(name);
-          if (!norm) continue;
-          if (ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
-          const key = `${r.country}|${norm}`;
-          let agg = aggMap.get(key);
-          if (!agg) {
-            agg = { country: r.country, account_name: name, byMonth: new Map() };
-            aggMap.set(key, agg);
-          }
-          agg.byMonth.set(trendMonth, (agg.byMonth.get(trendMonth) ?? 0) + num(r.gmv_usd));
-        }
+      let tr = await trendRpc();
+      for (const u of tr.runs_unfilled ?? []) {
+        if (Date.now() > deadline) break;
+        const { error } = await db.rpc("attr_unmatched_fill", { _run_id: u.id });
+        if (error) throw new Error(`未归因达人预汇总失败（${u.month}）：${error.message}`);
+      }
+      if (tr.runs_unfilled?.length) tr = await trendRpc();
+      if (tr.runs_unfilled?.length) return json({ months, rows: [], pending: tr.runs_unfilled.map((x) => x.month), missing_snapshots: [] });
+      for (const m of months) if (!tr.months_ready.includes(m)) missingSnapshots.push(m);
+      for (const r of tr.rows ?? []) {
+        const norm = r.name_norm;
+        if (!norm || ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
+        aggMap.set(`${r.country}|${norm}`, { country: r.country, account_name: (r.account_name ?? "").trim(), byMonth: new Map(Object.entries(r.by_month ?? {}).map(([k, v]) => [k, num(v)])) });
       }
       const rowsOut = Array.from(aggMap.values())
         .map((a) => {
