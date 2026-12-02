@@ -192,8 +192,22 @@ for (const g of groups) {
       results.push({ site, ok: false, msg: e.message });
       log(site, `失败：${e.message}`);
       // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
-      if (page && /分钟未完成/.test(e.message)) { await page.close().catch(() => {}); page = null; }
-      if (!learnMode) await record(site, false, { msg: e.message, range_from: from, range_to: to });
+      if (/分钟未完成/.test(e.message)) {
+        // 超时先看是不是滑动验证码（负责人 2026-12-02：12-02 MX-AR 卡在滑动验证码）：检查本店铺所有标签页
+        const hasCaptcha = async (pg) => Promise.race([new Promise((r) => setTimeout(() => r(false), 5000)), pg.evaluate(() => {
+          const sel = '[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], [class*="secsdk" i], [id*="verify" i][class*="slide" i]';
+          const t = (document.body?.innerText || "").slice(0, 20000);
+          return !!document.querySelector(sel) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza|arrastra|滑块|拖动|验证码/i.test(t);
+        }).catch(() => false)]);
+        let captcha = false;
+        for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg)) { captcha = true; break; }
+        if (captcha) {
+          results.at(-1).msg = `遇到滑动验证码，跳过本站点（白天在紫鸟里打开该店铺评价页手动过一次验证，或下次手动运行 run.bat --site ${site}）`;
+          log(site, results.at(-1).msg);
+        }
+        if (page) { await page.close().catch(() => {}); page = null; }
+      }
+      if (!learnMode) await record(site, false, { msg: results.at(-1).msg, range_from: from, range_to: to });
     }
   }
   // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
