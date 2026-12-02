@@ -38,7 +38,7 @@ export function StaffCountryTable({
               <TableHead className="whitespace-nowrap">状态</TableHead>
               <TableHead className="text-right whitespace-nowrap">合计 GMV</TableHead>
               <TableHead className="text-right whitespace-nowrap" title="整月合并全部文件后，按「同事」去重的归因 VID 数 / 达人昵称数">
-                VID / 达人
+                {rows.every((r) => r.role !== "BD") ? "VID" : "VID / 达人"}
               </TableHead>
               {mode === "admin" ? (
                 <>
@@ -73,7 +73,8 @@ export function StaffCountryTable({
                   </TableCell>
                   <TableCell className="text-right tabular-nums font-semibold">${fmtUsd(s.gmv)}</TableCell>
                   <TableCell className="text-right tabular-nums text-xs whitespace-nowrap">
-                    {s.vids ?? 0} / {s.creators ?? 0}
+                    {/* 剪辑只看 VID（达人数对剪辑没有意义，1202.453） */}
+                    {s.role === "BD" ? `${s.vids ?? 0} / ${s.creators ?? 0}` : `${s.vids ?? 0}`}
                   </TableCell>
                   {mode === "admin" ? (
                     <>
@@ -98,7 +99,7 @@ export function StaffCountryTable({
                             <div>${fmtUsd(cell.gmv)}</div>
                             {/* 归因口径：按 (同事, 国家) 对整月合并后的集合去重，不掺任何其它字段 */}
                             <div className="text-[11px] text-muted-foreground">
-                              {cell.vids ?? 0} VID / {cell.creators ?? 0} 达人
+                              {cell.vids ?? 0} VID{s.role === "BD" ? ` / ${cell.creators ?? 0} 达人` : ""}
                             </div>
                           </>
                         ) : (

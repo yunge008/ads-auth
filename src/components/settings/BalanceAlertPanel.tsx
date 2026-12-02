@@ -423,7 +423,7 @@ export function BalanceAlertPanel() {
                   </TableHead>
                   <TableHead className="text-right">近10天正常日均</TableHead>
                   <TableHead className="text-right">正常天数</TableHead>
-                  <TableHead className="whitespace-nowrap w-full min-w-[200px]">
+                  <TableHead className="whitespace-nowrap">
                     {planActive ? "充值后可用天数" : "可用天数"}
                   </TableHead>
                   <TableHead>更新时间</TableHead>
@@ -642,7 +642,7 @@ function DaysBar({
         {fmt(days, 1)}
       </span>
       <div
-        className="relative h-2 flex-1 min-w-[120px] overflow-hidden rounded-full bg-muted"
+        className="relative h-2 w-28 shrink-0 overflow-hidden rounded-full bg-muted"
         role="img"
         aria-label={`可用 ${fmt(days, 1)} 天，预警线 ${x} 天`}
       >

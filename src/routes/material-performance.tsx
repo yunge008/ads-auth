@@ -268,12 +268,13 @@ function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[
   const [open, setOpen] = React.useState<string | null>(null);
   return (
     <div className="rounded-lg border">
-      <table className="w-full text-sm tabular-nums">
+      {/* table-fixed：10 列等宽均匀分布（1202.453）；展开行用 colSpan 不受影响 */}
+      <table className="w-full table-fixed text-sm tabular-nums">
         <thead className="text-xs text-muted-foreground">
           <tr>
             <th className={`${TH} text-left`}>站点</th>
             <MetricHeads vids />
-            <th className={`${TH} text-left`}>GMV 占比</th>
+            <th className={`${TH} text-right`}>GMV 占比</th>
             <th className={`${TH} text-right`}>客单价</th>
           </tr>
         </thead>
@@ -283,7 +284,7 @@ function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[
               <tr className="cursor-pointer border-t hover:bg-muted/40 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setOpen(open === r.k ? null : r.k)}>
                 <td className="font-medium"><Expander open={open === r.k} onClick={() => setOpen(open === r.k ? null : r.k)} label={`展开 ${r.k}`} />{r.k}</td>
                 <MetricCells m={r} vids />
-                <td><div className="h-2 w-32 overflow-hidden rounded bg-muted"><div className="h-full bg-[#16675a]" style={{ width: `${total?.gmv ? (r.gmv / total.gmv) * 100 : 0}%` }} /></div></td>
+                <td className="text-right">{total?.gmv ? `${((r.gmv / total.gmv) * 100).toFixed(1)}%` : "—"}</td>
                 <td className="text-right">{r.orders ? fmtMoney(r.gmv / r.orders) : "—"}</td>
               </tr>
               {open === r.k && (
@@ -305,7 +306,7 @@ function SiteDrill({ site, base, nonce }: { site: string; base: Record<string, u
   const body = { ...base, countries: [site], view: d };
   const res = useView<ListResp<CampaignRow & CreatorRow & ItemRow>>(body, nonce);
   return (
-    <div className="rounded-md border bg-background [&_th]:static">
+    <div className="overflow-x-auto rounded-md border bg-background [&_th]:static">
       <div className="flex items-center gap-1 border-b px-2 py-1" role="tablist" aria-label={`${site} 下钻`}>
         {(Object.keys(DRILL_LABEL) as Drill[]).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{DRILL_LABEL[k]}</button>
@@ -483,7 +484,7 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false }: {
 function SpuVids({ spu, base, nonce, end }: { spu: string; base: Record<string, unknown>; nonce: number; end: string }) {
   const res = useView<ListResp<ItemRow>>({ ...base, view: "vid", spu }, nonce);
   return (
-    <div className="rounded-md border bg-background [&_th]:static">
+    <div className="overflow-x-auto rounded-md border bg-background [&_th]:static">
       {res.error ? <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
         : <ItemTable kind="vid" resp={res.data} loading={res.loading} end={end} base={base} nonce={nonce} nested />}
     </div>

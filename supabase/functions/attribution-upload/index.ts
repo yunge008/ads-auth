@@ -1146,6 +1146,19 @@ Deno.serve(async (req) => {
       return json({ run, summary: (data as { summary: unknown }).summary });
     }
 
+    // 多月快照一次取（1202.453：归因结果页原来 12 个月各发一个请求，并发过多时浏览器报 Failed to send a request）
+    if (action === "reports") {
+      const months = (Array.isArray(body.months) ? body.months : []).map(String).filter((m) => /^\d{4}-\d{2}$/.test(m)).slice(0, 24);
+      const out: Record<string, { run: unknown; summary: unknown }> = {};
+      await Promise.all(months.map(async (m) => {
+        const run = await latestRun(db, m);
+        if (!run) { out[m] = { run: null, summary: null }; return; }
+        const { data } = await db.from("attribution_runs").select("summary").eq("id", run.id).single();
+        out[m] = { run, summary: (data as { summary: unknown } | null)?.summary ?? null };
+      }));
+      return json({ reports: out });
+    }
+
     // 快照明细下钻：直接查快照明细表，不重算
     if (action === "report_detail") {
       const f = (body.detail_for ?? {}) as { staff?: string; role?: string; bucket?: string };
@@ -1404,9 +1417,13 @@ Deno.serve(async (req) => {
           }
         }
       }
-      // 12 个月并行读（原逐月串行约 1 分钟+）；聚合仍按月份顺序做，结果与串行一致
+      // 12 个月按并发 3 读（原逐月串行约 1 分钟+）；聚合仍按月份顺序做，结果与串行一致
       type UnmatchedRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
-      const perMonth = await Promise.all(months.map(async (trendMonth) => {
+      // 并发 3（1202.453：12 个同时跑会把库压满、拖慢同页其他请求）
+      const perMonth: Array<{ trendMonth: string; rows: UnmatchedRow[] | null }> = [];
+      const queue = [...months];
+      const worker = async () => { for (let m = queue.shift(); m; m = queue.shift()) perMonth.push(await loadMonth(m)); };
+      const loadMonth = async (trendMonth: string) => {
         const run = await latestRun(db, trendMonth);
         if (!run) return { trendMonth, rows: null as UnmatchedRow[] | null };
         // 库内直接按 (站点, 归一化昵称) 聚合，不再「取前 5000 条明细」——
@@ -1433,7 +1450,9 @@ Deno.serve(async (req) => {
           }
         }
         return { trendMonth, rows };
-      }));
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      perMonth.sort((a, b) => months.indexOf(a.trendMonth) - months.indexOf(b.trendMonth));
       for (const { trendMonth, rows } of perMonth) {
         if (!rows) {
           missingSnapshots.push(trendMonth);

@@ -3,7 +3,6 @@ import * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StaffCountryTable } from "./StaffCountryTable";
-import { UnmatchedTrendTable } from "./UnmatchedTrendTable";
 import {
   type AttributionReport,
   type DrillFilter,
@@ -109,7 +108,9 @@ export function ProgressBoard({
         <div className="text-sm text-muted-foreground text-center py-8">暂无归因数据（先同步达人登记，再生成报表）</div>
       ) : null}
 
-      {mode === "admin" && report.unmatched.top.length ? (
+      {/* 月度快照的无建联达人与「归因结果」页右栏同一份数据（且 12 个月重查询很慢），这里不再重复（1202.453）；
+          只有单个上传批次的结果（无 month）仍列 top */}
+      {mode === "admin" && !report.month && report.unmatched.top.length ? (
         <Card>
           <CardHeader className="pb-2">
             {/* 注意：下面渲染的是 UnmatchedTrendTable（该月全部无建联达人 + 12 个月趋势），
@@ -118,9 +119,7 @@ export function ProgressBoard({
             <CardTitle className="text-sm">无建联达人（供补建联参考）</CardTitle>
           </CardHeader>
           <CardContent>
-            {report.month ? (
-              <UnmatchedTrendTable month={report.month} />
-            ) : (
+            {(
               <div className="border rounded-md overflow-x-auto">
                 <Table>
                   <TableHeader>

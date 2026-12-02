@@ -11,6 +11,7 @@ import { Help } from "@/components/reviews/shared";
 import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, type Slice } from "@/components/attribution/ResultCharts";
 import { type AttributionReport, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, novidCreators, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
+import { invokeFn } from "@/lib/api";
 import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 
@@ -21,12 +22,31 @@ export const Route = createFileRoute("/gmv-attribution")({
 
 // ---------- 数据 ----------
 
-const reportCache = new Map<string, { run: RunMeta | null; summary: AttributionReport | null }>();
-async function getReport(m: string, force = false) {
-  if (!force && reportCache.has(m)) return reportCache.get(m)!;
-  const r = await snapshotApi.report(m);
-  reportCache.set(m, r);
-  return r;
+type Rep = { run: RunMeta | null; summary: AttributionReport | null };
+const reportCache = new Map<string, Rep>();
+/** 网络层失败（Failed to send a request）重试 1 次 */
+async function retry<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (!/Failed to send|fetch/i.test((e as Error).message)) throw e;
+    await new Promise((r) => setTimeout(r, 800));
+    return f();
+  }
+}
+/** 多个月一次请求（1202.453，原每月一个请求、12 个并发）；新函数未部署时退回逐月 */
+async function getReports(ms: string[], force = false): Promise<Record<string, Rep>> {
+  const need = [...new Set(ms)].filter((m) => force || !reportCache.has(m));
+  if (need.length) {
+    try {
+      const r = await retry(() => invokeFn<{ reports?: Record<string, Rep> }>("attribution-upload", { action: "reports", months: need }, { timeout: 60000 }));
+      if (!r.reports) throw new Error("no reports");
+      for (const m of need) reportCache.set(m, r.reports[m] ?? { run: null, summary: null });
+    } catch {
+      for (const m of need) reportCache.set(m, await retry(() => snapshotApi.report(m)));
+    }
+  }
+  return Object.fromEntries(ms.map((m) => [m, reportCache.get(m) ?? { run: null, summary: null }]));
 }
 function shiftMonth(m: string, d: number) {
   const [y, mo] = m.split("-").map(Number);
@@ -167,13 +187,12 @@ function GmvAttributionPage() {
     setLoading(true);
     try {
       const a = [...ms].sort().at(-1)!;
-      const rs = await Promise.all(ms.map(async (m) => ({ month: m, ...(await getReport(m, force)) })));
-      setReps(rs);
-      attributionView.patch("user", { month: a });
       const tms = recentMonths(a, 12);
-      const tr = await Promise.all(tms.map(async (m) => [m, (await getReport(m).catch(() => ({ run: null, summary: null }))).summary] as const));
-      setTrendReps(Object.fromEntries(tr));
-      unmatchedTrend(a).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
+      const got = await getReports([...ms, ...tms], force);
+      setReps(ms.map((m) => ({ month: m, ...got[m] })));
+      attributionView.patch("user", { month: a });
+      setTrendReps(Object.fromEntries(tms.map((m) => [m, got[m]?.summary ?? null])));
+      retry(() => unmatchedTrend(a)).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
       setNovid(null);
       novidCreators(ms).then((r) => setNovid(r.rows)).catch(() => setNovid([]));
       dataPrepApi.targets(a).then((r) => {

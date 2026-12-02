@@ -61,9 +61,9 @@ export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string
   const rv = rois.filter((x): x is number => x != null);
   const rlo = rv.length ? Math.max(0, Math.floor((Math.min(...rv) - 0.5) * 2) / 2) : 0;
   const rhi = rv.length ? Math.ceil((Math.max(...rv) + 0.3) * 2) / 2 : 1;
-  // ROI 带紧贴最高柱的数据标签上方（留 18px 给柱标签），带高 ≤ 46px
+  // ROI 带紧贴最高柱的数据标签上方（留 16px 给柱标签），带高 24px（1202.453 再压低，ROI 标签仍在柱标签之上）
   const hmax = (bmax / gmx) * (base - top);
-  const bandBot = Math.max(top + 20, base - hmax - 18), bandTop = Math.max(top, bandBot - 46);
+  const bandBot = Math.max(top + 20, base - hmax - 16), bandTop = Math.max(top, bandBot - 24);
   const ry = (r: number) => bandBot - ((r - rlo) / (rhi - rlo || 1)) * (bandBot - bandTop);
   const st = (R - L) / Math.max(1, months.length);
   const bw = Math.min(34, st * 0.2);
