@@ -137,17 +137,20 @@ function Kpi({ label, value, help }: { label: string; value: string; help?: stri
   );
 }
 
+const MAIN_GREENS = ["#16675a", "#6fbfa8"];
+const OTHER_GREYS = ["#7a8380", "#c3c8c6"];
 function SiteBar({ s, site, main }: { s: StaffAgg; site: string; main: string[] | "ALL" }) {
   const isMain = (c: string) => main === "ALL" || main.includes(c);
   const ent = s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
   const total = ent.reduce((a, c) => a + c.gmv, 0) || 1;
   const ord = [...ent].sort((a, b) => Number(isMain(b.country)) - Number(isMain(a.country)) || b.gmv - a.gmv);
-  let gi = 0;
+  let gi = 0, mi = 0;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button type="button" aria-label={`${s.staff_name} 站点分布`} className="flex h-2.5 w-32 overflow-hidden rounded bg-muted">
-          {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: isMain(c.country) ? SITE_COLOR[c.country] ?? "#5d6a65" : GREYS[gi++ % GREYS.length] }} />)}
+          {/* 负责站点 = 深浅绿交替，非负责 = 深浅灰交替（1202.462 负责人定） */}
+          {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: isMain(c.country) ? MAIN_GREENS[mi++ % 2] : OTHER_GREYS[gi++ % 2] }} />)}
         </button>
       </TooltipTrigger>
       <TooltipContent className="text-xs">
@@ -180,6 +183,24 @@ function GmvAttributionPage() {
   const [panel, setPanel] = React.useState<"unmatched" | "novid">("unmatched");
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [chartSpan, setChartSpan] = React.useState<6 | 12 | 24>(12);
+  const [chartReps, setChartReps] = React.useState<Record<string, AttributionReport | null>>({});
+  React.useEffect(() => {
+    let live = true;
+    const ms = recentMonths(shiftMonth(lastMonth(), 1), chartSpan);
+    getReports(ms).then((got) => { if (live) setChartReps(Object.fromEntries(ms.map((m) => [m, got[m]?.summary ?? null]))); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [chartSpan]);
+  // 图表按容器实际宽度画（1:1 不缩放，字不再被压小）
+  const chartRef = React.useRef<HTMLDivElement>(null);
+  const [chartW, setChartW] = React.useState(900);
+  React.useEffect(() => {
+    const el = chartRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setChartW(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const anchor = [...months].sort().at(-1)!;
   const trendMonths = recentMonths(anchor, 12);
 
@@ -293,11 +314,16 @@ function GmvAttributionPage() {
   });
   const pickedKey = picked && staffRows.some((r) => r.s.key === picked) ? picked : staffRows[0]?.s.key ?? "";
   const pickedRow = staffRows.find((r) => r.s.key === pickedKey);
-  const pickedTrendAll = pickedRow ? trendOf(pickedRow.s.staff_name, pickedRow.s.role) : [];
-  // 大图：近 12 个月，去掉开头没有快照/没有数据的月份
-  const firstIdx = Math.max(0, trendMonths.findIndex((m, i) => !!trendReps[m] && (pickedTrendAll[i]?.gmv ?? 0) > 0));
-  const chartMonths = trendMonths.slice(firstIdx);
-  const pickedTrend = pickedTrendAll.slice(firstIdx);
+  // 大图：自己的时间范围（不跟上方月份筛选），只画有快照的月份（1202.462）
+  const chartAll = recentMonths(shiftMonth(lastMonth(), 1), chartSpan);
+  const chartMonths = chartAll.filter((m) => !!chartReps[m]);
+  const pickedTrend = pickedRow
+    ? chartMonths.map((m) => {
+        const st = chartReps[m]?.staff.find((x) => x.staff_name === pickedRow.s.staff_name && x.role === pickedRow.s.role);
+        const c = site ? st?.by_country.find((x) => x.country === site) : null;
+        return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0 };
+      })
+    : [];
 
   // 未归因达人：所选月份 GMV + 近 12 个月走势；右栏拉到底，块内滚动
   const unRows = (unmatched?.rows ?? [])
@@ -356,7 +382,8 @@ function GmvAttributionPage() {
                 </thead>
                 <tbody>
                   {staffRows.map(({ s, gmv, cost, orders }) => {
-                    const series = trendOf(s.staff_name, s.role).map((x) => x.gmv);
+                    // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
+                    const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
                     return (
                       <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
                         <td className="whitespace-nowrap">{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
@@ -387,21 +414,33 @@ function GmvAttributionPage() {
             <div className="rounded-lg border px-4 py-2">
               <div className="flex items-center gap-1 text-sm font-medium">
                 {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
-                <Help label="月度图说明" text={["点同事表「走势」切换人", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "来源：各月最新快照"]} />
+                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "只画有快照的月份"]} />
+                <div className="ml-auto inline-flex overflow-hidden rounded-md border text-xs font-normal" role="group" aria-label="图表时间范围">
+                  {([6, 12, 24] as const).map((n) => (
+                    <button key={n} type="button" aria-pressed={chartSpan === n} className={`px-2 py-0.5 ${chartSpan === n ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setChartSpan(n)}>近 {n} 个月</button>
+                  ))}
+                </div>
               </div>
-              <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} />
+              <div ref={chartRef}>
+                {chartMonths.length ? (
+                  <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} width={Math.max(480, chartW)} height={280} fontScale={1.25} />
+                ) : (
+                  <div className="py-16 text-center text-sm text-muted-foreground">读取中…</div>
+                )}
+              </div>
             </div>
           )}
           </div>
           <div className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-4 rounded-lg border px-4 py-2">
               <Donut slices={slices} centerLabel="归到人" centerValue={tot.gmv ? `${((people / tot.gmv) * 100).toFixed(1)}%` : "—"} />
-              <div className="grid flex-1 gap-1 text-xs tabular-nums">
+              <div className="grid flex-1 grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1 text-xs tabular-nums">
                 {slices.filter((x) => x.value > 0).map((x) => (
-                  <div key={x.label} className="flex items-center justify-between gap-2">
+                  <React.Fragment key={x.label}>
                     <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: x.color }} />{x.label}<Help label={x.label} text={[sliceHelp[x.label]]} /></span>
-                    <span>{fmtMoney(x.value)} <span className="text-muted-foreground">{tot.gmv ? `${((x.value / tot.gmv) * 100).toFixed(1)}%` : ""}</span></span>
-                  </div>
+                    <span className="text-right">{fmtMoney(x.value)}</span>
+                    <span className="text-right text-muted-foreground">{tot.gmv ? `${((x.value / tot.gmv) * 100).toFixed(1)}%` : ""}</span>
+                  </React.Fragment>
                 ))}
               </div>
             </div>

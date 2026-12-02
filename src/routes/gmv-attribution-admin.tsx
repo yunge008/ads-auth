@@ -114,6 +114,8 @@ const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "exp
   },
 };
 
+type SyncTone = "run" | "ok" | "warn" | "bad";
+
 function SyncHelp({ kind }: { kind: keyof typeof SYNC_HELP }) {
   const help = SYNC_HELP[kind];
   return (
@@ -306,17 +308,18 @@ function MonthlyView() {
 
   const doSync = async (kind: "creators" | "targets" | "handovers" | "progress") => {
     setBusy(kind);
+    const t0 = Date.now();
+    // 进度 / 结果显示在该行按钮左侧（1202.462，原右下角弹窗）
+    const say = (text: string, tone: SyncTone = "run") => setSyncMsg((m) => ({ ...m, [kind]: { text, tone, t0 } }));
+    say("同步中…");
     try {
       if (kind === "creators") {
-        // 分片跑：每跑完一批 sheet 更新一次提示，避免按钮转两分钟看不出死活
+        // 分片跑：每跑完一批 sheet 更新一次进度
         const r = await syncCreators(({ processed, remaining, round }) => {
-          if (remaining.length) {
-            toast.info(`同步达人登记：第 ${round} 批完成（已处理 ${processed.length} 个表，还剩 ${remaining.length} 个）`);
-          }
+          const n = processed.length + remaining.length;
+          say(`第 ${round} 批 · 已处理 ${processed.length}/${n} 个表${remaining.length ? "" : " · 解析归属中"}`);
         });
-        toast.success(
-          `达人登记同步完成：登记 ${r.registry_rows} 行（含 VID ${r.registry_vid_rows ?? "?"} 行）· 归属 ${r.ownership_keys} 键 · 待审查 ${r.reviews_open}`,
-        );
+        say(`完成 · 登记 ${r.registry_rows} 行（VID ${r.registry_vid_rows ?? "?"}）· 归属 ${r.ownership_keys} 键 · 待审查 ${r.reviews_open}`, "ok");
         if (r.missing_sheets.length) toast.warning(`缺少 sheet：${r.missing_sheets.join("、")}`);
         // 飞书把 VID 列当数字返回时，19 位 VID 超出 JS 2^53 精度会被静默改写成末尾补 0 的错值，
         // 正则照样通过但永远匹配不上——这类单元格已被丢弃，必须让用户去改列格式。
@@ -341,21 +344,40 @@ function MonthlyView() {
         }
       } else if (kind === "targets") {
         const r = await feishuAction<{ upserted: number; skipped: string[] }>("sync-targets");
-        toast.success(`目标同步完成：${r.upserted} 条`);
+        say(`完成 · ${r.upserted} 条${r.skipped?.length ? ` · 跳过 ${r.skipped.length}` : ""}`, r.upserted ? "ok" : "warn");
         if (r.skipped?.length) toast.warning(`跳过：${r.skipped.join("；")}`);
       } else if (kind === "handovers") {
         const r = await feishuAction<{ synced: number; skipped: string[] }>("sync-handovers");
-        toast.success(`站点交接同步完成：${r.synced} 条`);
+        say(`完成 · ${r.synced} 条${r.skipped?.length ? ` · 跳过 ${r.skipped.length}` : ""}`, "ok");
         if (r.skipped?.length) toast.warning(`跳过：${r.skipped.join("；")}`);
       } else {
         const r = await feishuAction<{ appended: number }>("write-progress", { month });
-        toast.success(`已回写飞书「归因进度」：${r.appended} 行快照`);
+        say(`完成 · 回写 ${r.appended} 行`, "ok");
       }
     } catch (e) {
-      toast.error(`操作失败：${(e as Error).message}`);
+      say(`失败 · ${(e as Error).message}`, "bad");
     } finally {
       setBusy(null);
     }
+  };
+
+  const [syncMsg, setSyncMsg] = React.useState<Record<string, { text: string; tone: SyncTone; t0: number }>>({});
+  const [, setTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!busy) return;
+    const h = setInterval(() => setTick((x) => x + 1), 1000);
+    return () => clearInterval(h);
+  }, [busy]);
+  const SyncNote = ({ k }: { k: string }) => {
+    const m = syncMsg[k];
+    if (!m) return null;
+    const secs = Math.floor((Date.now() - m.t0) / 1000);
+    const cls = m.tone === "ok" ? "text-emerald-700 dark:text-emerald-400" : m.tone === "bad" ? "text-destructive" : m.tone === "warn" ? "text-amber-600" : "text-muted-foreground";
+    return (
+      <span role="status" aria-live="polite" className={`mr-2 inline-block max-w-[22rem] truncate align-middle text-xs ${cls}`} title={m.text}>
+        {m.text}{m.tone === "run" ? ` · ${secs}s` : ""}
+      </span>
+    );
   };
 
   // 近 4 个月最近一次快照失败的 → 顶部红条；上传记录 → 右侧矩阵
@@ -446,7 +468,7 @@ function MonthlyView() {
                 <tr key={k} className={rowCls}>
                   <td><Dot tone="idle" /></td>
                   <td><div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div><div className="text-xs text-muted-foreground">{sub}</div></td>
-                  <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
+                  <td className="whitespace-nowrap text-right"><SyncNote k={k} /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
                 </tr>
               ))}
               <tr className={rowCls}>
@@ -466,7 +488,7 @@ function MonthlyView() {
               <tr className={rowCls}>
                 <td><Dot tone={report ? "ok" : "idle"} /></td>
                 <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="text-xs text-muted-foreground">绩效统计记录 sheet</div></td>
-                <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
+                <td className="whitespace-nowrap text-right"><SyncNote k="progress" /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
               </tr>
               <tr className={rowCls}>
                 <td><Dot tone="idle" /></td>

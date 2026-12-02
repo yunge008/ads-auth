@@ -50,8 +50,8 @@ export function Sparkline({ values, width = 72, height = 18, color = "currentCol
  * 同事月度图：左轴 GMV / 消耗柱，右轴 ROI 线。
  * 柱子只占下方约 62%，ROI 画在上方 34% 的带里 → 数据标签互不遮挡；ROI 轴按数据范围取，不从 0 起。
  */
-export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string[]; gmv: number[]; cost: number[]; width?: number }) {
-  const W = width, L = 70, R = width - 55, top = 26, base = 168;
+export function TrendChart({ months, gmv, cost, width = 1240, height = 196, fontScale = 1 }: { months: string[]; gmv: number[]; cost: number[]; width?: number; height?: number; fontScale?: number }) {
+  const W = width, L = 70, R = width - 55, top = 26, base = height - 28, fs = fontScale;
   const bmax = Math.max(...gmv, ...cost, 1);
   // 轴顶取「好看的整数」（1/2/2.5/5 × 10^n），不再按 10^n 取整导致柱子只占一半高
   const raw = bmax * 1.6;
@@ -69,8 +69,8 @@ export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string
   const bw = Math.min(34, st * 0.2);
   const pts: Array<[number, number, number]> = [];
   return (
-    <svg viewBox={`0 0 ${W} 196`} width="100%" height={200} preserveAspectRatio="xMidYMid meet" role="img" aria-label="月度 GMV、消耗与 ROI">
-      <text x={L} y={12} fontSize={11} className="fill-muted-foreground">
+    <svg viewBox={`0 0 ${W} ${height}`} width="100%" height={height + 4} preserveAspectRatio="xMidYMid meet" role="img" aria-label="月度 GMV、消耗与 ROI">
+      <text x={L} y={12} fontSize={11 * fs} className="fill-muted-foreground">
         <tspan fill="#16675a">■</tspan> GMV　<tspan fill="#5b7fd6">■</tspan> 消耗（左轴）　<tspan fill="#c2560f">●</tspan> ROI（右轴 {rlo.toFixed(1)}–{rhi.toFixed(1)}）
       </text>
       {[0, 0.5, 1].map((f) => {
@@ -78,12 +78,12 @@ export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string
         return (
           <g key={f}>
             <line x1={L} x2={R} y1={y} y2={y} className="stroke-border" strokeWidth={0.7} />
-            <text x={L - 6} y={y + 4} fontSize={10} textAnchor="end" className="fill-muted-foreground">{fmtMoney(gmx * f)}</text>
+            <text x={L - 6} y={y + 4} fontSize={10 * fs} textAnchor="end" className="fill-muted-foreground">{fmtMoney(gmx * f)}</text>
           </g>
         );
       })}
       {[rlo, (rlo + rhi) / 2, rhi].map((v) => (
-        <text key={v} x={R + 6} y={ry(v) + 4} fontSize={10} fill="#c2560f">{v.toFixed(1)}</text>
+        <text key={v} x={R + 6} y={ry(v) + 4} fontSize={10 * fs} fill="#c2560f">{v.toFixed(1)}</text>
       ))}
       {months.map((m, i) => {
         const x = L + i * st + st / 2;
@@ -93,9 +93,9 @@ export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string
           <g key={m}>
             <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a"><title>{`GMV ${fmtMoney(gmv[i])}`}</title></rect>
             <rect x={x + 2} y={base - hc} width={bw} height={hc} rx={2} fill="#5b7fd6" opacity={0.7}><title>{`消耗 ${fmtMoney(cost[i])}`}</title></rect>
-            <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>
-            <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>
-            <text x={x} y={base + 15} fontSize={10.5} textAnchor="middle" className="fill-muted-foreground">{m}</text>
+            <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>
+            <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>
+            <text x={x} y={base + 15 * fs} fontSize={10.5 * fs} textAnchor="middle" className="fill-muted-foreground">{m}</text>
           </g>
         );
       })}
@@ -103,7 +103,7 @@ export function TrendChart({ months, gmv, cost, width = 1240 }: { months: string
       {pts.map((p) => (
         <g key={p[0]}>
           <circle cx={p[0]} cy={p[1]} r={3} fill="#c2560f" />
-          <text x={p[0]} y={p[1] - 7} fontSize={9.5} textAnchor="middle" fill="#c2560f">{p[2].toFixed(2)}</text>
+          <text x={p[0]} y={p[1] - 7} fontSize={9.5 * fs} textAnchor="middle" fill="#c2560f">{p[2].toFixed(2)}</text>
         </g>
       ))}
     </svg>

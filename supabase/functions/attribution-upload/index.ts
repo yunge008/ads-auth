@@ -757,6 +757,17 @@ async function snapshotFinish(
 }
 
 /** 某月最新一次成功的快照。 */
+/** 页面结果缓存（attr_view_cache，migration 20261202120000）；表未建时读写都静默跳过 */
+async function viewCacheGet(db: ReturnType<typeof admin>, key: string, sig: string): Promise<unknown | null> {
+  const { data, error } = await db.from("attr_view_cache").select("sig, payload").eq("key", key).maybeSingle();
+  if (error || !data || (data as { sig: string }).sig !== sig) return null;
+  return (data as { payload: unknown }).payload;
+}
+async function viewCacheSet(db: ReturnType<typeof admin>, key: string, sig: string, payload: unknown) {
+  const { error } = await db.from("attr_view_cache").upsert({ key, sig, payload, built_at: new Date().toISOString() }, { onConflict: "key" });
+  if (error && !/does not exist|schema cache|PGRST205/i.test(error.message)) console.warn("[attr_view_cache]", error.message);
+}
+
 async function latestRun(db: ReturnType<typeof admin>, month: string): Promise<RunMeta | null> {
   const { data, error } = await db
     .from("attribution_runs")
@@ -1366,6 +1377,10 @@ Deno.serve(async (req) => {
     if (action === "novid_creators") {
       const months = (Array.isArray(body.months) ? body.months : [str(body.month)]).map(String).filter((m) => /^\d{4}-\d{2}$/.test(m));
       if (!months.length) throw new Error("months 必填（YYYY-MM）");
+      const nvSig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",");
+      const nvKey = `novid:${[...months].sort().join(",")}`;
+      const nvHit = await viewCacheGet(db, nvKey, nvSig);
+      if (nvHit) return json(nvHit);
       const agg = new Map<string, { country: string; account_name: string; staff: string; gmv: number; cost: number; orders: number }>();
       for (const m of months) {
         const run = await latestRun(db, m);
@@ -1389,7 +1404,9 @@ Deno.serve(async (req) => {
           if (rows.length < PAGE) break;
         }
       }
-      return json({ rows: [...agg.values()].filter((r) => r.gmv > 0).sort((a, b) => b.gmv - a.gmv) });
+      const nvOut = { rows: [...agg.values()].filter((r) => r.gmv > 0).sort((a, b) => b.gmv - a.gmv) };
+      await viewCacheSet(db, nvKey, nvSig, nvOut);
+      return json(nvOut);
     }
 
     if (action === "unmatched_trend") {
@@ -1403,6 +1420,12 @@ Deno.serve(async (req) => {
           months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
         }
       }
+      // 结果缓存（1202.462）：按 12 个月各自最新快照 id 作签名，快照没变就直接返回上次算好的结果
+      // ——快照只在每晚 23:30 / 手动重算时变，白天打开页面不再现算（原来每次 1 分钟+）
+      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",");
+      const cacheKey = `unmatched_trend:${anchorMonth}`;
+      const hit = await viewCacheGet(db, cacheKey, sig);
+      if (hit) return json(hit);
       type Agg = { country: string; account_name: string; byMonth: Map<string, number> };
       const aggMap = new Map<string, Agg>();
       const missingSnapshots: string[] = [];
@@ -1485,7 +1508,9 @@ Deno.serve(async (req) => {
         })
         .filter((r) => r.total > 0)
         .sort((a, b) => b.total - a.total);
-      return json({ months, rows: rowsOut, missing_snapshots: missingSnapshots });
+      const outTrend = { months, rows: rowsOut, missing_snapshots: missingSnapshots };
+      await viewCacheSet(db, cacheKey, sig, outTrend);
+      return json(outTrend);
     }
 
     if (action === "delete") {
