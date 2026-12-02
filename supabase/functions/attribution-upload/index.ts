@@ -1442,13 +1442,26 @@ Deno.serve(async (req) => {
       }
       // 12 个月按并发 3 读（原逐月串行约 1 分钟+）；聚合仍按月份顺序做，结果与串行一致
       type UnmatchedRow = { country: string; account_name: string; name_norm: string; gmv_usd: number };
-      // 并发 3（1202.453：12 个同时跑会把库压满、拖慢同页其他请求）
+      // 并发 2（1202.465 再降：库为 Tiny 档，3 路仍会压满）
+      // 1202.465：每个月的结果按快照 id 单独缓存，且整次请求限时 90 秒——没算完就返回 pending，
+      // 页面再调一次接着算（已算好的月份直接读缓存）。原来 12 个月必须一次算完才写缓存，
+      // 库慢时次次超时、次次从头算，反而把库压得更满。
+      const deadline = Date.now() + 90_000;
+      const pending: string[] = [];
       const perMonth: Array<{ trendMonth: string; rows: UnmatchedRow[] | null }> = [];
       const queue = [...months];
-      const worker = async () => { for (let m = queue.shift(); m; m = queue.shift()) perMonth.push(await loadMonth(m)); };
+      const worker = async () => {
+        for (let m = queue.shift(); m; m = queue.shift()) {
+          if (Date.now() > deadline) { pending.push(m); continue; }
+          perMonth.push(await loadMonth(m));
+        }
+      };
       const loadMonth = async (trendMonth: string) => {
         const run = await latestRun(db, trendMonth);
         if (!run) return { trendMonth, rows: null as UnmatchedRow[] | null };
+        const mKey = `unmatched_month:${trendMonth}`;
+        const mHit = (await viewCacheGet(db, mKey, run.id)) as UnmatchedRow[] | null;
+        if (mHit) return { trendMonth, rows: mHit };
         // 库内直接按 (站点, 归一化昵称) 聚合，不再「取前 5000 条明细」——
         // 一个月的无建联明细有几万条，截断会把长尾整段砍掉，月度数字偏小、跨月还不可比。
         //
@@ -1472,9 +1485,11 @@ Deno.serve(async (req) => {
             if (page.length < PAGE_JSON) break;
           }
         }
+        await viewCacheSet(db, mKey, run.id, rows.filter((r) => num(r.gmv_usd) > 0));
         return { trendMonth, rows };
       };
-      await Promise.all([worker(), worker(), worker()]);
+      await Promise.all([worker(), worker()]);
+      if (pending.length) return json({ months, rows: [], pending, missing_snapshots: [] });
       perMonth.sort((a, b) => months.indexOf(a.trendMonth) - months.indexOf(b.trendMonth));
       for (const { trendMonth, rows } of perMonth) {
         if (!rows) {

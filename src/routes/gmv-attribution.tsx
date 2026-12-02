@@ -213,7 +213,7 @@ function GmvAttributionPage() {
       setReps(ms.map((m) => ({ month: m, ...got[m] })));
       attributionView.patch("user", { month: a });
       setTrendReps(Object.fromEntries(tms.map((m) => [m, got[m]?.summary ?? null])));
-      retry(() => unmatchedTrend(a)).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
+      unmatchedTrend(a).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
       setNovid(null);
       novidCreators(ms).then((r) => setNovid(r.rows)).catch(() => setNovid([]));
       dataPrepApi.targets(a).then((r) => {

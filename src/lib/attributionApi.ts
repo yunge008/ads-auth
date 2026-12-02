@@ -746,12 +746,17 @@ export function novidCreators(months: string[]) {
   );
 }
 
-export function unmatchedTrend(month: string) {
-  return invokeFn<{ months: string[]; rows: UnmatchedTrendRow[] }>(
-    "attribution-upload",
-    { action: "unmatched_trend", month },
-    { timeout: 120000 },
-  );
+/** 服务端每次最多算 90 秒，没算完返回 pending（已算月份已缓存），这里接着调，最多 6 轮（1202.465） */
+export async function unmatchedTrend(month: string) {
+  for (let round = 0; round < 6; round++) {
+    const r = await invokeFn<{ months: string[]; rows: UnmatchedTrendRow[]; pending?: string[] }>(
+      "attribution-upload",
+      { action: "unmatched_trend", month },
+      { timeout: 120000 },
+    );
+    if (!r.pending?.length) return r;
+  }
+  throw new Error("未归因达人仍在计算，稍后刷新");
 }
 
 // ---------- 身份层 / 归属区间预演（attribution-identity-build） ----------

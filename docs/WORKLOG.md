@@ -560,3 +560,4 @@
 2026-12-02 | lovable | [1202.465] 按 main 最新提交（部署时 HEAD `b95d9c6`，工作树干净，函数与 `_shared/` 与仓库逐字节相同）重新部署 `xinpin-tuiguang-calc`，source_sha256 `b751c0942dba764cc957cdd7c18296481850c03902f8ef6f0ff07808da309071`；不带口令 POST {"mode":"compute"} 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1202.464 的回写目标白名单已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰。安全扫描：基础扫描无发现；深度扫描已启动（进行中，结果见安全视图）。 | src/lib/version.ts、docs/WORKLOG.md、docs/PLAN.md
 - 2026-12-03 [lovable] 1203.466 安全修复：staff-sheets 的 replace（改同事姓名/角色/sheet）改为仅管理员可执行，防止有设置权限的普通账号篡改达人归属；已部署 staff-sheets
 - 2026-12-03 [lovable] 1203.467 安全修复：attribution-feishu 人工判定禁止非管理员把达人判给自己（网页判定 403，飞书/批量判定跳过并提示）；已部署 attribution-feishu
+2026-12-02 | claude | [1202.1] 未归因达人仍超时：按月缓存（unmatched_month:<月份>，签名=快照 id）+ 单次请求限时 90 秒、没算完返回 pending 由页面续调（最多 6 轮），并发 3→2，页面去掉失败重试（重试会叠加负载）。实测 2026-12-02 约 23:3x（新加坡）库极慢：只读通道 select 1 用时 48 秒；当晚 23:30 的 10 月快照 1 分钟后 FAILED。需 Lovable 部署 attribution-upload
