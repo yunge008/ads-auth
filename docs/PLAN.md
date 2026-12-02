@@ -20,6 +20,8 @@
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
+
+2026-12-02 核验：`attribution-upload`、`attribution-sync-creators` 已按 main 最新提交重新部署（1202.463，部署时 HEAD `2602b08`；upload 函数源码含 `a56632a`（1202.462 归因 UI/读取提速），sync-creators 源码与 `8150f28`（1202.451）一致；工作树干净、与仓库逐字节相同），source_sha256：upload `652db335`、sync-creators `4b6964eb`；不带口令 POST 均返回 401「未授权：请输入正确的访问密码」，线上应答正常。已点 Publish（发布请求提交至 https://ads-auth.lovable.app，约一分钟，未确认完成）。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰。安全扫描仍有 1 项未解决的严重 finding（`agent_security_v2/lov_finding_e13cb31347b675c5`「Anyone can impersonate a saved account」：migration 里写死的明文口令），本次按要求未处理。
 2026-12-01 核验：归因 5 个 `attribution-feishu`、`attribution-upload`、`attribution-run`、`attribution-sync-creators`、`attribution-identity-build` 已按 main 最新提交重新部署（1201.425，部署时 HEAD `2c922d7`，比 `origin/main` `c67c1a2` 多一个只改自动生成 `types.ts` 的提交；函数与 `_shared/` 和远端逐字节一致），均正常应答（401 鉴权提示）→ 1201.423 的人工白名单代码已上线。migration `20261201150000` **已执行**（见上表该行），顺序无风险。source_sha256：feishu `cfe21375`、upload `b22fc1a2`、run `cc20acc9`、sync-creators `818568b2`、identity-build `717fa08e`。
 
 2026-12-01 核验：`feishu-read-editors` 已按 main 最新提交重新部署（1201.401，部署时 HEAD `2fb58ba`，函数与 `_shared/{feishu,auth,cron,sheetConfig}.ts` 和 `origin/main` 逐字节一致，source_sha256 `bea46202ace29339bf4360e51df9a98e1f0c95507c6f0f9c0966d8f3fcfdfd6a`），正常应答（401 鉴权提示）→ 1130.399 的「发布账号表判官号/自有渠道号」已上线。migration `20261130210000` **已执行**（`co_query2` 函数、`co_own_accounts` 表 7 列均在库）。1201.405 已部署全部 41 个。
