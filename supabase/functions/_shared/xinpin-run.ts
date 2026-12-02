@@ -182,9 +182,18 @@ export async function runXinpin(body: Record<string, unknown>, opt: RunOptions) 
       report[t] = { compared_with: title, cells: cells.length, same: cells.length - diffs.length, diffs };
     }
   } else if (mode === "write" && tables.length) {
-    const tgtRaw = (isCron ? "" : String(body.target_sheet ?? "")) || opt.env("XINPIN_TARGET_SPREADSHEET") || "";
-    if (!tgtRaw) throw new Error("未指定回写目标：传 target_sheet 或配置 env XINPIN_TARGET_SPREADSHEET");
+    // 回写目标只许白名单（1202.463 安全扫描：原来调用方可传任意 target_sheet 写任意飞书表）：
+    // env XINPIN_TARGET_SPREADSHEET（默认目标）+ env XINPIN_TARGET_ALLOW（逗号分隔，可选）
+    const defRaw = opt.env("XINPIN_TARGET_SPREADSHEET") || "";
+    const reqRaw = isCron ? "" : String(body.target_sheet ?? "").trim();
+    const tgtRaw = reqRaw || defRaw;
+    if (!tgtRaw) throw new Error("未配置回写目标：env XINPIN_TARGET_SPREADSHEET");
     const tgtSS = await resolveToken(token, tgtRaw);
+    if (reqRaw) {
+      const allowRaw = [defRaw, ...(opt.env("XINPIN_TARGET_ALLOW") || "").split(",")].map((x) => x.trim()).filter(Boolean);
+      const allow = await Promise.all(allowRaw.map((x) => resolveToken(token, x).catch(() => "")));
+      if (!allow.includes(tgtSS)) throw new Error("target_sheet 不在回写白名单（env XINPIN_TARGET_SPREADSHEET / XINPIN_TARGET_ALLOW）");
+    }
     if (tgtSS === SOURCE_TOKEN && !allowSource) {
       throw new Error("拒绝写源表「达人建联登记表」：如确需写入，confirm_source_write 填源表 token");
     }
