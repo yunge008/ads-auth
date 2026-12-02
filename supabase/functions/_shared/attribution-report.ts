@@ -182,8 +182,8 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   // 5) 达人登记动作时间线：站点交接要按「新 BD 何时真正接手这个达人」判定，
   //    光有交接日不够，得知道 toBd 对这个具体达人在交接日之后有没有动过手。
   const creatorActions: CreatorActions = new Map();
-  // 达人 × BD 回收过素材（登记过 VID，全部历史）：交接后归属落到新 BD 时判「无素材」用
-  const creatorRecovered = new Set<string>();
+  // 达人 × BD 第一次回收素材的日期（登记 VID 的最早日期）：引擎按快照月末判「无素材」
+  const creatorRecovered = new Map<string, string>();
   {
     const rows = await pageAll<{
       staff_name: string;
@@ -212,9 +212,21 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
         for (const k of ks) if (!parent.has(k)) parent.set(k, k);
         if (ks.length === 2) { const a = find(ks[0]), b = find(ks[1]); if (a !== b) parent.set(a, b); }
       }
-      const roots = new Set<string>();
-      for (const r of bdRows) if (r.vid) for (const k of nodes(r)) roots.add(find(k));
-      for (const k of parent.keys()) if (roots.has(find(k))) creatorRecovered.add(k);
+      // root → 最早 VID 登记日期（"" = 有 VID 但没日期，视为一直回收过）
+      const first = new Map<string, string>();
+      for (const r of bdRows) {
+        if (!r.vid) continue;
+        const d = r.register_date ?? r.sample_date ?? "";
+        for (const k of nodes(r)) {
+          const root = find(k);
+          const cur = first.get(root);
+          if (cur === undefined || d < cur) first.set(root, d);
+        }
+      }
+      for (const k of parent.keys()) {
+        const d = first.get(find(k));
+        if (d !== undefined) creatorRecovered.set(k, d);
+      }
     }
     for (const r of rows) {
       const date = r.register_date ?? r.sample_date;

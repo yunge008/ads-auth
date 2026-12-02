@@ -195,11 +195,20 @@ export type AttrContext = {
   /** 自有账号（co_own_accounts），key = identityKey(站点, 归一化昵称/用户名)；没归到人的这类行进 OWN 桶 */
   ownAccounts?: Set<string>;
   /**
-   * 达人 × BD 是否回收过素材：key = identityKey(站点, 归一化昵称/用户名) + "\u001f" + BD 名，
-   * 该 BD 在这个达人上登记过 VID 就在集合里（全部历史）。站点交接后归属落到新 BD 时用它判「无素材」；不传 = 交接后不判。
+   * 达人 × BD 第一次回收素材（登记 VID）的日期：key = identityKey(站点, 归一化昵称/用户名) + "\u001f" + BD 名，
+   * 值 = 最早的 VID 登记日期（"" = 登记行没有日期，视为一直回收过）。不在表里 = 从没回收过。
+   * 判「无素材」只看截至本月月末（ctx.month）：之后的回收不改变以前月份（负责人 2026-12-01）。
+   * 不传 = 退回 ownership.recovered（同步时的全历史标记，交接后不判）。
    */
-  creatorRecovered?: Set<string>;
+  creatorRecovered?: Map<string, string>;
 };
+
+/** 该 BD 截至 cutoff（含）是否回收过这个达人；日期为空的 VID 登记视为一直回收过 */
+export function recoveredBy(m: Map<string, string>, key: string, cutoff: string | null): boolean {
+  const d = m.get(key);
+  if (d === undefined) return false;
+  return !d || !cutoff || d <= cutoff;
+}
 
 // ---------- 人工白名单（2026-12-01，负责人要求：最高优先级） ----------
 
@@ -903,6 +912,12 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     newAliasMap.set(scoped, { bd, country });
   }
 
+  /** 回收判定截止日：行所属月份（没有则快照月份）月末；都没有时用 asOfDate；再没有 = 不限 */
+  const recoveryCutoff = (row: AttrInputRow): string | null => {
+    const m = row.month || ctx.month;
+    return m ? `${m}-31` : ctx.asOfDate ?? null;
+  };
+
   /** 没归到人：图片/直播 → OTHER（图片/直播）；自有账号的视频 → OWN（未归因自有素材）；其余 → UNMATCHED（未建联达人） */
   const unmatchedBucket = (row: AttrInputRow): Bucket => {
     if (row.creativeType === "image" || row.creativeType === "live") return "OTHER";
@@ -964,11 +979,11 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       const h = applyHandover(rec.bd, c, norm, postedAt, ctx.handovers.get(c), ctx.creatorActions);
       if (wlExcluded(excluded, h.bd)) continue;
       // 建联归属的 BD 只发样没回收过素材 → 照常归他，但单列为「达人归因（无素材）」
-      // 只看「当前归属 BD」本人：交接后落到新 BD → 看新 BD 对这个达人是否登记过 VID（全部历史）
+      // 只看「当前归属 BD」本人（交接后 = 新 BD），且只看截至本月月末有没有登记过 VID：之后的回收不改以前月份
       const novid = mt === "REGISTRY" &&
-        (h.bd === rec.bd
-          ? (rec as OwnershipRecord).recovered === false
-          : !!ctx.creatorRecovered && !ctx.creatorRecovered.has(`${identityKey(c, norm)}\u001f${h.bd}`));
+        (ctx.creatorRecovered
+          ? !recoveredBy(ctx.creatorRecovered, `${identityKey(c, norm)}\u001f${h.bd}`, recoveryCutoff(row))
+          : h.bd === rec.bd && (rec as OwnershipRecord).recovered === false);
       const mt2: MatchType = novid ? "REGISTRY_NOVID" : mt;
       picked = { matchType: mt2, country: c, finalBd: h.bd, applied: h.applied, transferDate: h.transferDate ?? null, handover: h.handover ?? null };
       break;
