@@ -7,6 +7,7 @@
 //
 // 跑法（仓库根目录）：
 //   deno test supabase/functions/_shared/attribution.test.ts
+import { recoveryDate } from "./attribution-report.ts";
 import {
   type AttrContext,
   type AttrInputRow,
@@ -853,4 +854,14 @@ Deno.test("交接 4 案例（负责人 2026-12-01）+ 回收不改以前月份",
   assertEquals(f(run("2026-08", ["2026-07-10"], "2026-09-15")), "BD2/REGISTRY_NOVID"); // ④ 9 月才回收：8 月仍是无素材（重算也不变）
   assertEquals(f(run("2026-09", ["2026-07-10"], "2026-09-15")), "BD2/REGISTRY"); // 9 月起正常
   assertEquals(f(run("2026-08", null, undefined, "2026-10-01")), "BD1/REGISTRY_NOVID"); // 未交接同理：BD1 10 月才回收，8 月仍无素材
+});
+
+Deno.test("回收日期：没填登记日期用发样日期，但不早于 VID 发布日；都没有用发布日；VID 解不出且无日期 → 不算", () => {
+  const vid = "7672371522777907200"; // 发布日 2026-08-10（UTC）
+  assertEquals(recoveryDate("2026-09-01", "2026-01-01", vid), "2026-09-01");
+  assertEquals(recoveryDate(null, "2026-01-01", vid), "2026-08-10"); // 发样早于发布 → 取发布日
+  assertEquals(recoveryDate(null, "2026-08-20", vid), "2026-08-20");
+  assertEquals(recoveryDate(null, null, vid), "2026-08-10");
+  assertEquals(recoveryDate(null, null, "123"), null);
+  assertEquals(recoveryDate(null, "2026-03-01", "123"), "2026-03-01");
 });

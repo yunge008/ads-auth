@@ -20,6 +20,7 @@ import {
   identityKey,
   normalizeCreativeType,
   normalizeName,
+  vidToPostedAt,
   buildWhitelistIndex,
   whitelistKey,
   type WhitelistRule,
@@ -86,6 +87,15 @@ export type AttrContextScope = {
     vid_map: Array<{ vid: string; staff_name: string; source_type: string; country: string }>;
   };
 };
+
+/** VID 登记行的回收日期（见 loadAttrContext 里的说明）；null = 无法确定，不算回收 */
+export function recoveryDate(register: string | null, sample: string | null, vid: string): string | null {
+  if (register) return register;
+  const posted = vidToPostedAt(vid);
+  const pd = posted ? posted.toISOString().slice(0, 10) : null;
+  if (sample && pd) return sample > pd ? sample : pd;
+  return sample ?? pd;
+}
 
 export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextScope): Promise<AttrContext> {
   const only = scope?.country;
@@ -212,11 +222,14 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
         for (const k of ks) if (!parent.has(k)) parent.set(k, k);
         if (ks.length === 2) { const a = find(ks[0]), b = find(ks[1]); if (a !== b) parent.set(a, b); }
       }
-      // root → 最早 VID 登记日期（"" = 有 VID 但没日期，视为一直回收过）
+      // root → 最早回收日期。回收日期 = 登记日期；没填登记日期 → 用 B 列发样日期，但不早于该 VID 的发布日
+      // （VID 高 32 位，UTC 日期；视频发布前不可能回收 → 不无限回溯）；两样都没有 → 只用发布日；仍没有 → 这行不算回收
+      // （负责人 2026-12-02）
       const first = new Map<string, string>();
       for (const r of bdRows) {
         if (!r.vid) continue;
-        const d = r.register_date ?? r.sample_date ?? "";
+        const d = recoveryDate(r.register_date, r.sample_date, r.vid);
+        if (!d) continue;
         for (const k of nodes(r)) {
           const root = find(k);
           const cur = first.get(root);
