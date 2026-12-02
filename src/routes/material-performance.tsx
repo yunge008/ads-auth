@@ -264,8 +264,23 @@ function Expander({ open, onClick, label }: { open: boolean; onClick: () => void
 
 /* ---------------- 站点 TAB ---------------- */
 
+/** 下钻每页行数：让「站点行 + 展开的下钻行」在一屏内放下（1203.474 负责人定）；按窗口高度估算 */
+function useFitSize(siteRows: number) {
+  const calc = () => (typeof window === "undefined" ? PAGE : Math.max(5, Math.min(40, Math.floor((window.innerHeight - 140 - siteRows * 30 - 90) / 34))));
+  const [n, setN] = React.useState(calc);
+  React.useEffect(() => {
+    const h = () => setN(calc());
+    h();
+    window.addEventListener("resize", h);
+    return () => window.removeEventListener("resize", h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteRows]);
+  return n;
+}
+
 function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[]; total?: Metrics; loading: boolean; base: Record<string, unknown>; nonce: number }) {
   const [open, setOpen] = React.useState<string | null>(null);
+  const fit = useFitSize(rows.length);
   return (
     <div className="rounded-lg border">
       {/* table-fixed：10 列等宽均匀分布（1202.453）；展开行用 colSpan 不受影响 */}
@@ -288,7 +303,7 @@ function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[
                 <td className="text-right">{r.orders ? fmtMoney(r.gmv / r.orders) : "—"}</td>
               </tr>
               {open === r.k && (
-                <tr className="border-t bg-muted/20"><td colSpan={10} className="p-2"><SiteDrill site={r.k} base={base} nonce={nonce} /></td></tr>
+                <tr className="border-t bg-muted/20"><td colSpan={10} className="p-2"><SiteDrill site={r.k} base={base} nonce={nonce} size={fit} /></td></tr>
               )}
             </React.Fragment>
           ))}
@@ -301,7 +316,7 @@ function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[
 
 type Drill = "campaign" | "creator" | "vid";
 const DRILL_LABEL: Record<Drill, string> = { campaign: "广告组", creator: "达人", vid: "素材" };
-function SiteDrill({ site, base, nonce }: { site: string; base: Record<string, unknown>; nonce: number }) {
+function SiteDrill({ site, base, nonce, size }: { site: string; base: Record<string, unknown>; nonce: number; size: number }) {
   const [d, setD] = React.useState<Drill>("campaign");
   const body = { ...base, countries: [site], view: d };
   const res = useView<ListResp<CampaignRow & CreatorRow & ItemRow>>(body, nonce);
@@ -311,24 +326,24 @@ function SiteDrill({ site, base, nonce }: { site: string; base: Record<string, u
         {(Object.keys(DRILL_LABEL) as Drill[]).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{DRILL_LABEL[k]}</button>
         ))}
-        {d === "campaign" && <Help label="广告组说明" text={["按监控规则页的组商品列表把商品归组（商品换组前的数据也算到现组）", "不在任何指定商品组的商品 → 该广告户全店组", "只覆盖监控规则「设置」里开了的站点"]} />}
+        {d === "campaign" && <Help label="广告组说明" text={["全部组（含已关闭）：达人出单同步时记下每行所属组", "12-03 之前同步的日期没有组 id → 按监控规则页的组商品列表推算，推不出的归「未匹配到组」", "一个素材×商品落在多个组时，归花费最大的组"]} />}
       </div>
       {res.error ? (
         <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
       ) : res.data?.error ? (
         <div className="px-3 py-4 text-xs text-destructive">{res.data.error}</div>
       ) : d === "campaign" ? (
-        <CampaignTable resp={res.data} loading={res.loading} />
+        <CampaignTable resp={res.data} loading={res.loading} size={size} />
       ) : d === "creator" ? (
-        <CreatorTable resp={res.data} loading={res.loading} />
+        <CreatorTable resp={res.data} loading={res.loading} size={size} site={site} base={base} nonce={nonce} />
       ) : (
-        <ItemTable kind="vid" resp={res.data} loading={res.loading} end={String(base.end)} base={base} nonce={nonce} nested />
+        <ItemTable kind="vid" resp={res.data} loading={res.loading} end={String(base.end)} base={base} nonce={nonce} nested size={size} />
       )}
     </div>
   );
 }
 
-function CampaignTable({ resp, loading }: { resp: ListResp<CampaignRow> | null; loading: boolean }) {
+function CampaignTable({ resp, loading, size }: { resp: ListResp<CampaignRow> | null; loading: boolean; size: number }) {
   const [page, setPage] = React.useState(0);
   const rows = resp?.rows ?? [];
   return (
@@ -338,13 +353,13 @@ function CampaignTable({ resp, loading }: { resp: ListResp<CampaignRow> | null; 
           <tr><th className={`${TH} text-left`}>广告组</th><MetricHeads vids /><th className={`${TH} text-right`}>商品</th></tr>
         </thead>
         <tbody>
-          {rows.slice(page * PAGE, (page + 1) * PAGE).map((r) => (
+          {rows.slice(page * size, (page + 1) * size).map((r) => (
             <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
               <td className="max-w-[26rem]">
                 <div className="truncate font-medium" title={r.name ?? ""}>{r.k === "none" ? "未匹配到组" : r.name || r.k}</div>
                 {r.k !== "none" && (
                   <div className="truncate text-[11px] text-muted-foreground">
-                    {r.specific_type === "ALL" ? "全店" : "指定商品"}{r.status && r.status !== "ENABLE" ? ` · ${r.status}` : ""}{r.roas_bid ? ` · 目标 ${r.roas_bid}` : ""} · {r.adv_name ?? ""} · <span className="font-mono">{r.k}</span>
+                    {r.specific_type === "ALL" ? "全店" : r.specific_type ? "指定商品" : ""}{r.status && r.status !== "ENABLE" ? ` · ${r.status}` : ""}{r.roas_bid ? ` · 目标 ${r.roas_bid}` : ""} · {r.adv_name ?? ""} · <span className="font-mono">{r.k}</span>
                   </div>
                 )}
               </td>
@@ -355,13 +370,14 @@ function CampaignTable({ resp, loading }: { resp: ListResp<CampaignRow> | null; 
           {!rows.length && <tr><td colSpan={9} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
         </tbody>
       </table>
-      <Pager page={page} total={rows.length} setPage={setPage} />
+      <Pager page={page} total={rows.length} setPage={setPage} size={size} />
     </>
   );
 }
 
-function CreatorTable({ resp, loading }: { resp: ListResp<CreatorRow> | null; loading: boolean }) {
+function CreatorTable({ resp, loading, size, site, base, nonce }: { resp: ListResp<CreatorRow> | null; loading: boolean; size: number; site: string; base: Record<string, unknown>; nonce: number }) {
   const [page, setPage] = React.useState(0);
+  const [open, setOpen] = React.useState<string | null>(null);
   const rows = resp?.rows ?? [];
   return (
     <>
@@ -370,21 +386,44 @@ function CreatorTable({ resp, loading }: { resp: ListResp<CreatorRow> | null; lo
           <tr><th className={`${TH} text-left`}>达人</th><MetricHeads vids /></tr>
         </thead>
         <tbody>
-          {rows.slice(page * PAGE, (page + 1) * PAGE).map((r) => (
-            <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
-              <td className="max-w-[22rem]">
-                <div className="truncate font-medium">{r.k === "#card" ? "商品卡" : r.k === "#unknown" ? "未识别达人" : r.name || r.k}</div>
-                {!r.k.startsWith("#") && <div className="truncate text-[11px] text-muted-foreground">@{r.k}</div>}
-              </td>
-              <MetricCells m={r} vids />
-            </tr>
+          {rows.slice(page * size, (page + 1) * size).map((r) => (
+            <React.Fragment key={r.k}>
+              <tr className="cursor-pointer border-t hover:bg-muted/40 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setOpen(open === r.k ? null : r.k)}>
+                <td className="max-w-[22rem]">
+                  <div className="flex items-start">
+                    <Expander open={open === r.k} onClick={() => setOpen(open === r.k ? null : r.k)} label={`展开 ${r.name || r.k} 的素材`} />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">{r.k === "#card" ? "商品卡" : r.k === "#unknown" ? "未识别达人" : r.name || r.k}</div>
+                      {!r.k.startsWith("#") && <div className="truncate text-[11px] text-muted-foreground">@{r.k}</div>}
+                    </div>
+                  </div>
+                </td>
+                <MetricCells m={r} vids />
+              </tr>
+              {open === r.k && (
+                <tr className="border-t bg-muted/20"><td colSpan={8} className="p-2"><CreatorVids creator={r.k} site={site} base={base} nonce={nonce} /></td></tr>
+              )}
+            </React.Fragment>
           ))}
           {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
         </tbody>
       </table>
-      <Pager page={page} total={rows.length} setPage={setPage} />
+      <Pager page={page} total={rows.length} setPage={setPage} size={size} />
       {resp && <Truncated shown={rows.length} total={resp.row_count} />}
     </>
+  );
+}
+
+/** 达人 → 素材：取该站点素材列表（同一份缓存）按达人用户名过滤；素材列表只含该站点 GMV 前 500 个素材 */
+function CreatorVids({ creator, site, base, nonce }: { creator: string; site: string; base: Record<string, unknown>; nonce: number }) {
+  const res = useView<ListResp<ItemRow>>({ ...base, countries: [site], view: "vid" }, nonce);
+  const rows = (res.data?.rows ?? []).filter((r) => (creator === "#card" ? r.k === "-1" : creator === "#unknown" ? r.k !== "-1" && !r.handle : r.handle === creator));
+  const resp = res.data ? { ...res.data, rows, row_count: rows.length } : null;
+  return (
+    <div className="overflow-x-auto rounded-md border bg-background [&_th]:static">
+      {res.error ? <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
+        : <ItemTable kind="vid" resp={resp} loading={res.loading} end={String(base.end)} base={base} nonce={nonce} nested />}
+    </div>
   );
 }
 
@@ -410,14 +449,14 @@ function PidCell({ r }: { r: ItemRow }) {
   );
 }
 
-function ItemTable({ kind, resp, loading, end, base, nonce, nested = false }: {
-  kind: "vid" | "spu"; resp: ListResp<ItemRow> | null; loading: boolean; end: string; base: Record<string, unknown>; nonce: number; nested?: boolean;
+function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size: sizeProp }: {
+  kind: "vid" | "spu"; resp: ListResp<ItemRow> | null; loading: boolean; end: string; base: Record<string, unknown>; nonce: number; nested?: boolean; size?: number;
 }) {
   const [page, setPage] = React.useState(0);
   const [open, setOpen] = React.useState<string | null>(null);
   const rows = resp?.rows ?? [];
   React.useEffect(() => { setPage(0); setOpen(null); }, [resp]);
-  const size = nested ? PAGE : 50;
+  const size = sizeProp ?? (nested ? PAGE : 50);
   const cols = 13;
   const site = (r: ItemRow) => (r.sites > 1 ? `${r.sites} 个站点` : r.country);
   return (

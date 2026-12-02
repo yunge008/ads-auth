@@ -190,6 +190,8 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
       orders: number;
       imps: number;
       clicks: number;
+      cid: string;
+      cidCost: number;
     }
   >();
   let currency = "";
@@ -224,7 +226,13 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
         const spu = String(d.item_group_id ?? "");
         if (!vid || !spu) continue;
         const k = `${vid}|${spu}`;
-        const x = out.get(k) ?? { vid, spu, cost: 0, gmv: 0, orders: 0, imps: 0, clicks: 0 };
+        const x = out.get(k) ?? { vid, spu, cost: 0, gmv: 0, orders: 0, imps: 0, clicks: 0, cid: "", cidCost: -1 };
+        // 同一 素材×商品 落在多个组时，记花费最大的那个组（1203.474）
+        const c0 = cents(m.cost);
+        if (c0 > x.cidCost) {
+          x.cid = String(d.campaign_id ?? "");
+          x.cidCost = c0;
+        }
         x.cost += cents(m.cost);
         x.gmv += cents(m.gross_revenue);
         x.orders += num(m.orders);
@@ -301,10 +309,21 @@ export async function syncAll(
         let lastErr = "";
         for (const token of tokens) {
           try {
-            ctx = {
-              token,
-              campaigns: (await fetchCampaigns(token, adv.advertiser_id, ttGet)).map((c) => c.id),
-            };
+            const list = await fetchCampaigns(token, adv.advertiser_id, ttGet);
+            ctx = { token, campaigns: list.map((c) => c.id) };
+            // 组名 / 状态（全部组，含已关闭）→ co_campaign，GMV Max 日报「广告组」用；表未建时忽略
+            if (list.length)
+              await db.from("co_campaign").upsert(
+                list.map((c) => ({
+                  advertiser_id: adv.advertiser_id,
+                  campaign_id: c.id,
+                  country: adv.country,
+                  name: c.name,
+                  status: c.operation_status,
+                  seen_at: new Date().toISOString(),
+                })),
+                { onConflict: "advertiser_id,campaign_id" },
+              );
             break;
           } catch (e) {
             lastErr = (e as Error).message;
@@ -325,20 +344,23 @@ export async function syncAll(
         .eq("advertiser_id", adv.advertiser_id);
       if (de) throw new Error(de.message);
       for (const part of chunk(rows, 1000)) {
-        const { error: ie } = await db.from("co_daily").insert(
-          part.map((x) => ({
-            stat_date: day,
-            advertiser_id: adv.advertiser_id,
-            vid: x.vid,
-            spu: x.spu,
-            country: adv.country,
-            cost_c: x.cost,
-            gmv_c: x.gmv,
-            orders: x.orders,
-            imps: x.imps,
-            clicks: x.clicks,
-          })),
-        );
+        const recs = part.map((x) => ({
+          stat_date: day,
+          advertiser_id: adv.advertiser_id,
+          vid: x.vid,
+          spu: x.spu,
+          country: adv.country,
+          cost_c: x.cost,
+          gmv_c: x.gmv,
+          orders: x.orders,
+          imps: x.imps,
+          clicks: x.clicks,
+          campaign_id: x.cid || null,
+        }));
+        let { error: ie } = await db.from("co_daily").insert(recs);
+        // migration 20261203140000 未执行（无 campaign_id 列）→ 不带组 id 再写一次
+        if (ie && /campaign_id/i.test(ie.message))
+          ({ error: ie } = await db.from("co_daily").insert(recs.map(({ campaign_id: _c, ...r }) => r)));
         if (ie) throw new Error(ie.message);
       }
       state.last_ok_at = new Date().toISOString();

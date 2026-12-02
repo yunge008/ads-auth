@@ -567,3 +567,4 @@
 2026-12-03 | claude | [1203.471] ①未归因达人 HTTP 546：汇总改在库里做——新表 attr_unmatched_month（每个快照一次性预汇总 站点×归一化昵称→GMV，口径同 attribution_run_unmatched_by_creator_json）+ 库函数 attr_unmatched_fill / attr_unmatched_trend（migration 20261203120000）；快照完成即填；页面缺的月份逐个补、限时 90 秒续调（最多 14 轮）②归因结果：离职同事收进最后一行「其他（离职 N 人）」，点开才显示
 2026-12-03 | lovable | [1203.472] 按 main 最新提交（HEAD 90a37ee）重新部署 attribution-upload（source_sha256 a611af1a，不带口令 POST 返回 401 正常）；已点 Publish（设置页「定时任务」服务端路由 cron-overview 随发布生效）。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰
 2026-12-03 | claude | [1203.473] 归因结果同事表：「其他」= 离职同事 + 未归因达人 / 未归因自有素材 / 商品卡 / 图片/直播（点开显示），末行「合计」= 全部广告 GMV；右栏未归因达人 / 无素材达人改分页，每页行数按左栏高度算（不出滚动条）
+2026-12-03 | claude | [1203.474] GMV Max 日报：①广告组改真实组（含已关闭）：达人出单同步把每行所属组写进 co_daily.campaign_id（同一素材×商品多组取花费最大），全部组名/状态存 co_campaign；gmv_daily_view 优先用组 id，旧行退回按 gmm_campaign 推算（migration 20261203140000；列未建时同步自动不带组 id 写入，不中断）②站点下钻分页按窗口高度算，站点行 + 下钻行一屏放下 ③达人下钻可展开到素材（取该站点素材列表按用户名过滤，含 GMV 前 500 个素材）。需 Publish（同步在服务端路由）
