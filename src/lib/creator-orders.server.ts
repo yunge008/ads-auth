@@ -66,6 +66,14 @@ export function sgDate(offset = 0, base = Date.now()): string {
  * 定时一轮要刷哪几天（负责人 2026-11-27，时间均按新加坡时间，按本轮开始时刻算，跨零点不变）：
  * 今天每小时；昨天在 0/6/12/18 点那一轮；前天在 6/18 点那一轮（花费最多晚到约 11 小时）。
  */
+/** 回补日期：bf_to 往前到 bf_from（新→旧） */
+export function backfillDays(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let t = Date.parse(`${to}T00:00:00Z`); t >= Date.parse(`${from}T00:00:00Z`); t -= 86400_000)
+    out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
 export function cycleDays(cycleIso: string): string[] {
   const t = Date.parse(cycleIso);
   const h = new Date(t + 8 * 3600_000).getUTCHours();
@@ -248,7 +256,7 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
 /** 按 advertiser_id 顺序逐户同步；到 deadline 返回 next（下一户的序号），调用方从 next 续跑；全部完成 next=null。 */
 export async function syncAll(
   db: SupabaseClient,
-  opts: { days?: string[]; deadline: number; only?: string[]; start?: number; skipAt?: number },
+  opts: { days?: string[]; deadline: number; only?: string[]; start?: number; skipAt?: number; backfill?: boolean },
 ) {
   // 最小步 = 广告户 × 天（大户单日数据量大，整户跑可能超过单次请求时长）；cursor = 步序号
   // 只查「当天启用」的广告户（负责人 2026-11-27）：co_adv_active 记 广告户 × 新加坡日期。
@@ -259,7 +267,7 @@ export async function syncAll(
     .select("advertiser_id,country,shop_id,advertiser_name,active");
   if (error) throw new Error(error.message);
   const all = (advRows ?? []) as (Adv & { active: boolean | null })[];
-  if (!opts.start) {
+  if (!opts.start && !opts.backfill) {
     const today = sgDate(0);
     const marks = all
       .filter((a) => a.active)
@@ -284,9 +292,13 @@ export async function syncAll(
   const advs = all
     .filter((a) => a.shop_id && (!opts.only || opts.only.includes(a.advertiser_id)))
     .sort((a, b) => a.advertiser_id.localeCompare(b.advertiser_id));
+  // 回补（1203.476）：不看「当天启用」（历史日期没有启用记录，且换户前的旧户当时在投），全部有店铺的户都查
   const units = advs.flatMap((adv) =>
-    days.filter((day) => activeOn.has(`${adv.advertiser_id}|${day}`)).map((day) => ({ adv, day })),
+    days
+      .filter((day) => opts.backfill || activeOn.has(`${adv.advertiser_id}|${day}`))
+      .map((day) => ({ adv, day })),
   );
+  const deadAdv = new Set<string>(); // 回补时取不到组列表（无授权 / 已删）的户，本次请求内跳过它其余日期
   const report: { advertiser: string; day: string; rows?: number; error?: string }[] = [];
   const campCache = new Map<string, { token: string; campaigns: string[] }>();
   for (let i = opts.start ?? 0; i < units.length; i++) {
@@ -299,6 +311,10 @@ export async function syncAll(
       last_run_at: new Date().toISOString(),
     };
     const name = adv.advertiser_name ?? adv.advertiser_id;
+    if (opts.backfill && deadAdv.has(adv.advertiser_id)) {
+      report.push({ advertiser: name, day, error: "无授权，跳过" });
+      continue;
+    }
     try {
       if (opts.skipAt === i)
         throw new Error(`${day} 连续两次未跑完（单次请求超时），已跳过，下一轮重试`);
@@ -373,8 +389,10 @@ export async function syncAll(
     } catch (e) {
       state.last_error = `${day}：${(e as Error).message}`.slice(0, 500);
       report.push({ advertiser: name, day, error: state.last_error as string });
+      if (opts.backfill && !campCache.has(adv.advertiser_id)) deadAdv.add(adv.advertiser_id);
     }
-    await db.from("co_state").upsert(state, { onConflict: "advertiser_id" });
+    // 回补不写 co_state（那是页面「同步状态」，只反映日常同步）
+    if (!opts.backfill) await db.from("co_state").upsert(state, { onConflict: "advertiser_id" });
   }
   return { report, next: null as number | null, total: units.length };
 }

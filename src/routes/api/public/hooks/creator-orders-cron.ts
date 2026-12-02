@@ -4,7 +4,7 @@
 // 刷哪几天见 cycleDays（新加坡时间：今天每小时、昨天每 6 小时、前天 6/18 点）；只查当天启用的户（co_adv_active）。
 import { createFileRoute } from "@tanstack/react-router";
 import { isCronCaller } from "@/lib/cron-caller.server";
-import { adminDb, cycleDays, enrichNames, syncAll } from "@/lib/creator-orders.server";
+import { adminDb, backfillDays, cycleDays, enrichNames, syncAll } from "@/lib/creator-orders.server";
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -66,6 +66,40 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
               sync_tries: 0,
             })
             .eq("id", 1);
+          // 历史回补（1203.476，负责人定补 90 天）：本小时日常同步做完后，用达人出单自己的分钟槽
+          // （:00–:14、:30–:44，API_RATE_LIMITS §7.2）逐户×天补；与日常同步同一路串行，不叠加 BC 报表调用。
+          // 进度在 co_settings.bf_*（migration 20261203180000）；列未建时整段跳过。
+          const minute = new Date().getUTCMinutes();
+          if (syncCursor == null && (minute < 15 || (minute >= 30 && minute < 45)) && Date.now() < deadline - 3000) {
+            const { data: bf, error: be } = await db
+              .from("co_settings")
+              .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors")
+              .eq("id", 1)
+              .maybeSingle();
+            if (!be && bf?.bf_cursor != null && bf.bf_from && bf.bf_to) {
+              const tries = (bf.bf_tries as number | null) ?? 0;
+              await db.from("co_settings").update({ bf_tries: tries + 1 }).eq("id", 1);
+              const r = await syncAll(db, {
+                days: backfillDays(String(bf.bf_from), String(bf.bf_to)),
+                deadline,
+                start: bf.bf_cursor as number,
+                skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
+                backfill: true,
+              });
+              const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
+              await db
+                .from("co_settings")
+                .update({
+                  bf_cursor: r.next,
+                  bf_tries: 0,
+                  bf_total: r.total,
+                  bf_updated_at: new Date().toISOString(),
+                  bf_errors: errs ? (((bf as { bf_errors?: number }).bf_errors ?? 0) + errs) : undefined,
+                })
+                .eq("id", 1);
+              step = { step, backfill: { done: r.next == null ? r.total : r.next, total: r.total, errors: errs } };
+            }
+          }
           return jsonRes({
             ok: true,
             ms: Date.now() - started,
