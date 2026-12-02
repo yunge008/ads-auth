@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-02（1202.448）
+最后更新：2026-12-02（1202.449）
 
 ---
 
@@ -32,7 +32,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G13 | 人工归因白名单（1201.423） | 🔧 | ✅ SQL 已执行、5 函数已部署（Lovable 1201.425） |
 | G14 | 12-01 改版（1201.426–430）：跑 `20261201180000_gmv_daily_agg.sql` + Lovable 部署 9 个函数（attribution-feishu / -upload / -run / -sync-creators / -identity-build、feishu-read-bd-vids、feishu-read-connection-stats、connection-stats-query、新 gmv-max-daily）+ Publish；之后：同步 GMV 目标、白名单从飞书同步、重算 2026-05/08/09/10（01–04 可选） | 🔧 SQL + Lovable + 页面操作 | ⚠️ 待执行 |
 | G15 | 12-01 UI 批（1201.440–441）：①跑 `20261130130000_gmv_max_monitor.sql`（监控规则页报 gmm_settings 不存在 = 未执行；GMV Max 日报「广告组」下钻也依赖它）②跑 `20261201220000_gmv_daily_view.sql` ③Lovable 部署 `gmv-max-daily`、`attribution-upload`（未归因达人 12 个月并行读）| 🔧 SQL + Lovable | ⚠️ 待执行；VID 标题无数据源（co_vid 未存标题）🙋 是否让达人出单同步顺带存标题 |
-| G16 | 归因口径 6 条（1201.444）+ 1201.434/436/439 尚未部署：Lovable 部署 `attribution-feishu` / `attribution-upload` / `attribution-run` / `attribution-sync-creators` / `attribution-identity-build` / `feishu-read-editors` + Publish；之后「同步全部并重算」2026-05～10（无素材拆分要先同步达人登记）。1201.446 补：交接后无素材判定昵称/用户名都认；1202.447 补：无素材只看截至当月月末（同上 5 个 attribution 函数） | 🔧 Lovable + 页面操作 | ⚠️ 待执行 |
+| G16 | 归因口径 6 条（1201.444）+ 1201.434/436/439 尚未部署：Lovable 部署 `attribution-feishu` / `attribution-upload` / `attribution-run` / `attribution-sync-creators` / `attribution-identity-build` / `feishu-read-editors` + Publish；之后「同步全部并重算」2026-05～10（无素材拆分要先同步达人登记）。1201.446 补：交接后无素材判定昵称/用户名都认；1202.447 补：无素材只看截至当月月末；1202.449 补：没填登记日期的 VID 用发样日期、不早于 VID 发布日（同上 5 个 attribution 函数） | 🔧 Lovable + 页面操作 | ⚠️ 待执行 |
 | G17 | 安全扫描（1202.448）：`tts-sync-cron` 口令未校验即返回店铺名、非管理员可改汇率 → 已修，需 Publish + Lovable 部署 `attribution-upload`；`tts-p0-probe` 管理员发达人私信 🙋 保留/下线待定；migration 明文 secret 已轮换（G4），扫描标已处理 | 🔧 Lovable + Publish | ⚠️ 待部署 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
@@ -101,7 +101,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | — | 10 月归因快照 vs 飞书「BD剪辑月销售表现」（spODDB） | ✅ 全站合计完全一致（68,530.64 / 238,886.85 / 43,205）；商品卡、王诗蔓、邹婷、图片直播逐项一致。⚠️ BD 间分配不同：系统未建联 +6,322、离职小梁/Dandy remo/子轩为 0、阿南 MX-AR/MX-NE/TH 未归入等，待逐条查规则差异。负责人：阿木 10 月 28,960 属正常（公共池未认领 / VID 强归因） |
 | P0 🆕 🔧 | **人工归因白名单**（负责人 2026-12-01）：VID / 达人昵称 / 达人用户名 × 归给 / 不归给 某同事，最高优先级；飞书「BD剪辑奖金表测算 → 人工归因意见」为主表、网页可改（双向）；绩效配置表迁到同一表格（逐格一致） | ✅ 代码 + 单测 52 条（1201.423）；🔧 见 G13；规则为空时对现有数字影响 0。⚠️ 发现：绩效配置表左侧已无月份列，「同步 GMV 目标」每晚 0 条（跳过 12 条）→ 目标一直为空，待定口径后改解析 |
 | P0 🆕 | **负责人 2026-12-01 已定 —— ✅ 代码完成（1201.427–430），🔧 见 G14 后重算核对**：①「手动授权」表只供执行授权，归因/发样统计等不读（它登记的是自有小号 Nervia988 + 51 行占位符）②自有账号素材剪辑表没登记的 → 新桶「未归因自有素材」（10 月 $9,453）③归因类别 5 类：VID 直接 / 达人 / 未归因达人 / 未归因自有素材 / 非达人素材 ④05 月快照翻倍（465,525 = 上传 232,763 × 2）需重算；01–04 月补快照 | 原型 https://claude.ai/artifact/KvsctV87ymYF3akLjY1ZTy 第 3 版 |
-| P1 🆕 🙋 | **飞书月度表改网页端回写**（负责人 2026-12-01）：计划见 `docs/FEISHU_WRITEBACK_PLAN.md`：范围 = 归因 skill + SP skill + TK 财务订单表（外部项目）；Excel（带公式）+ 回写两步、只手动；广告费用网页口径（变更）；对比 2026-09～11 | 🙋 分期顺序、Shopee 数据源待定后开工 |
+| P1 🆕 🙋 | **飞书月度表改网页端回写**（负责人 2026-12-01）：计划见 `docs/FEISHU_WRITEBACK_PLAN.md`：范围 = 归因 skill + SP skill + TK 财务订单表（外部项目）；Excel（带公式）+ 回写两步、只手动；广告费网页口径（与飞书一致，非变更）；对比 2026-09～11；顺序：①BD剪辑月销售表现 + BD月发样表现 ②Shopee SP 经营数据表 ③人效毛利数据 ④TK 财务订单表 | 🙋 Shopee 数据源待定 |
 | P1 🆕 🙋 | 历史缺失按 Excel 补上传（负责人从归因管理上传）：2025-08 全站、2025-11/12 全站、PH2 2026-02/03、PHL 2026-04/05、SG 2026-05 起、PHL 2026-07 起（是否还有投放待确认）；之后走 API | 清单 2026-12-01 查 ad_uploads |
 | P1 🆕 | GMV Max 日报（co_daily）按接口回补到「所有站点都有数据」的那天；🙋 无授权户 ADFLY2-JP、ADFLY1-PHCHIC、ADFLYE-PHL 负责人稍后看 | 估约 1.15 MB/天 |
 | P1 | 阶段 3 ②–⑨ 引擎切换（**会改归因数字**，逐项单独提交、单独验收）：②发样/回收双事件 ④交接并入事件流 ⑤站点权限校验（负责人 2026-11-30：无权限者登记照常算，⑤ 不做「不计」） ⑥Pass 2 改 creator_key ⑦PENDING/EXCLUDED 两桶 ⑧人工判定接入 ⑨pickVidOwner 去重键 | 每项提交前给 before/after 对账 |
