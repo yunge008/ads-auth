@@ -362,6 +362,34 @@ export type Database = {
         }
         Relationships: []
       }
+      attr_unmatched_month: {
+        Row: {
+          account_name: string | null
+          country: string
+          gmv_usd: number
+          month: string
+          name_norm: string
+          run_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_name?: string | null
+          country: string
+          gmv_usd: number
+          month: string
+          name_norm: string
+          run_id: string
+        }
+        Update: {
+          account_name?: string | null
+          country?: string
+          gmv_usd?: number
+          month?: string
+          name_norm?: string
+          run_id?: string
+        }
+        Relationships: []
+      }
       attr_view_cache: {
         Row: {
           built_at: string
@@ -4676,6 +4704,8 @@ export type Database = {
         Args: { _names: string[]; _vids: string[] }
         Returns: Json
       }
+      attr_unmatched_fill: { Args: { _run_id: string }; Returns: number }
+      attr_unmatched_trend: { Args: { _months: string[] }; Returns: Json }
       attribution_agg_move_zero: { Args: { _month: string }; Returns: number }
       attribution_apply_run: {
         Args: { _month: string; _run_id: string }
@@ -4997,6 +5027,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
       get_gmv_cron_secret: { Args: Record<PropertyKey, never>; Returns: string }
       gmv_api_upload_build: { Args: { _batch_id: string }; Returns: Json }
