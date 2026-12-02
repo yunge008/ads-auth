@@ -64,9 +64,9 @@ Deno.serve(async (req) => {
           name,
           passcode: pass,
           passcode_hash: await sha256Hex(pass),
-          is_admin: !!a.is_admin,
-          tab_permissions: a.tab_permissions ?? [],
-          active: a.active ?? true,
+          is_admin: !!a?.is_admin,
+          tab_permissions: a?.tab_permissions ?? [],
+          active: a?.active ?? true,
         })
         .select("id,name,is_admin,tab_permissions,active")
         .single();
