@@ -35,7 +35,7 @@ export function EditsView({ ver, active, sites, from, to, onPick }: Props) {
     <div ref={boxRef} className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Input type="search" aria-label="搜索修改记录" placeholder="订单号 / 评论内容 / 买家 / 商品" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 w-72" autoComplete="off" />
-        <Help label="修改记录说明" text={["每晚抓取近 14 天评价，同一评论 ID 星级 / 内容 / 图片数变了 → 记一条", "日期 = 发现日，不是买家改的确切时间", "超过抓取回看天数后再改的发现不了", "内容比对忽略空白差异；图片只比数量", "买家名：评价页有返回才有"]} />
+        <Help label="修改记录说明" text={["每晚抓取近 60 天评价，同一评论 ID 星级 / 内容 / 图片数变了 → 记一条", "日期 = 发现日，不是买家改的确切时间", "超过抓取回看天数后再改的发现不了", "内容比对忽略空白差异；图片只比数量", "买家名：评价页有返回才有"]} />
       </div>
       <div className="rounded-md border overflow-x-auto">
         <Table className="text-sm">

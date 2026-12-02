@@ -84,7 +84,8 @@ const learnMode = flag("--learn-time");
 const dry = flag("--dry-run") || learnMode;
 const api = dry ? null : client(cfg.ads_auth);
 const meta = api ? await api.meta() : null;
-const lookback = Number(opt("--days") || cfg.lookback_days || 14);
+// 回看天数：负责人 2026-12-02 定至少 60 天（尽量覆盖买家改评论，见「修改记录」）；config 里写小于 60 也按 60；手动 --days 不受限
+const lookback = Number(opt("--days") || Math.max(60, Number(cfg.lookback_days) || 0));
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
 // 截止日 = 页面时区今天往前 lag 天（1202.451）：Seller Center 评价页约晚 1 天多才出现评价
 // （12-02 03:21 采集时各店最新一条都停在 11-30 晚上，12-01 一条没有），截到昨天会把昨天记成 0 并挡掉接口数。
