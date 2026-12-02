@@ -32,7 +32,7 @@ type CountryResp = {
   coverage: { min: string | null; max: string | null };
   synced_at: string | null;
 };
-type CampaignRow = Metrics & { k: string; country: string; spus: number; name: string | null; status: string | null; specific_type: string | null; roas_bid: number | null; adv_name: string | null };
+type CampaignRow = Metrics & { k: string; country: string; spus: number; name: string | null; status: string | null; adv_name: string | null };
 type CreatorRow = Metrics & { k: string; country: string; name: string | null };
 type ItemRow = Metrics & {
   k: string; country: string; sites: number; n_other: number; spu: string | null; title: string | null; sku: string | null;
@@ -326,14 +326,14 @@ function SiteDrill({ site, base, nonce, size }: { site: string; base: Record<str
         {(Object.keys(DRILL_LABEL) as Drill[]).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{DRILL_LABEL[k]}</button>
         ))}
-        {d === "campaign" && <Help label="广告组说明" text={["全部组（含已关闭）：达人出单同步时记下每行所属组", "12-03 之前同步的日期没有组 id → 按监控规则页的组商品列表推算，推不出的归「未匹配到组」", "一个素材×商品落在多个组时，归花费最大的组"]} />}
+        {d === "campaign" && <Help label="广告组说明" text={["全部组（含已关闭），状态 = 最近一次同步时的启用 / 停用", "所选日期没数据的组也列出（数值 0）", "组归属：达人出单同步时记下；一个素材×商品落在多个组 → 归花费最大的组", "12-03 前同步的日期没有组 id → 「未记录组」"]} />}
       </div>
       {res.error ? (
         <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
       ) : res.data?.error ? (
         <div className="px-3 py-4 text-xs text-destructive">{res.data.error}</div>
       ) : d === "campaign" ? (
-        <CampaignTable resp={res.data} loading={res.loading} size={size} />
+        <CampaignTable resp={res.data} loading={res.loading} size={size} site={site} base={base} nonce={nonce} />
       ) : d === "creator" ? (
         <CreatorTable resp={res.data} loading={res.loading} size={size} site={site} base={base} nonce={nonce} />
       ) : (
@@ -343,35 +343,67 @@ function SiteDrill({ site, base, nonce, size }: { site: string; base: Record<str
   );
 }
 
-function CampaignTable({ resp, loading, size }: { resp: ListResp<CampaignRow> | null; loading: boolean; size: number }) {
+function CampaignTable({ resp, loading, size, site, base, nonce }: { resp: ListResp<CampaignRow> | null; loading: boolean; size: number; site: string; base: Record<string, unknown>; nonce: number }) {
   const [page, setPage] = React.useState(0);
+  const [open, setOpen] = React.useState<string | null>(null);
   const rows = resp?.rows ?? [];
   return (
     <>
       <table className="w-full text-sm tabular-nums">
         <thead className="text-xs text-muted-foreground">
-          <tr><th className={`${TH} text-left`}>广告组</th><MetricHeads vids /><th className={`${TH} text-right`}>商品</th></tr>
+          <tr><th className={`${TH} text-left`}>广告组</th><th className={`${TH} text-left`}>状态</th><MetricHeads vids /><th className={`${TH} text-right`}>商品</th></tr>
         </thead>
         <tbody>
           {rows.slice(page * size, (page + 1) * size).map((r) => (
-            <tr key={r.k} className="border-t [&>td]:px-3 [&>td]:py-1.5">
-              <td className="max-w-[26rem]">
-                <div className="truncate font-medium" title={r.name ?? ""}>{r.k === "none" ? "未匹配到组" : r.name || r.k}</div>
-                {r.k !== "none" && (
-                  <div className="truncate text-[11px] text-muted-foreground">
-                    {r.specific_type === "ALL" ? "全店" : r.specific_type ? "指定商品" : ""}{r.status && r.status !== "ENABLE" ? ` · ${r.status}` : ""}{r.roas_bid ? ` · 目标 ${r.roas_bid}` : ""} · {r.adv_name ?? ""} · <span className="font-mono">{r.k}</span>
+            <React.Fragment key={r.k}>
+              <tr className="cursor-pointer border-t hover:bg-muted/40 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setOpen(open === r.k ? null : r.k)}>
+                <td className="max-w-[26rem]">
+                  <div className="flex items-start">
+                    <Expander open={open === r.k} onClick={() => setOpen(open === r.k ? null : r.k)} label={`展开 ${r.name || r.k}`} />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium" title={r.name ?? ""}>{r.k === "none" ? "未记录组" : r.name || r.k}</div>
+                      {r.k !== "none" && <div className="truncate text-[11px] text-muted-foreground">{r.adv_name ?? ""} · <span className="font-mono">{r.k}</span></div>}
+                    </div>
                   </div>
-                )}
-              </td>
-              <MetricCells m={r} vids />
-              <td className="text-right">{fmtInt(r.spus)}</td>
-            </tr>
+                </td>
+                <td className="whitespace-nowrap">
+                  {r.k === "none" ? "—" : r.status === "ENABLE"
+                    ? <span className="rounded bg-emerald-100 px-1.5 text-[11px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">启用</span>
+                    : <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground" title={r.status ?? ""}>{r.status ? "停用" : "未知"}</span>}
+                </td>
+                <MetricCells m={r} vids />
+                <td className="text-right">{fmtInt(r.spus)}</td>
+              </tr>
+              {open === r.k && (
+                <tr className="border-t bg-muted/20"><td colSpan={10} className="p-2"><GroupDrill site={site} base={{ ...base, campaign: r.k }} nonce={nonce} size={size} /></td></tr>
+              )}
+            </React.Fragment>
           ))}
-          {!rows.length && <tr><td colSpan={9} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+          {!rows.length && <tr><td colSpan={10} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
     </>
+  );
+}
+
+/** 广告组 → PID / 达人 / 素材（gmv_daily_view 带 campaign 过滤） */
+type GDrill = "spu" | "creator" | "vid";
+const GDRILL_LABEL: Record<GDrill, string> = { spu: "PID", creator: "达人", vid: "素材" };
+function GroupDrill({ site, base, nonce, size }: { site: string; base: Record<string, unknown>; nonce: number; size: number }) {
+  const [d, setD] = React.useState<GDrill>("spu");
+  const res = useView<ListResp<CreatorRow & ItemRow>>({ ...base, countries: [site], view: d }, nonce);
+  return (
+    <div className="overflow-x-auto rounded-md border bg-background [&_th]:static">
+      <div className="flex items-center gap-1 border-b px-2 py-1" role="tablist" aria-label="广告组下钻">
+        {(Object.keys(GDRILL_LABEL) as GDrill[]).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{GDRILL_LABEL[k]}</button>
+        ))}
+      </div>
+      {res.error ? <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
+        : d === "creator" ? <CreatorTable resp={res.data} loading={res.loading} size={size} site={site} base={{ ...base, countries: [site] }} nonce={nonce} />
+        : <ItemTable kind={d} resp={res.data} loading={res.loading} end={String(base.end)} base={{ ...base, countries: [site] }} nonce={nonce} nested size={size} />}
+    </div>
   );
 }
 
