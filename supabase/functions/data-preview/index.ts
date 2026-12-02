@@ -1,6 +1,6 @@
 // Read-only previews for centrally synced Feishu data.
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { admin, checkAdminPasscode, verifyPasscode } from "../_shared/auth.ts";
 
 const TABLES = new Set(["staff_vid_map", "sku_product_map", "tiktok_comments", "gmv_max_vid_daily", "advertiser_countries"]);
 
@@ -14,7 +14,15 @@ Deno.serve(async (req) => {
     };
     const table = (body.table ?? "").trim();
     if (!TABLES.has(table)) throw new Error("table 不支持");
-    await checkAdminPasscode(req, table === "tiktok_comments" ? "comments" : table === "advertiser_countries" ? undefined : "feishu-data");
+    if (table === "advertiser_countries") {
+      // 广告户名单只给「数据查阅」或「设置」页权限的人看（1202.450 安全扫描修：原来登录即可读）
+      const acc = await verifyPasscode(req);
+      if (!acc.isAdmin && !acc.tabs.includes("feishu-data") && !acc.tabs.includes("settings")) {
+        throw Object.assign(new Error("无权限访问广告户列表"), { status: 403 });
+      }
+    } else {
+      await checkAdminPasscode(req, table === "tiktok_comments" ? "comments" : "feishu-data");
+    }
     const page = Math.max(1, Math.floor(Number(body.page ?? 1)) || 1);
     const pageSize = Math.min(2000, Math.max(20, Math.floor(Number(body.page_size ?? 100)) || 100));
     const from = (page - 1) * pageSize;

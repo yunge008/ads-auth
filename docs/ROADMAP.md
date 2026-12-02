@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-02（1202.449）
+最后更新：2026-12-02（1202.450）
 
 ---
 
@@ -34,6 +34,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G15 | 12-01 UI 批（1201.440–441）：①跑 `20261130130000_gmv_max_monitor.sql`（监控规则页报 gmm_settings 不存在 = 未执行；GMV Max 日报「广告组」下钻也依赖它）②跑 `20261201220000_gmv_daily_view.sql` ③Lovable 部署 `gmv-max-daily`、`attribution-upload`（未归因达人 12 个月并行读）| 🔧 SQL + Lovable | ⚠️ 待执行；VID 标题无数据源（co_vid 未存标题）🙋 是否让达人出单同步顺带存标题 |
 | G16 | 归因口径 6 条（1201.444）+ 1201.434/436/439 尚未部署：Lovable 部署 `attribution-feishu` / `attribution-upload` / `attribution-run` / `attribution-sync-creators` / `attribution-identity-build` / `feishu-read-editors` + Publish；之后「同步全部并重算」2026-05～10（无素材拆分要先同步达人登记）。1201.446 补：交接后无素材判定昵称/用户名都认；1202.447 补：无素材只看截至当月月末；1202.449 补：没填登记日期的 VID 用发样日期、不早于 VID 发布日（同上 5 个 attribution 函数） | 🔧 Lovable + 页面操作 | ⚠️ 待执行 |
 | G17 | 安全扫描（1202.448）：`tts-sync-cron` 口令未校验即返回店铺名、非管理员可改汇率 → 已修，需 Publish + Lovable 部署 `attribution-upload`；`tts-p0-probe` 管理员发达人私信 🙋 保留/下线待定；migration 明文 secret 已轮换（G4），扫描标已处理 | 🔧 Lovable + Publish | ⚠️ 待部署 |
+| G18 | 安全扫描第二批（1202.450）：`xinpin-tuiguang-calc` 手动回写改仅管理员（原设置页权限即可写任意飞书表）、`data-preview` 广告户列表改需「数据查阅」或「设置」权限 → 需 Lovable 部署这 2 个函数；历史 migration `20260708150337` 明文写了管理员账号密码 → 🔧 负责人在「设置 → 账号」改该账号密码后即失效（历史 migration 不改） | 🔧 Lovable + 改密码 | ⚠️ 待执行 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
 ---
