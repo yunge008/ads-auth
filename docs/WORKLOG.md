@@ -565,3 +565,4 @@
 2026-12-03 | claude | [1203.469] AGENTS.md 收尾清单新增 C 类（负责人 2026-12-03）：AI 无权限直接做、适合 Lovable 做且无其他办法时，直接建议负责人花积分让 Lovable 做，并给完整可粘贴指令
 2026-12-03 | claude | [1203.470] ①设置新增「定时任务」TAB（仅管理员）：pg_cron 全部任务，列 序号 / 时间（新加坡，从早 8 点排）/ 内容 / 上次运行 / 上次运行 log + 近 48h 运行与失败次数；库函数 cron_overview()（migration 20261203100000）+ 服务端路由 cron-overview（需 Publish）②归因快照完成后立即预算当月「未归因达人」（按快照 id 缓存），白天打开归因结果页直接读；失败不影响快照（attribution-upload 需部署）
 2026-12-03 | claude | [1203.471] ①未归因达人 HTTP 546：汇总改在库里做——新表 attr_unmatched_month（每个快照一次性预汇总 站点×归一化昵称→GMV，口径同 attribution_run_unmatched_by_creator_json）+ 库函数 attr_unmatched_fill / attr_unmatched_trend（migration 20261203120000）；快照完成即填；页面缺的月份逐个补、限时 90 秒续调（最多 14 轮）②归因结果：离职同事收进最后一行「其他（离职 N 人）」，点开才显示
+2026-12-03 | lovable | [1203.472] 按 main 最新提交（HEAD 90a37ee）重新部署 attribution-upload（source_sha256 a611af1a，不带口令 POST 返回 401 正常）；已点 Publish（设置页「定时任务」服务端路由 cron-overview 随发布生效）。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰
