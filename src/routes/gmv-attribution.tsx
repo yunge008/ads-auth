@@ -184,6 +184,18 @@ function GmvAttributionPage() {
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [showOthers, setShowOthers] = React.useState(false);
+  const [listPage, setListPage] = React.useState(0);
+  const [listSize, setListSize] = React.useState(12);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // 表头约 28px，每行固定 26px
+    const ro = new ResizeObserver(([e]) => setListSize(Math.max(5, Math.floor((e.contentRect.height - 28) / 26))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  React.useEffect(() => { setListPage(0); }, [panel, site, months]);
   const [chartSpan, setChartSpan] = React.useState<6 | 12 | 24>(12);
   const [chartReps, setChartReps] = React.useState<Record<string, AttributionReport | null>>({});
   React.useEffect(() => {
@@ -278,7 +290,13 @@ function GmvAttributionPage() {
   // 离职同事收进最后一行「其他」，点开才显示（1203.471 负责人定）
   const activeRows = staffRows.filter((r) => r.s.active);
   const otherRows = staffRows.filter((r) => !r.s.active);
-  const otherSum = otherRows.reduce((a, r) => ({ gmv: a.gmv + r.gmv, cost: a.cost + r.cost, orders: a.orders + r.orders }), { gmv: 0, cost: 0, orders: 0 });
+  // 「其他」= 离职同事 + 没归到人的各桶，使同事表合计 = 全部广告 GMV（1203.472 负责人定）
+  const bucketRow = (label: string, b: string) => {
+    const xs = bt.filter((t) => t.bucket === b);
+    return { label, gmv: xs.reduce((a, t) => a + t.gmv, 0), cost: xs.reduce((a, t) => a + t.cost, 0), orders: xs.reduce((a, t) => a + t.orders, 0) };
+  };
+  const bucketRows = [bucketRow("未归因达人", "UNMATCHED"), bucketRow("未归因自有素材", "OWN"), bucketRow("商品卡", "PRODUCT_CARD"), bucketRow("图片/直播", "OTHER")].filter((x) => x.gmv || x.cost);
+  const otherSum = [...otherRows, ...bucketRows].reduce((a, r) => ({ gmv: a.gmv + r.gmv, cost: a.cost + r.cost, orders: a.orders + r.orders }), { gmv: 0, cost: 0, orders: 0 });
   const vidAll = M.staff.reduce((a, s) => a + vidGmv(s), 0);
   const regAll = M.staff.reduce((a, s) => a + regGmv(s), 0);
   const novidAll = M.staff.reduce((a, s) => a + novidGmv(s), 0);
@@ -336,7 +354,13 @@ function GmvAttributionPage() {
     .map((r) => ({ ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0) }))
     .filter((r) => r.cur > 0)
     .sort((a, b) => b.cur - a.cur);
-  const unShow = unRows.slice(0, 500);
+  // 右栏分页：每页行数按容器实际高度算（与左栏等高、不出滚动条，1203.472）
+  const nvAll = (novid ?? []).filter((r) => !site || r.country === site);
+  const listTotal = panel === "unmatched" ? unRows.length : nvAll.length;
+  const listPages = Math.max(1, Math.ceil(listTotal / listSize));
+  const listCur = Math.min(listPage, listPages - 1);
+  const unShow = unRows.slice(listCur * listSize, (listCur + 1) * listSize);
+  const nvShow = nvAll.slice(listCur * listSize, (listCur + 1) * listSize);
   const run = reps.find((r) => r.month === anchor)?.run ?? null;
   const refreshing = view.refreshing;
 
@@ -408,16 +432,36 @@ function GmvAttributionPage() {
                       </tr>
                     );
                   })}
-                  {otherRows.length > 0 && (
+                  {(otherRows.length > 0 || bucketRows.length > 0) && (
                     <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
                       <td className="whitespace-nowrap">
                         <button type="button" aria-expanded={showOthers} className="mr-1 align-middle" onClick={(e) => { e.stopPropagation(); setShowOthers((v) => !v); }}>{showOthers ? "▾" : "▸"}</button>
-                        其他<span className="ml-1.5 text-[11px]">离职 {otherRows.length} 人</span>
+                        其他<span className="ml-1.5 text-[11px]">离职 {otherRows.length} 人 · 未归到人</span>
                       </td>
                       <td className="text-right font-semibold">{fmtMoney(otherSum.gmv)}</td>
                       <td className="text-right">{fmtMoney(otherSum.cost)}</td>
                       <td className="text-right">{fmtRoi(otherSum.gmv, otherSum.cost)}</td>
                       <td className="text-right">{fmtInt(otherSum.orders)}</td>
+                      <td colSpan={5} />
+                    </tr>
+                  )}
+                  {showOthers && bucketRows.map((b) => (
+                    <tr key={b.label} className="border-t text-muted-foreground [&>td]:px-3 [&>td]:py-1.5">
+                      <td className="whitespace-nowrap pl-8">{b.label}</td>
+                      <td className="text-right font-semibold">{fmtMoney(b.gmv)}</td>
+                      <td className="text-right">{fmtMoney(b.cost)}</td>
+                      <td className="text-right">{fmtRoi(b.gmv, b.cost)}</td>
+                      <td className="text-right">{fmtInt(b.orders)}</td>
+                      <td colSpan={5} />
+                    </tr>
+                  ))}
+                  {staffRows.length > 0 && (
+                    <tr className="border-t-2 font-semibold [&>td]:px-3 [&>td]:py-1.5">
+                      <td>合计</td>
+                      <td className="text-right">{fmtMoney(tot.gmv)}</td>
+                      <td className="text-right">{fmtMoney(tot.cost)}</td>
+                      <td className="text-right">{fmtRoi(tot.gmv, tot.cost)}</td>
+                      <td className="text-right">{fmtInt(tot.orders)}</td>
                       <td colSpan={5} />
                     </tr>
                   )}
@@ -473,33 +517,33 @@ function GmvAttributionPage() {
                   ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计；走势 = 近 12 个月"]
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
               </div>
-              <div className="relative flex-1">
-              <div className="absolute inset-0 overflow-auto">
+              <div ref={listRef} className="relative flex-1">
+              <div className="absolute inset-0 overflow-hidden">
               {panel === "novid" ? (
                 <table className="w-full text-xs tabular-nums">
-                  <thead className="sticky top-0 bg-muted text-muted-foreground">
-                    <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-left">同事</th><th className="text-right">GMV</th></tr>
+                  <thead className="bg-muted text-muted-foreground">
+                    <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-left">同事</th><th className="text-right">GMV</th></tr>
                   </thead>
                   <tbody>
-                    {(novid ?? []).filter((r) => !site || r.country === site).slice(0, 500).map((r) => (
-                      <tr key={`${r.country}|${r.account_name}|${r.staff}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
+                    {nvShow.map((r) => (
+                      <tr key={`${r.country}|${r.account_name}|${r.staff}`} className="h-[26px] border-t [&>td]:px-3 [&>td]:py-0">
                         <td>{r.country}</td>
                         <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
                         <td>{r.staff}</td>
                         <td className="text-right">{fmtMoney(r.gmv)}</td>
                       </tr>
                     ))}
-                    {!(novid ?? []).filter((r) => !site || r.country === site).length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : "读取中…"}</td></tr>}
+                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : "读取中…"}</td></tr>}
                   </tbody>
                 </table>
               ) : (
               <table className="w-full text-xs tabular-nums">
-                <thead className="sticky top-0 bg-muted text-muted-foreground">
-                  <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
+                <thead className="bg-muted text-muted-foreground">
+                  <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
                 </thead>
                 <tbody>
                   {unShow.map((r) => (
-                    <tr key={`${r.country}|${r.account_name}`} className="border-t [&>td]:px-3 [&>td]:py-[5px]">
+                    <tr key={`${r.country}|${r.account_name}`} className="h-[26px] border-t [&>td]:px-3 [&>td]:py-0">
                       <td>{r.country}</td>
                       <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
                       <td className="text-right">{fmtMoney(r.cur)}</td>
@@ -517,10 +561,19 @@ function GmvAttributionPage() {
               )}
               </div>
               </div>
-              <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">
-                {panel === "unmatched"
-                  ? `共 ${fmtInt(unRows.length)} 个达人${unRows.length > unShow.length ? `，显示前 ${unShow.length}` : ""}`
-                  : `共 ${fmtInt((novid ?? []).filter((r) => !site || r.country === site).length)} 个 · ${fmtMoney((novid ?? []).filter((r) => !site || r.country === site).reduce((a, r) => a + r.gmv, 0))}`}
+              <div className="flex items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {panel === "unmatched"
+                    ? `共 ${fmtInt(unRows.length)} 个达人`
+                    : `共 ${fmtInt(nvAll.length)} 个 · ${fmtMoney(nvAll.reduce((a, r) => a + r.gmv, 0))}`}
+                </span>
+                {listPages > 1 && (
+                  <span className="ml-auto flex items-center gap-1">
+                    <button type="button" aria-label="上一页" disabled={listCur === 0} className="rounded border px-1.5 disabled:opacity-40" onClick={() => setListPage(listCur - 1)}>‹</button>
+                    {listCur + 1}/{listPages}
+                    <button type="button" aria-label="下一页" disabled={listCur >= listPages - 1} className="rounded border px-1.5 disabled:opacity-40" onClick={() => setListPage(listCur + 1)}>›</button>
+                  </span>
+                )}
               </div>
             </div>
           </div>
