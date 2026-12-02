@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AlertsPanel } from "@/components/reviews/AlertsPanel";
 import { DataPanel } from "@/components/reviews/DataPanel";
 import { CommentsView } from "@/components/reviews/CommentsView";
+import { EditsView } from "@/components/reviews/EditsView";
 import { LinksTable } from "@/components/reviews/LinksTable";
 import { TrendView } from "@/components/reviews/TrendView";
 import { addDays, daysBetween, ListingLabel, yesterday } from "@/components/reviews/shared";
@@ -99,11 +100,12 @@ function ReviewsPage() {
           <TabsTrigger value="trend">趋势</TabsTrigger>
           <TabsTrigger value="links">链接</TabsTrigger>
           <TabsTrigger value="comments">评论内容</TabsTrigger>
+          <TabsTrigger value="edits">修改记录</TabsTrigger>
           <TabsTrigger value="alerts">差评提示</TabsTrigger>
           <TabsTrigger value="data">数据</TabsTrigger>
         </TabsList>
 
-        {(tab === "trend" || tab === "links" || tab === "comments") && (
+        {(tab === "trend" || tab === "links" || tab === "comments" || tab === "edits") && (
           <div className="grid gap-2" role="group" aria-label="筛选">
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-site">站点</span>
@@ -129,7 +131,7 @@ function ReviewsPage() {
               <span className="text-muted-foreground" aria-hidden>–</span>
               <Input id="rv-to" type="date" aria-label="结束日期" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} className="h-8 w-auto" />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            {tab !== "edits" && <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="rv-q" className="w-8 shrink-0 text-xs text-muted-foreground">筛选</label>
               <Input id="rv-q" type="search" placeholder="商品 ID / SKU / 名称" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 w-64" autoComplete="off" />
               <button type="button" aria-label="刷新数据" title="刷新数据" onClick={() => { setVer((v) => v + 1); loadMeta(); }}
@@ -147,7 +149,7 @@ function ReviewsPage() {
                 ))}
                 {qDeb && (rows?.length ?? 0) > skus.length && <span>等 {rows!.length} 个</span>}
               </div>
-            </div>
+            </div>}
           </div>
         )}
 
@@ -159,6 +161,9 @@ function ReviewsPage() {
         </TabsContent>
         <TabsContent value="comments" forceMount className="mt-0 data-[state=inactive]:hidden">
           <CommentsView ver={ver} active={tab === "comments"} sites={siteList} from={from} to={to} q={qDeb} onPick={pickListing} />
+        </TabsContent>
+        <TabsContent value="edits" forceMount className="mt-0 data-[state=inactive]:hidden">
+          <EditsView ver={ver} active={tab === "edits"} sites={siteList} from={from} to={to} onPick={pickListing} />
         </TabsContent>
         <TabsContent value="alerts" forceMount className="mt-0 data-[state=inactive]:hidden">
           <AlertsPanel ver={ver} meta={meta} onSaved={loadMeta} onPick={pickListing} />

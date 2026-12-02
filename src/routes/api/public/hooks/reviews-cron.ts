@@ -66,14 +66,14 @@ export const Route = createFileRoute("/api/public/hooks/reviews-cron")({
               `${x.site} · ${x.sku ?? "-"} · ${x.pid} · 当前 ${Number(x.avg).toFixed(2)} · 近30天评论 ${x.n30} · 差评 ${x.bad30}`));
           }
         }
-        // 抓取 vs 接口 3 天前条数核对（1202.453，负责人 2026-12-02：星级认接口，抓取只供留言/订单/图片；有差异先发飞书查原因再定容错）
+        // 抓取 vs 接口 3 天前条数核对（负责人 2026-12-02：星级以抓取为主，接口只做核对；差异大的发飞书）
         if (last.finished) {
           const c = (await call({ action: "crawl_check" })) as { d?: string; items?: { site: string; crawl: number[]; api: number[]; diff_products: number; products: { pid: string; crawl: number; api: number }[] }[]; error?: string };
           if (c.error) problems.push(`抓取核对：${c.error}`);
           const items = c.items ?? [];
           if (items.length) {
             const sum = (v: number[]) => v.reduce((a, x) => a + x, 0);
-            await postFeishu(`评论条数核对 ${c.d}：抓取 vs 接口有差异`, items.flatMap((x) => [
+            await postFeishu(`评论条数核对 ${c.d}：抓取 vs 接口差异大`, items.flatMap((x) => [
               `${x.site} · 接口 ${sum(x.api)} · 抓取 ${sum(x.crawl)} · 差 ${sum(x.crawl) - sum(x.api)} · 1–5★ 接口 ${x.api.join("/")} 抓取 ${x.crawl.join("/")} · ${x.diff_products} 个商品不一致`,
               ...x.products.map((p) => `　${p.pid}：接口 ${p.api} · 抓取 ${p.crawl}`),
             ]).slice(0, 60));

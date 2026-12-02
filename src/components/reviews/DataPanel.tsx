@@ -123,8 +123,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
         <Table className="tabular-nums text-sm">
           <TableHeader><TableRow>
             <TableHead>站点</TableHead>
-            <TableHead><span className="inline-flex items-center gap-1">星级用抓取<Help label="星级来源说明" text={["有接口的站点：接口起点前一天及以前用抓取，之后全用接口每晚快照增量", "起点当天含历史差额 = 接口累计 − 抓取历史", "无接口的站点：全用抓取", "抓取逐日星级每晚与接口核对 3 天前，有差异发飞书"]} /></span></TableHead>
-            <TableHead><span className="inline-flex items-center gap-1">留言覆盖<Help label="留言覆盖说明" text={["自动采集 / 上传表覆盖的日期段", "只提供留言、订单号、图片、SKU"]} /></span></TableHead>
+            <TableHead><span className="inline-flex items-center gap-1">抓取表覆盖<Help label="抓取表覆盖说明" text={["这段日期：星级用抓取（含自动采集）", "之后：接口每晚快照补上，抓取覆盖后替换", "接口只做核对：每晚比 3 天前，差 ≥5 条且 ≥20% 发飞书"]} /></span></TableHead>
             <TableHead>接口同步到</TableHead><TableHead><span className="inline-flex items-center gap-1">出单从<Help label="出单覆盖说明" text={["接口出单最早日期", "每晚快照后自动往前补到 180 天", "补完前留评率只算已有出单的日子"]} /></span></TableHead><TableHead>最近同步</TableHead><TableHead>今晚进度</TableHead><TableHead>错误</TableHead>
             {meta?.is_admin && <TableHead />}
           </TableRow></TableHeader>
@@ -132,8 +131,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
             {shops.map(({ key, api, s }) => (
               <TableRow key={key}>
                 <TableCell>{key}</TableCell>
-                <TableCell className="whitespace-nowrap">{s?.crawl_until ? `≤ ${s.crawl_until}` : "—"}</TableCell>
-                <TableCell className="whitespace-nowrap">{s?.crawl_from ? `${s.crawl_from} – ${s.texts_until ?? s.crawl_until}` : "—"}</TableCell>
+                <TableCell className="whitespace-nowrap">{s?.crawl_from ? `${s.crawl_from} – ${s.crawl_until}` : "—"}</TableCell>
                 <TableCell>{api ? s?.api_until ?? "—" : <span className="text-muted-foreground">无授权店铺</span>}</TableCell>
                 <TableCell>{s?.orders_from ?? "—"}</TableCell>
                 <TableCell className="text-xs">{s?.last_run_at?.slice(0, 16).replace("T", " ") ?? "—"}</TableCell>
@@ -324,7 +322,7 @@ function ReconcileCard({ sites }: { sites: string[] }) {
         </select>
         <Input id="rv-rc-pids" placeholder="商品 ID（可空）" value={pids} onChange={(e) => setPids(e.target.value)} className="h-8 w-56 font-mono" />
         <Button size="sm" onClick={run} disabled={busy}>{busy ? "核对中…" : "核对"}</Button>
-        {res && <span className="text-xs text-muted-foreground">星级用抓取到 {res.crawl_until ?? "—"}</span>}
+        {res && <span className="text-xs text-muted-foreground">抓取表到 {res.crawl_until ?? "—"}</span>}
       </div>
       {res && (
         <div className="rounded-md border overflow-x-auto">

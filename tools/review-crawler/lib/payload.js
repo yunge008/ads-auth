@@ -41,6 +41,7 @@ export function buildUpload(rows, { shop_key, from, to, file }) {
       texts.push({
         review_id: id, product_id: pid, sku_id: sku || null, seller_sku: String(r.sku_specification || "").trim() || null, star, review_at: t,
         order_id: String(r.order_id || "") || null, content, reply, content_zh: null, reply_zh: null,
+        user_name: String(r.user_name || "").trim() || null,
         img_count: Number(r.review_image_count) || 0, imgs: imgs.length ? imgs : null,
       });
     }

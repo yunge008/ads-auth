@@ -462,6 +462,7 @@ async function uploadTexts(b: Record<string, unknown>) {
     review_id: String(r.review_id), shop_key: key, product_id: String(r.product_id), sku_id: t(r.sku_id, 40), seller_sku: t(r.seller_sku, 200),
     star: Number(r.star) | 0, review_at: t(r.review_at, 19), order_id: t(r.order_id, 40),
     content: t(r.content), content_zh: t(r.content_zh), reply: t(r.reply), reply_zh: t(r.reply_zh), img_count: Number(r.img_count) | 0,
+    user_name: t(r.user_name, 100),
     // 评价图 [[缩略图, 原图]]：只收 https 链接，最多 9 张
     imgs: Array.isArray(r.imgs) ? (r.imgs as unknown[]).filter((x): x is [string, string] => Array.isArray(x) && x.every((u) => typeof u === "string" && /^https:\/\//.test(u) && u.length < 1000)).slice(0, 9) : null,
   })).filter((r) => r.review_id && r.product_id && r.star >= 1 && r.star <= 5);
@@ -475,24 +476,23 @@ async function uploadEnd(b: Record<string, unknown>) {
   const { data: up } = await db.from("review_uploads").select("range_from,range_to").eq("id", String(b.upload_id ?? "")).maybeSingle();
   if (!up) bad("upload_id 不存在");
   const { data: row } = await db.from("review_shops").select("crawl_from,crawl_until,texts_until").eq("shop_key", key).maybeSingle();
-  // 星级条数认接口（负责人 2026-12-02，1202.453 变更）：已有接口快照的站点，crawl_until 固定为接口起点前一天，上传/抓取不再推进；
-  // 抓取只提供留言、订单号、图片（texts_until = 留言覆盖至），抓取的逐日星级只留作每晚 3 天前核对（crawl_check）
-  const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", key);
-  const hasApi = (snaps ?? 0) > 0;
+  // 星级以抓取为主（负责人 2026-12-02 撤回 1202.455「认接口」：历史只有抓取数据），crawl_until 随上传/自动采集推进，接口只做核对（crawl_check）
   const crawl_from = [row?.crawl_from, up.range_from].filter(Boolean).sort()[0];
-  const crawl_until = hasApi ? (row?.crawl_until ?? null) : [row?.crawl_until, up.range_to].filter(Boolean).sort().reverse()[0];
+  const crawl_until = [row?.crawl_until, up.range_to].filter(Boolean).sort().reverse()[0];
   const texts_until = [row?.texts_until, up.range_to].filter(Boolean).sort().reverse()[0];
   const { error } = await db.from("review_shops").upsert({ shop_key: key, crawl_from, crawl_until, texts_until }, { onConflict: "shop_key" });
   if (error) throw error;
   await db.from("review_uploads").update({ status: "READY" }).eq("id", String(b.upload_id));
   await db.rpc("review_products_fill_sku");
-  return { ok: true, crawl_from, crawl_until: texts_until, stars_until: crawl_until };
+  return { ok: true, crawl_from, crawl_until };
 }
 
 /**
- * 抓取 vs 接口核对（1202.453，每晚评论同步跑完后）：北京日期 − 3 天那一天，逐站点比较抓取（按评价时间）与接口（快照增量）的逐星条数。
- * 只核有接口快照、且留言已覆盖到该日的站点；返回有差异的站点及差异最大的 5 个商品。
+ * 抓取 vs 接口核对（每晚评论同步跑完后）：北京日期 − 3 天那一天，逐站点比较抓取（按评价时间）与接口（快照增量）的条数。
+ * 差异大才返回（发飞书）：|抓取 − 接口| ≥ CHECK_MIN_ABS 且 ≥ 两者较大值 × CHECK_MIN_PCT（1202.456 默认 5 条 / 20%，负责人待确认）。
  */
+const CHECK_MIN_ABS = 5;
+const CHECK_MIN_PCT = 0.2;
 async function crawlCheck() {
   const db = admin();
   const d = addDays(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10), -3);
@@ -517,7 +517,8 @@ async function crawlCheck() {
       if (r.source === "crawl") p.c += n; else p.a += n;
       byPid.set(r.product_id, p);
     }
-    if (crawl.every((x, i) => x === api[i])) continue;
+    const tc = crawl.reduce((a, x) => a + x, 0), ta = api.reduce((a, x) => a + x, 0);
+    if (Math.abs(tc - ta) < CHECK_MIN_ABS || Math.abs(tc - ta) < Math.max(tc, ta) * CHECK_MIN_PCT) continue;
     const products = [...byPid.entries()].filter(([, p]) => p.c !== p.a)
       .sort((x, y) => Math.abs(y[1].c - y[1].a) - Math.abs(x[1].c - x[1].a)).slice(0, 5)
       .map(([pid, p]) => ({ pid, crawl: p.c, api: p.a }));
@@ -626,6 +627,11 @@ Deno.serve(async (req) => {
         const stars = Array.isArray(b.stars) ? b.stars.map(Number).filter((n) => n >= 1 && n <= 5) : [];
         const sort = ["ts", "sku", "star"].includes(String(b.sort)) ? String(b.sort) : "ts";
         return json(await rpc("review_list", { p_shops: shopsArg(b.sites), p_from: from(), p_to: to(), p_stars: stars, p_q: q(), p_limit: limit, p_offset: offset, p_sort: sort, p_desc: b.desc !== false, p_only: b.only === true }));
+      }
+      case "edits": {
+        const limit = Math.min(100, Math.max(1, Number(b.limit) | 0 || 20));
+        const offset = Math.max(0, Number(b.offset) | 0);
+        return json(await rpc("review_edit_list", { p_shops: shopsArg(b.sites), p_from: from(), p_to: to(), p_q: q(), p_limit: limit, p_offset: offset }));
       }
       case "alerts": return json(await rpc("review_alert_scan", { p_commit: false }));
       case "save_settings": {

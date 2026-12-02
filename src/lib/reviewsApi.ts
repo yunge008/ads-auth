@@ -33,6 +33,11 @@ export type Reconcile = {
   shop_key: string; crawl_until: string | null;
   products: { pid: string; api: Stars; ours: Stars; diff: Stars; api_avg: number | null; our_avg: number | null }[];
 };
+export type EditItem = {
+  id: number; review_id: string; shop_key: string; product_id: string | null; sku: string | null; title: string | null; order_id: string | null; user_name: string | null;
+  detected_at: string; old_star: number | null; new_star: number | null; old_content: string | null; new_content: string | null;
+  old_img_count: number | null; new_img_count: number | null; old_review_at: string | null; new_review_at: string | null;
+};
 export type SkuTable = { crawl_until: string | null; rows: { sku_id: string; spec: string | null; base: Stars; range: Stars }[] };
 type Filter = { sites: string[]; from: string; to: string; q: string };
 
@@ -43,6 +48,7 @@ export const reviewsApi = {
   table: (f: Filter) => call<{ rows: TableRow[] }>({ action: "table", ...f }),
   texts: (pid: string, from: string, to: string, stars: number[]) => call<{ rows: ReviewText[] }>({ action: "texts", product_id: pid, from, to, stars }),
   list: (f: Filter, stars: number[], limit: number, offset: number, sort: string, desc: boolean, only: boolean) => call<{ total: number; rows: ListItem[] }>({ action: "list", ...f, stars, limit, offset, sort, desc, only }),
+  edits: (f: Filter, limit: number, offset: number) => call<{ total: number; rows: EditItem[] }>({ action: "edits", ...f, limit, offset }),
   alerts: () => call<{ min_reviews: number; threshold: number; items: AlertItem[] }>({ action: "alerts" }),
   saveSettings: (min_reviews: number, threshold: number) => call<{ ok: true }>({ action: "save_settings", min_reviews, threshold }),
   uploadBegin: (b: Record<string, unknown>) => call<{ upload_id: string }>({ action: "upload_begin", ...b }),

@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-02（1202.455）
+最后更新：2026-12-02（1202.456）
 
 ---
 
@@ -36,8 +36,8 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G17 | 安全扫描（1202.448）：`tts-sync-cron` 口令未校验即返回店铺名、非管理员可改汇率 → 已修，需 Publish + Lovable 部署 `attribution-upload`；`tts-p0-probe` 管理员发达人私信 🙋 保留/下线待定；migration 明文 secret 已轮换（G4），扫描标已处理 | 🔧 Lovable + Publish | ⚠️ 待部署 |
 | G18 | 安全扫描第二批（1202.450）：`xinpin-tuiguang-calc` 手动回写改仅管理员（原设置页权限即可写任意飞书表）、`data-preview` 广告户列表改需「数据查阅」或「设置」权限 → 需 Lovable 部署这 2 个函数；历史 migration `20260708150337` 明文写了管理员账号密码 → 🔧 负责人在「设置 → 账号」改该账号密码后即失效（历史 migration 不改） | 🔧 Lovable + 改密码 | ⚠️ 待执行 |
 | G19 | 12-01 23:00 飞书同步两项失败（1202.451）：①「同步达人登记」504 = 最后一步归属解析（6 万行 BD 登记 60 页串行读）超 150 秒，归属表停在 12-01 16:53 版 → 改 6 路并发读 + 定时任务对解析超时重试一次；②SKU 匹配表 `row_no` 不存在 = 当时 `20261130130000` 未执行，现已能识别，今晚自愈。评论：爬虫截止日改为前天（`lag_days`=2，评价页约晚 1 天多才出现评价，截到昨天会把昨天记成 0 挡掉接口数）| 🔧 Lovable 部署 `attribution-sync-creators` + Publish；Windows 爬虫 git pull | ⚠️ 待执行；部署后手动点「同步达人登记」核对归属键数 ≈ 3.7 万 |
-| G20 | 12-02（1202.453–454）：①跑 `20261202100000_co_payload_cache.sql`（达人出单整页缓存）②Lovable 部署 `attribution-upload`（归因结果多月一次取 + 未归因达人并发 3）③Publish（达人出单服务端路由） | 🔧 SQL + Lovable + Publish | ⚠️ 待执行；✅ 监控规则 1201.445 已生效（12-02 13:47–14:47 UTC 每轮 269–284 行无报错，gmm_campaign 15 个组） |
-| G20 | 评论星级认接口 + 每晚 3 天前核对 + 爬虫单站点超时（1202.455，**变更**）：跑 `20261202130000_review_stars_from_api.sql` + Lovable 部署 `reviews` + Publish（reviews-cron 改了）；Windows 爬虫 git pull | 🔧 SQL + Lovable + Publish | ⚠️ 待执行；SQL 先于部署（新列 texts_until） |
+| G20 | 评论（1202.455 → 1202.456）：星级以抓取为主（撤回「认接口」）+ 每晚 3 天前抓取 vs 接口差异大发飞书 + 爬虫单站点超时 + 「修改记录」TAB：跑 `20261202160000_review_crawl_primary_edits.sql` + Lovable 部署 `reviews` + Publish；Windows 爬虫 git pull | 🔧 SQL + Lovable + Publish | ⚠️ 待执行；🙋 核对门槛默认 5 条 / 20% 待确认 |
+| G20 | 评论（1202.455 → 1202.456）：星级以抓取为主（撤回「认接口」）+ 每晚 3 天前抓取 vs 接口差异大发飞书 + 爬虫单站点超时 + 「修改记录」TAB：跑 `20261202160000_review_crawl_primary_edits.sql` + Lovable 部署 `reviews` + Publish；Windows 爬虫 git pull | 🔧 SQL + Lovable + Publish | ⚠️ 待执行；🙋 核对门槛默认 5 条 / 20% 待确认 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
 ---
