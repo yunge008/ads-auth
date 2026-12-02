@@ -539,6 +539,8 @@ function CreatorOrdersPage() {
         setLoading(false); // 第一屏出来即停转圈；全量在后台继续
         // 旧缓存秒开（stale）或第一屏（partial）后，后台再取最新全量；两者都没有 = 已是最新全量
         if (!r.partial && !r.stale) return;
+        // 1202.454：缓存 5 分钟内就不再取全量（同步每 5 分钟一次，再取也差不多）
+        if (!r.partial && r.stale && Date.now() - Date.parse(r.stale) < 5 * 60_000) return;
         const full = await api<QR>({ action: "query", start, end });
         apply(full);
         if (id === reqId.current) setPartial(null);

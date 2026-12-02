@@ -19,6 +19,26 @@ import {
   syncAll,
 } from "@/lib/creator-orders.server";
 
+/** 整页结果缓存（co_payload_cache，1 天内的都用）；表未建（migration 20261202100000 未执行）时返回 null */
+async function readPayloadCache(db: ReturnType<typeof adminDb>, start: string, end: string, siteKey: string) {
+  const { data, error } = await db
+    .from("co_payload_cache")
+    .select("built_at,payload")
+    .eq("d_start", start)
+    .eq("d_end", end)
+    .eq("site_key", siteKey)
+    .gt("built_at", new Date(Date.now() - 86400_000).toISOString())
+    .maybeSingle();
+  if (error || !data?.payload) return null;
+  return data as { built_at: string; payload: string };
+}
+async function writePayloadCache(db: ReturnType<typeof adminDb>, start: string, end: string, siteKey: string, payload: string) {
+  const { error } = await db
+    .from("co_payload_cache")
+    .upsert({ d_start: start, d_end: end, site_key: siteKey, built_at: new Date().toISOString(), payload }, { onConflict: "d_start,d_end,site_key" });
+  if (error && !/does not exist|schema cache|PGRST205/i.test(error.message)) console.warn("[creator-orders] payload cache write", error.message);
+}
+
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const isDate = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -44,6 +64,17 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                   : null;
               // body.top = N：只要第一屏（合计 + 走势 + 订单前 N 个达人）；co_query_top 未建时回落全量
               const top = Number(body.top) > 0 ? Math.min(200, Math.round(Number(body.top))) : 0;
+              const siteKey = countries ? [...countries].sort().join(",") : "";
+              // 1202.454：首屏先读「整页结果缓存」（已含归属、已打包），原样返回，不再现算归属 / 打包
+              if (top > 0) {
+                const pc = await readPayloadCache(db, String(body.start), String(body.end), siteKey);
+                if (pc) {
+                  const timing = `stale;dur=0, auth;dur=${tAuth - t0}, db;dur=${Date.now() - tAuth}, owner;dur=0, pack;dur=0`;
+                  return new Response(`{"partial":null,"stale":${JSON.stringify(pc.built_at)},` + pc.payload.slice(1), {
+                    headers: { "Content-Type": "application/json", "Server-Timing": timing },
+                  });
+                }
+              }
               // 首屏优先用最近一份缓存秒开（stale=true，页面随后取最新全量）；没有缓存才走 co_query_top
               const stale =
                 top > 0
@@ -58,13 +89,16 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 t ??
                 (await queryRange(db, String(body.start), String(body.end), countries));
               const tDb = Date.now();
-              const payload = JSON.stringify({
+              const core = JSON.stringify({
                 packed: packRows(r.rows, String(body.start), String(body.end)),
-                partial: t?.partial ?? null,
-                stale: stale ? stale.builtAt : null,
                 settings: r.settings,
                 states: r.states,
               });
+              const payload =
+                `{"partial":${JSON.stringify(t?.partial ?? null)},"stale":${JSON.stringify(stale ? stale.builtAt : null)},` +
+                core.slice(1);
+              // 最新全量 → 存进整页结果缓存（表未建时忽略）
+              if (!stale && !t) await writePayloadCache(db, String(body.start), String(body.end), siteKey, core);
               // 各段耗时（毫秒）：页面悬停「更新于」可见，便于定位慢在哪
               // db = 查数据（不含归属）；owner = 归属同事（缓存未命中时跑归因引擎）
               const ownerMs = (r as { ownerMs?: number }).ownerMs ?? 0;
@@ -81,6 +115,8 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 deadline: Date.now() + 20_000,
                 start: Number(body.cursor) || 0,
               });
+              // 手动刷新后整页缓存作废，免得 5 分钟内再打开还是旧数（1202.454）
+              await db.from("co_payload_cache").delete().gte("built_at", "2000-01-01");
               return jsonRes(r);
             }
             case "names_step": {
@@ -97,6 +133,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 .from("co_settings")
                 .upsert({ id: 1, t_vid, t_cr, own_kw, updated_at: new Date().toISOString() });
               if (error) throw new Error(error.message);
+              await db.from("co_payload_cache").delete().gte("built_at", "2000-01-01");
               return jsonRes({ ok: true, t_vid, t_cr, own_kw });
             }
             case "own_status": {
