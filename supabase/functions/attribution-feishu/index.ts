@@ -138,9 +138,14 @@ async function applyJudgment(
   bd: string,
   note: string,
   decidedBy: string,
-): Promise<{ warning?: string }> {
+  actor: { name: string; isAdmin: boolean },
+): Promise<{ warning?: string; skipped?: boolean }> {
   const ignore = bd === "忽略" || bd === "不处理" || !bd;
   let warning: string | undefined;
+  // 非管理员不能把达人判给自己（防止自判抢业绩）；跳过不落库，交给管理员判定。
+  if (!ignore && !actor.isAdmin && normalizeName(bd) === normalizeName(actor.name)) {
+    return { warning: `「${review.subject}」判给了操作人本人（${bd}），非管理员不能自判，已跳过`, skipped: true };
+  }
   if (!ignore) {
     const { data: staffRows } = await db.from("staff_sheets").select("name").eq("name", bd).limit(1);
     if (!staffRows?.length) warning = `人工判定「${bd}」不在人员表中（仍已生效，请确认姓名拼写）`;
@@ -442,9 +447,9 @@ Deno.serve(async (req) => {
         const review = rv as { review_key: string; review_type: string; subject: string };
 
         if (item.type === "JUDGE") {
-          const res = await applyJudgment(db, review, staff, note, account.name);
+          const res = await applyJudgment(db, review, staff, note, account.name, account);
           if (res.warning) warnings.push(res.warning);
-          judged++;
+          if (!res.skipped) judged++;
         } else if (item.type === "IGNORE") {
           const { error } = await db
             .from("attribution_review")
@@ -659,8 +664,9 @@ Deno.serve(async (req) => {
           warnings.push(`第 ${j.rowIdx} 行：审查ID ${j.key} 在数据库中不存在，已跳过`);
           continue;
         }
-        const { warning } = await applyJudgment(db, review, j.bd, j.note, `feishu:${account.name}`);
+        const { warning, skipped } = await applyJudgment(db, review, j.bd, j.note, `feishu:${account.name}`, account);
         if (warning) warnings.push(`第 ${j.rowIdx} 行：${warning}`);
+        if (skipped) continue;
         applied++;
         adopted.push(j.rowIdx);
       }
@@ -700,7 +706,13 @@ Deno.serve(async (req) => {
       };
 
       // DB 先落地：即使下面同步飞书失败，判定依然生效（下次归因计算立即读到）
-      const { warning } = await applyJudgment(db, review, manualBd, manualNote, account.name);
+      const { warning, skipped } = await applyJudgment(db, review, manualBd, manualNote, account.name, account);
+      if (skipped) {
+        return new Response(JSON.stringify({ error: "非管理员不能把达人判给自己，请让管理员判定" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
       let mirrored = false;
       let mirrorWarning: string | undefined;
