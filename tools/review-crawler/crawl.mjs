@@ -99,7 +99,8 @@ const lookback = Number(opt("--days") || Math.max(60, Number(cfg.lookback_days) 
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
 // 截止日 = 页面时区今天往前 lag 天（1202.451）：Seller Center 评价页约晚 1 天多才出现评价
 // （12-02 03:21 采集时各店最新一条都停在 11-30 晚上，12-01 一条没有），截到昨天会把昨天记成 0 并挡掉接口数。
-const MAX_RETRY = Math.max(0, Number(cfg.site_retries ?? 3)); // 站点失败重试次数（config.site_retries，默认 3）
+const MAX_RETRY = Math.max(0, Number(cfg.site_retries ?? 3)); // 入库失败重试次数（config.site_retries，默认 3；不重新采集）
+const CRAWL_RETRY = Math.max(0, Number(cfg.crawl_retries ?? 1)); // 采集失败重新采集次数（config.crawl_retries，默认 1；多翻页易触发验证码）
 const lagDays = Math.max(1, Number(opt("--lag") || cfg.lag_days || 2));
 
 const results = [];
@@ -135,8 +136,10 @@ for (const g of groups) {
   }
   for (const st of g.stores) {
     const site = String(st.site).toUpperCase();
-    // 每个站点最多跑 1 + MAX_RETRY 次
-    for (let attempt = 1; attempt <= MAX_RETRY + 1; attempt++) {
+    // 重试分两种（负责人 2026-12-03）：已采到数据、只是入库（回传）失败 → 只重试入库，最多 MAX_RETRY 次，不重新翻页（翻页多了会触发风控验证码）；
+    // 采集本身失败 → 重新采集最多 CRAWL_RETRY 次
+    let cached = null, crawlFails = 0, uploadFails = 0;
+    for (let attempt = 1; ; attempt++) {
       let from = null, to = null, got = null;
       try {
         // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
@@ -173,28 +176,36 @@ for (const g of groups) {
           log(site, results.at(-1).msg);
           break;
         }
-        // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-        to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
-        from = opt("--from") || addDays(to, -(lookback - 1));
-        const shopMeta = meta?.shops?.find((s) => s.shop_key === site);
-        const cu = shopMeta?.texts_until ?? shopMeta?.crawl_until; // 留言覆盖至（1202.453：有接口的站点 crawl_until 固定为接口起点，不能拿来续采）
-        if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
-        if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
-        log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-        // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
-        const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
-        let timer;
-        const r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
-          new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
-        ]).finally(() => clearTimeout(timer));
-        const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+        let r, p, summary, out;
+        if (cached) {
+          ({ from, to, r, p, summary, out } = cached);
+          log(site, `已有采集数据（${summary}），只重试入库`);
+        } else {
+          // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+          to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
+          from = opt("--from") || addDays(to, -(lookback - 1));
+          const shopMeta = meta?.shops?.find((s) => s.shop_key === site);
+          const cu = shopMeta?.texts_until ?? shopMeta?.crawl_until; // 留言覆盖至（1202.453：有接口的站点 crawl_until 固定为接口起点，不能拿来续采）
+          if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
+          if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
+          log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
+          // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
+          const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
+          let timer;
+          r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
+            new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
+          ]).finally(() => clearTimeout(timer));
+          p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+          got = { rows: p.rows_in_range, texts: p.texts.length };
+          out = path.join(logDir, `${site} ${from}_${to}.json`);
+          fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
+          summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
+          log(site, summary);
+          if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
+          if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
+          cached = { from, to, r, p, summary, out }; // 采集完整才缓存；之后失败只重试入库
+        }
         got = { rows: p.rows_in_range, texts: p.texts.length };
-        const out = path.join(logDir, `${site} ${from}_${to}.json`);
-        fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
-        const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
-        log(site, summary);
-        if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
-        if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
         if (dry) { results.push({ site, ok: true, tries: attempt, from, to, ...got, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
         else {
           const end = await api.upload(p);
@@ -221,13 +232,17 @@ for (const g of groups) {
           if (page) { await page.close().catch(() => {}); page = null; }
         }
         // 每个站点失败后重试 3 次（负责人 2026-12-03）；滑动验证码、日期段无效、学字段模式不重试
-        const retry = attempt <= MAX_RETRY && !learnMode && !/滑动验证码|日期段无效/.test(msg);
+        const upFail = !!cached; // 采集已完成 → 失败在入库
+        if (upFail) uploadFails++; else crawlFails++;
+        const retry = !learnMode && !/滑动验证码|日期段无效/.test(msg) && (upFail ? uploadFails <= MAX_RETRY : crawlFails <= CRAWL_RETRY);
         if (retry) {
-          log(site, `失败：${msg}；${10 * attempt} 秒后第 ${attempt}/${MAX_RETRY} 次重试`);
-          if (page) { await page.close().catch(() => {}); page = null; } // 换新标签重来
-          await new Promise((r) => setTimeout(r, 10_000 * attempt));
+          const n = upFail ? uploadFails : crawlFails, max = upFail ? MAX_RETRY : CRAWL_RETRY;
+          log(site, `${upFail ? "入库" : "采集"}失败：${msg}；${10 * n} 秒后第 ${n}/${max} 次重试${upFail ? "（只重试入库）" : "（重新采集）"}`);
+          if (!upFail && page) { await page.close().catch(() => {}); page = null; } // 重新采集时换新标签
+          await new Promise((res) => setTimeout(res, 10_000 * n));
           continue;
         }
+        msg = `${upFail ? "入库失败（已采到数据，日志里有明细 json）" : "采集失败"}：${msg}`;
         results.push({ site, ok: false, tries: attempt, from, to, ...(got ?? {}), msg });
         log(site, `失败：${msg}`);
         if (!learnMode) await record(site, false, { msg, range_from: from, range_to: to });

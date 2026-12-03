@@ -17,6 +17,8 @@
   "lookback_days": 60,
   "lag_days": 2,
   "site_timeout_min": 10,
+  "site_retries": 3,
+  "crawl_retries": 1,
   "max_catch_up_days": 120,
   "page_size": 100,
   "delay_ms": 800,
