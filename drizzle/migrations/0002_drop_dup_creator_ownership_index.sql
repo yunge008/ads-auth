@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS public.creator_ownership_scoped_key_idx;

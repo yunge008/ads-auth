@@ -15,6 +15,13 @@
       "when": 1796304471887,
       "tag": "0001_perf_indexes_run_rows_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796304631635,
+      "tag": "0002_drop_dup_creator_ownership_index",
+      "breakpoints": true
     }
   ]
 }
