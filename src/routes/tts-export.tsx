@@ -11,7 +11,8 @@ import { ttsApi } from "@/lib/ttsApi";
 import { invokeFn } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
-import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
+import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, setFileSink, type ExportSummary } from "@/lib/ttsExport";
+import { downloadExportFile, listExportRuns, saveExportRun, type ExportRun } from "@/lib/exportHistory";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "店铺数据导出 - TikTok授权工具" }] }),
@@ -93,6 +94,14 @@ function TtsExportPage() {
   const [months, setMonths] = React.useState<Set<string>>(() => new Set([recentMonths()[1]]));
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
   const [busy, setBusy] = React.useState<RunKey | null>(null);
+  const [history, setHistory] = React.useState<ExportRun[]>([]);
+  const [uploading, setUploading] = React.useState(false);
+  const refreshHistory = React.useCallback(() => { listExportRuns().then(setHistory).catch(() => setHistory([])); }, []);
+  React.useEffect(() => {
+    refreshHistory();
+    const t = setInterval(refreshHistory, 10 * 60 * 1000); // 过期的自动消失
+    return () => clearInterval(t);
+  }, [refreshHistory]);
   type SiteState = { msg: string; state: "wait" | "run" | "done" | "err" };
   const [progress, setProgress] = React.useState<Array<[string, SiteState]>>([]);
   const [output, setOutput] = React.useState("");
@@ -150,8 +159,14 @@ function TtsExportPage() {
     setBusy(kind);
     // 每个已选站点一格，开始即全部显示「排队」，各自更新；结束后保留最终状态到下次导出
     setProgress(sel.map((s) => [s.site, { msg: "排队", state: "wait" }]));
-    const report = (site: string, msg: string, state: SiteState["state"] = "run") =>
+    const log = new Map<string, SiteState>(sel.map((s) => [s.site, { msg: "排队", state: "wait" }]));
+    const report = (site: string, msg: string, state: SiteState["state"] = "run") => {
+      log.set(site, { msg, state });
       setProgress((cur) => cur.map(([k, v]) => [k, k === site ? { msg, state } : v]));
+    };
+    const files: Array<{ name: string; blob: Blob }> = [];
+    setFileSink((name, blob) => files.push({ name, blob }));
+    const startedAt = Date.now();
     const all: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
     try {
       if (kind === "products") {
@@ -181,7 +196,21 @@ function TtsExportPage() {
       toast.error(`导出失败：${msg}`);
     } finally {
       setBusy(null);
+      setFileSink(null);
       setProgress((cur) => cur.map(([k, v]) => [k, v.state === "wait" || v.state === "run" ? { msg: "未完成", state: "err" } : v]));
+      const kindLabel = kind === "products" ? "商品信息 + 活动价" : MONTHLY.find((m) => m.key === kind)?.label ?? kind;
+      setUploading(true);
+      saveExportRun({
+        id: `${startedAt}-${kind}`, label: kindLabel, sites: sel.map((s) => s.site),
+        period: kind === "products" ? "当前" : from === to ? from : `${from} ~ ${to}（${sortedMonths.length} 个月）`,
+        log: sel.map((s) => {
+          const v = log.get(s.site) ?? { msg: "未完成", state: "err" as const };
+          return { site: s.site, ...(v.state === "wait" || v.state === "run" ? { msg: "未完成", state: "err" as const } : v) };
+        }),
+      }, files).then((failed) => {
+        if (failed.length) toast.error(`${failed.length} 个文件未存到服务器（本机已下载），详见导出记录 log`);
+      }).catch((e) => toast.error(`导出记录未保存（文件已下载）：${(e as Error).message}`))
+        .finally(() => { setUploading(false); refreshHistory(); });
     }
   };
 
@@ -271,6 +300,65 @@ function TtsExportPage() {
             <Button size="sm" variant="outline" disabled={!output} onClick={() => { navigator.clipboard.writeText(output); toast.success("已复制回传内容"); }}><Copy className="h-4 w-4 mr-1" />复制回传</Button>
           </CardHeader>
           <CardContent><pre className="max-h-[420px] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap">{output || "等待导出…"}</pre></CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center gap-1 space-y-0">
+            <CardTitle className="text-base">导出记录</CardTitle>
+            <Help label="导出记录说明" text={["文件存服务器，任何电脑登录可下载", "保留 24 小时，过期自动删除", "导出在浏览器里进行，页面关闭则中断"]} />
+            {uploading && <span className="ml-2 text-xs text-muted-foreground">上传中…</span>}
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-muted-foreground">
+                <tr className="border-b">
+                  <th className="py-2 pr-3 font-medium whitespace-nowrap">日期时间</th>
+                  <th className="py-2 pr-3 font-medium whitespace-nowrap">导出内容</th>
+                  <th className="py-2 pr-3 font-medium whitespace-nowrap">站点</th>
+                  <th className="py-2 pr-3 font-medium whitespace-nowrap">时间段</th>
+                  <th className="py-2 pr-3 font-medium">log</th>
+                  <th className="py-2 font-medium">下载</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.length === 0 && <tr><td colSpan={6} className="py-4 text-center text-muted-foreground">—</td></tr>}
+                {history.map((r) => (
+                  <tr key={r.id} className="border-b align-top last:border-0">
+                    <td className="py-2 pr-3 whitespace-nowrap tabular-nums" title={`${r.created_by ?? ""} · ${Math.max(0, Math.ceil((Date.parse(r.expires_at) - Date.now()) / 3600000))} 小时后过期`}>
+                      {new Date(r.created_at).toLocaleString("zh-CN", { hour12: false })}
+                    </td>
+                    <td className="py-2 pr-3 whitespace-nowrap">{r.kind}</td>
+                    <td className="py-2 pr-3">{r.sites.join(" · ")}</td>
+                    <td className="py-2 pr-3 whitespace-nowrap">{r.period}</td>
+                    <td className="py-2 pr-3">
+                      <ul className="space-y-0.5">
+                        {r.log.map((l) => (
+                          <li key={l.site + l.msg} className={cn(l.state === "done" ? "text-emerald-700" : "text-red-700")}>
+                            <span className="font-medium">{l.site}</span> {l.state === "done" ? "✓" : "✗"} {l.msg}
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                    <td className="py-2">
+                      {r.files.length === 0 ? <span className="text-muted-foreground">—</span> : (
+                        <ul className="space-y-0.5">
+                          {r.files.map((f) => (
+                            <li key={f.name}>
+                              <button type="button" className="text-primary underline-offset-2 hover:underline text-left break-all"
+                                onClick={() => downloadExportFile(r, f).catch((e) => toast.error(`下载失败：${(e as Error).message}`))}>
+                                {f.name}
+                              </button>
+                              <span className="ml-1 text-muted-foreground">{(f.size / 1048576).toFixed(1)} MB</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
         </Card>
       </div>
     </TooltipProvider>

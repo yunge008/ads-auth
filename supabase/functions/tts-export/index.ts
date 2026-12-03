@@ -1156,6 +1156,55 @@ async function syncFinance(shop: Shop, started: number) {
   return { part: "finance", finished, done: cur.idx, total: cur.pending.length, tx: cur.tx, errors, new_unknown: fresh };
 }
 
+const EXPORT_BUCKET = "tts-exports";
+const EXPORT_TTL_MS = 24 * 3600 * 1000;
+async function cleanupExports() {
+  const db = admin();
+  const { data } = await db.from("tts_export_runs").select("id,files").lt("expires_at", new Date().toISOString()).limit(200);
+  if (!data?.length) return;
+  const paths = data.flatMap((r) => ((r.files ?? []) as Array<{ path?: string }>).map((f) => f.path ?? "")).filter(Boolean);
+  for (let i = 0; i < paths.length; i += 100) await db.storage.from(EXPORT_BUCKET).remove(paths.slice(i, i + 100));
+  await db.from("tts_export_runs").delete().in("id", data.map((r) => r.id));
+}
+async function exportFiles(kind: string, b: Record<string, unknown>, who: string): Promise<unknown> {
+  const db = admin();
+  const runId = String(b.run_id ?? "");
+  if (kind !== "runs_list" && !/^[\w-]{1,80}$/.test(runId)) bad("run_id 不合法");
+  if (kind === "file_upload_url") {
+    // 文件名只留安全字符作存储路径；原文件名另存在记录里
+    const name = String(b.name ?? "");
+    const path = `${runId}/${String(b.idx ?? 0)}_${name.replace(/[^\w.\-]+/g, "_").slice(-120)}`;
+    const { data, error } = await db.storage.from(EXPORT_BUCKET).createSignedUploadUrl(path, { upsert: true });
+    if (error) throw new Error(`生成上传链接失败：${error.message}`);
+    return { path: data.path, token: data.token, signed_url: data.signedUrl };
+  }
+  if (kind === "runs_save") {
+    const row = {
+      id: runId, created_by: who, expires_at: new Date(Date.now() + EXPORT_TTL_MS).toISOString(),
+      kind: String(b.label ?? ""), sites: (b.sites as string[] | undefined) ?? [], period: String(b.period ?? ""),
+      log: b.log ?? [], files: b.files ?? [],
+    };
+    const { error } = await db.from("tts_export_runs").upsert(row, { onConflict: "id" });
+    if (error) throw new Error(`保存导出记录失败：${error.message}`);
+    await cleanupExports().catch(() => {});
+    return { ok: true };
+  }
+  if (kind === "runs_list") {
+    await cleanupExports().catch(() => {});
+    const { data, error } = await db.from("tts_export_runs").select("*").gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(200);
+    if (error) throw new Error(`读取导出记录失败：${error.message}`);
+    return { runs: data ?? [] };
+  }
+  if (kind === "file_url") {
+    const path = String(b.path ?? "");
+    if (!path.startsWith(`${runId}/`)) bad("path 不合法");
+    const { data, error } = await db.storage.from(EXPORT_BUCKET).createSignedUrl(path, 600, { download: String(b.name ?? "") || true });
+    if (error) throw new Error(`生成下载链接失败：${error.message}`);
+    return { url: data.signedUrl };
+  }
+  bad("未知的导出记录操作");
+}
+
 const normHandle = (h: string) => String(h ?? "").trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
 
 Deno.serve(async (req) => {
@@ -1165,7 +1214,10 @@ Deno.serve(async (req) => {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const kind = String(b.kind ?? "");
     // cron 只放行 sync；其余一律管理员口令
-    if (!(kind === "sync" && (await cronAuthed(req)))) await requireAdmin(req);
+    let acc = { name: "cron" };
+    if (!(kind === "sync" && (await cronAuthed(req)))) acc = await requireAdmin(req);
+    // 导出记录：文件存私有桶 tts-exports 24 小时（任何电脑可再下载）；每次列出/保存顺手清理过期
+    if (kind.startsWith("file_") || kind.startsWith("runs_")) return json(await exportFiles(kind, b, acc.name));
     // 店铺数据导出页的折扣活动 ID（按店铺），存库而非浏览器，换域名/换电脑都带得过去
     if (kind === "activity_get" || kind === "activity_set") {
       const key = { shop_id: "_global", kind: "export_activity_ids" };
@@ -1191,7 +1243,7 @@ Deno.serve(async (req) => {
     if (kind === "products") return json(await exportProducts(shop, b, started));
     if (kind === "affiliate") return json(await exportAffiliate(shop, b, started));
     if (kind === "samples") return json(await exportSamples(shop, b, started));
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set");
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / runs_list / runs_save / file_upload_url / file_url");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

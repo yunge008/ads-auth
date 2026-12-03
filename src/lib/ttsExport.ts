@@ -2,6 +2,7 @@
 // 拼成与卖家后台导出同列名 / 同格式的文件，便于沿用已有的分析 skill 和表格。
 import * as XLSX from "xlsx";
 import { invokeFn } from "@/lib/api";
+import { downloadBlob } from "@/lib/exportHistory";
 
 export type TtsExportKind = "orders" | "finance" | "products" | "affiliate";
 type Cell = string | number | null;
@@ -59,7 +60,15 @@ function xcell(col: string, v: Cell): string | number {
 function writeXlsx(fileName: string, sheets: Array<{ name: string; aoa: (string | number)[][] }>) {
   const wb = XLSX.utils.book_new();
   for (const s of sheets) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(s.aoa), s.name);
-  XLSX.writeFile(wb, fileName);
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  emitFile(fileName, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+}
+/** 生成的文件：立即下载，并交给 fileSink（页面用来存导出记录） */
+let fileSink: ((name: string, blob: Blob) => void) | null = null;
+export function setFileSink(fn: ((name: string, blob: Blob) => void) | null) { fileSink = fn; }
+function emitFile(name: string, blob: Blob) {
+  downloadBlob(name, blob);
+  fileSink?.(name, blob);
 }
 function csvCell(v: Cell): string {
   let raw = v === null || v === undefined ? "" : String(v);
@@ -70,14 +79,7 @@ function csvCell(v: Cell): string {
 function writeCsv(fileName: string, columns: string[], rows: Cell[][]) {
   // 后台订单 CSV 的 ID / 时间列末尾带 \t 防止 Excel 转科学计数法；这里同样处理 ID 列
   const body = rows.map((r) => r.map((v, i) => csvCell(isIdCol(columns[i]) && v ? `${v}\t` : v)).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([`﻿${columns.join(",")}\r\n${body}`], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  emitFile(fileName, new Blob([`﻿${columns.join(",")}\r\n${body}`], { type: "text/csv;charset=utf-8" }));
 }
 
 /** 月度订单：每个月一个 CSV（与后台「订单导出」同列） */
