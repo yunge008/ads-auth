@@ -130,7 +130,8 @@ export function CronJobsPanel() {
       (jobs ?? [])
         .map((j) => {
           const { mins, note } = fireTimes(j.schedule);
-          const full = mins.length >= 24;
+          // 「全天」= 24 个小时都跑；只在某几个小时密集跑的（如 03:15–05:58）按首个时刻排（1203.478 修）
+          const full = new Set(mins.map((m) => Math.floor(m / 60))).size === 24;
           return { j, mins, note, key: full ? -1 : mins.length ? Math.min(...mins.map(from8)) : 9999 };
         })
         .sort((a, b) => a.key - b.key || a.j.jobname.localeCompare(b.j.jobname)),

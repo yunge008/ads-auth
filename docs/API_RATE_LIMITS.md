@@ -93,7 +93,7 @@
 | `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe | 手动 | 每店 ≤10 次 | 低 |
 | `/customer_service/202309/agents/settings` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
-| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe` | `tts-daily-sync` 每天 3 次，新加坡 07:00/14:00/20:00 前完成（PH、TH）；SEA 库存每日 2 次 | 每页 100 单 | ≈2.8/s |
+| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe` | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10） | 每页 100 单 | ≈2.8/s |
 | `/order/202309/orders` | `tts-export` | 同上 | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
@@ -149,15 +149,15 @@
 | `creator-orders-step` | 每 5 分钟（每次 ≤25s） | — | BC report / campaign；Shop analytics 视频 | BC 应用桶；Shop 各店 |
 | `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在本小时日常同步做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
 | `gmv-max-monitor` | 每小时 :17/:47 开一轮，:22/:27/:52/:57 续跑（每次 ≤25s） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
-| `tts-daily-sync` | 22:40/22:52、05:40/05:52、11:40/11:52（每次 ≤8 分钟） | 新加坡 06:40–07:00、13:40–14:00、19:40–20:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
+| `tts-daily-sync` | 22:40/22:52（每次 ≤8 分钟；1203.478 起每天 1 轮） | 新加坡 06:40–07:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
 | `xinpin-u-10min`（默认停用） | 每 10 分钟 :03/:13/…/:53 | 同（新加坡同） | 飞书（读 8 张建联表 A:D + 回写「其他同事已建联」列） | — |
-| `attribution-snapshot-nightly` | 15:30 | 23:30 | 无外部 | — |
+| `attribution-snapshot-nightly` | 22:00（1203.478 起；原 15:30 → 12-03 改 18:00） | 新加坡 06:00 | 无外部 | — |
 | `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
-| `sea-inventory-day` / `-night` | ⚠️ 具体时间未在仓库 migration 中写死（库内 cron.job） | — | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
+| `sea-inventory-day`（`-night` 1203.478 停用） | 01:10 | 新加坡 09:10 | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
 | `tts-token-refresh` | 21:17 | 05:17 | Shop 授权 | — |
 | 评价自动采集（Windows 任务计划，非 pg_cron） | 19:20（建议） | 03:20 | Seller Center 评价页内部接口 + `reviews` upload_* | 不共用 Open API 桶 |
 | `gmv-max-sync` | 已暂停（`GMV_MAX_SYNC_PAUSED`） | — | — | — |
