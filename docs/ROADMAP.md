@@ -39,6 +39,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G20 | 评论（1202.455 → 1202.458）：星级以抓取为主（撤回「认接口」）+ 每晚 3 天前抓取 vs 接口差异大发飞书 + 爬虫单站点超时 + 回看 60 天 + 「修改记录」TAB | ✅ SQL 已执行（texts_until / user_name / review_text_edits / 新 upsert 已在库，crawl_until 已恢复）、`reviews` 已部署 + Publish（负责人 2026-12-02） | ⚠️ 待核 12-03 03:20 首轮：MX/PH2 是否跑完、修改记录是否有假修改、买家名是否有值；🙋 核对门槛默认 5 条 / 20% 待确认 |
 | G21 | 12-02（1202.462）：跑 `20261202120000_attr_view_cache.sql` + Lovable 部署 `attribution-upload`；🙋 数据库实例 Tiny（共享 CPU · 0.5GB）已达资源阈值，是否升级 | 🔧 SQL + Lovable + 🙋 | ⚠️ 待执行 |
 | G22 | 12-03（1203.470–471）：跑 `20261203100000_cron_overview.sql`、`20261203120000_attr_unmatched_month.sql` + 预汇总 SQL；Lovable 部署 `attribution-upload` + Publish（设置「定时任务」TAB 的服务端路由） | 🔧 SQL + Lovable + Publish | ⚠️ 待执行 |
+| G23 | 发样统计新口径（1203.488）：Lovable 部署 `connection-stats-query` | 🔧 Lovable | ⚠️ 待部署；未部署前「发样件数 / 素材回收率」显示 — |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
 ---
