@@ -119,12 +119,24 @@ for (const g of groups) {
     continue;
   }
   let page = null, browser = null, context = null;
-  try {
-    log(tag, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
+  const openStore = async () => {
     const port = await zn.open(zs);
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
     context = browser.contexts()[0] ?? (await browser.newContext());
     await prepareContext(context);
+  };
+  // 采集失败重来：关掉这个紫鸟店铺窗口再重开（负责人 2026-12-03：不要在同一个窗口里再开标签）
+  const reopenStore = async (site) => {
+    log(site, `关闭紫鸟店铺「${g.name}」窗口，重新打开后从头采集`);
+    if (browser) await browser.close().catch(() => {});
+    browser = null; context = null; page = null;
+    await zn.close(zs);
+    await new Promise((res) => setTimeout(res, 5000));
+    await openStore();
+  };
+  try {
+    log(tag, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
+    await openStore();
   } catch (e) {
     for (const st of g.stores) { results.push({ site: String(st.site).toUpperCase(), ok: false, msg: `打开紫鸟店铺失败：${e.message}` }); await record(results.at(-1).site, false, { msg: results.at(-1).msg }); }
     log(tag, results.at(-1).msg);
@@ -136,6 +148,12 @@ for (const g of groups) {
     const site = String(st.site).toUpperCase();
     // 重试分两种（负责人 2026-12-03）：已采到数据、只是入库（回传）失败 → 只重试入库，最多 MAX_RETRY 次，不重新翻页（翻页多了会触发风控验证码）；
     // 采集本身失败 → 重新采集最多 CRAWL_RETRY 次
+    if (!context) { // 前一个站点重开店铺窗口失败
+      results.push({ site, ok: false, msg: `紫鸟店铺「${g.name}」窗口重开失败，本站点未跑` });
+      log(site, results.at(-1).msg);
+      await record(site, false, { msg: results.at(-1).msg });
+      continue;
+    }
     let cached = null, crawlFails = 0, uploadFails = 0;
     for (let attempt = 1; ; attempt++) {
       let from = null, to = null, got = null;
@@ -236,9 +254,10 @@ for (const g of groups) {
         if (retry) {
           const n = upFail ? uploadFails : crawlFails, max = upFail ? MAX_RETRY : CRAWL_RETRY;
           log(site, `${upFail ? "入库" : "采集"}失败：${msg}；${10 * n} 秒后第 ${n}/${max} 次重试${upFail ? "（只重试入库）" : "（重新采集）"}`);
-          if (!upFail && page) { await page.close().catch(() => {}); page = null; } // 重新采集时换新标签
           await new Promise((res) => setTimeout(res, 10_000 * n));
-          continue;
+          if (upFail) continue;
+          try { await reopenStore(site); continue; }
+          catch (e2) { msg = `${msg}；重开紫鸟店铺失败：${e2.message}`; }
         }
         msg = `${upFail ? "入库失败（已采到数据，日志里有明细 json）" : "采集失败"}：${msg}`;
         results.push({ site, ok: false, tries: attempt, from, to, ...(got ?? {}), msg });
