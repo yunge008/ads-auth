@@ -706,9 +706,43 @@ function CreatorOrdersPage() {
     return () => window.removeEventListener("resize", calc);
   }, [data, dim, tab]);
   const totalGroups = partial && !waitFull ? partial.groups : groups.length;
-  const pages = Math.max(1, Math.ceil(totalGroups / pageSize));
+  // 按高度分页（负责人 2026-12-03）：展开的子行也占一屏的行数，主行条数随展开动态减少，
+  // 保证一页 = 表头 + 本页全部行 + 页脚 正好一屏；每页至少 1 个主行
+  const pageStarts = React.useMemo(() => {
+    const SUBN = 20; // 与下方展开行内分页 SUB 一致
+    const kids = (g: Group): number => {
+      if (!open.has(g.k) || dim === "vid") return 0;
+      const r0 = g.rows[0];
+      if (dim === "creator" && r0.acct === "card") {
+        const nSpu = new Set(g.rows.filter((y) => !y.spu.startsWith("other:")).map((y) => y.spu))
+          .size;
+        return (
+          Math.min(10, nSpu) + (nSpu > 10 || g.rows.some((y) => y.spu.startsWith("other:")) ? 1 : 0)
+        );
+      }
+      const n = new Set(g.rows.map(dim === "creator" ? (y: Row) => y.vid : creatorKey)).size;
+      const pn = Math.max(1, Math.ceil(n / SUBN));
+      const p = Math.min(subPage[g.k] ?? 0, pn - 1);
+      return Math.min(SUBN, n - p * SUBN) + (pn > 1 ? 1 : 0);
+    };
+    const starts = [0];
+    let acc = 0;
+    groups.forEach((g, i) => {
+      const c = 1 + kids(g);
+      if (acc > 0 && acc + c > pageSize) {
+        starts.push(i);
+        acc = 0;
+      }
+      acc += c;
+    });
+    return starts;
+  }, [groups, open, subPage, dim, pageSize]);
   // 第一屏只带了前几页：翻到未加载的页先等全量
-  const loadedPages = Math.max(1, Math.ceil(groups.length / pageSize));
+  const loadedPages = pageStarts.length;
+  const pages = Math.max(
+    1,
+    loadedPages + Math.ceil(Math.max(0, totalGroups - groups.length) / pageSize),
+  );
   const cur = Math.min(page, pages - 1);
   const goPage = (n: number) => {
     setPage(n);
@@ -880,7 +914,10 @@ function CreatorOrdersPage() {
   const CHILD = "co-child bg-muted/50 text-[13px] shadow-[inset_3px_0_0_hsl(var(--primary))]";
 
   const body: React.ReactNode[] = [];
-  for (const g of groups.slice(cur * pageSize, (cur + 1) * pageSize)) {
+  for (const g of groups.slice(
+    pageStarts[cur] ?? groups.length,
+    pageStarts[cur + 1] ?? groups.length,
+  )) {
     const r = g.rows[0];
     const isHot =
       dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(vidKey(g.rows[0])) : false;
