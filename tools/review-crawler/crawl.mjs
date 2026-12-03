@@ -211,7 +211,10 @@ for (const g of groups) {
           r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
             new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
           ]).finally(() => clearTimeout(timer));
-          p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+          // 评价页时区（紫鸟店铺浏览器按店铺所在地设置）：评论时间就是这个时区；逐日星级换算成新加坡日期入库
+          const tzMin = await withPage((pg) => pg.evaluate(() => -new Date().getTimezoneOffset())).catch(() => 480);
+          p = buildUpload(r.rows, { shop_key: site, from, to, tzMin, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+          if (tzMin !== 480) log(site, `评价页时区 UTC${tzMin >= 0 ? "+" : "-"}${Math.abs(tzMin / 60)}，逐日条数按新加坡日期 ${p.range_from} ~ ${p.range_to} 入库`);
           got = { rows: p.rows_in_range, texts: p.texts.length };
           out = path.join(logDir, `${site} ${from}_${to}.json`);
           fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));

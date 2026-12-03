@@ -81,7 +81,9 @@ const sumStars = (rows: { s1: number; s2: number; s3: number; s4: number; s5: nu
  * end 日新增 = 本次快照 − 上一份快照（source=api）；没有上一份快照时 = 快照 − 已知累计（抓取表 + 已有接口行），记 api_init。
  * 出单区间超过 MAX_SPAN_DAYS 时分段（只影响首次回补）。返回调用次数。
  */
-async function syncProduct(shop: Shop, pid: string, from: string, end: string, crawlUntil: string | null): Promise<number> {
+// snapD：快照记账日 = 新加坡日期的昨天（1203.487，负责人：页面统一新加坡时间）。原来按店铺当地昨天记账，
+// 凌晨 00:35（新加坡）跑时 TH/VN 当地还是前一天、MX/US 更早 → 这些站的接口数整体晚一到两天。出单仍按店铺当地日期（end）。
+async function syncProduct(shop: Shop, pid: string, from: string, end: string, crawlUntil: string | null, snapD: string = end): Promise<number> {
   const db = admin();
   let calls = 0;
   let snap: Stars | null = null;
@@ -94,7 +96,7 @@ async function syncProduct(shop: Shop, pid: string, from: string, end: string, c
     snap = r.stars; // 与日期无关，取最后一次
   }
   const { data: have, error } = await db.from("review_daily").select("d,s1,s2,s3,s4,s5,orders")
-    .eq("shop_key", shop.key).eq("product_id", pid).eq("source", "api").gte("d", from).lte("d", end);
+    .eq("shop_key", shop.key).eq("product_id", pid).eq("source", "api").gte("d", from).lte("d", snapD > end ? snapD : end);
   if (error) throw error;
   const rows = new Map<string, Record<string, unknown>>();
   for (const r of have ?? []) rows.set(String(r.d), { ...r });
@@ -102,23 +104,23 @@ async function syncProduct(shop: Shop, pid: string, from: string, end: string, c
     if (o > 0 || rows.has(d)) rows.set(d, { ...(rows.get(d) ?? { d, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0 }), orders: o });
   }
   // 快照 → 新增
-  await upsertOrThrow("review_snapshot", [{ shop_key: shop.key, product_id: pid, d: end, s1: snap![0], s2: snap![1], s3: snap![2], s4: snap![3], s5: snap![4], fetched_at: new Date().toISOString() }], "shop_key,product_id,d");
+  await upsertOrThrow("review_snapshot", [{ shop_key: shop.key, product_id: pid, d: snapD, s1: snap![0], s2: snap![1], s3: snap![2], s4: snap![3], s5: snap![4], fetched_at: new Date().toISOString() }], "shop_key,product_id,d");
   const { data: prev } = await db.from("review_snapshot").select("d,s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid)
-    .lt("d", end).order("d", { ascending: false }).limit(1).maybeSingle();
+    .lt("d", snapD).order("d", { ascending: false }).limit(1).maybeSingle();
   let init: Stars | null = null;
   if (prev) {
     const delta = snap!.map((v, i) => v - [prev.s1, prev.s2, prev.s3, prev.s4, prev.s5][i]) as Stars;
-    rows.set(end, { ...(rows.get(end) ?? { d: end, orders: orders.get(end) ?? 0 }), s1: delta[0], s2: delta[1], s3: delta[2], s4: delta[3], s5: delta[4] });
+    rows.set(snapD, { ...(rows.get(snapD) ?? { d: snapD, orders: orders.get(snapD) ?? 0 }), s1: delta[0], s2: delta[1], s3: delta[2], s4: delta[3], s5: delta[4] });
   } else {
     // 已知累计 = 抓取表（≤ crawl_until）+ 已有接口行（> crawl_until 且 < end）
     const cu = crawlUntil ?? "1900-01-01";
     const sel = (src: string) => db.from("review_daily").select("s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid).eq("source", src).order("d");
     const crawlRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("crawl").lte("d", cu).range(f, t));
-    const apiRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("api").gt("d", cu).lt("d", end).range(f, t));
+    const apiRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("api").gt("d", cu).lt("d", snapD).range(f, t));
     const known = sumStars([...crawlRows, ...apiRows]);
     init = snap!.map((v, i) => v - known[i]) as Stars;
     // end 日的新增并入初始差额；end 日 api 行只留出单
-    rows.set(end, { d: end, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, orders: orders.get(end) ?? 0 });
+    rows.set(snapD, { d: snapD, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, orders: (rows.get(snapD)?.orders as number | undefined) ?? orders.get(snapD) ?? 0 });
   }
   const now = new Date().toISOString();
   const up = [...rows.values()].map((r) => ({
@@ -127,7 +129,7 @@ async function syncProduct(shop: Shop, pid: string, from: string, end: string, c
   }));
   if (up.length) await upsertOrThrow("review_daily", up, "shop_key,product_id,d,source");
   if (init && init.some((v) => v !== 0)) {
-    await upsertOrThrow("review_daily", [{ shop_key: shop.key, product_id: pid, d: end, source: "api_init", s1: init[0], s2: init[1], s3: init[2], s4: init[3], s5: init[4], orders: null, updated_at: now }], "shop_key,product_id,d,source");
+    await upsertOrThrow("review_daily", [{ shop_key: shop.key, product_id: pid, d: snapD, source: "api_init", s1: init[0], s2: init[1], s3: init[2], s4: init[3], s5: init[4], orders: null, updated_at: now }], "shop_key,product_id,d,source");
   }
   return calls;
 }
@@ -149,7 +151,7 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
 
 // ── 每晚同步：选商品 → 逐个 syncProduct（游标存 review_shops.state）────────
 type ShopState = {
-  run_date?: string; from?: string; end?: string; products?: string[]; idx?: number; done?: boolean; calls?: number;
+  run_date?: string; from?: string; end?: string; snap_d?: string; products?: string[]; idx?: number; done?: boolean; calls?: number;
   errors?: string[];                        // 单个商品失败不阻塞整店，记前 20 条
   bf_from?: string; bf_to?: string; bf_idx?: number; bf_done?: boolean; // 出单回补（一次性，到 end − 179 天）
   bf_list?: string[];      // 本轮回补的商品（首轮 = products，重试轮 = 上一轮失败的）
@@ -247,7 +249,7 @@ async function stepShop(shop: Shop, started: number): Promise<StepResult> {
       const ordersFrom = row?.orders_from ?? (from < addDays(end, -120) ? addDays(end, -120) : from);
       const prevBf = st.bf_done === false && st.bf_from === bfTarget ? st : null; // 上一晚没补完的接着补
       st = {
-        run_date: runDate, from: from < addDays(end, -120) ? addDays(end, -120) : from, end, products, idx: 0, done: false, calls: 0, errors: [],
+        run_date: runDate, from: from < addDays(end, -120) ? addDays(end, -120) : from, end, snap_d: addDays(localToday("SG"), -1), products, idx: 0, done: false, calls: 0, errors: [],
         bf_from: bfTarget, bf_to: addDays(ordersFrom, -1), bf_idx: prevBf?.bf_idx ?? 0, bf_done: ordersFrom <= bfTarget,
         bf_list: prevBf?.bf_list, bf_failed: prevBf?.bf_failed ?? [], bf_round: prevBf?.bf_round ?? 1, bf_eff_from: prevBf?.bf_eff_from,
       };
@@ -266,7 +268,7 @@ async function stepShop(shop: Shop, started: number): Promise<StepResult> {
     // ① 每晚快照 + 近 7 天出单
     while (!st.done && (st.idx ?? 0) < list.length && Date.now() - started < PRODUCT_START_LIMIT_MS) {
       const pid = list[st.idx!];
-      try { st.calls = (st.calls ?? 0) + await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null); } catch (e) { note(pid, e); }
+      try { st.calls = (st.calls ?? 0) + await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null, st.snap_d ?? st.end!); } catch (e) { note(pid, e); }
       st.idx = (st.idx ?? 0) + 1;
     }
     const finished = (st.idx ?? 0) >= list.length;
