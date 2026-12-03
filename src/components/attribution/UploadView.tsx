@@ -228,7 +228,8 @@ export function UploadView({
    * 原来还要求「创建超过 15 分钟」才算卡住，结果刚失败的批次按钮是灰的，反而干预不了；
    * 归并失败的批次留着也没用（报表只读 READY 批次），所以只要不是 READY 就允许清除。
    */
-  const staleUploads = React.useMemo(() => history.filter((u) => u.status !== "READY"), [history]);
+  // STANDBY = 来源开关未选中的正常批次（含每日接口「虚拟上传」），不是未完成，不能被一键清掉
+  const staleUploads = React.useMemo(() => history.filter((u) => u.status !== "READY" && u.status !== "STANDBY"), [history]);
 
   const clearStale = async () => {
     if (!staleUploads.length) return;
