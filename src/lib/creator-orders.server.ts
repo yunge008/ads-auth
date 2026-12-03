@@ -746,6 +746,36 @@ function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
   });
 }
 
+/** 页面「各广告户同步」：co_state + 今天（新加坡）是否启用（co_adv_active），启用户排前；had_y 判断行数 0 是否显示「读取中」 */
+async function loadStates(db: SupabaseClient) {
+  const [{ data, error }, { data: act }] = await Promise.all([
+    db.from("co_state").select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+    db.from("co_adv_active").select("advertiser_id::text").eq("d", sgDate(0)),
+  ]);
+  const on = new Set(((act ?? []) as { advertiser_id: string }[]).map((r) => r.advertiser_id));
+  // 昨天（新加坡）有数据的启用户：今天行数 0 = 当天数据还没出（显示「读取中」）；昨天也 0 = 真没数据（显示 0）
+  const y = sgDate(-1);
+  const had = new Set<string>();
+  await Promise.all(
+    [...on].map(async (id) => {
+      const { count } = await db
+        .from("co_daily")
+        .select("advertiser_id", { count: "exact", head: true })
+        .eq("stat_date", y)
+        .eq("advertiser_id", id);
+      if (count) had.add(id);
+    }),
+  );
+  return {
+    data: ((data ?? []) as { advertiser_id: string }[]).map((r) => ({
+      ...r,
+      active: on.has(r.advertiser_id),
+      had_y: had.has(r.advertiser_id),
+    })),
+    error,
+  };
+}
+
 /**
  * 秒开（1201.443）：同步每 5 分钟跑一次，会让 co_query_cache 几乎每次都判为过期，
  * 首屏于是要等整份 co_query2 重算。这里直接读最近一份缓存（1 天内、不论是否过期）先出整页，
@@ -769,9 +799,7 @@ export async function queryStale(
       .gt("built_at", new Date(Date.now() - 86400_000).toISOString())
       .maybeSingle(),
     db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
-    db
-      .from("co_state")
-      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+    loadStates(db),
   ]);
   if (!c?.data) return null;
   const rows = mapRaw(c.data as unknown[][], String(st?.own_kw ?? "artphro"));
@@ -799,9 +827,7 @@ export async function queryTop(
   const [{ data, error }, { data: st }, { data: states }] = await Promise.all([
     db.rpc("co_query_top", { p_start: start, p_end: end, p_countries: countries, p_limit: limit }),
     db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
-    db
-      .from("co_state")
-      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+    loadStates(db),
   ]);
   if (error) {
     if (/PGRST202|schema cache|does not exist|Could not find/i.test(error.message)) return null;
@@ -858,9 +884,7 @@ export async function queryRange(
       ? db.rpc("co_query2", rpcArgs)
       : Promise.resolve(cached),
     db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
-    db
-      .from("co_state")
-      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+    loadStates(db),
   ]);
   if (error) {
     if (/co_query2/i.test(error.message) && missing(error.message))
@@ -1184,9 +1208,7 @@ async function queryRangeLegacy(
       ),
     };
   });
-  const { data: states } = await db
-    .from("co_state")
-    .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows");
+  const { data: states } = await loadStates(db);
   const ownerMs = await fillOwners(db, out, end);
   return {
     rows: out,

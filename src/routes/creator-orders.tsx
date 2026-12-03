@@ -37,6 +37,10 @@ type State = {
   last_ok_at: string | null;
   last_error: string | null;
   last_rows: number | null;
+  /** 今天（新加坡）启用 */
+  active?: boolean;
+  /** 昨天（新加坡）有数据 */
+  had_y?: boolean;
 };
 type Packed = {
   days: string[];
@@ -1397,10 +1401,15 @@ function CreatorOrdersPage() {
                 </tr>
               </thead>
               <tbody>
-                {(data?.states ?? [])
-                  .sort((a, b) => bySiteOrder(a.country, b.country))
+                {[...(data?.states ?? [])]
+                  .sort(
+                    (a, b) =>
+                      Number(!!b.active) - Number(!!a.active) ||
+                      bySiteOrder(a.country, b.country) ||
+                      (a.advertiser_name ?? "").localeCompare(b.advertiser_name ?? ""),
+                  )
                   .map((s) => (
-                    <tr key={s.advertiser_id}>
+                    <tr key={s.advertiser_id} className={s.active ? "" : "text-muted-foreground"}>
                       <td className="border px-2 py-1">{s.country}</td>
                       <td className="border px-2 py-1">{s.advertiser_name ?? s.advertiser_id}</td>
                       <td className="border px-2 py-1">
@@ -1408,7 +1417,13 @@ function CreatorOrdersPage() {
                           ? new Date(s.last_ok_at).toLocaleString("zh-CN", { hour12: false })
                           : "—"}
                       </td>
-                      <td className="border px-2 py-1 text-right">{s.last_rows ?? "—"}</td>
+                      <td className="border px-2 py-1 text-right tabular-nums">
+                        {s.active && (busy || (!s.last_rows && s.had_y)) ? (
+                          <span className="text-muted-foreground">读取中</span>
+                        ) : (
+                          (s.last_rows ?? "—")
+                        )}
+                      </td>
                       <td className="border px-2 py-1 text-amber-700 dark:text-amber-400">
                         {s.last_error ?? ""}
                       </td>
