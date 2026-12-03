@@ -252,7 +252,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 订单：`/order/202309/orders/search` 按 `update_time` 增量（往回重叠 2 小时），附 Search Returns 退货汇总，原文 upsert `tts_orders`。结算：`/finance/202309/statements` 按 `statement_time`（重叠 2 天）upsert `tts_finance_statements`；交易明细未入库的结算单逐张拉 `/finance/202501/statements/{id}/statement_transactions` upsert `tts_finance_tx`，完成后标 `tx_synced_at`。
 - 订单入库按**黑名单**瘦身（1126.314 起加严，`slimOrder`：TOP_DROP 直接去掉；商品行与订单级相同的字段、顶层默认值、false 只在相等时去掉——读原文时字段缺省即取订单级/默认值）；`checkSlim` 每单校验新字段（照存并提示）/ 缺字段 / 瘦身前后导出行一致，不一致改存完整原文（去个人信息）。存量由 migration 20261126160000 一次性回刷。
 - 原文去空值/0 存 jsonb；每轮订单同步先刷新仓库 ID→名称，存 `tts_sync_state`（kind=`warehouses`，cursor 为映射）；**订单原文入库前剔除买家个人信息**（`stripBuyerPii`：去 buyer_email、user_id，收件地址只留 postal_code/region_code/district_info）；口径映射在汇总计算层。未登记且非 0 的字段（结算分项、订单 payment / line_item 金额字段）记入 `tts_sync_state.unknown_fields`，首次出现时路由发飞书；有报错也发飞书。
-- 店铺数据导出记录（1203.523）：页面生成的文件下载到本机的同时上传私有 Storage 桶 `tts-exports`（浏览器凭 `tts-export kind=file_upload_url` 发的签名链接直传），元数据表 `tts_export_runs`（RLS 开、anon/authenticated 无权限）；`runs_list` / `runs_save` / `file_url`（10 分钟签名下载链接）均走 `tts-export` 管理员口令。保留 24 小时，过期文件与记录在每次列出/保存时清理（无定时任务）。
+- 店铺数据导出记录（1203.525）：页面生成的文件下载到本机的同时存本浏览器 IndexedDB（库 `tts-export-history`），列表在页面下方，保留 24 小时；过期在打开该页时删除（打开即清 + 打开期间每 10 分钟）。不经服务器（1203.523 的服务器方案已撤回，migration 未执行已删）。
 
 ### Listing 评价监控 / 评论查看（2026-11-25，migration 20261126100000；计划 docs/LISTING_REVIEWS_PLAN.md）
 - 页面 `/reviews`（tab key `reviews`）→ Edge Function `reviews`（verifyPasscode(req,'reviews')；step/reconcile 需管理员；cron 身份只放行 step / alert_scan）。

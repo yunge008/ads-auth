@@ -12,7 +12,7 @@ import { invokeFn } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
 import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, setFileSink, type ExportSummary } from "@/lib/ttsExport";
-import { downloadExportFile, listExportRuns, saveExportRun, type ExportRun } from "@/lib/exportHistory";
+import { EXPORT_TTL_MS, downloadBlob, listExportRuns, saveExportRun, type ExportRun } from "@/lib/exportHistory";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "店铺数据导出 - TikTok授权工具" }] }),
@@ -95,7 +95,6 @@ function TtsExportPage() {
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
   const [busy, setBusy] = React.useState<RunKey | null>(null);
   const [history, setHistory] = React.useState<ExportRun[]>([]);
-  const [uploading, setUploading] = React.useState(false);
   const refreshHistory = React.useCallback(() => { listExportRuns().then(setHistory).catch(() => setHistory([])); }, []);
   React.useEffect(() => {
     refreshHistory();
@@ -199,18 +198,15 @@ function TtsExportPage() {
       setFileSink(null);
       setProgress((cur) => cur.map(([k, v]) => [k, v.state === "wait" || v.state === "run" ? { msg: "未完成", state: "err" } : v]));
       const kindLabel = kind === "products" ? "商品信息 + 活动价" : MONTHLY.find((m) => m.key === kind)?.label ?? kind;
-      setUploading(true);
       saveExportRun({
-        id: `${startedAt}-${kind}`, label: kindLabel, sites: sel.map((s) => s.site),
+        id: `${startedAt}-${kind}`, at: startedAt, kind: kindLabel, sites: sel.map((s) => s.site),
         period: kind === "products" ? "当前" : from === to ? from : `${from} ~ ${to}（${sortedMonths.length} 个月）`,
         log: sel.map((s) => {
           const v = log.get(s.site) ?? { msg: "未完成", state: "err" as const };
           return { site: s.site, ...(v.state === "wait" || v.state === "run" ? { msg: "未完成", state: "err" as const } : v) };
         }),
-      }, files).then((failed) => {
-        if (failed.length) toast.error(`${failed.length} 个文件未存到服务器（本机已下载），详见导出记录 log`);
-      }).catch((e) => toast.error(`导出记录未保存（文件已下载）：${(e as Error).message}`))
-        .finally(() => { setUploading(false); refreshHistory(); });
+        files,
+      }).then(refreshHistory).catch((e) => toast.error(`导出记录未保存（文件已下载）：${(e as Error).message}`));
     }
   };
 
@@ -305,8 +301,7 @@ function TtsExportPage() {
         <Card>
           <CardHeader className="flex flex-row items-center gap-1 space-y-0">
             <CardTitle className="text-base">导出记录</CardTitle>
-            <Help label="导出记录说明" text={["文件存服务器，任何电脑登录可下载", "保留 24 小时，过期自动删除", "导出在浏览器里进行，页面关闭则中断"]} />
-            {uploading && <span className="ml-2 text-xs text-muted-foreground">上传中…</span>}
+            <Help label="导出记录说明" text={["文件只存本浏览器、本网址（预览页与正式页各一份）", "保留 24 小时；过期在打开本页时删除", "清除浏览器数据会一并删除"]} />
           </CardHeader>
           <CardContent className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -324,8 +319,8 @@ function TtsExportPage() {
                 {history.length === 0 && <tr><td colSpan={6} className="py-4 text-center text-muted-foreground">—</td></tr>}
                 {history.map((r) => (
                   <tr key={r.id} className="border-b align-top last:border-0">
-                    <td className="py-2 pr-3 whitespace-nowrap tabular-nums" title={`${r.created_by ?? ""} · ${Math.max(0, Math.ceil((Date.parse(r.expires_at) - Date.now()) / 3600000))} 小时后过期`}>
-                      {new Date(r.created_at).toLocaleString("zh-CN", { hour12: false })}
+                    <td className="py-2 pr-3 whitespace-nowrap tabular-nums" title={`${Math.max(0, Math.ceil((r.at + EXPORT_TTL_MS - Date.now()) / 3600000))} 小时后过期`}>
+                      {new Date(r.at).toLocaleString("zh-CN", { hour12: false })}
                     </td>
                     <td className="py-2 pr-3 whitespace-nowrap">{r.kind}</td>
                     <td className="py-2 pr-3">{r.sites.join(" · ")}</td>
@@ -345,10 +340,10 @@ function TtsExportPage() {
                           {r.files.map((f) => (
                             <li key={f.name}>
                               <button type="button" className="text-primary underline-offset-2 hover:underline text-left break-all"
-                                onClick={() => downloadExportFile(r, f).catch((e) => toast.error(`下载失败：${(e as Error).message}`))}>
+                                onClick={() => downloadBlob(f.name, f.blob)}>
                                 {f.name}
                               </button>
-                              <span className="ml-1 text-muted-foreground">{(f.size / 1048576).toFixed(1)} MB</span>
+                              <span className="ml-1 text-muted-foreground">{(f.blob.size / 1048576).toFixed(1)} MB</span>
                             </li>
                           ))}
                         </ul>
