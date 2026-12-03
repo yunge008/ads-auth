@@ -99,6 +99,7 @@ const lookback = Number(opt("--days") || Math.max(60, Number(cfg.lookback_days) 
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
 // 截止日 = 页面时区今天往前 lag 天（1202.451）：Seller Center 评价页约晚 1 天多才出现评价
 // （12-02 03:21 采集时各店最新一条都停在 11-30 晚上，12-01 一条没有），截到昨天会把昨天记成 0 并挡掉接口数。
+const MAX_RETRY = Math.max(0, Number(cfg.site_retries ?? 3)); // 站点失败重试次数（config.site_retries，默认 3）
 const lagDays = Math.max(1, Number(opt("--lag") || cfg.lag_days || 2));
 
 const results = [];
@@ -134,91 +135,103 @@ for (const g of groups) {
   }
   for (const st of g.stores) {
     const site = String(st.site).toUpperCase();
-    let from = null, to = null, got = null;
-    try {
-      // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
-      //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
-      const pick = async (attempt) => {
-        if (attempt >= 2) await settle(context, { log: (m) => log(site, m) });
-        let pg;
-        if (attempt < 3) pg = await context.newPage();
-        else {
-          const open = context.pages().filter((p) => !p.isClosed());
-          pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
-          log(site, `借用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
-        }
-        await pg.bringToFront().catch(() => {});
-        return pg;
-      };
-      // 同组站点共用同一个标签：上一个站点留下的标签还在就直接用（只换评价页地址）
-      const withPage = async (fn) => {
-        for (let i = 1; ; i++) {
-          if (!page || page.isClosed()) page = await pick(i);
-          try { return await fn(page); }
-          catch (e) {
-            if (!isPageClosed(e) || i >= 3) throw e;
-            log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
-            page = null;
+    // 每个站点最多跑 1 + MAX_RETRY 次
+    for (let attempt = 1; attempt <= MAX_RETRY + 1; attempt++) {
+      let from = null, to = null, got = null;
+      try {
+        // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
+        //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
+        const pick = async (attempt) => {
+          if (attempt >= 2) await settle(context, { log: (m) => log(site, m) });
+          let pg;
+          if (attempt < 3) pg = await context.newPage();
+          else {
+            const open = context.pages().filter((p) => !p.isClosed());
+            pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage();
+            log(site, `借用紫鸟标签：${pg.url().split("?")[0] || "空白页"}`);
           }
-        }
-      };
-      if (learnMode) {
-        const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
-        learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
-        fs.writeFileSync(learnFile, JSON.stringify(learned, null, 1));
-        results.push({ site, ok: true, msg: `已学到时间字段 ${lt.keys}（${lt.unit}）${lt.extras.length ? `，另有新增筛选键 ${lt.extras.map((e) => (e.key ? e.key + "." : "") + e.sub.join(".")).join("、")}` : ""}；保存在 time-fields.json` });
-        log(site, results.at(-1).msg);
-        continue;
-      }
-      // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
-      to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
-      from = opt("--from") || addDays(to, -(lookback - 1));
-      const shopMeta = meta?.shops?.find((s) => s.shop_key === site);
-      const cu = shopMeta?.texts_until ?? shopMeta?.crawl_until; // 留言覆盖至（1202.453：有接口的站点 crawl_until 固定为接口起点，不能拿来续采）
-      if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
-      if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
-      log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-      // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
-      const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
-      let timer;
-      const r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
-        new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
-      ]).finally(() => clearTimeout(timer));
-      const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
-      got = { rows: p.rows_in_range, texts: p.texts.length };
-      const out = path.join(logDir, `${site} ${from}_${to}.json`);
-      fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
-      const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
-      log(site, summary);
-      if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
-      if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
-      if (dry) { results.push({ site, ok: true, from, to, ...got, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
-      else {
-        const end = await api.upload(p);
-        results.push({ site, ok: true, from, to, ...got, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
-        await record(site, true, { rows_in_range: p.rows_in_range, rows_total: r.rows.length, texts: p.texts.length, products: p.products, range_from: from, range_to: to });
-      }
-      log(site, results.at(-1).msg);
-    } catch (e) {
-      results.push({ site, ok: false, from, to, ...(got ?? {}), msg: e.message });
-      log(site, `失败：${e.message}`);
-      // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
-      if (/分钟未完成/.test(e.message)) {
-        // 超时先看是不是滑动验证码（负责人 2026-12-02：12-02 MX-AR 卡在滑动验证码）：检查本店铺所有标签页
-        const hasCaptcha = async (pg) => Promise.race([new Promise((r) => setTimeout(() => r(false), 5000)), pg.evaluate(() => {
-          const sel = '[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], [class*="secsdk" i], [id*="verify" i][class*="slide" i]';
-          const t = (document.body?.innerText || "").slice(0, 20000);
-          return !!document.querySelector(sel) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza|arrastra|滑块|拖动|验证码/i.test(t);
-        }).catch(() => false)]);
-        let captcha = false;
-        for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg)) { captcha = true; break; }
-        if (captcha) {
-          results.at(-1).msg = `遇到滑动验证码，跳过本站点（白天在紫鸟里打开该店铺评价页手动过一次验证，或下次手动运行 run.bat --site ${site}）`;
+          await pg.bringToFront().catch(() => {});
+          return pg;
+        };
+        // 同组站点共用同一个标签：上一个站点留下的标签还在就直接用（只换评价页地址）
+        const withPage = async (fn) => {
+          for (let i = 1; ; i++) {
+            if (!page || page.isClosed()) page = await pick(i);
+            try { return await fn(page); }
+            catch (e) {
+              if (!isPageClosed(e) || i >= 3) throw e;
+              log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
+              page = null;
+            }
+          }
+        };
+        if (learnMode) {
+          const lt = await withPage((pg) => learnTime(pg, { url: st.url, log: (m) => log(site, m) }));
+          learned[lt.endpoint] = { ...lt, site, learnedAt: new Date().toISOString() };
+          fs.writeFileSync(learnFile, JSON.stringify(learned, null, 1));
+          results.push({ site, ok: true, msg: `已学到时间字段 ${lt.keys}（${lt.unit}）${lt.extras.length ? `，另有新增筛选键 ${lt.extras.map((e) => (e.key ? e.key + "." : "") + e.sub.join(".")).join("、")}` : ""}；保存在 time-fields.json` });
           log(site, results.at(-1).msg);
+          break;
         }
-        if (page) { await page.close().catch(() => {}); page = null; }
+        // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+        to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
+        from = opt("--from") || addDays(to, -(lookback - 1));
+        const shopMeta = meta?.shops?.find((s) => s.shop_key === site);
+        const cu = shopMeta?.texts_until ?? shopMeta?.crawl_until; // 留言覆盖至（1202.453：有接口的站点 crawl_until 固定为接口起点，不能拿来续采）
+        if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
+        if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
+        log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
+        // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
+        const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
+        let timer;
+        const r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
+          new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
+        ]).finally(() => clearTimeout(timer));
+        const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+        got = { rows: p.rows_in_range, texts: p.texts.length };
+        const out = path.join(logDir, `${site} ${from}_${to}.json`);
+        fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
+        const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
+        log(site, summary);
+        if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
+        if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
+        if (dry) { results.push({ site, ok: true, tries: attempt, from, to, ...got, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
+        else {
+          const end = await api.upload(p);
+          results.push({ site, ok: true, tries: attempt, from, to, ...got, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
+          await record(site, true, { rows_in_range: p.rows_in_range, rows_total: r.rows.length, texts: p.texts.length, products: p.products, range_from: from, range_to: to });
+        }
+        log(site, results.at(-1).msg);
+        break;
+      } catch (e) {
+        let msg = e.message;
+        // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
+        if (/分钟未完成/.test(e.message)) {
+          // 超时先看是不是滑动验证码（负责人 2026-12-02：12-02 MX-AR 卡在滑动验证码）：检查本店铺所有标签页
+          const hasCaptcha = async (pg) => Promise.race([new Promise((r) => setTimeout(() => r(false), 5000)), pg.evaluate(() => {
+            const sel = '[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], [class*="secsdk" i], [id*="verify" i][class*="slide" i]';
+            const t = (document.body?.innerText || "").slice(0, 20000);
+            return !!document.querySelector(sel) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza|arrastra|滑块|拖动|验证码/i.test(t);
+          }).catch(() => false)]);
+          let captcha = false;
+          for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg)) { captcha = true; break; }
+          if (captcha) {
+            msg = `遇到滑动验证码，跳过本站点（白天在紫鸟里打开该店铺评价页手动过一次验证，或下次手动运行 run.bat --site ${site}）`;
+          }
+          if (page) { await page.close().catch(() => {}); page = null; }
+        }
+        // 每个站点失败后重试 3 次（负责人 2026-12-03）；滑动验证码、日期段无效、学字段模式不重试
+        const retry = attempt <= MAX_RETRY && !learnMode && !/滑动验证码|日期段无效/.test(msg);
+        if (retry) {
+          log(site, `失败：${msg}；${10 * attempt} 秒后第 ${attempt}/${MAX_RETRY} 次重试`);
+          if (page) { await page.close().catch(() => {}); page = null; } // 换新标签重来
+          await new Promise((r) => setTimeout(r, 10_000 * attempt));
+          continue;
+        }
+        results.push({ site, ok: false, tries: attempt, from, to, ...(got ?? {}), msg });
+        log(site, `失败：${msg}`);
+        if (!learnMode) await record(site, false, { msg, range_from: from, range_to: to });
       }
-      if (!learnMode) await record(site, false, { msg: results.at(-1).msg, range_from: from, range_to: to });
     }
   }
   // 不单独关标签：关店铺（stopBrowser）时一起关；--keep-open 时留着方便查看
@@ -232,8 +245,8 @@ log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length
 {
   const w = (t) => [...String(t)].reduce((n, c) => n + (/[\u2E80-\uFFEF]/.test(c) ? 2 : 1), 0);
   const days = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86400_000) + 1 : null);
-  const head = ["站点", "结果", "评论数", "留言", "回溯天数", "日期段"];
-  const rows = results.map((r) => [r.site, r.ok ? "成功" : "失败", r.rows ?? "-", r.texts ?? "-", days(r.from, r.to) ?? "-", r.from && r.to ? `${r.from} ~ ${r.to}` : "-"]);
+  const head = ["站点", "结果", "次数", "评论数", "留言", "回溯天数", "日期段"];
+  const rows = results.map((r) => [r.site, r.ok ? "成功" : "失败", r.tries ?? 1, r.rows ?? "-", r.texts ?? "-", days(r.from, r.to) ?? "-", r.from && r.to ? `${r.from} ~ ${r.to}` : "-"]);
   const widths = head.map((h, i) => Math.max(w(h), ...rows.map((x) => w(x[i]))));
   const line = (cells) => cells.map((c, i) => " ".repeat(widths[i] - w(c)) + c).join("  ");
   log("汇总", "\n" + [line(head), line(widths.map((n) => "-".repeat(n))), ...rows.map(line)].join("\n"));

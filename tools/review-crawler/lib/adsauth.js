@@ -10,7 +10,11 @@ export function client({ functions_url, publishable_key, account_name, passcode 
       try { return await call1(body, timeoutMs); }
       catch (e) {
         const net = e?.name === "AbortError" || /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|network|HTTP 50[234]|HTTP 546/i.test(`${e?.message} ${e?.cause?.code ?? ""}`);
-        if (!net || a >= 4) throw e;
+        if (!net || a >= 4) {
+          // Node 的 fetch failed 不带原因，补上底层错误码（如 ECONNRESET / UND_ERR_CONNECT_TIMEOUT / ENOTFOUND）便于排查
+          const c = e?.cause; if (c && !String(e.message).includes("（")) e.message = `${e.message}（${c.code ?? c.message ?? c}）`;
+          throw e;
+        }
         await new Promise((r) => setTimeout(r, 3000 * a));
       }
     }
