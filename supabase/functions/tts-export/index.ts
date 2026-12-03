@@ -552,12 +552,13 @@ async function exportProducts(shop: Shop, b: Record<string, unknown>, started: n
   // 阶段一：列出全部商品 ID
   let fatal = errors.length > 0;
   while (cur.phase === "list" && Date.now() - started < SOFT_MS && !fatal) {
-    const r = await ttsCall<{ products?: Array<{ id: string }>; next_page_token?: string }>({
+    const r = await ttsCall<{ products?: Array<{ id: string; status?: string }>; next_page_token?: string }>({
       method: "POST", path: "/product/202502/products/search", accessToken: shop.access_token, shopCipher: shop.shop_cipher,
       query: { page_size: 100, page_token: cur.page_token }, body: status === "ALL" ? {} : { status },
     });
     if (r.code !== 0) { errors.push(apiErr("products/search", r)); fatal = true; break; }
-    cur.ids.push(...(r.data?.products ?? []).map((p) => p.id));
+    // ALL 不要已删除商品（省掉逐个取详情）
+    cur.ids.push(...(r.data?.products ?? []).filter((p) => status !== "ALL" || p.status !== "DELETED").map((p) => p.id));
     cur.page_token = r.data?.next_page_token ?? "";
     if (!cur.page_token) cur.phase = "detail";
   }

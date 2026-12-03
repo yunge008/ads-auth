@@ -13,7 +13,6 @@ export const Route = createFileRoute("/tts-export")({
   component: TtsExportPage,
 });
 
-const ALL = "__all"; // 全部店铺：只支持「最新商品」，合并一个文件、加站点列
 // 各店铺「全店日常折扣」活动 ID 预设（可在页面修改，保存在本机浏览器）
 const DEFAULT_ACTIVITY: Record<string, string> = { "8646920450261288950": "7656714354087446293" };
 const LS_KEY = "tts-export-activity-ids";
@@ -21,11 +20,13 @@ function loadActivityIds(): Record<string, string> {
   try { return { ...DEFAULT_ACTIVITY, ...JSON.parse(localStorage.getItem(LS_KEY) ?? "{}") }; } catch { return { ...DEFAULT_ACTIVITY }; }
 }
 
-const KINDS: Array<{ key: TtsExportKind; label: string; desc: string }> = [
+type RunKey = TtsExportKind | "product_list";
+const KINDS: Array<{ key: RunKey; label: string; desc: string }> = [
   { key: "orders", label: "月度订单", desc: "按下单时间，每月一个 CSV，列同后台「订单导出」" },
   { key: "finance", label: "月度财务结算", desc: "按结算单生成时间，每月一个 xlsx（订单详情 + 对账单），订单维度" },
   { key: "affiliate", label: "月度联盟订单", desc: "按下单时间，每月拆成「达人」「服务商」两个 xlsx" },
-  { key: "products", label: "最新商品 + 活动价", desc: "在售商品，后台批量编辑模板格式，最右加「活动价」" },
+  { key: "products", label: "最新商品 + 活动价", desc: "所选店铺，含下架/草稿，后台批量编辑模板格式，最右加「活动价」" },
+  { key: "product_list", label: "商品列表（全部店铺）", desc: "全部店铺合并一个文件，最左加「站点」列，含下架/草稿" },
 ];
 
 function lastMonth(): string {
@@ -41,7 +42,7 @@ function TtsExportPage() {
   const [fromMonth, setFromMonth] = React.useState(lastMonth());
   const [toMonth, setToMonth] = React.useState(lastMonth());
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
-  const [busy, setBusy] = React.useState<TtsExportKind | null>(null);
+  const [busy, setBusy] = React.useState<RunKey | null>(null);
   const [progress, setProgress] = React.useState("");
   const [output, setOutput] = React.useState("");
 
@@ -59,15 +60,15 @@ function TtsExportPage() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* 隐私模式下忽略 */ }
   };
 
-  const run = async (kind: TtsExportKind) => {
-    const all = shopId === ALL;
-    if (!shop && !(all && kind === "products" && shops.length)) { toast.error("请先选择店铺"); return; }
+  const run = async (kind: RunKey) => {
+    const all = kind === "product_list";
+    if (all ? !shops.length : !shop) { toast.error("请先选择店铺"); return; }
     setBusy(kind);
     setProgress("开始…");
     try {
       const s = all
         ? await runTtsProductsExport(shops.map((x) => ({ shop_id: x.shop_id, region: x.region ?? x.shop_id, activityId: activityIds[x.shop_id] ?? "" })), setProgress)
-        : await runTtsExport(kind, { shop_id: shop!.shop_id, region: shop!.region ?? shop!.shop_id },
+        : await runTtsExport(kind as TtsExportKind, { shop_id: shop!.shop_id, region: shop!.region ?? shop!.shop_id },
           { fromMonth, toMonth, activityId: activityIds[shopId] ?? "" }, setProgress);
       setOutput(JSON.stringify({ kind, shop: all ? "全部店铺" : shop!.region, complete: s.errors.length === 0, ...s }, null, 2));
       if (s.errors.length) toast.error(`已下载，但有 ${s.errors.length} 处错误，详见回传内容`);
@@ -94,7 +95,6 @@ function TtsExportPage() {
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <select aria-label="店铺" className="h-9 rounded-md border bg-background px-2 text-sm" value={shopId} onChange={(e) => setShopId(e.target.value)}>
-              {shops.length > 1 && <option value={ALL}>全部店铺（仅最新商品）</option>}
               {shops.map((s) => <option key={s.shop_id} value={s.shop_id}>{s.region} · {s.shop_name ?? s.shop_id}</option>)}
             </select>
             <span className="text-sm text-muted-foreground">月份</span>
@@ -104,8 +104,8 @@ function TtsExportPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground">全店折扣活动 ID</span>
-            <Input disabled={shopId === ALL} value={shopId === ALL ? "" : (activityIds[shopId] ?? "")} onChange={(e) => setActivity(e.target.value)} placeholder="该店铺的日常折扣活动 ID" className="w-64" />
-            <span className="text-xs text-muted-foreground">仅「最新商品」使用，按店铺记在本机</span>
+            <Input value={activityIds[shopId] ?? ""} onChange={(e) => setActivity(e.target.value)} placeholder="该店铺的日常折扣活动 ID" className="w-64" />
+            <span className="text-xs text-muted-foreground">商品导出用，按店铺记在本机</span>
           </div>
         </CardContent>
       </Card>
@@ -114,7 +114,7 @@ function TtsExportPage() {
         <CardContent className="space-y-2">
           {KINDS.map((k) => (
             <div key={k.key} className="flex flex-wrap items-center gap-3">
-              <Button className="w-44" onClick={() => run(k.key)} disabled={busy !== null || (shopId === ALL && k.key !== "products")}>
+              <Button className="w-44" onClick={() => run(k.key)} disabled={busy !== null}>
                 <Download className="h-4 w-4 mr-1" />{busy === k.key ? "导出中…" : k.label}
               </Button>
               <span className="text-xs text-muted-foreground">{k.desc}</span>

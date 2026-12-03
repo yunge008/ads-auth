@@ -139,7 +139,7 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
   for (const [i, shop] of shops.entries()) {
     const tag = multi ? `[${i + 1}/${shops.length} ${shop.region}] ` : "";
     try {
-      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId }, onProgress, `${tag}商品：`);
+      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, onProgress, `${tag}商品：`);
       const nFixed = r.columns.indexOf("__attrs");
       fixedKeys = r.columns.slice(0, nFixed);
       fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
