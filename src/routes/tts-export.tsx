@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ttsApi, type TtsShop } from "@/lib/ttsApi";
-import { runTtsExport, type TtsExportKind } from "@/lib/ttsExport";
+import { runTtsExport, runTtsProductsExport, type TtsExportKind } from "@/lib/ttsExport";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "店铺数据导出 - TikTok授权工具" }] }),
   component: TtsExportPage,
 });
 
+const ALL = "__all"; // 全部店铺：只支持「最新商品」，合并一个文件、加站点列
 // 各店铺「全店日常折扣」活动 ID 预设（可在页面修改，保存在本机浏览器）
 const DEFAULT_ACTIVITY: Record<string, string> = { "8646920450261288950": "7656714354087446293" };
 const LS_KEY = "tts-export-activity-ids";
@@ -59,13 +60,16 @@ function TtsExportPage() {
   };
 
   const run = async (kind: TtsExportKind) => {
-    if (!shop) { toast.error("请先选择店铺"); return; }
+    const all = shopId === ALL;
+    if (!shop && !(all && kind === "products" && shops.length)) { toast.error("请先选择店铺"); return; }
     setBusy(kind);
     setProgress("开始…");
     try {
-      const s = await runTtsExport(kind, { shop_id: shop.shop_id, region: shop.region ?? shop.shop_id },
-        { fromMonth, toMonth, activityId: activityIds[shopId] ?? "" }, setProgress);
-      setOutput(JSON.stringify({ kind, shop: shop.region, complete: s.errors.length === 0, ...s }, null, 2));
+      const s = all
+        ? await runTtsProductsExport(shops.map((x) => ({ shop_id: x.shop_id, region: x.region ?? x.shop_id, activityId: activityIds[x.shop_id] ?? "" })), setProgress)
+        : await runTtsExport(kind, { shop_id: shop!.shop_id, region: shop!.region ?? shop!.shop_id },
+          { fromMonth, toMonth, activityId: activityIds[shopId] ?? "" }, setProgress);
+      setOutput(JSON.stringify({ kind, shop: all ? "全部店铺" : shop!.region, complete: s.errors.length === 0, ...s }, null, 2));
       if (s.errors.length) toast.error(`已下载，但有 ${s.errors.length} 处错误，详见回传内容`);
       else toast.success(`已下载 ${s.files.length} 个文件，共 ${s.rows.toLocaleString()} 行`);
     } catch (e) {
@@ -89,7 +93,8 @@ function TtsExportPage() {
         <CardHeader><CardTitle className="text-base">参数</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <select className="h-9 rounded-md border bg-background px-2 text-sm" value={shopId} onChange={(e) => setShopId(e.target.value)}>
+            <select aria-label="店铺" className="h-9 rounded-md border bg-background px-2 text-sm" value={shopId} onChange={(e) => setShopId(e.target.value)}>
+              {shops.length > 1 && <option value={ALL}>全部店铺（仅最新商品）</option>}
               {shops.map((s) => <option key={s.shop_id} value={s.shop_id}>{s.region} · {s.shop_name ?? s.shop_id}</option>)}
             </select>
             <span className="text-sm text-muted-foreground">月份</span>
@@ -99,7 +104,7 @@ function TtsExportPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground">全店折扣活动 ID</span>
-            <Input value={activityIds[shopId] ?? ""} onChange={(e) => setActivity(e.target.value)} placeholder="该店铺的日常折扣活动 ID" className="w-64" />
+            <Input disabled={shopId === ALL} value={shopId === ALL ? "" : (activityIds[shopId] ?? "")} onChange={(e) => setActivity(e.target.value)} placeholder="该店铺的日常折扣活动 ID" className="w-64" />
             <span className="text-xs text-muted-foreground">仅「最新商品」使用，按店铺记在本机</span>
           </div>
         </CardContent>
@@ -109,7 +114,7 @@ function TtsExportPage() {
         <CardContent className="space-y-2">
           {KINDS.map((k) => (
             <div key={k.key} className="flex flex-wrap items-center gap-3">
-              <Button className="w-44" onClick={() => run(k.key)} disabled={busy !== null}>
+              <Button className="w-44" onClick={() => run(k.key)} disabled={busy !== null || (shopId === ALL && k.key !== "products")}>
                 <Download className="h-4 w-4 mr-1" />{busy === k.key ? "导出中…" : k.label}
               </Button>
               <span className="text-xs text-muted-foreground">{k.desc}</span>

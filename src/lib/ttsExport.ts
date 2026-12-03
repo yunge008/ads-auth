@@ -128,32 +128,52 @@ async function exportFinance(shop: { shop_id: string; region: string }, fromMont
   return s;
 }
 
-/** 最新商品：后台「批量编辑-全部信息」模板格式（前 5 行表头，第 6 行起数据），最右加「活动价」 */
-async function exportProducts(shop: { shop_id: string; region: string }, activityId: string, onProgress?: ExportProgress): Promise<ExportSummary> {
+/** 最新商品：后台「批量编辑-全部信息」模板格式（前 5 行表头，第 6 行起数据），最右加「活动价」。
+ *  多个店铺时合并成一个文件，最左加「站点」列；属性列取各店并集；单店失败不影响其他店 */
+async function exportProducts(shops: Array<{ shop_id: string; region: string; activityId: string }>, onProgress?: ExportProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
-  const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: activityId }, onProgress, "商品：");
-  const fixedKeys = r.columns.slice(0, r.columns.indexOf("__attrs"));
-  const fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
-  const attrNames = (r.meta.attr_names as Record<string, string> | undefined) ?? {};
+  const multi = shops.length > 1;
+  let fixedKeys: string[] = [], fixedLabels: string[] = [];
+  const attrNames: Record<string, string> = {};
+  const parts: Array<{ region: string; rows: Cell[][]; nFixed: number }> = [];
+  for (const [i, shop] of shops.entries()) {
+    const tag = multi ? `[${i + 1}/${shops.length} ${shop.region}] ` : "";
+    try {
+      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId }, onProgress, `${tag}商品：`);
+      const nFixed = r.columns.indexOf("__attrs");
+      fixedKeys = r.columns.slice(0, nFixed);
+      fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
+      for (const [id, n] of Object.entries((r.meta.attr_names as Record<string, string> | undefined) ?? {})) attrNames[id] ??= n;
+      parts.push({ region: shop.region, rows: r.rows, nFixed });
+      const withPrice = r.rows.filter((row) => row[nFixed + 1] !== null && row[nFixed + 1] !== undefined).length;
+      s.errors.push(...r.errors.map((e) => (multi ? `${shop.region}: ${e}` : e)));
+      s.notes.push(`${multi ? `${shop.region} ` : ""}活动 ${String(r.meta.activity_id || "（未填）")}「${String(r.meta.activity_title ?? "")}」含 ${String(r.meta.activity_sku_count ?? 0)} 个 SKU 价格；本次 ${r.rows.length} 个 SKU 中 ${withPrice} 个匹配到活动价`);
+    } catch (e) {
+      if (!multi) throw e;
+      s.errors.push(`${shop.region}: 整店失败 ${(e as Error).message}`);
+    }
+  }
   const attrKeys = Object.keys(attrNames).sort().map((id) => `product_property/${id}`);
+  const site = multi ? ["site"] : [], siteLabel = multi ? ["站点"] : [];
   const aoa: (string | number)[][] = [
-    [...fixedKeys, ...attrKeys, "activity_price"],
-    ["V4", "All_Information", "metric"],
-    [...fixedLabels, ...attrKeys.map((k) => attrNames[k.split("/")[1]] ?? k), "活动价"],
+    [...site, ...fixedKeys, ...attrKeys, "activity_price"],
+    [...site.map(() => ""), "V4", "All_Information", "metric"],
+    [...siteLabel, ...fixedLabels, ...attrKeys.map((k) => attrNames[k.split("/")[1]] ?? k), "活动价"],
     [],
     [],
   ];
-  let withPrice = 0;
-  for (const row of r.rows) {
-    const attrs = JSON.parse(String(row[fixedKeys.length] ?? "{}")) as Record<string, string>;
-    const act = row[fixedKeys.length + 1];
-    if (act !== null && act !== undefined) withPrice++;
-    aoa.push([...fixedKeys.map((k, i) => xcell(k, row[i])), ...attrKeys.map((k) => attrs[k] ?? ""), act ?? ""]);
+  for (const part of parts) {
+    for (const row of part.rows) {
+      const attrs = JSON.parse(String(row[part.nFixed] ?? "{}")) as Record<string, string>;
+      const act = row[part.nFixed + 1];
+      aoa.push([...(multi ? [part.region] : []), ...fixedKeys.map((k, i) => xcell(k, row[i])), ...attrKeys.map((k) => attrs[k] ?? ""), act ?? ""]);
+    }
+    s.rows += part.rows.length;
   }
-  const name = `${shop.region}_商品信息_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  if (!parts.length) throw new Error(s.errors.join("；") || "没有可导出的店铺");
+  const name = `${multi ? "全部店铺" : shops[0].region}_商品信息_${new Date().toISOString().slice(0, 10)}.xlsx`;
   writeXlsx(name, [{ name: "Template", aoa }]);
-  s.files.push(name); s.rows = r.rows.length; s.errors.push(...r.errors);
-  s.notes.push(`活动 ${String(r.meta.activity_id || "（未填）")}「${String(r.meta.activity_title ?? "")}」含 ${String(r.meta.activity_sku_count ?? 0)} 个 SKU 价格；本次 ${r.rows.length} 个 SKU 中 ${withPrice} 个匹配到活动价`);
+  s.files.push(name);
   return s;
 }
 
@@ -176,6 +196,14 @@ async function exportAffiliate(shop: { shop_id: string; region: string }, fromMo
   return s;
 }
 
+/** 最新商品（可多店合并一个文件） */
+export function runTtsProductsExport(
+  shops: Array<{ shop_id: string; region: string; activityId: string }>,
+  onProgress?: ExportProgress,
+): Promise<ExportSummary> {
+  return exportProducts(shops, onProgress);
+}
+
 export async function runTtsExport(
   kind: TtsExportKind,
   shop: { shop_id: string; region: string },
@@ -187,5 +215,5 @@ export async function runTtsExport(
   if (kind === "orders") return exportOrders(shop, from, to, onProgress);
   if (kind === "finance") return exportFinance(shop, from, to, onProgress);
   if (kind === "affiliate") return exportAffiliate(shop, from, to, onProgress);
-  return exportProducts(shop, opts.activityId ?? "", onProgress);
+  return exportProducts([{ ...shop, activityId: opts.activityId ?? "" }], onProgress);
 }

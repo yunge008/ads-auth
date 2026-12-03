@@ -489,7 +489,7 @@ async function exportFinance(shop: Shop, b: Record<string, unknown>, started: nu
 
 // ═══ 3. 商品 + 活动价 ═══════════════════════════════════════════════════════
 const PRODUCT_FIXED: Array<[string, string]> = [
-  ["product_id", "商品 ID"], ["category", "类目"], ["product_name", "商品名称"], ["product_status", "商品状态"], ["sku_id", "SKU ID"],
+  ["product_id", "商品 ID"], ["category", "类目"], ["product_name", "商品名称"], ["product_status", "商品状态"], ["gtin_type", "商品识别码类型"], ["gtin_code", "商品识别码"], ["sku_id", "SKU ID"],
   ["variation_value", "变体选项"], ["product_description", "商品描述"], ["brand", "品牌"], ["price", "零售价（本地币种）"],
   ["pre_order_time", "预售: 处理时长"], ["seller_sku", "商家 SKU"], ["parcel_weight", "包裹重量(g)"], ["parcel_length", "包裹长度(cm)"],
   ["parcel_width", "包裹宽度(cm)"], ["parcel_height", "包裹高度(cm)"], ["cod", "您可以选择商品是否支持货到付款"], ["main_image", "主图"],
@@ -508,6 +508,7 @@ type ProductDetail = {
   skus?: Array<{
     id?: string; seller_sku?: string; price?: { sale_price?: string; starting_bid_price?: string };
     sales_attributes?: Array<{ value_name?: string }>;
+    identifier_code?: { code?: string; type?: string };
     pre_sale?: { fulfillment_type?: { handling_duration_days?: number } };
   }>;
 };
@@ -587,6 +588,7 @@ async function exportProducts(shop: Shop, b: Record<string, unknown>, started: n
       const fixed: Record<string, Cell> = {
         product_id: p.id, category: leaf ? `${leaf.local_name ?? ""} (${leaf.id ?? ""})` : "", product_name: p.title ?? "",
         product_status: PRODUCT_STATUS[p.status ?? ""] ?? (p.status ?? ""), sku_id: s.id ?? "",
+        gtin_type: s.identifier_code?.type ?? "", gtin_code: s.identifier_code?.code ?? "",
         variation_value: (s.sales_attributes ?? []).map((a) => a.value_name ?? "").join(", "), product_description: p.description ?? "",
         brand: p.brand?.name ? `${p.brand.name} (${p.brand.id ?? ""})` : "", price: num(s.price?.sale_price),
         pre_order_time: s.pre_sale?.fulfillment_type?.handling_duration_days ?? null, seller_sku: s.seller_sku ?? "",
