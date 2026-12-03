@@ -3,7 +3,19 @@ const DAILY_CHUNK = 4000;
 const TEXT_CHUNK = 1000;
 
 export function client({ functions_url, publishable_key, account_name, passcode }) {
+  // 网络错误（fetch failed / 连接重置 / 超时中断）重试 3 次（1203：12-03 MY、JP 入库第一步 fetch failed 整站失败）；
+  // 每个 action 都可重复执行：upload_begin 整段删后重插，其余都是 upsert
   const call = async (body, timeoutMs = 120000) => {
+    for (let a = 1; ; a++) {
+      try { return await call1(body, timeoutMs); }
+      catch (e) {
+        const net = e?.name === "AbortError" || /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket|network|HTTP 50[234]|HTTP 546/i.test(`${e?.message} ${e?.cause?.code ?? ""}`);
+        if (!net || a >= 4) throw e;
+        await new Promise((r) => setTimeout(r, 3000 * a));
+      }
+    }
+  };
+  const call1 = async (body, timeoutMs) => {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {

@@ -134,7 +134,7 @@ for (const g of groups) {
   }
   for (const st of g.stores) {
     const site = String(st.site).toUpperCase();
-    let from = null, to = null;
+    let from = null, to = null, got = null;
     try {
       // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
       //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
@@ -185,21 +185,22 @@ for (const g of groups) {
         new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
       ]).finally(() => clearTimeout(timer));
       const p = buildUpload(r.rows, { shop_key: site, from, to, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
+      got = { rows: p.rows_in_range, texts: p.texts.length };
       const out = path.join(logDir, `${site} ${from}_${to}.json`);
       fs.writeFileSync(out, JSON.stringify({ info: r.info, complete: r.complete, rows: r.rows }, null, 1));
       const summary = `采到 ${r.rows.length} 条（日期段内 ${p.rows_in_range}、段外 ${p.out_of_range}、无效 ${p.bad}），留言 ${p.texts.length}，商品 ${p.products}，翻页 ${r.info.pages}`;
       log(site, summary);
       if (!r.complete) throw new CrawlError(`采集不完整，未入库：${summary}`);
       if (p.rows_in_range === 0 && r.rows.length > 0) throw new CrawlError(`采到的评价全部不在 ${from} ~ ${to} 内（可能时间字段不是评价时间），未入库`);
-      if (dry) { results.push({ site, ok: true, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
+      if (dry) { results.push({ site, ok: true, from, to, ...got, msg: `[试跑，未入库] ${summary}；明细 ${out}` }); }
       else {
         const end = await api.upload(p);
-        results.push({ site, ok: true, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
+        results.push({ site, ok: true, from, to, ...got, msg: `已入库 ${from} ~ ${to}：${summary}；抓取覆盖 ${end.crawl_from} ~ ${end.crawl_until}` });
         await record(site, true, { rows_in_range: p.rows_in_range, rows_total: r.rows.length, texts: p.texts.length, products: p.products, range_from: from, range_to: to });
       }
       log(site, results.at(-1).msg);
     } catch (e) {
-      results.push({ site, ok: false, msg: e.message });
+      results.push({ site, ok: false, from, to, ...(got ?? {}), msg: e.message });
       log(site, `失败：${e.message}`);
       // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
       if (/分钟未完成/.test(e.message)) {
@@ -227,6 +228,17 @@ for (const g of groups) {
 
 const failed = results.filter((r) => !r.ok);
 log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length}`);
+// 汇总表（负责人 2026-12-03：失败的站点一眼看出来）：各列右对齐，中文按 2 个字符宽
+{
+  const w = (t) => [...String(t)].reduce((n, c) => n + (/[\u2E80-\uFFEF]/.test(c) ? 2 : 1), 0);
+  const days = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86400_000) + 1 : null);
+  const head = ["站点", "结果", "评论数", "留言", "回溯天数", "日期段"];
+  const rows = results.map((r) => [r.site, r.ok ? "成功" : "失败", r.rows ?? "-", r.texts ?? "-", days(r.from, r.to) ?? "-", r.from && r.to ? `${r.from} ~ ${r.to}` : "-"]);
+  const widths = head.map((h, i) => Math.max(w(h), ...rows.map((x) => w(x[i]))));
+  const line = (cells) => cells.map((c, i) => " ".repeat(widths[i] - w(c)) + c).join("  ");
+  log("汇总", "\n" + [line(head), line(widths.map((n) => "-".repeat(n))), ...rows.map(line)].join("\n"));
+  for (const f of failed) log("汇总", `失败 ${f.site}：${f.msg}`);
+}
 if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}\n日志：${logFile}`);
 await restore();
 finish(failed.length ? 1 : 0);
