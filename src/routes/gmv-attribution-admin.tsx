@@ -347,8 +347,11 @@ function MonthlyView() {
         say(`完成 · ${r.upserted} 条${r.skipped?.length ? ` · 跳过 ${r.skipped.length}` : ""}`, r.upserted ? "ok" : "warn");
         if (r.skipped?.length) toast.warning(`跳过：${r.skipped.join("；")}`);
       } else if (kind === "handovers") {
-        const r = await feishuAction<{ synced: number; skipped: string[] }>("sync-handovers");
-        say(`完成 · ${r.synced} 条${r.skipped?.length ? ` · 跳过 ${r.skipped.length}` : ""}`, "ok");
+        const r = await feishuAction<{ synced: number; permissions?: number; skipped: string[] }>("sync-handovers");
+        say(
+          `完成 · 交接 ${r.synced} 条${r.permissions != null ? ` · 站点负责 ${r.permissions} 条` : ""}${r.skipped?.length ? ` · 跳过 ${r.skipped.length}` : ""}`,
+          "ok",
+        );
         if (r.skipped?.length) toast.warning(`跳过：${r.skipped.join("；")}`);
       } else {
         const r = await feishuAction<{ appended: number }>("write-progress", { month });

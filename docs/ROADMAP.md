@@ -40,6 +40,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G21 | 12-02（1202.462）：跑 `20261202120000_attr_view_cache.sql` + Lovable 部署 `attribution-upload`；🙋 数据库实例 Tiny（共享 CPU · 0.5GB）已达资源阈值，是否升级 | 🔧 SQL + Lovable + 🙋 | ⚠️ 待执行 |
 | G22 | 12-03（1203.470–471）：跑 `20261203100000_cron_overview.sql`、`20261203120000_attr_unmatched_month.sql` + 预汇总 SQL；Lovable 部署 `attribution-upload` + Publish（设置「定时任务」TAB 的服务端路由） | 🔧 SQL + Lovable + Publish | ⚠️ 待执行 |
 | G23 | 发样统计新口径（1203.488）：Lovable 部署 `connection-stats-query` | 🔧 Lovable | ⚠️ 待部署；未部署前「发样件数 / 素材回收率」显示 — |
+| G24 | 站点负责改读飞书（1203.505）：「同步站点交接」同时按飞书「绩效配置表」H:M 重建站点权限表（变更：何莎莎 PH 截止 10-15、新增陈晓桃 PH 11-02 起、去掉 VN 林丽洪（负责人：只作保护期保留，与规则不冲突）、US 李汝华截止 11-29 / 黄汝桦 11-30 起）→ Lovable 部署 `attribution-feishu` + Publish；之后点一次「同步站点交接」 | 🔧 Lovable + Publish + 页面操作 | ⚠️ 待执行 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列） | 🔧 Lovable | 待部署 |
 
 ---

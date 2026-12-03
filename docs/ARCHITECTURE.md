@@ -131,7 +131,7 @@
 ### 阶段 2：事实层 / 身份层 / 区间层建模（只生成不使用）
 | 层 | 表 | 说明 |
 |---|---|---|
-| 事实层 | `staff_site_permissions` | 同事×站点的权限区间 `[start, end]`（**2026-11-30 起闭区间：end_date = 旧人最后一天，交接当天归旧人；新人 start_date 填交接次日**；原为半开区间），已导入计划 §7.1 的 14 行；同人同站点区间不得重叠（EXCLUDE gist） |
+| 事实层 | `staff_site_permissions` | 同事×站点的权限区间 `[start, end]`（闭区间，end_date = 最后一天）。**1203.505 起由「同步站点交接」从飞书「BD剪辑奖金表测算 → 绩效配置表」H:M 全量重建**（每行 = 新BD × 站点 × 开始～结束，「至今」= 空；交接后原BD 仍写「至今」→ 结束日补为交接开始日 − 1）；原为 11 月一次性导入。同人同站点区间不得重叠（EXCLUDE gist） |
 | 事实层 | `site_permission_enforcement` | 站点权限校验的灰度开关，**阶段 2 全部留空 = 校验未启用**；启用后该站点无权限记录 = 无权限 |
 | 事实层 | `attribution_exclusion_rules` | 「都不算」长期规则：VID 非空只按 VID 精确匹配；VID 为空则站点必填 + 昵称/用户名联合命中 |
 | 事实层 | `attribution_manual_rules` | VID 级人工强归因，永久有效可停用 |
@@ -144,7 +144,7 @@
 - 纯逻辑在 `_shared/identity.ts`（并查集算身份分量、`creator_id` 稳定分配、字段级最新值）与 `_shared/stages.ts`（发样/回收双事件、90 自然天保护期、交接 > 人工判定 > 90 天的事件优先级）；
 - 生成入口 `attribution-identity-build`（`action=build` 全量重建 / `action=report` 只读差异），前端在「GMV 归因·管理」页的「达人身份层 · 归属区间预演」面板；
 - 对账视图 `creator_stage_ownership_diff`（区间末段 vs 现有单值归属）、`attribution_posted_at_gap`（计划 §7.5：历史数据缺「发布时间」的影响面）；
-- 站点交接同步已按计划 §7.2 过滤「原BD=无」的初始分配行（那类行会让引擎去找一个名叫「无」的 BD），这些站点归属统一由 `staff_site_permissions` 维护。
+- 站点交接同步已按计划 §7.2 过滤「原BD=无」的初始分配行（那类行会让引擎去找一个名叫「无」的 BD），这些行只写入 `staff_site_permissions`（同一次同步，1203.505）。
 
 ### 尚未做（阶段 3 起）
 发布时间改必填 + `posted_site_date`、归因弃用 VID 反推发布时间、引擎改读身份层与区间、站点权限校验、`PENDING`/`EXCLUDED` 两个桶、`pickVidOwner` 按 `staff+role` 去重、冲突表阻塞/提示分离、二级归属分类。这些都会改变归因数字，按计划 §八逐项单独提交、单独验收。

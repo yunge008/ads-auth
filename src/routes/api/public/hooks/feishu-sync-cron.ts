@@ -184,7 +184,11 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
             run: async () => {
               const r = await callFn("attribution-feishu", { action: "sync-handovers" });
               const skipped = Array.isArray(r.skipped) ? (r.skipped as string[]) : [];
-              return `${num(r.synced)} 条` + (skipped.length ? `（跳过 ${skipped.length} 条）` : "");
+              return (
+                `交接 ${num(r.synced)} 条` +
+                (r.permissions != null ? ` · 站点负责 ${num(r.permissions)} 条` : "") +
+                (skipped.length ? `（跳过 ${skipped.length} 条）` : "")
+              );
             },
           },
           {

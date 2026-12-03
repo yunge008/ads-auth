@@ -887,14 +887,20 @@ Deno.serve(async (req) => {
       return json({ upserted: finalRows.length, skipped, spreadsheet: perf.ss });
     }
 
-    // ---------- 站点交接同步 ----------
+    // ---------- 站点交接 + 站点权限同步 ----------
+    // 飞书「绩效配置表」H:M = 国家/站点 · 原BD · 新BD · 开始日期 · 结束日期（「至今」= 空）· 备注。
+    // ①原BD 不是「无」的行 → site_handovers（交接，handover_date = 开始日期），全量重建；
+    // ②每一行 → staff_site_permissions（新BD × 站点 × [开始, 结束]），全量重建（1203.502，负责人 2026-12-03 定：
+    //   飞书为唯一来源，原来该表是 11 月一次性导入、无人维护）。交接行的原BD 若在本表另有一行且写「至今」，
+    //   结束日补为 交接开始日 − 1 天（飞书 US 李汝华 写「至今」、但 2026-11-30 已交接给黄汝桦）。
     if (action === "sync-handovers") {
       const perf = await perfSheet();
       const sid = perf.sheetId(SHEET_CONFIG_NAME);
-      const rows = await readRange(token, perf.ss, `${sid}!H2:L`);
+      const rows = await readRange(token, perf.ss, `${sid}!H2:M`);
       const payload: Array<{ country: string; from_bd: string; to_bd: string; handover_date: string; note: string | null }> = [];
+      const perms: Array<{ staff_name: string; country: string; start_date: string; end_date: string | null; note: string | null }> = [];
       const skipped: string[] = [];
-      /** 「原BD=无」的行不是交接，是「这个站点从这天起有人负责」的初始分配（V3 计划 §7.2）。 */
+      /** 「原BD=无」的行不是交接，是「这个站点从这天起有人负责」的初始分配（V3 计划 §7.2），只进站点权限 */
       const initialAssignments: string[] = [];
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i] ?? [];
@@ -902,22 +908,34 @@ Deno.serve(async (req) => {
         const fromBd = cellText(r[1]);
         const toBd = cellText(r[2]);
         const date = parseDate(r[3]);
+        const end = parseDate(r[4]); // 「至今」/ 空 → null
+        const note = cellText(r[5]) || null;
         if (!country && !fromBd && !toBd) continue;
-        // 初始分配不入交接表：灌进去会让引擎去找一个名叫「无」的 BD 名下的达人，
-        // 要么空跑要么匹配出奇怪结果。这类站点归属统一由 staff_site_permissions 维护。
+        if (!country || !toBd || !date || (cellText(r[4]) && cellText(r[4]) !== "至今" && !end)) {
+          skipped.push(`第 ${i + 2} 行（${country}/${fromBd}→${toBd}/${cellText(r[3])}–${cellText(r[4])}）`);
+          continue;
+        }
+        perms.push({ staff_name: toBd, country, start_date: date, end_date: end, note });
+        // 初始分配不入交接表：灌进去会让引擎去找一个名叫「无」的 BD 名下的达人
         if (NO_FROM_BD.has(normalizeName(fromBd))) {
           initialAssignments.push(`第 ${i + 2} 行（${country} → ${toBd} ${cellText(r[3])}）`);
           continue;
         }
-        if (!country || !fromBd || !toBd || !date) {
-          skipped.push(`第 ${i + 2} 行（${country}/${fromBd}→${toBd}/${cellText(r[3])}）`);
-          continue;
-        }
-        payload.push({ country, from_bd: fromBd, to_bd: toBd, handover_date: date, note: cellText(r[4]) || null });
+        payload.push({ country, from_bd: fromBd, to_bd: toBd, handover_date: date, note });
       }
       const dedup = new Map(payload.map((p) => [`${p.country}|${p.handover_date}|${p.from_bd}|${p.to_bd}`, p]));
       const finalRows = Array.from(dedup.values());
-      // 全量重建
+      // 交接后原BD 仍写「至今」→ 结束日 = 交接开始日 − 1 天
+      const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+      for (const h of finalRows) {
+        for (const p of perms) {
+          if (p.staff_name === h.from_bd && p.country === h.country && p.end_date === null && p.start_date < h.handover_date) {
+            p.end_date = dayBefore(h.handover_date);
+          }
+        }
+      }
+      const permRows = Array.from(new Map(perms.map((p) => [`${p.staff_name}|${p.country}|${p.start_date}`, p])).values());
+      // 全量重建（交接）
       {
         const { error } = await db.from("site_handovers").delete().gte("handover_date", "1900-01-01");
         if (error) throw new Error(error.message);
@@ -926,7 +944,14 @@ Deno.serve(async (req) => {
         const { error } = await db.from("site_handovers").insert(finalRows);
         if (error) throw new Error(error.message);
       }
-      return json({ synced: finalRows.length, skipped, initial_assignments: initialAssignments, spreadsheet: perf.ss });
+      // 全量重建（站点权限）：飞书一行都读不到时不清空，免得读表故障把权限表清掉
+      if (permRows.length) {
+        const { error: de } = await db.from("staff_site_permissions").delete().gte("start_date", "1900-01-01");
+        if (de) throw new Error(de.message);
+        const { error: ie } = await db.from("staff_site_permissions").insert(permRows);
+        if (ie) throw new Error(`站点权限：${ie.message}`);
+      }
+      return json({ synced: finalRows.length, permissions: permRows.length, skipped, initial_assignments: initialAssignments, spreadsheet: perf.ss });
     }
 
     // ---------- 达人归因表镜像（覆盖写） ----------
