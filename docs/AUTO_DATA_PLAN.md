@@ -309,7 +309,7 @@
 ### 阶段 B ①：接口数据作为「虚拟上传」（1130.391 代码完成，待负责人跑 SQL + Publish）
 
 - migration `20261130160000_gmv_api_source.sql`：`ad_uploads.source`（excel | api）+ 状态 `STANDBY`；`attribution_source_mode`（站点×月 来源开关，默认 excel = 现状）；触发器保证同一 站点×月 只有当前来源的上传是 READY（切到接口后再传 Excel 校对也不会重复计入）；`gmv_api_upload_build`（接口批次 + co_vid handle/发布时间 → 一份 source=api 上传，复用 Excel 同一归并函数，补 campaign 残差行，只留最新一份）；`attribution_set_source`（切换，SQL Editor 执行）；`gmv_api_daily` 进度表；pg_cron `gmv-api-daily`。
-- 每日任务 `src/lib/gmv-api-daily.server.ts` + 路由 `/api/public/hooks/gmv-api-daily-cron`：新加坡 03:15–05:58，有启用户的站点 × 本月至今（1–5 号加上月）：抓取 → 补 handle → 生成 → 有 Excel 就自动对账 → 失败或超门槛发飞书（`FEISHU_BOT_WEBHOOK`，全部正常不发）。
+- 每日任务 `src/lib/gmv-api-daily.server.ts` + 路由 `/api/public/hooks/gmv-api-daily-cron`：新加坡 03:15–05:58，有启用户的站点 × 本月至今（1–3 号加上月；1 号只抓上月——1203.502 负责人定，原 1–5 号）：抓取 → 补 handle → 生成 → 有 Excel 就自动对账 → 失败或超门槛发飞书（`FEISHU_BOT_WEBHOOK`，全部正常不发）。
 - **切换前不影响任何归因数字**：接口上传一律 STANDBY。✅ 只读试跑 VN 7 月批次：明细 + 残差 = campaign 合计（花费 5,642.39 / 订单 3,181）；co_vid 现只覆盖 270/3,726 个 VID，其余由任务首晚补。
 - 「接口对账」页改为只和 Excel 上传比（含 STANDBY），**必须先跑 SQL 再 Publish**，否则对账报「source 列不存在」。
 - 未做：② 引擎 handle 优先 + 昵称↔handle 对照（D1）；③ 换户检测 / 新户提醒；④ 每月导出 + 保留期清理；⑤ 前端显示来源与截止日期。

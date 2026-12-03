@@ -16,7 +16,7 @@ import { sgDate, shopsByCountry, ttsGet } from "@/lib/creator-orders.server";
 
 const BUDGET_MS = 45_000;
 const LEASE_MS = 120_000; // 单步抓取最长约 45 秒，调用可能超过 pg_net 的 60 秒；租约到期前下一分钟的调用直接跳过
-const PREV_MONTH_UNTIL_DAY = 5; // 每月 1–5 号仍重抓上月（迟到归因的订单）
+const PREV_MONTH_UNTIL_DAY = 3; // 每月 1–3 号仍重抓上月（负责人 2026-12-03：12-02 起 11 月金额不再变）
 // 报错门槛（负责人 2026-11-30 定）
 const ALERT_GMV = 10;
 const ALERT_ORDERS = 5;
@@ -40,8 +40,10 @@ const chunk = <T>(a: T[], n: number) =>
 
 export function targetMonths(today: string): string[] {
   const month = today.slice(0, 7);
-  const out = [month];
-  if (Number(today.slice(8, 10)) <= PREV_MONTH_UNTIL_DAY) {
+  const day = Number(today.slice(8, 10));
+  // 1 号本月还没有完整的一天（batch_performance 报 start_date_ge 须早于 end_date_lt）→ 只抓上月
+  const out = day === 1 ? [] : [month];
+  if (day <= PREV_MONTH_UNTIL_DAY) {
     const [y, m] = month.split("-").map(Number);
     const p = new Date(Date.UTC(y, m - 2, 1));
     out.unshift(`${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}`);
