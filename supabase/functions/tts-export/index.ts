@@ -5,7 +5,7 @@
 //   orders     月度订单（按下单时间、店铺本地时区），列名/顺序 = 后台「订单导出」CSV，一行一个 SKU
 //   finance    月度财务结算（按结算单生成时间、店铺本地时区），列名 = 后台「订单详情」页签，一行一笔交易（订单维度）
 //              另返回 statements（= 后台「对账单」页签）
-//   products   最新商品信息（在售），列名 = 后台「批量编辑-全部信息」模板，最右加「活动价」（来自 activity_id 指定的活动）
+//   products   最新商品信息（在售），列名 = 后台「批量编辑-全部信息」模板固定列（不含起拍价、商品属性），最右加「活动价」（来自 activity_id 指定的活动）
 //   affiliate  月度联盟订单（按下单时间），SKU 级；前端按 group 字段拆成「达人」「服务商」两张表
 //   samples    待审申样 + 审核建议（推荐批准 / 待审核 / 不批准），只读，不调审样接口
 //   sync       每日增量入库（part=orders|finance）：订单按 update_time、结算单按 statement_time 增量拉，原文写入
@@ -495,8 +495,10 @@ const PRODUCT_FIXED: Array<[string, string]> = [
   ["parcel_width", "包裹宽度(cm)"], ["parcel_height", "包裹高度(cm)"], ["cod", "您可以选择商品是否支持货到付款"], ["main_image", "主图"],
   ["image_2", "图片 2"], ["image_3", "图片 3"], ["image_4", "图片 4"], ["image_5", "图片 5"], ["image_6", "图片 6"], ["image_7", "图片 7"],
   ["image_8", "商品图片 8"], ["image_9", "商品图片 9"], ["size_chart", "尺码表"], ["special_product_listing_type", "销售形式"],
-  ["auction_starting_price", "起拍价"],
 ];
+// 起拍价、商品属性列不导出（负责人 2026-12-03：用不到）
+// 单 SKU 商品接口不返回销售属性，后台导出写站点语言的「默认」；JP/MX/US/PHL 无样本，暂按 Default（未核验）
+const DEFAULT_VARIATION: Record<string, string> = { MY: "lalai", TH: "ค่าเริ่มต้น", VN: "mặc định" };
 const PRODUCT_STATUS: Record<string, string> = { ACTIVATE: "在售(1)", SELLER_DEACTIVATED: "已下架", PLATFORM_DEACTIVATED: "平台下架", DRAFT: "草稿", PENDING: "审核中", FAILED: "审核失败", FREEZE: "冻结", DELETED: "已删除" };
 type Img = { urls?: string[] };
 type ProductDetail = {
@@ -504,9 +506,10 @@ type ProductDetail = {
   brand?: { id?: string; name?: string }; category_chains?: Array<{ id?: string; local_name?: string; is_leaf?: boolean }>;
   main_images?: Img[]; size_chart?: { image?: Img; template?: { id?: string } };
   package_weight?: { unit?: string; value?: string }; package_dimensions?: { unit?: string; length?: string; width?: string; height?: string };
-  product_attributes?: Array<{ id?: string; name?: string; values?: Array<{ name?: string }> }>;
   skus?: Array<{
-    id?: string; seller_sku?: string; price?: { sale_price?: string; starting_bid_price?: string };
+    id?: string; seller_sku?: string; price?: { sale_price?: string };
+    // MX 等站点可按 SKU 设包裹重量/尺寸；有就用 SKU 的，否则用商品级
+    package_weight?: { unit?: string; value?: string }; package_dimensions?: { unit?: string; length?: string; width?: string; height?: string };
     sales_attributes?: Array<{ value_name?: string }>;
     identifier_code?: { code?: string; type?: string };
     pre_sale?: { fulfillment_type?: { handling_duration_days?: number } };
@@ -564,7 +567,7 @@ async function exportProducts(shop: Shop, b: Record<string, unknown>, started: n
   }
   // 阶段二：逐个取商品详情，展开成 SKU 行
   const rows: Cell[][] = [];
-  const attrs: Record<string, string> = {};
+  const defVar = DEFAULT_VARIATION[(shop.region ?? "").toUpperCase()] ?? "Default";
   const prices = cur.prices ?? {};
   while (cur.phase === "detail" && cur.idx < cur.ids.length && Date.now() - started < SOFT_MS && !fatal) {
     const pid = cur.ids[cur.idx];
@@ -577,41 +580,34 @@ async function exportProducts(shop: Shop, b: Record<string, unknown>, started: n
     const p = r.data;
     const leaf = (p.category_chains ?? []).find((c) => c.is_leaf) ?? p.category_chains?.at(-1);
     const imgs = (p.main_images ?? []).map((i) => i.urls?.[0] ?? "");
-    const dim = p.package_dimensions;
-    const attrMap: Record<string, string> = {};
-    for (const a of p.product_attributes ?? []) {
-      if (!a.id) continue;
-      attrs[a.id] = a.name ?? a.id;
-      attrMap[`product_property/${a.id}`] = (a.values ?? []).map((v) => v.name ?? "").filter(Boolean).join(",");
-    }
     for (const s of p.skus ?? []) {
+      const dim = s.package_dimensions?.length ? s.package_dimensions : p.package_dimensions;
+      const variation = (s.sales_attributes ?? []).map((a) => a.value_name ?? "").filter(Boolean).join(", ");
       const act = (s.id && prices[s.id]) ?? prices[`p:${p.id}`] ?? null;
       const fixed: Record<string, Cell> = {
         product_id: p.id, category: leaf ? `${leaf.local_name ?? ""} (${leaf.id ?? ""})` : "", product_name: p.title ?? "",
         product_status: PRODUCT_STATUS[p.status ?? ""] ?? (p.status ?? ""), sku_id: s.id ?? "",
         gtin_type: s.identifier_code?.type ?? "", gtin_code: s.identifier_code?.code ?? "",
-        variation_value: (s.sales_attributes ?? []).map((a) => a.value_name ?? "").join(", "), product_description: p.description ?? "",
+        variation_value: variation || ((p.skus ?? []).length === 1 ? defVar : ""), product_description: p.description ?? "",
         brand: p.brand?.name ? `${p.brand.name} (${p.brand.id ?? ""})` : "", price: num(s.price?.sale_price),
         pre_order_time: s.pre_sale?.fulfillment_type?.handling_duration_days ?? null, seller_sku: s.seller_sku ?? "",
-        parcel_weight: grams(p.package_weight), parcel_length: num(dim?.length), parcel_width: num(dim?.width), parcel_height: num(dim?.height),
-        cod: p.is_cod_allowed === undefined ? "" : p.is_cod_allowed ? "Y" : "N",
+        parcel_weight: grams(s.package_weight?.value ? s.package_weight : p.package_weight), parcel_length: num(dim?.length), parcel_width: num(dim?.width), parcel_height: num(dim?.height),
+        cod: p.is_cod_allowed ? "Y" : "", // 后台导出不支持货到付款时留空，不写 N
         main_image: imgs[0] ?? "", image_2: imgs[1] ?? "", image_3: imgs[2] ?? "", image_4: imgs[3] ?? "", image_5: imgs[4] ?? "",
         image_6: imgs[5] ?? "", image_7: imgs[6] ?? "", image_8: imgs[7] ?? "", image_9: imgs[8] ?? "",
         size_chart: p.size_chart?.template?.id ?? p.size_chart?.image?.urls?.[0] ?? "",
         special_product_listing_type: p.selling_format === "AUCTION" ? "Live auction" : "Fixed price",
-        auction_starting_price: num(s.price?.starting_bid_price),
       };
-      // 行 = 固定列 + {属性列: 值} + 活动价；属性列在前端汇总全部商品后统一排列
-      rows.push([...PRODUCT_FIXED.map(([k]) => fixed[k] ?? null), JSON.stringify(attrMap), num(act)]);
+      rows.push([...PRODUCT_FIXED.map(([k]) => fixed[k] ?? null), num(act)]);
     }
   }
   const more = !fatal && (cur.phase === "list" || cur.idx < cur.ids.length);
   return {
     kind: "products",
-    columns: [...PRODUCT_FIXED.map(([k]) => k), "__attrs", "活动价"],
+    columns: [...PRODUCT_FIXED.map(([k]) => k), "活动价"],
     rows, next_cursor: more ? { ...cur } : null,
     progress: { done: cur.idx, total: cur.phase === "detail" ? cur.ids.length : null, unit: "个商品" },
-    meta: { ...(meta ?? {}), fixed_labels: PRODUCT_FIXED.map(([, l]) => l), attr_names: attrs },
+    meta: { ...(meta ?? {}), fixed_labels: PRODUCT_FIXED.map(([, l]) => l) },
     errors,
   };
 }

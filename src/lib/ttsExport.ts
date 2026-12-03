@@ -36,8 +36,7 @@ async function runAll(body: Record<string, unknown>, onProgress?: ExportProgress
     rows.push(...c.rows);
     errors.push(...c.errors);
     for (const [k, v] of Object.entries(c.meta ?? {})) {
-      if (k === "attr_names" && meta[k]) Object.assign(meta[k] as Record<string, string>, v as Record<string, string>);
-      else if (!(k in meta)) meta[k] = v;
+      if (!(k in meta)) meta[k] = v;
     }
     cursor = c.next_cursor;
     const key = JSON.stringify(cursor);
@@ -130,24 +129,26 @@ export async function runPool<T>(items: T[], n: number, fn: (item: T) => Promise
 }
 
 /** 最新商品：后台「批量编辑-全部信息」模板格式（前 5 行表头，第 6 行起数据），最右加「活动价」。
- *  多个店铺时合并成一个文件，最左加「站点」列；属性列取各店并集；单店失败不影响其他店 */
+ *  多个店铺时合并成一个文件，最左加「站点」列；单店失败不影响其他店。
+ *  起拍价、商品属性列不导出（负责人 2026-12-03）；旧版后端仍返回这些列时在这里丢掉 */
+const PRODUCT_DROP = new Set(["__attrs", "auction_starting_price"]);
 async function exportProducts(shops: Array<{ shop_id: string; region: string; activityId: string }>, onProgress?: SiteProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
   const multi = shops.length > 1;
   let fixedKeys: string[] = [], fixedLabels: string[] = [];
-  const attrNames: Record<string, string> = {};
-  const parts: Array<{ region: string; rows: Cell[][]; nFixed: number }> = [];
+  const parts: Array<{ region: string; rows: Cell[][]; keep: number[]; keys: string[]; act: number }> = [];
   await runPool(shops, SHOP_CONCURRENCY, async (shop) => {
     const report: ExportProgress = (m) => onProgress?.(shop.region, m);
     let failed = false;
     try {
       const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, report, "");
-      const nFixed = r.columns.indexOf("__attrs");
-      fixedKeys = r.columns.slice(0, nFixed);
-      fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
-      for (const [id, n] of Object.entries((r.meta.attr_names as Record<string, string> | undefined) ?? {})) attrNames[id] ??= n;
-      parts.push({ region: shop.region, rows: r.rows, nFixed });
-      const withPrice = r.rows.filter((row) => row[nFixed + 1] !== null && row[nFixed + 1] !== undefined).length;
+      const act = r.columns.indexOf("活动价");
+      const labels = (r.meta.fixed_labels as string[] | undefined) ?? [];
+      const keep = r.columns.slice(0, act).map((_, i) => i).filter((i) => !PRODUCT_DROP.has(r.columns[i]));
+      fixedKeys = keep.map((i) => r.columns[i]);
+      fixedLabels = keep.map((i) => labels[i] ?? r.columns[i]);
+      parts.push({ region: shop.region, rows: r.rows, keep, keys: fixedKeys, act });
+      const withPrice = r.rows.filter((row) => row[act] !== null && row[act] !== undefined).length;
       s.errors.push(...r.errors.map((e) => (multi ? `${shop.region}: ${e}` : e)));
       s.notes.push(`${multi ? `${shop.region} ` : ""}活动 ${String(r.meta.activity_id || "（未填）")}「${String(r.meta.activity_title ?? "")}」含 ${String(r.meta.activity_sku_count ?? 0)} 个 SKU 价格；本次 ${r.rows.length} 个 SKU 中 ${withPrice} 个匹配到活动价`);
     } catch (e) {
@@ -159,20 +160,17 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
     if (!failed) onProgress?.(shop.region, "完成", "done");
   });
   parts.sort((a, b) => shops.findIndex((x) => x.region === a.region) - shops.findIndex((x) => x.region === b.region));
-  const attrKeys = Object.keys(attrNames).sort().map((id) => `product_property/${id}`);
   const site = multi ? ["site"] : [], siteLabel = multi ? ["站点"] : [];
   const aoa: (string | number)[][] = [
-    [...site, ...fixedKeys, ...attrKeys, "activity_price"],
+    [...site, ...fixedKeys, "activity_price"],
     [...site.map(() => ""), "V4", "All_Information", "metric"],
-    [...siteLabel, ...fixedLabels, ...attrKeys.map((k) => attrNames[k.split("/")[1]] ?? k), "活动价"],
+    [...siteLabel, ...fixedLabels, "活动价"],
     [],
     [],
   ];
   for (const part of parts) {
     for (const row of part.rows) {
-      const attrs = JSON.parse(String(row[part.nFixed] ?? "{}")) as Record<string, string>;
-      const act = row[part.nFixed + 1];
-      aoa.push([...(multi ? [part.region] : []), ...fixedKeys.map((k, i) => xcell(k, row[i])), ...attrKeys.map((k) => attrs[k] ?? ""), act ?? ""]);
+      aoa.push([...(multi ? [part.region] : []), ...part.keep.map((i, j) => xcell(part.keys[j], row[i])), (row[part.act] ?? "") as string | number]);
     }
     s.rows += part.rows.length;
   }
