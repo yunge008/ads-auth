@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
 import { ttsApi } from "@/lib/ttsApi";
+import { invokeFn } from "@/lib/api";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
 import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
 
@@ -114,10 +115,31 @@ function TtsExportPage() {
   const toggleShop = (id: string) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleMonth = (m: string) => setMonths((cur) => { const n = new Set(cur); if (n.has(m)) n.delete(m); else n.add(m); return n; });
   const setRange = (f: string, t: string) => { const r = monthRange(f || t, t || f); if (r.length) setMonths(new Set(r)); };
+  // 折扣活动 ID 以库里为准（预览/正式域名、不同电脑共用）；本机缓存只补库里没有的店，并回写一次
+  const saveTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveActivity = React.useCallback((ids: Record<string, string>, delay = 800) => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      invokeFn("tts-export", { kind: "activity_set", ids }).catch((e) => toast.error(`折扣活动 ID 未保存到服务器：${(e as Error).message}`));
+    }, delay);
+  }, []);
+  React.useEffect(() => {
+    invokeFn<{ ids?: Record<string, string> }>("tts-export", { kind: "activity_get" }).then((r) => {
+      const server = r.ids ?? {};
+      const local = loadActivityIds();
+      const merged = { ...server };
+      let localOnly = false;
+      for (const [k, v] of Object.entries(local)) if (v && !server[k]) { merged[k] = v; localOnly = true; }
+      setActivityIds(merged);
+      try { localStorage.setItem(LS_KEY, JSON.stringify(merged)); } catch { /* 隐私模式下忽略 */ }
+      if (localOnly) saveActivity(merged, 0);
+    }).catch(() => { /* 后端未部署新版时沿用本机缓存 */ });
+  }, [saveActivity]);
   const setActivity = (shopId: string, v: string) => {
     const next = { ...activityIds, [shopId]: v.trim() };
     setActivityIds(next);
     try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* 隐私模式下忽略 */ }
+    saveActivity(next);
   };
 
   const run = async (kind: RunKey) => {

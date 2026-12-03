@@ -1166,6 +1166,20 @@ Deno.serve(async (req) => {
     const kind = String(b.kind ?? "");
     // cron 只放行 sync；其余一律管理员口令
     if (!(kind === "sync" && (await cronAuthed(req)))) await requireAdmin(req);
+    // 店铺数据导出页的折扣活动 ID（按店铺），存库而非浏览器，换域名/换电脑都带得过去
+    if (kind === "activity_get" || kind === "activity_set") {
+      const key = { shop_id: "_global", kind: "export_activity_ids" };
+      if (kind === "activity_set") {
+        const ids = Object.fromEntries(Object.entries((b.ids ?? {}) as Record<string, unknown>)
+          .map(([k, v]) => [String(k), String(v ?? "").trim()]).filter(([k, v]) => /^\d+$/.test(k) && /^\d*$/.test(v)));
+        const { error } = await admin().from("tts_sync_state").upsert({ ...key, cursor: ids, last_run_at: new Date().toISOString() }, { onConflict: "shop_id,kind" });
+        if (error) throw new Error(`保存折扣活动 ID 失败：${error.message}`);
+        return json({ ids });
+      }
+      const { data, error } = await admin().from("tts_sync_state").select("cursor").eq("shop_id", key.shop_id).eq("kind", key.kind).maybeSingle();
+      if (error) throw new Error(`读取折扣活动 ID 失败：${error.message}`);
+      return json({ ids: (data?.cursor ?? {}) as Record<string, string> });
+    }
     const shop = await loadShop(b.shop_id);
     if (kind === "sync") {
       if (b.part === "orders") return json(await syncOrders(shop, started));
@@ -1177,7 +1191,7 @@ Deno.serve(async (req) => {
     if (kind === "products") return json(await exportProducts(shop, b, started));
     if (kind === "affiliate") return json(await exportAffiliate(shop, b, started));
     if (kind === "samples") return json(await exportSamples(shop, b, started));
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync");
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);
