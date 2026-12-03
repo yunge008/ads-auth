@@ -145,6 +145,8 @@ export type ReviewRec = {
   status: "OPEN" | "RESOLVED" | "AUTO" | "STALE";
   first_seen_at: string;
   last_seen_at: string;
+  /** 1203.535 起 list-reviews 返回；人工判定历史按它排序 */
+  updated_at?: string;
 };
 
 export const MATCH_LABELS: Record<MatchType, string> = {

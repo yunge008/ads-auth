@@ -45,6 +45,23 @@ type AliasVoteDetail =
   | { kind: "vs_registry"; vidEvidence: Vote; registryOwner: string }
   | { kind: "vs_existing_alias"; newVote: Vote; existingBd: string };
 
+/** 状态筛选：人工判定 = status RESOLVED（只有网页判定 / 读回飞书 / 导入判定会写 RESOLVED；manual_bd 空 = 人工选了按默认） */
+type StatusFilter = "PENDING" | "MANUAL" | "AUTO" | "STALE" | "ALL";
+const STATUS_FILTER_LABELS: Record<StatusFilter, string> = {
+  PENDING: "待处理",
+  MANUAL: "人工判定",
+  AUTO: "按规则",
+  STALE: "已过时",
+  ALL: "全部状态",
+};
+function matchStatus(r: { status: string; detail?: unknown }, f: StatusFilter): boolean {
+  if (f === "ALL") return true;
+  if (f === "PENDING") return isPending(r);
+  if (f === "MANUAL") return r.status === "RESOLVED";
+  if (f === "STALE") return r.status === "STALE";
+  return !isPending(r) && r.status !== "RESOLVED" && r.status !== "STALE";
+}
+
 /** 规则已定（AUTO）、重算后不再出现（STALE）都不算待处理；库还没加 AUTO 状态时按 detail.auto 认 */
 export const isPending = (r: { status: string; detail?: unknown }) =>
   r.status === "OPEN" && !(r.detail as { auto?: boolean } | null)?.auto;
@@ -328,7 +345,7 @@ function ReviewRow({ r, staff, onSubmitted, open, onToggle }: { r: ReviewRec; st
         <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.first_seen_at ?? "").slice(0, 10) || "—"}</td>
         <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.last_seen_at ?? "").slice(0, 10) || "—"}</td>
         <td className="whitespace-nowrap">
-          {r.manual_bd ? <span className="text-xs">→ {r.manual_bd}</span> : <Badge variant={isPending(r) ? "destructive" : "outline"} className="font-normal">{isPending(r) ? "待处理" : r.status === "RESOLVED" ? "已裁决" : r.status === "STALE" ? "已过时" : "按规则"}</Badge>}
+          {r.manual_bd ? <span className="text-xs">→ {r.manual_bd}</span> : <Badge variant={isPending(r) ? "destructive" : "outline"} className="font-normal">{isPending(r) ? "待处理" : r.status === "RESOLVED" ? "人工：按默认" : r.status === "STALE" ? "已过时" : "按规则"}</Badge>}
         </td>
       </tr>
       {open && (
@@ -394,7 +411,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   const [staff, setStaff] = React.useState<string[]>(staffNames);
   const [loading, setLoading] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [showResolved, setShowResolved] = React.useState(false);
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("PENDING");
   const [typeFilter, setTypeFilter] = React.useState("");
   const [page, setPage] = React.useState(1);
   const [expanded, setExpanded] = React.useState<string | null>(null);
@@ -445,16 +462,21 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
     [reviews],
   );
   const visible = React.useMemo(() => {
-    const base = showResolved ? reviews : open;
-    return typeFilter ? base.filter((r) => r.review_type === typeFilter) : base;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviews, showResolved, typeFilter]);
+    let base = reviews.filter((r) => matchStatus(r, statusFilter));
+    if (typeFilter) base = base.filter((r) => r.review_type === typeFilter);
+    // 人工判定按判定时间倒序看历史（updated_at 旧版函数不返回时退回最近发现）
+    if (statusFilter === "MANUAL") {
+      base = [...base].sort((a, b) => (b.updated_at ?? b.last_seen_at ?? "").localeCompare(a.updated_at ?? a.last_seen_at ?? ""));
+    }
+    return base;
+  }, [reviews, statusFilter, typeFilter]);
+  const filtered = statusFilter !== "PENDING" || !!typeFilter;
 
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const curPage = Math.min(page, pageCount);
   const pageRows = visible.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
   // 换筛选条件后停在第 7 页会看到空白，统一回第一页
-  React.useEffect(() => { setPage(1); }, [showResolved, typeFilter]);
+  React.useEffect(() => { setPage(1); }, [statusFilter, typeFilter]);
 
   return (
     <TooltipProvider delayDuration={120}>
@@ -462,7 +484,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">归因审查</span>
           <span className="text-xs text-muted-foreground tabular-nums">
-            待处理 {open.length} / 共 {reviews.length}{typeFilter || showResolved ? ` · 筛选 ${visible.length}` : ""}
+            待处理 {open.length} / 共 {reviews.length}{filtered ? ` · 筛选 ${visible.length}` : ""}
           </span>
           <Help label="归因审查说明" text={[
             "一行 = 一条冲突；点行展开看候选归属与依据，再提交判定",
@@ -482,9 +504,16 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
               <option key={t} value={t}>{REVIEW_TYPE_LABELS[t] ?? t}</option>
             ))}
           </select>
-          <Button size="sm" variant={showResolved ? "secondary" : "outline"} onClick={() => setShowResolved((v) => !v)}>
-            含已裁决 / 按规则
-          </Button>
+          <select
+            aria-label="状态"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {(Object.keys(STATUS_FILTER_LABELS) as StatusFilter[]).map((k) => (
+              <option key={k} value={k}>{STATUS_FILTER_LABELS[k]}（{reviews.filter((r) => matchStatus(r, k)).length}）</option>
+            ))}
+          </select>
           <Button size="sm" variant="outline" onClick={load} disabled={loading} aria-label="刷新">
             <RotateCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
@@ -521,7 +550,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
               {loading ? (
                 <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">加载中…</td></tr>
               ) : pageRows.length === 0 ? (
-                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">{showResolved || typeFilter ? "当前筛选下没有审查项" : "没有待处理的审查项"}</td></tr>
+                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">{filtered ? "当前筛选下没有审查项" : "没有待处理的审查项"}</td></tr>
               ) : (
                 pageRows.map((r) => (
                   <ReviewRow key={r.review_key} r={r} staff={staff} onSubmitted={load}

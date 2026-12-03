@@ -18,6 +18,8 @@ export type SheetConfigRow = {
   spreadsheet_label: string;
   sheet_name: string;
   enabled: boolean;
+  /** 非主表格时填 token 所在的 secret 名（如 FEISHU_PERF_SPREADSHEET_TOKEN）；空 = 主表格 */
+  spreadsheet_env?: string | null;
 };
 
 /**
@@ -37,7 +39,7 @@ export async function loadSheetConfig(db: DbLike): Promise<Map<string, SheetConf
   try {
     const { data, error } = await db
       .from("feishu_sheet_config")
-      .select("config_key, spreadsheet_label, sheet_name, enabled");
+      .select("config_key, spreadsheet_label, sheet_name, enabled, spreadsheet_env");
     if (error) return new Map();
     const rows = (data ?? []) as SheetConfigRow[];
     return new Map(rows.map((r) => [r.config_key, r]));

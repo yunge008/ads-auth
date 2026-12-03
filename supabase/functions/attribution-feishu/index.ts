@@ -31,7 +31,7 @@ import {
 import { admin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { cellText, parseDate } from "../_shared/cells.ts";
-import { configuredSheetName, loadSheetConfig, makeSheetResolver, staffSheetName } from "../_shared/sheetConfig.ts";
+import { configuredSheetName, loadSheetConfig, makeSheetResolver, normTitle, staffSheetName } from "../_shared/sheetConfig.ts";
 import { type SheetRename, renameSourceSheets } from "../_shared/sheetRename.ts";
 import { normalizeName, splitIdentityKey } from "../_shared/attribution.ts";
 import { buildMonthlyReport } from "../_shared/attribution-report.ts";
@@ -67,6 +67,11 @@ function perfSpreadsheetToken(): string {
   return (m?.[1] ?? raw) || PERF_SPREADSHEET_DEFAULT;
 }
 const SHEET_OWNERSHIP = "\u5f52\u56e0\u8bb0\u5f55";
+const PERF_SPREADSHEET_LABEL = "BD\u526a\u8f91\u5956\u91d1\u8868\u6d4b\u7b97"; // BD剪辑奖金表测算
+/** 达人归因表表头（A:H），sheet 新建为空时写入第 1 行 */
+const OWNERSHIP_HEADER = ["类型", "名称", "归一化键", "站点", "当前BD", "最后登记日期", "转移/证据", "交接提示"];
+/** 归因审查表头（A:L），sheet 新建为空时写入第 1 行 */
+const REVIEWS_HEADER = ["审查ID", "类型", "主体", "候选BD", "默认处理", "证据摘要", "首次发现", "最近发现", "状态", "人工判定BD", "人工备注", "采纳标记"];
 /** 归档 sheet 的默认名，与 attribution-sync-creators 一致；实际用哪个名字由配置表 ARCHIVE 行决定。 */
 const SHEET_ARCHIVE_DEFAULT = "\u6388\u6743\u8bb0\u5f55";
 
@@ -194,6 +199,14 @@ function normMonth(raw: string): string | null {
   return `${m[1]}-${String(mo).padStart(2, "0")}`;
 }
 
+/** sheet 第 1 行为空（新建的 sheet）时写入表头；已有表头不动 */
+async function ensureHeader(token: string, ss: string, sid: string, header: string[]) {
+  const first = await readRange(token, ss, `${sid}!A1:A1`);
+  if (cellText((first[0] ?? [])[0])) return;
+  const end = String.fromCharCode(64 + header.length);
+  await writeValues(token, ss, [{ range: `${sid}!A1:${end}1`, values: [header] }]);
+}
+
 async function nextRow(token: string, ss: string, sid: string): Promise<number> {
   const col = await readRange(token, ss, `${sid}!A1:A`);
   return col.length + 1;
@@ -262,7 +275,7 @@ Deno.serve(async (req) => {
       for (let from = 0; ; from += PAGE) {
         const { data, error } = await db
           .from("attribution_review")
-          .select("review_key, review_type, subject, detail, default_resolution, manual_bd, manual_note, status, first_seen_at, last_seen_at")
+          .select("review_key, review_type, subject, detail, default_resolution, manual_bd, manual_note, status, first_seen_at, last_seen_at, updated_at")
           .order("status", { ascending: true }) // OPEN 在前（字母序 OPEN < RESOLVED）
           .order("last_seen_at", { ascending: false })
           .order("review_key") // 翻页稳定：前两个排序键都可能有大量并列值
@@ -541,11 +554,27 @@ Deno.serve(async (req) => {
       return perfCache;
     };
 
+    /**
+     * 归因进度 / 归因审查 / 达人归因表 在哪个表格：配置表该行 spreadsheet_env = FEISHU_PERF_SPREADSHEET_TOKEN
+     * 或「飞书表格名称」填「BD剪辑奖金表测算」→ 绩效表格；否则主表格（原行为）。
+     * 1203.535 起「达人归因表（归因记录）」移到 BD剪辑奖金表测算（负责人 2026-12-03）。
+     */
+    const sheetOf = async (key: string, name: string): Promise<{ ss: string; sid: string }> => {
+      const row = sheetCfg.get(key);
+      const usePerf = (row?.spreadsheet_env ?? "").trim() === "FEISHU_PERF_SPREADSHEET_TOKEN" ||
+        normTitle(row?.spreadsheet_label ?? "") === PERF_SPREADSHEET_LABEL;
+      if (usePerf) {
+        const p = await perfSheet();
+        return { ss: p.ss, sid: p.sheetId(name) };
+      }
+      return { ss, sid: sheetId(name) };
+    };
+
     // ---------- 归因进度快照 ----------
     if (action === "write-progress") {
       const month = (body.month ?? "").trim();
       if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("month 必填（YYYY-MM）");
-      const sid = sheetId(SHEET_PROGRESS_NAME);
+      const { ss, sid } = await sheetOf("PROGRESS", SHEET_PROGRESS_NAME);
       const { report } = await buildMonthlyReport(db, month);
       const ts = nowCn();
       const rows: unknown[][] = [];
@@ -571,7 +600,8 @@ Deno.serve(async (req) => {
 
     // ---------- 审查项追加 ----------
     if (action === "write-reviews") {
-      const sid = sheetId(SHEET_REVIEWS_NAME);
+      const { ss, sid } = await sheetOf("REVIEWS", SHEET_REVIEWS_NAME);
+      await ensureHeader(token, ss, sid, REVIEWS_HEADER);
       const existing = await readRange(token, ss, `${sid}!A2:A`);
       const seen = new Set(existing.map((r) => cellText((r ?? [])[0])).filter(Boolean));
 
@@ -627,7 +657,7 @@ Deno.serve(async (req) => {
 
     // ---------- 读回人工判定 ----------
     if (action === "read-judgments") {
-      const sid = sheetId(SHEET_REVIEWS_NAME);
+      const { ss, sid } = await sheetOf("REVIEWS", SHEET_REVIEWS_NAME);
       // 列布局：A审查ID...I状态 J人工判定BD K人工备注 L采纳标记 —— 必须读到 L，此前只读到 I 导致 J/K 从未被读到过
       const rows = await readRange(token, ss, `${sid}!A2:L`, 400);
 
@@ -718,7 +748,7 @@ Deno.serve(async (req) => {
       let mirrored = false;
       let mirrorWarning: string | undefined;
       try {
-        const sid = sheetId(SHEET_REVIEWS_NAME);
+        const { ss, sid } = await sheetOf("REVIEWS", SHEET_REVIEWS_NAME);
         const col = await readRange(token, ss, `${sid}!A2:A`);
         const idx = col.findIndex((r) => cellText((r ?? [])[0]) === reviewKey);
         const ignore = !manualBd || manualBd === "忽略" || manualBd === "不处理";
@@ -957,7 +987,8 @@ Deno.serve(async (req) => {
 
     // ---------- 达人归因表镜像（覆盖写） ----------
     if (action === "write-ownership") {
-      const sid = sheetId(SHEET_OWNERSHIP_NAME);
+      const { ss, sid } = await sheetOf("OWNERSHIP", SHEET_OWNERSHIP_NAME);
+      await ensureHeader(token, ss, sid, OWNERSHIP_HEADER);
       const [ownRows, aliasRows, hRows] = await Promise.all([
         pageAll<{ key_type: string; match_key: string; display_name: string | null; country: string; owner_bd: string; owner_last_register_date: string | null; transfer_count: number }>(
           (f, t) => db.from("creator_ownership").select("key_type, match_key, display_name, country, owner_bd, owner_last_register_date, transfer_count").range(f, t),
@@ -1002,15 +1033,15 @@ Deno.serve(async (req) => {
       }
       rows.sort((x, y) => String(x[4]).localeCompare(String(y[4])) || String(x[1]).localeCompare(String(y[1])));
 
-      await writeRowsAt(token, ss, sid, 2, "J", rows);
+      await writeRowsAt(token, ss, sid, 2, "H", rows);
       // 清掉上次残留的多余行
       const old = await readRange(token, ss, `${sid}!A2:A`);
       const leftover = old.length - rows.length;
       if (leftover > 0) {
-        const blanks = Array.from({ length: leftover }, () => ["", "", "", "", "", "", "", "", "", ""]);
-        await writeRowsAt(token, ss, sid, 2 + rows.length, "J", blanks);
+        const blanks = Array.from({ length: leftover }, () => ["", "", "", "", "", "", "", ""]);
+        await writeRowsAt(token, ss, sid, 2 + rows.length, "H", blanks);
       }
-      return json({ rows: rows.length });
+      return json({ rows: rows.length, spreadsheet: ss });
     }
 
     throw new Error(`未知 action: ${action}`);
