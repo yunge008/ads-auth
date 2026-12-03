@@ -21,6 +21,7 @@
 | --- | --- | --- |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
 
+2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.517，部署时 HEAD `9d051d8`，含 `_shared/tts.ts` 按店铺分别计限速），source_sha256 `d8f95dbc`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.516 的多店并行导出已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.515，部署时 HEAD `17a5fae`），source_sha256 `63b753d8`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.512/513 的商品导出（含下架/草稿、商品识别码列、全部店铺合并）已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`attribution-upload` 已按 main 最新提交重新部署（1203.472，部署时 HEAD `90a37ee`，含 1203.470/471 的未归因达人库内预汇总与快照后预算），source_sha256 `a611af1a`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常。已点 Publish（设置页「定时任务」用的服务端路由 `cron-overview` 随发布生效，发布请求提交至 https://ads-auth.lovable.app，约一分钟，未确认完成）。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰。
 2026-12-02 核验：`attribution-upload`、`attribution-sync-creators` 已按 main 最新提交重新部署（1202.463，部署时 HEAD `2602b08`；upload 函数源码含 `a56632a`（1202.462 归因 UI/读取提速），sync-creators 源码与 `8150f28`（1202.451）一致；工作树干净、与仓库逐字节相同），source_sha256：upload `652db335`、sync-creators `4b6964eb`；不带口令 POST 均返回 401「未授权：请输入正确的访问密码」，线上应答正常。已点 Publish（发布请求提交至 https://ads-auth.lovable.app，约一分钟，未确认完成）。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰。安全扫描仍有 1 项未解决的严重 finding（`agent_security_v2/lov_finding_e13cb31347b675c5`「Anyone can impersonate a saved account」：migration 里写死的明文口令），本次按要求未处理。
