@@ -245,6 +245,7 @@ function by(rows: Row[], key: (r: Row) => string, days: string[]): Group[] {
     ...agg(rs, days),
   }));
 }
+const vidKey = (r: Row) => `${r.site}|${r.vid}|${r.vid === "-1" ? r.spu : ""}`;
 const creatorKey = (r: Row) =>
   `${r.site}|${r.acct === "card" ? "商品卡" : (r.handle ?? `vid:${r.vid}`)}`;
 
@@ -637,8 +638,10 @@ function CreatorOrdersPage() {
     };
   }, [rows, days, partial, waitFull]);
   const crG = React.useMemo(() => by(rows, creatorKey, days), [rows, days]);
-  const vidG = React.useMemo(
-    () => by(rows, (r) => `${r.site}|${r.vid}|${r.vid === "-1" ? r.spu : ""}`, days),
+  const vidG = React.useMemo(() => by(rows, vidKey, days), [rows, days]);
+  // 素材维度按 VID × SKU 分行（负责人 2026-12-03：同一 VID 可能多个 SKU 出单，不汇总成一行）；爆单仍按 VID 合计判
+  const vidSkuG = React.useMemo(
+    () => by(rows, (r) => `${r.site}|${r.vid}|${r.spu}`, days),
     [rows, days],
   );
   const hotC = new Set(
@@ -651,7 +654,7 @@ function CreatorOrdersPage() {
 
   const groups = React.useMemo(() => {
     const gs =
-      dim === "creator" ? crG : dim === "vid" ? vidG : by(rows, (r) => `${r.site}|${r.spu}`, days);
+      dim === "creator" ? crG : dim === "vid" ? vidSkuG : by(rows, (r) => `${r.site}|${r.spu}`, days);
     const k = sort.k;
     const val = (g: Group): string | number =>
       k === "handle"
@@ -662,7 +665,7 @@ function CreatorOrdersPage() {
         vb = val(b);
       return (va > vb ? 1 : va < vb ? -1 : 0) * sort.dir;
     });
-  }, [dim, crG, vidG, rows, days, sort]);
+  }, [dim, crG, vidSkuG, rows, days, sort]);
 
   React.useEffect(() => setPage(0), [dim, span, sites, acct, owner, q, sort]);
   // 每页行数：表头贴住屏幕顶部、拉到底刚好看到本页最后一行和页脚
@@ -859,7 +862,7 @@ function CreatorOrdersPage() {
   const body: React.ReactNode[] = [];
   for (const g of groups.slice(cur * pageSize, (cur + 1) * pageSize)) {
     const r = g.rows[0];
-    const isHot = dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(g.k) : false;
+    const isHot = dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(vidKey(g.rows[0])) : false;
     const nV = new Set(g.rows.map((x) => x.vid)).size,
       nC = new Set(g.rows.map(creatorKey)).size;
     const hotCls = isHot ? "shadow-[inset_3px_0_0_#d9480f]" : "";
