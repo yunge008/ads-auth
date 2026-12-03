@@ -1443,6 +1443,13 @@ export type Database = {
       }
       co_settings: {
         Row: {
+          bf_cursor: number | null
+          bf_errors: number
+          bf_from: string | null
+          bf_to: string | null
+          bf_total: number | null
+          bf_tries: number
+          bf_updated_at: string | null
           cycle_started_at: string | null
           id: number
           names_cursor: number | null
@@ -1455,6 +1462,13 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          bf_cursor?: number | null
+          bf_errors?: number
+          bf_from?: string | null
+          bf_to?: string | null
+          bf_total?: number | null
+          bf_tries?: number
+          bf_updated_at?: string | null
           cycle_started_at?: string | null
           id?: number
           names_cursor?: number | null
@@ -1466,6 +1480,13 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
+          bf_cursor?: number | null
+          bf_errors?: number
+          bf_from?: string | null
+          bf_to?: string | null
+          bf_total?: number | null
+          bf_tries?: number
+          bf_updated_at?: string | null
           cycle_started_at?: string | null
           id?: number
           names_cursor?: number | null
@@ -2014,6 +2035,28 @@ export type Database = {
           staff_name?: string
           updated_at?: string
           vid?: string
+        }
+        Relationships: []
+      }
+      cron_req_log: {
+        Row: {
+          created_at: string
+          id: number
+          jobname: string
+          request_id: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: number
+          jobname: string
+          request_id?: number | null
+        }
+        Update: {
+          created_at?: string
+          id?: number
+          jobname?: string
+          request_id?: number | null
         }
         Relationships: []
       }
@@ -3173,6 +3216,7 @@ export type Database = {
       }
       review_settings: {
         Row: {
+          crawl_check_d: string | null
           id: number
           min_reviews: number
           threshold: number
@@ -3181,6 +3225,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          crawl_check_d?: string | null
           id?: number
           min_reviews?: number
           threshold?: number
@@ -3188,6 +3233,7 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          crawl_check_d?: string | null
           id?: number
           min_reviews?: number
           threshold?: number
@@ -5027,6 +5073,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      cron_log_req: { Args: { _job: string; _req: number }; Returns: number }
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
       get_gmv_cron_secret: { Args: Record<PropertyKey, never>; Returns: string }
