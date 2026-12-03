@@ -535,10 +535,15 @@ function UploadResultView() {
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [tab, setTab] = React.useState("monthly");
 
+  // 「Excel 上传」TAB 每次挂载都会把已有结果再推一次；只有新结果（summary 换了）才跳到「归因结果」，否则切回上传 TAB 会被立刻弹走
+  const lastSummaryRef = React.useRef<AttributionReport | null>(null);
   const onResult = React.useCallback((r: { viewing: Viewing; summary: AttributionReport } | null) => {
     setResult(r);
+    if (!r) return;
+    if (r.summary === lastSummaryRef.current) return;
+    lastSummaryRef.current = r.summary;
     setDetail(null);
-    if (r) setTab("result");
+    setTab("result");
   }, []);
 
   const drill = async (f: DrillFilter) => {

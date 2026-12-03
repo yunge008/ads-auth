@@ -39,7 +39,14 @@ function readyCountOf(rows: UploadRec[]): number {
   return rows.filter((r) => r.status === "READY").length;
 }
 
-function cellStatus(rows: UploadRec[]): CellStatus {
+/** 接口数据（STANDBY）切换前不参与计算：同格已有 Excel 上传时不计入分母，避免「1 已入库 + 1 接口待用」显示成部分入库 */
+function effectiveRows(rows: UploadRec[]): UploadRec[] {
+  const nonStandby = rows.filter((r) => r.status !== "STANDBY");
+  return nonStandby.length ? nonStandby : rows;
+}
+
+function cellStatus(all: UploadRec[]): CellStatus {
+  const rows = effectiveRows(all);
   if (!rows.length) return "EMPTY";
   const readyCount = readyCountOf(rows);
   if (readyCount === rows.length) return "READY";
@@ -102,8 +109,9 @@ export function UploadStatusMatrix({ history }: { history: UploadRec[] }) {
                   const status = cellStatus(rows);
                   if (status === "EMPTY") return <TableCell key={c} className="text-center p-1" title="无上传记录" />;
                   const ready = readyCountOf(rows);
+                  const counted = effectiveRows(rows).length;
                   const title = [
-                    `已入库 ${ready} / 共 ${rows.length} 个文件`,
+                    `已入库 ${ready} / 共 ${counted} 个文件`,
                     ...rows.map((r) => `${r.file_name}：${r.status}${r.row_count ? `（${r.row_count}行）` : ""}`),
                   ].join("\n");
                   return (
