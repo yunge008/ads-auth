@@ -37,10 +37,11 @@ type State = {
   last_ok_at: string | null;
   last_error: string | null;
   last_rows: number | null;
-  /** 今天（新加坡）启用 */
+  /** 投放中：今天启用且近 3 天有数据 */
   active?: boolean;
-  /** 昨天（新加坡）有数据 */
-  had_y?: boolean;
+  /** 最近一个有数据日（广告户时区）及其行数 */
+  rows_date?: string | null;
+  rows_n?: number | null;
 };
 type Packed = {
   days: string[];
@@ -1417,11 +1418,14 @@ function CreatorOrdersPage() {
                           ? new Date(s.last_ok_at).toLocaleString("zh-CN", { hour12: false })
                           : "—"}
                       </td>
-                      <td className="border px-2 py-1 text-right tabular-nums">
-                        {s.active && (busy || (!s.last_rows && s.had_y)) ? (
+                      <td
+                        className="border px-2 py-1 text-right tabular-nums"
+                        title={s.rows_date ?? undefined}
+                      >
+                        {s.active && busy ? (
                           <span className="text-muted-foreground">读取中</span>
                         ) : (
-                          (s.last_rows ?? "—")
+                          (s.rows_n ?? s.last_rows ?? "—")
                         )}
                       </td>
                       <td className="border px-2 py-1 text-amber-700 dark:text-amber-400">

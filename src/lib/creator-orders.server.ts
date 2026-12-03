@@ -746,32 +746,40 @@ function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
   });
 }
 
-/** 页面「各广告户同步」：co_state + 今天（新加坡）是否启用（co_adv_active），启用户排前；had_y 判断行数 0 是否显示「读取中」 */
+/** 页面「各广告户同步」：co_state + 今天（新加坡）是否启用（co_adv_active），投放中的户排前、行数取最近有数据日 */
 async function loadStates(db: SupabaseClient) {
   const [{ data, error }, { data: act }] = await Promise.all([
     db.from("co_state").select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
     db.from("co_adv_active").select("advertiser_id::text").eq("d", sgDate(0)),
   ]);
   const on = new Set(((act ?? []) as { advertiser_id: string }[]).map((r) => r.advertiser_id));
-  // 昨天（新加坡）有数据的启用户：今天行数 0 = 当天数据还没出（显示「读取中」）；昨天也 0 = 真没数据（显示 0）
-  const y = sgDate(-1);
-  const had = new Set<string>();
+  // 投放中 = 今天启用 且 近 3 天（新加坡日期）co_daily 有数据；行数取最近一个有数据日。
+  // 不直接用 co_state.last_rows：它是最后同步那天（新加坡今天）的行数，凌晨当天未出数据、MX 等时区晚于新加坡的户都会是 0
+  const latest = new Map<string, { d: string; n: number }>();
   await Promise.all(
     [...on].map(async (id) => {
+      const { data: top } = await db
+        .from("co_daily")
+        .select("stat_date")
+        .eq("advertiser_id", id)
+        .gte("stat_date", sgDate(-2))
+        .order("stat_date", { ascending: false })
+        .limit(1);
+      const d = (top?.[0] as { stat_date?: string } | undefined)?.stat_date;
+      if (!d) return;
       const { count } = await db
         .from("co_daily")
         .select("advertiser_id", { count: "exact", head: true })
-        .eq("stat_date", y)
+        .eq("stat_date", d)
         .eq("advertiser_id", id);
-      if (count) had.add(id);
+      latest.set(id, { d, n: count ?? 0 });
     }),
   );
   return {
-    data: ((data ?? []) as { advertiser_id: string }[]).map((r) => ({
-      ...r,
-      active: on.has(r.advertiser_id),
-      had_y: had.has(r.advertiser_id),
-    })),
+    data: ((data ?? []) as { advertiser_id: string }[]).map((r) => {
+      const l = latest.get(r.advertiser_id);
+      return { ...r, active: !!l, rows_date: l?.d ?? null, rows_n: l?.n ?? null };
+    }),
     error,
   };
 }
