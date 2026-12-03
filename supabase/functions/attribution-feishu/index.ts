@@ -71,7 +71,7 @@ const PERF_SPREADSHEET_LABEL = "BD\u526a\u8f91\u5956\u91d1\u8868\u6d4b\u7b97"; /
 /** 达人归因表表头（A:K），每次更新覆盖第 1 行 */
 const OWNERSHIP_HEADER = ["类型", "名称", "归一化键", "站点", "当前BD", "首次登记", "当前BD最后登记", "保护期至", "结论", "判定过程（90 天保护期，按登记日期）", "站点交接"];
 /** 归因审查表头（A:L），sheet 新建为空时写入第 1 行 */
-const REVIEWS_HEADER = ["审查ID", "类型", "主体", "候选BD", "默认处理", "证据摘要", "首次发现", "最近发现", "状态", "人工判定BD", "人工备注", "采纳标记"];
+const REVIEWS_HEADER = ["审查ID", "类型", "主体", "候选同事", "默认处理", "证据摘要", "首次发现", "最近发现", "状态", "人工判定BD", "人工备注", "采纳标记"];
 /** 归档 sheet 的默认名，与 attribution-sync-creators 一致；实际用哪个名字由配置表 ARCHIVE 行决定。 */
 const SHEET_ARCHIVE_DEFAULT = "\u6388\u6743\u8bb0\u5f55";
 
@@ -103,30 +103,97 @@ type BulkRow = {
 };
 
 /** 从 ReviewItem.detail 里提炼「候选人」摘要文本，write-reviews 与 submit-judgment 共用。 */
+const ROLE_CN: Record<string, string> = { BD: "BD", EDITOR: "剪辑" };
+const tagBd = (name: unknown, role = "BD") => `${String(name ?? "")}【${ROLE_CN[role] ?? role}】`;
+/** YY-MM-DD：证据常跨年，只写月日会看不出先后 */
+const mmdd = (d: unknown) => (typeof d === "string" && d.length >= 10 ? d.slice(2, 10) : "无日期");
+const uniq = (xs: string[]) => Array.from(new Set(xs.filter((x) => x && !x.startsWith("【"))));
+
+/** 候选同事：姓名【BD】、姓名【剪辑】 */
 function candidatesSummary(detail: unknown): string {
   const d = (detail ?? {}) as Record<string, unknown>;
   if (Array.isArray(d.candidates)) {
-    return (d.candidates as Array<{ staff?: string; role?: string }>).map((c) => `${c.staff}(${c.role})`).join(" / ");
+    return uniq((d.candidates as Array<{ staff?: string; role?: string }>).map((c) => tagBd(c.staff, c.role ?? "BD"))).join("、");
   }
   if (Array.isArray(d.votes)) {
-    return (d.votes as Array<{ bd?: string; count?: number }>).map((v) => `${v.bd}×${v.count}`).join(" / ");
+    return uniq((d.votes as Array<{ bd?: string }>).map((v) => tagBd(v.bd))).join("、");
   }
   if (Array.isArray(d.grabs)) {
-    const owner = (d.owner as string) ?? "";
-    return [owner, ...(d.grabs as Array<{ bd?: string }>).map((g) => g.bd ?? "")].filter(Boolean).join(" / ");
+    return uniq([tagBd(d.owner), ...(d.grabs as Array<{ bd?: string }>).map((g) => tagBd(g.bd))]).join("、");
   }
-  if (d.nicknameOwner || d.handleOwner) {
-    return [d.nicknameOwner, d.handleOwner].filter(Boolean).join(" / ");
-  }
+  if (d.nicknameOwner || d.handleOwner) return uniq([tagBd(d.nicknameOwner), tagBd(d.handleOwner)]).join("、");
   if (d.vidEvidence || d.registryOwner) {
-    const ev = d.vidEvidence as { bd?: string } | undefined;
-    return [ev?.bd, d.registryOwner].filter(Boolean).join(" / ");
+    return uniq([tagBd((d.vidEvidence as { bd?: string } | undefined)?.bd), tagBd(d.registryOwner)]).join("、");
   }
   if (d.newVote || d.existingBd) {
-    const nv = d.newVote as { bd?: string } | undefined;
-    return [nv?.bd, d.existingBd].filter(Boolean).join(" / ");
+    return uniq([tagBd((d.newVote as { bd?: string } | undefined)?.bd), tagBd(d.existingBd)]).join("、");
   }
   return "";
+}
+
+type VoteEv = { bd?: string; count?: number; eligible?: boolean; evidence?: Array<{ date?: string | null; siteOwner?: boolean }> };
+/** 一方的 VID 证据：「湘红 8 条 VID（10-13～11-20，非站点负责人）」 */
+function voteText(v: VoteEv | undefined): string {
+  if (!v?.bd) return "";
+  const ds = (v.evidence ?? []).map((e) => e.date).filter((x): x is string => !!x).sort();
+  const range = ds.length ? (ds[0] === ds[ds.length - 1] ? mmdd(ds[0]) : `${mmdd(ds[0])}～${mmdd(ds[ds.length - 1])}`) : "";
+  const own = v.eligible === undefined ? "" : v.eligible ? "站点负责人" : "非站点负责人";
+  const tail = [range, own].filter(Boolean).join("，");
+  return `${v.bd} ${v.count ?? 0} 条 VID${tail ? `（${tail}）` : ""}`;
+}
+
+/** 证据摘要：一句话说清「谁、哪天、凭什么、规则怎么判」，取代原 JSON */
+function evidenceSummary(type: string, detail: unknown): string {
+  const d = (detail ?? {}) as Record<string, unknown>;
+  const site = String(d.site ?? d.country ?? "");
+  const pre = site ? `${site} · ` : "";
+  const chosen = d.chosen ? String(d.chosen) : "";
+  if (type === "VID_DUAL_SOURCE") {
+    const cands = (d.candidates as Array<{ staff?: string; role?: string; registerDate?: string | null }> | undefined) ?? [];
+    const at = new Map(((d.atRegistration as Array<{ staff?: string; siteOwner?: boolean }> | undefined) ?? []).map((x) => [x.staff, x.siteOwner]));
+    const who = cands.map((c) => {
+      const so = at.get(c.staff);
+      return `${tagBd(c.staff, c.role ?? "BD")} ${c.registerDate ? `${mmdd(c.registerDate)} 登记` : "登记无日期"}${so === undefined ? "" : so ? "（当天站点负责人）" : "（当天非站点负责人）"}`;
+    }).join("、");
+    const owners = Array.isArray(d.siteOwners) && (d.siteOwners as string[]).length ? `站点负责人：${(d.siteOwners as string[]).join("、")}` : "";
+    const rule = d.rule === "OWNER_AT_REGISTRATION" ? `按规则归 ${chosen}（登记当天是站点负责人）`
+      : d.rule === "NEWEST_IS_SITE_OWNER" ? `按规则归 ${chosen}（最新登记且为站点负责人）`
+      : d.rule === "UNRESOLVED" ? (cands.every((c) => c.role === "EDITOR") ? "都是剪辑、无站点负责人可依，规则无法判定" : "规则无法判定")
+      : chosen ? `归 ${chosen}` : "";
+    return `${pre}同一 VID：${who}${owners ? ` · ${owners}` : ""}${rule ? ` → ${rule}` : ""}`;
+  }
+  if (type === "ALIAS_VOTE_CONFLICT") {
+    if (d.kind === "multi_bd") {
+      const votes = ((d.votes as VoteEv[] | undefined) ?? []).map(voteText).filter(Boolean).join("、");
+      const reg = d.registryOwner ? ` · 建联表归 ${d.registryOwner}` : "";
+      const rule = d.rule === "REGISTRY" ? `按建联表归 ${d.registryOwner}`
+        : d.rule === "MULTI_SITE_OWNER" ? "多人登记时都是站点负责人，规则无法判定"
+        : chosen ? `归 ${chosen}` : "";
+      return `${pre}该昵称的素材分别登记在：${votes}${reg}${rule ? ` → ${rule}` : ""}`;
+    }
+    if (d.kind === "vs_registry") {
+      return `${pre}素材证据：${voteText(d.vidEvidence as VoteEv)} · 建联表归 ${d.registryOwner ?? ""} → 以建联表为准`;
+    }
+    if (d.kind === "vs_existing_alias") {
+      return `${pre}新证据：${voteText(d.newVote as VoteEv)} · 已有别名归 ${d.existingBd ?? ""} → 维持已有`;
+    }
+  }
+  if (type === "PROTECTION_GRAB") {
+    const last = typeof d.ownerLastDate === "string" ? d.ownerLastDate : "";
+    const until = last ? new Date(Date.parse(`${last}T00:00:00Z`) + 89 * 86400000).toISOString().slice(2, 10) : "";
+    const by = new Map<string, string[]>();
+    for (const g of (d.grabs as Array<{ bd?: string; date?: string | null }> | undefined) ?? []) {
+      const k = g.bd ?? "";
+      by.set(k, [...(by.get(k) ?? []), mmdd(g.date)]);
+    }
+    const grabs = Array.from(by).map(([bd, ds]) => `${bd} ${Array.from(new Set(ds)).join("、")} 登记 ${ds.length} 行`).join("；");
+    return `归属 ${d.owner ?? ""}（最后登记 ${mmdd(last)}，保护至 ${until || "—"}） · ${grabs} → 保护期内无效，维持 ${d.owner ?? ""}`;
+  }
+  if (type === "KEYTYPE_CONFLICT") {
+    const span = (a: unknown, b: unknown) => (a && b && a !== b ? `${mmdd(a)}～${mmdd(b)}` : mmdd(a ?? b));
+    return `${pre}昵称归 ${d.nicknameOwner ?? ""}（${span(d.nicknameFirstDate, d.nicknameLastDate)}） · 用户名归 ${d.handleOwner ?? ""}（${span(d.handleFirstDate, d.handleLastDate)}）`;
+  }
+  return JSON.stringify(detail ?? {}).slice(0, 300);
 }
 
 const NICKNAME_REVIEW_TYPES = new Set(["ALIAS_VOTE_CONFLICT", "PROTECTION_GRAB", "KEYTYPE_CONFLICT"]);
@@ -603,7 +670,8 @@ Deno.serve(async (req) => {
       // 1203.537：写「待处理 + 人工判定」两类（按规则 AUTO / 已过时 STALE 不写，数量上千且无需人看）。
       // 已在表里的行：DB 已人工判定而表里状态不是「已裁决」→ 更新 I:L；不在表里的追加。
       const { ss, sid } = await sheetOf("REVIEWS", SHEET_REVIEWS_NAME);
-      await ensureHeader(token, ss, sid, REVIEWS_HEADER);
+      // 系统列（表头、B:H）每次按最新口径重写；人工列 J/K 只在 DB 已判定时覆盖
+      await writeValues(token, ss, [{ range: `${sid}!A1:L1`, values: [REVIEWS_HEADER] }]);
       const existing = await readRange(token, ss, `${sid}!A2:L`);
       const rowOf = new Map<string, { idx: number; status: string; bd: string }>();
       existing.forEach((r, i) => {
@@ -654,20 +722,31 @@ Deno.serve(async (req) => {
             r.subject,
             candidatesSummary(r.detail),
             r.default_resolution ?? "",
-            JSON.stringify(r.detail ?? {}).slice(0, 480),
+            evidenceSummary(r.review_type, r.detail),
             (r.first_seen_at ?? "").slice(0, 10),
             (r.last_seen_at ?? "").slice(0, 10),
             ...ijkl(r),
           ]);
-        } else if (r.status === "RESOLVED" && (hit.status !== "已裁决" || hit.bd !== (r.manual_bd || "忽略"))) {
-          updates.push({ range: `${sid}!I${hit.idx}:L${hit.idx}`, values: [ijkl(r)] });
+        } else {
+          updates.push({ range: `${sid}!B${hit.idx}:H${hit.idx}`, values: [[
+            TYPE_LABELS[r.review_type] ?? r.review_type,
+            r.subject,
+            candidatesSummary(r.detail),
+            r.default_resolution ?? "",
+            evidenceSummary(r.review_type, r.detail),
+            (r.first_seen_at ?? "").slice(0, 10),
+            (r.last_seen_at ?? "").slice(0, 10),
+          ]] });
+          if (r.status === "RESOLVED" && (hit.status !== "已裁决" || hit.bd !== (r.manual_bd || "忽略"))) {
+            updates.push({ range: `${sid}!I${hit.idx}:L${hit.idx}`, values: [ijkl(r)] });
+          }
         }
       }
       for (let i = 0; i < updates.length; i += 100) await writeValues(token, ss, updates.slice(i, i + 100));
       if (appendRows.length) await writeRowsAt(token, ss, sid, existing.length + 2, "L", appendRows);
       return json({
         appended: appendRows.length,
-        updated: updates.length,
+        updated: updates.filter((u) => u.range.includes("!I")).length,
         pending: pending.length,
         manual: manual.length,
         spreadsheet: ss,
@@ -784,7 +863,7 @@ Deno.serve(async (req) => {
             review.subject,
             candidatesSummary(review.detail),
             review.default_resolution ?? "",
-            JSON.stringify(review.detail ?? {}).slice(0, 480),
+            evidenceSummary(review.review_type, review.detail),
             (review.first_seen_at ?? "").slice(0, 10),
             (review.last_seen_at ?? "").slice(0, 10),
             "已裁决",
