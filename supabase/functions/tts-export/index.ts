@@ -74,14 +74,14 @@ function monthWindow(shop: Shop, month: unknown) {
   return { from, to, off };
 }
 const p2 = (n: number) => String(n).padStart(2, "0");
-/** 和后台导出一致的时间文本：PH 为 MM/DD/YYYY h:mm:ss AM/PM，TH 等为 DD/MM/YYYY HH:mm:ss（店铺本地时区） */
+/** 和后台导出一致的时间文本：PH / US 为 MM/DD/YYYY h:mm:ss AM/PM，TH 等为 DD/MM/YYYY HH:mm:ss（店铺本地时区；US 2026-12-03 与后台 11 月表 54/54 行核对） */
 function fmtTime(ts: unknown, shop: Shop): string {
   const n = Number(ts ?? 0);
   if (!n) return "";
   const d = new Date((n + offsetOf(shop) * 3600) * 1000);
   const Y = d.getUTCFullYear(), M = p2(d.getUTCMonth() + 1), D = p2(d.getUTCDate());
   const h = d.getUTCHours(), mi = p2(d.getUTCMinutes()), s = p2(d.getUTCSeconds());
-  if ((shop.region ?? "").toUpperCase() === "PH") {
+  if (["PH", "US"].includes((shop.region ?? "").toUpperCase())) {
     const h12 = h % 12 === 0 ? 12 : h % 12;
     return `${M}/${D}/${Y} ${h12}:${mi}:${s} ${h < 12 ? "AM" : "PM"}`;
   }
@@ -225,6 +225,11 @@ async function returnsAllFor(shop: Shop, orderIds: string[], errors: string[]): 
   return out;
 }
 
+/** 后台（中文界面）导出的配送方式名称；2026-12-03 PH/PH2/MY/VN/SG/US 11 月逐行核对（PH 的 Next-day delivery 后台也写「标准运输」） */
+const DELIVERY_OPTION: Record<string, string> = {
+  "Standard shipping": "标准运输", "Next-day delivery": "标准运输", "Global standard shipping": "全球标准运输服务",
+  "Global economy shipping": "全球经济运输服务", "Self-collection": "自取",
+};
 function orderRows(o: Order, shop: Shop, th: boolean, en?: Enrich): Cell[][] {
   const p = o.payment ?? {};
   const [st, sub] = ORDER_STATUS[o.status ?? ""] ?? [o.status ?? "", o.status ?? ""];
@@ -249,23 +254,27 @@ function orderRows(o: Order, shop: Shop, th: boolean, en?: Enrich): Cell[][] {
     a.pd -= share;
   });
   const ret = en?.returns.get(o.id);
-  const cancelType = o.status === "CANCELLED" ? "Cancel" : ret ? "Return/Refund" : "";
+  const cancelled = o.status === "CANCELLED";
+  const cancelType = cancelled ? "Cancel" : ret ? "Return/Refund" : "";
+  // 后台导出：已取消订单的「退货件数 = 购买件数、退款金额 = SKU 折后小计」（不论是否付款；2026-12-03 PH/PH2/MY/VN/SG/US 11 月全部取消行一致）
   return list.map((a) => {
     const r: Record<string, Cell> = {
       "Order ID": o.id, "Order Status": st, "Order Substatus": sub, "Cancelation/Return Type": cancelType,
       "Normal or Pre-order": a.li.sku_type === "PRE_ORDER" ? "Pre-order" : "Normal",
       "SKU ID": a.li.sku_id ?? "", "Seller SKU": a.li.seller_sku ?? "", "Product Name": a.li.product_name ?? "", "Variation": a.li.sku_name ?? "",
-      "Quantity": a.qty, "Sku Quantity of return": en ? (ret?.get(a.li.sku_id ?? "")?.qty ?? 0) : null, "SKU Unit Original Price": money(Math.round(a.orig / a.qty)),
+      "Quantity": a.qty, "Sku Quantity of return": cancelled ? a.qty : en ? (ret?.get(a.li.sku_id ?? "")?.qty ?? 0) : null, "SKU Unit Original Price": money(Math.round(a.orig / a.qty)),
       "SKU Subtotal Before Discount": money(a.orig), "SKU Platform Discount": money(a.pd), "SKU Seller Discount": money(a.sd),
       "SKU Subtotal After Discount": money(a.sale),
       "Shipping Fee After Discount": num(p.shipping_fee), "Original Shipping Fee": num(p.original_shipping_fee),
       "Shipping Fee Seller Discount": num(p.shipping_fee_seller_discount), "Shipping Fee Platform Discount": num(p.shipping_fee_platform_discount),
-      "Payment platform discount": money(pay), "Taxes": num(p.tax), "Order Amount": num(p.total_amount), "Order Refund Amount": en ? money(ret?.get(a.li.sku_id ?? "")?.refund ?? 0) : null,
+      "Payment platform discount": money(pay), "Taxes": num(p.tax), "Order Amount": num(p.total_amount), "Order Refund Amount": cancelled ? money(a.sale) : en ? money(ret?.get(a.li.sku_id ?? "")?.refund ?? 0) : null,
       "Created Time": fmtTime(o.create_time, shop), "Paid Time": fmtTime(o.paid_time, shop), "RTS Time": fmtTime(o.rts_time, shop),
       "Shipped Time": fmtTime(o.collection_time, shop), "Delivered Time": fmtTime(o.delivery_time, shop), "Cancelled Time": fmtTime(o.cancel_time, shop),
       "Cancel By": CANCEL_BY[o.cancellation_initiator ?? ""] ?? (o.cancellation_initiator ?? ""), "Cancel Reason": o.cancel_reason ?? "",
       "Fulfillment Type": FULFILL[o.fulfillment_type ?? ""] ?? (o.fulfillment_type ?? ""), "Warehouse Name": en?.warehouses.get(o.warehouse_id ?? "") ?? "",
-      "Tracking ID": o.tracking_number ?? "", "Delivery Option": o.delivery_option_name ?? "", "Shipping Provider Name": o.shipping_provider ?? "",
+      "Tracking ID": o.tracking_number ?? "", "Delivery Option": DELIVERY_OPTION[o.delivery_option_name ?? ""] ?? (o.delivery_option_name ?? ""),
+      // 后台：没有运单号的订单（未发货就取消）承运商留空
+      "Shipping Provider Name": o.tracking_number ? (o.shipping_provider ?? "") : "",
       "Buyer Message": o.buyer_message ?? "",
       // 买家个人信息（用户名/收件人/电话/详细地址）不导出
       "Buyer Username": "", "Recipient": "", "Phone #": "", "Zipcode": o.recipient_address?.postal_code ?? "",
