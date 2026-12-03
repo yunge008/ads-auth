@@ -435,6 +435,12 @@ git push origin main
 
 ---
 
+## 归因 skill 版本同步
+
+（负责人 2026-12-03 要求）归因口径同时存在于网页（本仓库）和 skill `tts-gmv-margin-attribution`（仓库 yunge008/skills）。任一侧改口径：①另一侧是否同步改，在回复里明说；②skill 升版本后把 GitHub Release 的 `.skill` 链接给负责人，提醒在 Claude 账号里整包替换；③会话里有 `~/.claude/skills/synced/*/tts-gmv-margin-attribution/` 时，开工先比对它的 MANIFEST 版本与仓库 main，不一致先告诉负责人。
+
+---
+
 ## 版本号规则
 
 **每次代码或文档改动都要更新版本号：**
