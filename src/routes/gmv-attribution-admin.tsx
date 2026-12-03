@@ -66,6 +66,7 @@ const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "exp
       "同一个字符串既是 A 的昵称又是 B 的用户名且归属不同 → 记 KEYTYPE_CONFLICT，匹配时昵称归属优先。",
       "同步完刷新报表即可生效，不用重传广告表。",
       "每晚北京 23:00 自动同步一次（在 23:30 的归因快照之前）；飞书刚改完要马上生效就手动点一次。",
+      "圆点：绿 = 最近一次成功（23:00 定时或本页手动）· 红 = 失败 · 黄 = 超过 26 小时没跑 · 灰 = 无记录",
     ],
   },
   targets: {
@@ -74,6 +75,7 @@ const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "exp
       "读飞书「绩效配置表」A–F 列（月份 / 姓名 / 角色 / 目标金额 / 备注），覆盖写入月度目标。",
       "只决定进度条的分母，不影响归因结果。",
       "每晚北京 23:00 自动同步一次；飞书刚改完要马上生效就手动点一次。",
+      "圆点：绿 = 最近一次成功（23:00 定时或本页手动）· 红 = 失败 · 黄 = 超过 26 小时没跑 · 灰 = 无记录",
     ],
   },
   handovers: {
@@ -83,6 +85,7 @@ const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "exp
       "交接日只是「允许转移」的起点：真正的转移日是新 BD 在交接日之后，对那个具体达人第一次登记/发样的日期。",
       "发布时间早于转移日的素材仍算原 BD；新 BD 没接手过的达人，这条交接对他不生效。VID 强匹配不受交接影响。",
       "每晚北京 23:00 自动同步一次；飞书刚改完要马上生效就手动点一次。",
+      "圆点：绿 = 最近一次成功（23:00 定时或本页手动）· 红 = 失败 · 黄 = 超过 26 小时没跑 · 灰 = 无记录",
     ],
   },
   progress: {
@@ -97,6 +100,7 @@ const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "exp
       "O–R 预留空列 · S 状态（离职的人标「已离职」）",
       "「商品卡」行只填 F/G/H 与 M，「未归因」行只填 F/G/H 与 N，C、I–L 留空。",
       "只写不读，不会改动飞书里已有的行；同一个月点多次会追加多份，注意别重复点。",
+      "圆点：绿 = 该月回写过（显示最近一次时间）· 灰 = 该月没回写过",
     ],
   },
   export: {
@@ -361,10 +365,36 @@ function MonthlyView() {
       say(`失败 · ${(e as Error).message}`, "bad");
     } finally {
       setBusy(null);
+      if (kind === "progress") loadSyncState();
     }
   };
 
   const [syncMsg, setSyncMsg] = React.useState<Record<string, { text: string; tone: SyncTone; t0: number }>>({});
+  // 圆点：每晚 23:00 飞书同步最近一次结果（gmv_max_sync_state.feishu_nightly_sync）+ 该月最近一次回写（1203.539）
+  type StateRow = { note: string | null; last_synced_at: string | null } | null;
+  const [syncState, setSyncState] = React.useState<{ nightly: StateRow; progress: StateRow } | null>(null);
+  const loadSyncState = React.useCallback(() => {
+    feishuAction<{ nightly: StateRow; progress: StateRow }>("sync-status", { month })
+      .then(setSyncState)
+      .catch(() => setSyncState(null)); // 函数未部署时保持灰点
+  }, [month]);
+  React.useEffect(() => { loadSyncState(); }, [loadSyncState]);
+  const fmtTime = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  // 本页刚点过同步的结果优先；否则看定时任务 note 里该步那一段（「同步达人登记：…」/「同步达人登记：失败 …」）
+  const nightlyLabel = { creators: "同步达人登记", targets: "同步 GMV 目标", handovers: "同步站点交接" } as const;
+  const stepStatus = (k: keyof typeof nightlyLabel): { tone: "ok" | "warn" | "bad" | "idle"; text: string } => {
+    const m = syncMsg[k];
+    if (m && m.tone !== "run") return { tone: m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "warn", text: `手动 ${fmtTime(new Date(m.t0).toISOString())}` };
+    const n = syncState?.nightly;
+    if (!n?.last_synced_at) return { tone: "idle", text: "定时任务无记录" };
+    const seg = (n.note ?? "").split(" | ").find((x) => x.startsWith(`${nightlyLabel[k]}：`));
+    if (!seg) return { tone: "idle", text: `${fmtTime(n.last_synced_at)} 未跑此步` };
+    const body = seg.slice(nightlyLabel[k].length + 1);
+    if (body.startsWith("失败")) return { tone: "bad", text: `${fmtTime(n.last_synced_at)} ${body}` };
+    const stale = Date.now() - new Date(n.last_synced_at).getTime() > 26 * 3600 * 1000;
+    const empty = k === "targets" && body.startsWith("0 条"); // 与手动同步一致：目标 0 条算警告
+    return { tone: stale || empty ? "warn" : "ok", text: `${fmtTime(n.last_synced_at)}${stale ? " · 超过 26 小时未跑" : ""} · ${body}` };
+  };
   const [, setTick] = React.useState(0);
   React.useEffect(() => {
     if (!busy) return;
@@ -464,16 +494,23 @@ function MonthlyView() {
                 <td className="text-right text-xs text-muted-foreground">上传在「Excel 上传」</td>
               </tr>
               {([
-                ["creators", "达人登记", "飞书建联表 / 剪辑表 / 授权记录，每晚 23:00"],
-                ["targets", "GMV 目标 · 负责站点", "绩效配置表左侧，每晚 23:00"],
-                ["handovers", "站点交接", "绩效配置表右侧，每晚 23:00"],
-              ] as const).map(([k, label, sub]) => (
+                ["creators", "达人登记", "飞书建联表 / 剪辑表 / 授权记录"],
+                ["targets", "GMV 目标 · 负责站点", "绩效配置表左侧"],
+                ["handovers", "站点交接", "绩效配置表右侧"],
+              ] as const).map(([k, label, sub]) => {
+                const st = stepStatus(k);
+                return (
                 <tr key={k} className={rowCls}>
-                  <td><Dot tone="idle" /></td>
-                  <td><div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div><div className="text-xs text-muted-foreground">{sub}</div></td>
+                  <td><Dot tone={st.tone} /></td>
+                  <td>
+                    <div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div>
+                    <div className="text-xs text-muted-foreground">{sub}</div>
+                    <div className={`max-w-[28rem] truncate text-xs ${st.tone === "bad" ? "text-destructive" : st.tone === "warn" ? "text-amber-600" : "text-muted-foreground"}`} title={st.text}>{st.text}</div>
+                  </td>
                   <td className="whitespace-nowrap text-right"><SyncNote k={k} /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
                 </tr>
-              ))}
+                );
+              })}
               <tr className={rowCls}>
                 <td><Dot tone={snapTone} /></td>
                 <td>
@@ -489,12 +526,12 @@ function MonthlyView() {
                 <td className="whitespace-nowrap text-right"><RunHistory month={month} /><Button size="sm" variant="outline" className="h-7" onClick={refresh} disabled={loading || refreshing}>重算</Button></td>
               </tr>
               <tr className={rowCls}>
-                <td><Dot tone={report ? "ok" : "idle"} /></td>
-                <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="text-xs text-muted-foreground">绩效统计记录 sheet</div></td>
+                <td><Dot tone={syncState?.progress?.last_synced_at ? "ok" : "idle"} /></td>
+                <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="text-xs text-muted-foreground">绩效统计记录 sheet{syncState?.progress?.last_synced_at ? ` · 最近 ${fmtTime(syncState.progress.last_synced_at)}（${syncState.progress.note ?? ""}）` : " · 本月未回写"}</div></td>
                 <td className="whitespace-nowrap text-right"><SyncNote k="progress" /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
               </tr>
               <tr className={rowCls}>
-                <td><Dot tone="idle" /></td>
+                <td />
                 <td><div className="flex items-center gap-1 font-medium">唯一 VID 汇总<SyncHelp kind="export" /></div><div className="text-xs text-muted-foreground">按国家 × VID × 商品导出</div></td>
                 <td className="text-right"><Button size="sm" variant="outline" className="h-7" onClick={exportVidSummary} disabled={!!busy || !report}><Download className="mr-1 h-3.5 w-3.5" />导出</Button></td>
               </tr>

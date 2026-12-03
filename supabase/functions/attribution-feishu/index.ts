@@ -334,6 +334,16 @@ Deno.serve(async (req) => {
       return json({ rows: data ?? [], last_sync: st ?? null, sheet_url: `https://lnihysziqd.feishu.cn/sheets/${perfSpreadsheetToken()}` });
     }
 
+    // 月度进度「数据就绪度」的圆点：每晚 23:00 飞书同步的最近一次结果 + 该月最近一次回写飞书进度（1203.539）
+    if (action === "sync-status") {
+      const month = (body.month ?? "").trim();
+      const ids = ["feishu_nightly_sync", ...(/^\d{4}-\d{2}$/.test(month) ? [`attribution_progress:${month}`] : [])];
+      const { data, error } = await db.from("gmv_max_sync_state").select("id, note, last_synced_at").in("id", ids);
+      if (error) throw new Error(error.message);
+      const get = (id: string) => (data ?? []).find((r) => r.id === id) ?? null;
+      return json({ nightly: get("feishu_nightly_sync"), progress: month ? get(`attribution_progress:${month}`) : null });
+    }
+
     if (action === "list-reviews") {
       // 不设上限：审查项常年几百上千条，截断会让人以为「只有这些」而漏判。
       // 分页在前端做（每页 10 条），这里一次把全量取回。
@@ -662,6 +672,11 @@ Deno.serve(async (req) => {
       rows.push([ts, month, "", "\u672a\u5f52\u56e0", "-", round2(report.unmatched.gmv), round2(report.unmatched.cost), report.unmatched.orders, "", "", "", "", "", round2(report.unmatched.gmv), "", "", "", "", ""]);
       const start = await nextRow(token, ss, sid);
       await writeRowsAt(token, ss, sid, start, "S", rows);
+      // 记最近一次回写（按月），供「数据就绪度」显示（1203.539）
+      await db.from("gmv_max_sync_state").upsert(
+        { id: `attribution_progress:${month}`, last_synced_at: new Date().toISOString(), note: `回写 ${rows.length} 行 · ${account.name}` },
+        { onConflict: "id" },
+      );
       return json({ appended: rows.length, month });
     }
 
