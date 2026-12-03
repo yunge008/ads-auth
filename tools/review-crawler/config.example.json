@@ -15,7 +15,7 @@
   "schedule": { "times": ["03:20"], "catch_up_hours": 1, "autostart": true },
   "feishu_webhook": "",
   "lookback_days": 60,
-  "lag_days": 2,
+  "lag_days": 0,
   "site_timeout_min": 10,
   "site_retries": 3,
   "crawl_retries": 1,

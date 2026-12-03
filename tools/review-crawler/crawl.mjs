@@ -97,11 +97,9 @@ const meta = api ? await api.meta() : null;
 // 回看天数：负责人 2026-12-02 定至少 60 天（尽量覆盖买家改评论，见「修改记录」）；config 里写小于 60 也按 60；手动 --days 不受限
 const lookback = Number(opt("--days") || Math.max(60, Number(cfg.lookback_days) || 0));
 const maxCatchUp = Number(cfg.max_catch_up_days || 120);
-// 截止日 = 页面时区今天往前 lag 天（1202.451）：Seller Center 评价页约晚 1 天多才出现评价
-// （12-02 03:21 采集时各店最新一条都停在 11-30 晚上，12-01 一条没有），截到昨天会把昨天记成 0 并挡掉接口数。
-const MAX_RETRY = Math.max(0, Number(cfg.site_retries ?? 3)); // 入库失败重试次数（config.site_retries，默认 3；不重新采集）
-const CRAWL_RETRY = Math.max(0, Number(cfg.crawl_retries ?? 1)); // 采集失败重新采集次数（config.crawl_retries，默认 1；多翻页易触发验证码）
-const lagDays = Math.max(1, Number(opt("--lag") || cfg.lag_days || 2));
+// 截止日 = 页面时区今天往前 lag 天，默认 0 = 抓到最新（负责人 2026-12-03：凌晨跑也直接抓到当天，留言、订单、图片尽量全）。
+// 最近两天评价页还没出全的问题改由服务端处理：星级只认到「北京今天 − 2 天」，之后用接口快照补（reviews upload_end）。
+const lagDays = Math.max(0, Number(opt("--lag") ?? cfg.lag_days ?? 0));
 
 const results = [];
 // 正式运行（非试跑、非学习）时，每个站点的结果写入系统「紫鸟爬取记录」
@@ -181,7 +179,7 @@ for (const g of groups) {
           ({ from, to, r, p, summary, out } = cached);
           log(site, `已有采集数据（${summary}），只重试入库`);
         } else {
-          // 日期段：默认 = 页面时区 lag 天前往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
+          // 日期段：默认 = 页面时区今天（lag_days=0）往前 lookback 天；系统里抓取覆盖（crawl_until）更早时自动补齐中间缺的天（最多 maxCatchUp 天）
           to = opt("--to") || await withPage((pg) => pageDay(pg, -lagDays));
           from = opt("--from") || addDays(to, -(lookback - 1));
           const shopMeta = meta?.shops?.find((s) => s.shop_key === site);

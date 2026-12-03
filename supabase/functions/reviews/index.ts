@@ -478,7 +478,12 @@ async function uploadEnd(b: Record<string, unknown>) {
   const { data: row } = await db.from("review_shops").select("crawl_from,crawl_until,texts_until").eq("shop_key", key).maybeSingle();
   // 星级以抓取为主（负责人 2026-12-02 撤回 1202.455「认接口」：历史只有抓取数据），crawl_until 随上传/自动采集推进，接口只做核对（crawl_check）
   const crawl_from = [row?.crawl_from, up.range_from].filter(Boolean).sort()[0];
-  const crawl_until = [row?.crawl_until, up.range_to].filter(Boolean).sort().reverse()[0];
+  // 抓取可以到当天（1203：负责人定自动采集抓到最新），但评价页前一两天还没出全（12-02 凌晨抓 12-01 只有 1 条）→
+  // 有接口快照的站点，星级只认到「北京今天 − 2 天」，之后的日子用接口快照增量补，后面几晚重抓（回看 60 天）再覆盖；留言覆盖仍到 range_to
+  const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", key);
+  const starsCap = addDays(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10), -2);
+  const starsTo = (snaps ?? 0) > 0 && up.range_to > starsCap ? starsCap : up.range_to;
+  const crawl_until = [row?.crawl_until, starsTo].filter(Boolean).sort().reverse()[0];
   const texts_until = [row?.texts_until, up.range_to].filter(Boolean).sort().reverse()[0];
   const { error } = await db.from("review_shops").upsert({ shop_key: key, crawl_from, crawl_until, texts_until }, { onConflict: "shop_key" });
   if (error) throw error;
