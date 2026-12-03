@@ -593,3 +593,4 @@
 2026-12-03 | claude | [1203.498] 达人出单：账号类型、归属同事下拉改多选（共用 MultiSelect，空 = 全部）；同事选项按 BD → 剪辑 → 官号 → 其他 → 未归属 排序（人员表 staff_sheets 角色，同时是 BD 和剪辑的算 BD；服务端 query 返回 roles，需 Publish） | src/routes/creator-orders.tsx、src/lib/creator-orders.server.ts、src/routes/api/public/hooks/creator-orders.ts、src/lib/version.ts、docs/WORKLOG.md
 2026-12-03 | claude | [1203.499] 达人出单：换日期 / 手动刷新（已有旧数据时）或改筛选后等全量期间，指标卡 + 走势 + 表格盖半透明模糊遮罩 +「刷新中…」，不再显示旧数据；等全量时空表文案由「所选日期没有数据」改为「读取中…」 | src/routes/creator-orders.tsx、src/lib/version.ts、docs/WORKLOG.md
 2026-12-03 | claude | [1203.500] 达人出单分页改按高度：展开的子行（含行内翻页行、商品卡前 10 + 其他）计入每页行数，主行条数随展开动态减少，一页 = 表头 + 本页行 + 页脚 一屏放下（原来「达人」「SKU」维度展开后超出一屏）；每页至少 1 个主行；素材维度无展开，不变 | src/routes/creator-orders.tsx、src/lib/version.ts、docs/WORKLOG.md
+2026-12-03 | claude | [1203.501] 撤回 1203.500（按高度分页）：负责人 2026-12-03 确认达人行展开超出一屏属正常，恢复原「每页主行数 = 一屏 ÷ 主行高」 | src/routes/creator-orders.tsx、src/lib/version.ts、docs/WORKLOG.md
