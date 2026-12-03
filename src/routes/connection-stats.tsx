@@ -444,11 +444,13 @@ function ConnectionStatsPage() {
       </div>
 
       {/* KPI cards — single row, label left / value right */}
-      <div className="flex-none grid grid-cols-3 xl:grid-cols-6 gap-2">
+      <div className="flex-none grid grid-cols-4 xl:grid-cols-8 gap-2">
         {[
           { label: "BD发样次数", value: s ? fmtNum(s.bd_sample_total) : "—" },
+          { label: "BD发样件数", value: s?.bd_sample_pieces != null ? fmtNum(s.bd_sample_pieces) : "—" },
           { label: "BD回收素材", value: s ? fmtNum(s.bd_recover_total) : "—" },
           { label: "发样履约率", value: s ? fmtPct(s.bd_recover_rate) : "—", accent: true },
+          { label: "素材回收率", value: s ? fmtPct(s.bd_piece_recover_rate ?? null) : "—", accent: true },
           { label: "BD日均回收素材", value: s && s.bd_daily_avg_recover != null ? s.bd_daily_avg_recover.toFixed(1) : "—" },
           { label: "剪辑总素材产出", value: s ? fmtNum(s.editor_output_total) : "—" },
           { label: "剪辑日均素材产出", value: s && s.editor_daily_avg_output != null ? s.editor_daily_avg_output.toFixed(1) : "—" },
