@@ -171,7 +171,7 @@ type ReturnOrder = {
   order_id?: string; return_status?: string; return_type?: string;
   return_line_items?: Array<{ sku_id?: string; refund_amount?: { refund_total?: string } }>;
 };
-/** 按订单号查退货退款单；被拒绝/已取消的申请不计（口径待与后台 Cancelation/Return Type 核对） */
+/** 按订单号查退货退款单；全部申请都计入（含被拒绝、买家取消），与后台「Cancelation/Return Type」及入库转换层 returnsInfo 默认口径一致（2026-11-25 TH 8–9 月逐单验证，见 docs/AUTO_DATA_PLAN.md） */
 async function returnsFor(shop: Shop, orderIds: string[], errors: string[]): Promise<Map<string, ReturnInfo>> {
   const out = new Map<string, ReturnInfo>();
   if (!orderIds.length) return out;
@@ -183,7 +183,7 @@ async function returnsFor(shop: Shop, orderIds: string[], errors: string[]): Pro
     });
     if (r.code !== 0) { errors.push(apiErr("returns/search", r)); break; }
     for (const ro of r.data?.return_orders ?? []) {
-      if (/REJECT|CANCEL/i.test(ro.return_status ?? "") || !ro.order_id) continue;
+      if (!ro.order_id) continue;
       const m = out.get(ro.order_id) ?? new Map();
       for (const li of ro.return_line_items ?? []) {
         const k = li.sku_id ?? "";
