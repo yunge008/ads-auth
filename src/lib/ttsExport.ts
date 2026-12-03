@@ -78,23 +78,10 @@ function writeCsv(fileName: string, columns: string[], rows: Cell[][]) {
   URL.revokeObjectURL(url);
 }
 
-function monthsBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  let [y, m] = from.split("-").map(Number);
-  const [ty, tm] = to.split("-").map(Number);
-  while (y < ty || (y === ty && m <= tm)) {
-    out.push(`${y}-${String(m).padStart(2, "0")}`);
-    m++;
-    if (m > 12) { m = 1; y++; }
-    if (out.length > 24) throw new Error("一次最多导出 24 个月");
-  }
-  return out;
-}
-
 /** 月度订单：每个月一个 CSV（与后台「订单导出」同列） */
-async function exportOrders(shop: { shop_id: string; region: string }, fromMonth: string, toMonth: string, onProgress?: ExportProgress): Promise<ExportSummary> {
+async function exportOrders(shop: { shop_id: string; region: string }, months: string[], onProgress?: ExportProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
-  for (const month of monthsBetween(fromMonth, toMonth)) {
+  for (const month of months) {
     const r = await runAll({ kind: "orders", shop_id: shop.shop_id, month }, onProgress, `${month} 订单：`);
     const name = `${shop.region}_订单_${month}.csv`;
     writeCsv(name, r.columns, r.rows);
@@ -105,9 +92,9 @@ async function exportOrders(shop: { shop_id: string; region: string }, fromMonth
 }
 
 /** 月度财务：一个 xlsx，含「订单详情」「对账单」两个页签 */
-async function exportFinance(shop: { shop_id: string; region: string }, fromMonth: string, toMonth: string, onProgress?: ExportProgress): Promise<ExportSummary> {
+async function exportFinance(shop: { shop_id: string; region: string }, months: string[], onProgress?: ExportProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
-  for (const month of monthsBetween(fromMonth, toMonth)) {
+  for (const month of months) {
     const r = await runAll({ kind: "finance", shop_id: shop.shop_id, month }, onProgress, `${month} 结算：`);
     const stmts = (r.meta.statements as Cell[][] | undefined) ?? [];
     const stmtCols = (r.meta.statement_columns as string[] | undefined) ?? [];
@@ -178,9 +165,9 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
 }
 
 /** 月度联盟订单：拆成「达人」「服务商」两个 xlsx（与后台两个页签导出同列） */
-async function exportAffiliate(shop: { shop_id: string; region: string }, fromMonth: string, toMonth: string, onProgress?: ExportProgress): Promise<ExportSummary> {
+async function exportAffiliate(shop: { shop_id: string; region: string }, months: string[], onProgress?: ExportProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
-  for (const month of monthsBetween(fromMonth, toMonth)) {
+  for (const month of months) {
     const r = await runAll({ kind: "affiliate", shop_id: shop.shop_id, month }, onProgress, `${month} 联盟订单：`);
     const cc = r.meta.creator_columns as string[], pc = r.meta.partner_columns as string[];
     const creators = r.rows.filter((x) => x[0] === "creator").map((x) => x.slice(1));
@@ -196,7 +183,7 @@ async function exportAffiliate(shop: { shop_id: string; region: string }, fromMo
   return s;
 }
 
-/** 最新商品（可多店合并一个文件） */
+/** 商品信息（当前最新，不分时间）：多店合并一个文件，加「站点」列 */
 export function runTtsProductsExport(
   shops: Array<{ shop_id: string; region: string; activityId: string }>,
   onProgress?: ExportProgress,
@@ -204,16 +191,17 @@ export function runTtsProductsExport(
   return exportProducts(shops, onProgress);
 }
 
-export async function runTtsExport(
-  kind: TtsExportKind,
+/** 按月导出（订单 / 财务 / 联盟订单）：months = 勾选的月份 YYYY-MM，可不连续 */
+export async function runTtsMonthlyExport(
+  kind: Exclude<TtsExportKind, "products">,
   shop: { shop_id: string; region: string },
-  opts: { fromMonth?: string; toMonth?: string; activityId?: string },
+  months: string[],
   onProgress?: ExportProgress,
 ): Promise<ExportSummary> {
-  const from = opts.fromMonth ?? "", to = opts.toMonth || from;
-  if (kind !== "products" && (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to)) throw new Error("请选择有效的起止月份");
-  if (kind === "orders") return exportOrders(shop, from, to, onProgress);
-  if (kind === "finance") return exportFinance(shop, from, to, onProgress);
-  if (kind === "affiliate") return exportAffiliate(shop, from, to, onProgress);
-  return exportProducts([{ ...shop, activityId: opts.activityId ?? "" }], onProgress);
+  const ms = [...new Set(months)].sort();
+  if (!ms.length || ms.some((m) => !/^\d{4}-\d{2}$/.test(m))) throw new Error("请选择月份");
+  if (ms.length > 24) throw new Error("一次最多导出 24 个月");
+  if (kind === "orders") return exportOrders(shop, ms, onProgress);
+  if (kind === "finance") return exportFinance(shop, ms, onProgress);
+  return exportAffiliate(shop, ms, onProgress);
 }

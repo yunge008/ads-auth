@@ -5,8 +5,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { ttsApi, type TtsShop } from "@/lib/ttsApi";
-import { runTtsExport, runTtsProductsExport, type TtsExportKind } from "@/lib/ttsExport";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Help } from "@/components/reviews/shared";
+import { ttsApi } from "@/lib/ttsApi";
+import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
+import { runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "店铺数据导出 - TikTok授权工具" }] }),
@@ -20,59 +23,129 @@ function loadActivityIds(): Record<string, string> {
   try { return { ...DEFAULT_ACTIVITY, ...JSON.parse(localStorage.getItem(LS_KEY) ?? "{}") }; } catch { return { ...DEFAULT_ACTIVITY }; }
 }
 
-type RunKey = TtsExportKind | "product_list";
-const KINDS: Array<{ key: RunKey; label: string; desc: string }> = [
-  { key: "orders", label: "月度订单", desc: "按下单时间，每月一个 CSV，列同后台「订单导出」" },
-  { key: "finance", label: "月度财务结算", desc: "按结算单生成时间，每月一个 xlsx（订单详情 + 对账单），订单维度" },
-  { key: "affiliate", label: "月度联盟订单", desc: "按下单时间，每月拆成「达人」「服务商」两个 xlsx" },
-  { key: "products", label: "最新商品 + 活动价", desc: "所选店铺，含下架/草稿，后台批量编辑模板格式，最右加「活动价」" },
-  { key: "product_list", label: "商品列表（全部店铺）", desc: "全部店铺合并一个文件，最左加「站点」列，含下架/草稿" },
+type MonthlyKind = "orders" | "finance" | "affiliate";
+type RunKey = MonthlyKind | "products";
+const MONTHLY: Array<{ key: MonthlyKind; label: string; help: string[] }> = [
+  { key: "orders", label: "订单", help: ["按下单时间归月", "每店每月一个 CSV，列同后台「订单导出」"] },
+  { key: "finance", label: "财务结算", help: ["按结算单生成时间归月", "每店每月一个 xlsx：订单详情 + 对账单"] },
+  { key: "affiliate", label: "联盟订单", help: ["按下单时间归月", "每店每月两个 xlsx：达人 / 服务商"] },
+];
+const PRODUCT_HELP = [
+  "导出时的最新商品信息，不分时间",
+  "含在售 · 下架 · 草稿 · 审核中等，状态在「商品状态」列；不含已删除",
+  "列 = 后台「批量编辑-全部信息」模板，最右「活动价」= 该店折扣活动 ID 对应的活动价",
+  "选 1 个店 = 原模板格式（可回传后台）；多个店合并一个文件，最左加「站点」列",
 ];
 
-function lastMonth(): string {
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** 最近 12 个月（含本月），新 → 旧 */
+function recentMonths(): string[] {
   const d = new Date();
   d.setDate(1);
-  d.setMonth(d.getMonth() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return Array.from({ length: 12 }, () => { const m = ym(d); d.setMonth(d.getMonth() - 1); return m; });
+}
+function monthRange(from: string, to: string): string[] {
+  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to)) return [];
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  const out: string[] = [];
+  let [y, m] = a.split("-").map(Number);
+  while (out.length < 36) {
+    const cur = `${y}-${String(m).padStart(2, "0")}`;
+    out.push(cur);
+    if (cur >= b) break;
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+
+type ShopOpt = { shop_id: string; site: string; name: string };
+
+function Chip({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick?: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} disabled={disabled} onClick={onClick}
+      className={`h-8 rounded-md border px-2.5 text-sm transition-colors ${disabled ? "cursor-not-allowed border-dashed text-muted-foreground/50" : on ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+      {children}
+    </button>
+  );
+}
+
+/** 未授权站点：标灰不可选；悬停 / 聚焦 / 点按提示「未授权」 */
+function UnauthChip({ site }: { site: string }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <span role="button" tabIndex={0} aria-disabled="true" aria-label={`${site} 未授权`} onClick={() => setOpen((o) => !o)}
+          className="inline-flex h-8 cursor-not-allowed items-center rounded-md border border-dashed px-2.5 text-sm text-muted-foreground/50">
+          {site}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs">未授权</TooltipContent>
+    </Tooltip>
+  );
 }
 
 function TtsExportPage() {
-  const [shops, setShops] = React.useState<TtsShop[]>([]);
-  const [shopId, setShopId] = React.useState("");
-  const [fromMonth, setFromMonth] = React.useState(lastMonth());
-  const [toMonth, setToMonth] = React.useState(lastMonth());
+  const [shops, setShops] = React.useState<ShopOpt[]>([]);
+  const [picked, setPicked] = React.useState<Set<string>>(new Set());
+  const [months, setMonths] = React.useState<Set<string>>(() => new Set([recentMonths()[1]]));
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
   const [busy, setBusy] = React.useState<RunKey | null>(null);
   const [progress, setProgress] = React.useState("");
   const [output, setOutput] = React.useState("");
+  const chips = React.useMemo(recentMonths, []);
 
   React.useEffect(() => {
     ttsApi.shops().then((r) => {
-      setShops(r.shops);
-      if (r.shops[0]) setShopId((cur) => cur || r.shops[0].shop_id);
+      const list = r.shops
+        .map((s) => ({ shop_id: s.shop_id, site: ttsShopSite(s), name: s.shop_name ?? s.shop_id }))
+        .sort((a, b) => bySiteOrder(a.site, b.site));
+      setShops(list);
+      setPicked((cur) => (cur.size ? cur : new Set(list.map((s) => s.shop_id))));
     }).catch((e) => toast.error(`读取店铺失败：${(e as Error).message}`));
   }, []);
 
-  const shop = shops.find((s) => s.shop_id === shopId);
-  const setActivity = (v: string) => {
+  const authed = new Set(shops.map((s) => s.site));
+  const unauth = SITE_ORDER.filter((s) => !authed.has(s));
+  const sel = shops.filter((s) => picked.has(s.shop_id));
+  const sortedMonths = [...months].sort();
+  const from = sortedMonths[0] ?? "", to = sortedMonths.at(-1) ?? "";
+
+  const toggleShop = (id: string) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleMonth = (m: string) => setMonths((cur) => { const n = new Set(cur); if (n.has(m)) n.delete(m); else n.add(m); return n; });
+  const setRange = (f: string, t: string) => { const r = monthRange(f || t, t || f); if (r.length) setMonths(new Set(r)); };
+  const setActivity = (shopId: string, v: string) => {
     const next = { ...activityIds, [shopId]: v.trim() };
     setActivityIds(next);
     try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* 隐私模式下忽略 */ }
   };
 
   const run = async (kind: RunKey) => {
-    const all = kind === "product_list";
-    if (all ? !shops.length : !shop) { toast.error("请先选择店铺"); return; }
+    if (!sel.length) { toast.error("请先选择店铺"); return; }
+    if (kind !== "products" && !months.size) { toast.error("请先选择月份"); return; }
     setBusy(kind);
     setProgress("开始…");
+    const all: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
     try {
-      const s = all
-        ? await runTtsProductsExport(shops.map((x) => ({ shop_id: x.shop_id, region: x.region ?? x.shop_id, activityId: activityIds[x.shop_id] ?? "" })), setProgress)
-        : await runTtsExport(kind as TtsExportKind, { shop_id: shop!.shop_id, region: shop!.region ?? shop!.shop_id },
-          { fromMonth, toMonth, activityId: activityIds[shopId] ?? "" }, setProgress);
-      setOutput(JSON.stringify({ kind, shop: all ? "全部店铺" : shop!.region, complete: s.errors.length === 0, ...s }, null, 2));
-      if (s.errors.length) toast.error(`已下载，但有 ${s.errors.length} 处错误，详见回传内容`);
-      else toast.success(`已下载 ${s.files.length} 个文件，共 ${s.rows.toLocaleString()} 行`);
+      if (kind === "products") {
+        Object.assign(all, await runTtsProductsExport(sel.map((s) => ({ shop_id: s.shop_id, region: s.site, activityId: activityIds[s.shop_id] ?? "" })), setProgress));
+      } else {
+        for (const [i, s] of sel.entries()) {
+          const tag = sel.length > 1 ? `[${i + 1}/${sel.length} ${s.site}] ` : "";
+          try {
+            const r = await runTtsMonthlyExport(kind, { shop_id: s.shop_id, region: s.site }, sortedMonths, (m) => setProgress(tag + m));
+            all.files.push(...r.files); all.rows += r.rows;
+            all.errors.push(...r.errors.map((e) => `${s.site} ${e}`));
+            for (const n of r.notes) if (!all.notes.includes(n)) all.notes.push(n);
+          } catch (e) {
+            all.errors.push(`${s.site} 整店失败：${(e as Error).message}`);
+          }
+        }
+      }
+      setOutput(JSON.stringify({ kind, shops: sel.map((s) => s.site), months: kind === "products" ? undefined : sortedMonths, complete: all.errors.length === 0, ...all }, null, 2));
+      if (!all.files.length) toast.error("没有生成文件，详见回传内容");
+      else if (all.errors.length) toast.error(`已下载 ${all.files.length} 个文件，但有 ${all.errors.length} 处错误，详见回传内容`);
+      else toast.success(`已下载 ${all.files.length} 个文件，共 ${all.rows.toLocaleString()} 行`);
     } catch (e) {
       const msg = (e as Error).message;
       setOutput(JSON.stringify({ kind, error: msg }, null, 2));
@@ -84,53 +157,80 @@ function TtsExportPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">店铺数据导出</h2>
-        <p className="text-sm text-muted-foreground mt-1">通过 TikTok Shop 接口只读导出，文件列名与卖家后台导出一致；时间按店铺本地时区。导出过程中请勿关闭页面。</p>
-      </div>
+    <TooltipProvider delayDuration={150}>
       <div className="space-y-4">
-      <Card>
-        <CardHeader><CardTitle className="text-base">参数</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="店铺" className="h-9 rounded-md border bg-background px-2 text-sm" value={shopId} onChange={(e) => setShopId(e.target.value)}>
-              {shops.map((s) => <option key={s.shop_id} value={s.shop_id}>{s.region} · {s.shop_name ?? s.shop_id}</option>)}
-            </select>
-            <span className="text-sm text-muted-foreground">月份</span>
-            <Input type="month" value={fromMonth} onChange={(e) => setFromMonth(e.target.value)} className="w-40" />
-            <span className="text-sm text-muted-foreground">至</span>
-            <Input type="month" value={toMonth} onChange={(e) => setToMonth(e.target.value)} className="w-40" />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-muted-foreground">全店折扣活动 ID</span>
-            <Input value={activityIds[shopId] ?? ""} onChange={(e) => setActivity(e.target.value)} placeholder="该店铺的日常折扣活动 ID" className="w-64" />
-            <span className="text-xs text-muted-foreground">商品导出用，按店铺记在本机</span>
-          </div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader><CardTitle className="text-base">导出</CardTitle></CardHeader>
-        <CardContent className="space-y-2">
-          {KINDS.map((k) => (
-            <div key={k.key} className="flex flex-wrap items-center gap-3">
-              <Button className="w-44" onClick={() => run(k.key)} disabled={busy !== null}>
-                <Download className="h-4 w-4 mr-1" />{busy === k.key ? "导出中…" : k.label}
-              </Button>
-              <span className="text-xs text-muted-foreground">{k.desc}</span>
+        <h2 className="text-xl font-semibold tracking-tight">店铺数据导出</h2>
+        <Card>
+          <CardContent className="pt-6">
+            <div role="group" aria-label="店铺" className="flex flex-wrap items-center gap-1.5">
+              <Chip on={sel.length === shops.length && shops.length > 0}
+                onClick={() => setPicked(sel.length === shops.length ? new Set() : new Set(shops.map((s) => s.shop_id)))}>全部</Chip>
+              {shops.map((s) => (
+                <Chip key={s.shop_id} on={picked.has(s.shop_id)} onClick={() => toggleShop(s.shop_id)}>
+                  <span title={s.name}>{s.site}</span>
+                </Chip>
+              ))}
+              {unauth.map((site) => <UnauthChip key={site} site={site} />)}
             </div>
-          ))}
-          {progress && <p className="text-xs text-muted-foreground pt-2">{progress}</p>}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base">回传内容</CardTitle>
-          <Button size="sm" variant="outline" disabled={!output} onClick={() => { navigator.clipboard.writeText(output); toast.success("已复制回传内容"); }}><Copy className="h-4 w-4 mr-1" />复制回传</Button>
-        </CardHeader>
-        <CardContent><pre className="max-h-[420px] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap">{output || "等待导出…"}</pre></CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3"><CardTitle className="text-base">按月</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <div role="group" aria-label="月份" className="flex flex-wrap items-center gap-1.5">
+              {chips.map((m) => <Chip key={m} on={months.has(m)} onClick={() => toggleMonth(m)}>{m}</Chip>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input type="month" aria-label="起始月" value={from} onChange={(e) => setRange(e.target.value, to)} className="w-40" />
+              <span className="text-sm text-muted-foreground">至</span>
+              <Input type="month" aria-label="结束月" value={to} onChange={(e) => setRange(from, e.target.value)} className="w-40" />
+              {months.size > 0 && <span className="text-xs text-muted-foreground">{months.size} 个月</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              {MONTHLY.map((k) => (
+                <span key={k.key} className="inline-flex items-center gap-1">
+                  <Button onClick={() => run(k.key)} disabled={busy !== null || !sel.length || !months.size}>
+                    <Download className="h-4 w-4 mr-1" />{busy === k.key ? "导出中…" : k.label}
+                  </Button>
+                  <Help label={`${k.label}说明`} text={k.help} />
+                </span>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3"><CardTitle className="text-base">当前商品</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {sel.map((s) => (
+                <label key={s.shop_id} className="inline-flex items-center gap-1 text-sm">
+                  <span className="w-12 text-muted-foreground">{s.site}</span>
+                  <Input aria-label={`${s.site} 全店折扣活动 ID`} value={activityIds[s.shop_id] ?? ""} onChange={(e) => setActivity(s.shop_id, e.target.value)}
+                    placeholder="折扣活动 ID" className="h-8 w-48" />
+                </label>
+              ))}
+            </div>
+            <span className="inline-flex items-center gap-1">
+              <Button onClick={() => run("products")} disabled={busy !== null || !sel.length}>
+                <Download className="h-4 w-4 mr-1" />{busy === "products" ? "导出中…" : "商品信息 + 活动价"}
+              </Button>
+              <Help label="商品信息说明" text={PRODUCT_HELP} />
+            </span>
+          </CardContent>
+        </Card>
+
+        {progress && <p className="text-xs text-muted-foreground">{progress}</p>}
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-base">回传内容</CardTitle>
+            <Button size="sm" variant="outline" disabled={!output} onClick={() => { navigator.clipboard.writeText(output); toast.success("已复制回传内容"); }}><Copy className="h-4 w-4 mr-1" />复制回传</Button>
+          </CardHeader>
+          <CardContent><pre className="max-h-[420px] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap">{output || "等待导出…"}</pre></CardContent>
+        </Card>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
