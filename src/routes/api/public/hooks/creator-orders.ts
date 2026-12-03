@@ -93,6 +93,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 packed: packRows(r.rows, String(body.start), String(body.end)),
                 settings: r.settings,
                 states: r.states,
+                roles: (r as { roles?: Record<string, string> }).roles ?? {},
               });
               const payload =
                 `{"partial":${JSON.stringify(t?.partial ?? null)},"stale":${JSON.stringify(stale ? stale.builtAt : null)},` +

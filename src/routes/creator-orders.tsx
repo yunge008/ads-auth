@@ -6,6 +6,7 @@ import { ChevronRight, RefreshCw } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
+import { MultiSelect } from "@/components/MultiSelect";
 
 export const Route = createFileRoute("/creator-orders")({
   head: () => ({ meta: [{ title: "达人出单日报 - TikTok授权工具" }] }),
@@ -101,6 +102,8 @@ type Resp = {
   rows: Row[];
   settings: { t_vid: number; t_cr: number; own_kw: string };
   states: State[];
+  /** 同事 → BD / EDITOR（人员表），同事下拉排序用 */
+  roles?: Record<string, string>;
 };
 
 /** 最近一次「query」各段耗时：服务端 auth/db/pack + 整体（含下载与解析），悬停「更新于」可见 */
@@ -256,6 +259,7 @@ const ACCT: Record<Row["acct"], [string, string]> = {
   oc: ["自有渠道号", "bg-violet-50 text-violet-600 dark:bg-violet-900/25 dark:text-violet-300"],
   card: ["商品卡", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
 };
+const ACCT_KEYS: Row["acct"][] = ["ext", "mk", "own", "oc", "card"];
 const Tag = ({ a }: { a: Row["acct"] }) => (
   <span className={`ml-1 rounded px-1 text-[11px] leading-[17px] ${ACCT[a][1]}`}>{ACCT[a][0]}</span>
 );
@@ -509,8 +513,9 @@ function CreatorOrdersPage() {
   const [dim, setDim] = React.useState<"creator" | "vid" | "sku">("creator");
   const [span, setSpan] = React.useState("7");
   const [sites, setSites] = React.useState<Set<string> | null>(null);
-  const [acct, setAcct] = React.useState("");
-  const [owner, setOwner] = React.useState("");
+  // 账号类型 / 归属同事：多选（负责人 2026-12-03），空 = 全部；账号存显示名，过滤时换成代码
+  const [acct, setAcct] = React.useState<string[]>([]);
+  const [owner, setOwner] = React.useState<string[]>([]);
   const [q, setQ] = React.useState("");
   const [sort, setSort] = React.useState<{ k: string; dir: number }>({ k: "o", dir: -1 });
   const [open, setOpen] = React.useState<Set<string>>(new Set());
@@ -591,8 +596,8 @@ function CreatorOrdersPage() {
     sort.k === "o" &&
     sort.dir === -1 &&
     !sites &&
-    !acct &&
-    !owner &&
+    !acct.length &&
+    !owner.length &&
     !q.trim();
   const waitFull = !!partial && !defaultView;
   const rows = React.useMemo(() => {
@@ -601,8 +606,8 @@ function CreatorOrdersPage() {
     return (data?.rows ?? []).filter(
       (r) =>
         on.has(r.site) &&
-        (!acct || r.acct === acct) &&
-        (!owner || (owner === "未归属" ? !r.owner : r.owner === owner)) &&
+        (!acct.length || acct.includes(ACCT[r.acct][0])) &&
+        (!owner.length || owner.includes(r.owner ?? "未归属")) &&
         (!qq ||
           [r.handle, r.nick, r.vid, r.sku, r.spu, r.pname].some((x) =>
             String(x ?? "")
@@ -611,10 +616,14 @@ function CreatorOrdersPage() {
           )),
     );
   }, [data, on, acct, owner, q, waitFull]);
-  const owners = React.useMemo(
-    () => [...new Set((data?.rows ?? []).map((r) => r.owner).filter(Boolean) as string[])].sort(),
-    [data],
-  );
+  // 同事下拉：BD → 剪辑 → 官号 → 其他 → 未归属（负责人 2026-12-03），组内按中文名
+  const owners = React.useMemo(() => {
+    const rank = (o: string) =>
+      o === "官号" ? 2 : data?.roles?.[o] === "BD" ? 0 : data?.roles?.[o] === "EDITOR" ? 1 : 3;
+    return [...new Set((data?.rows ?? []).map((r) => r.owner).filter(Boolean) as string[])].sort(
+      (a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh"),
+    );
+  }, [data]);
   const tot = React.useMemo((): Agg => {
     if (!partial || waitFull) return agg(rows, days);
     const p = partial;
@@ -1136,31 +1145,20 @@ function CreatorOrdersPage() {
                     </option>
                   ))}
                 </select>
-                <select
-                  aria-label="账号类型"
-                  className="h-7 rounded-md border bg-background px-2 text-sm"
+                <MultiSelect
+                  hideLabel
+                  label="全部账号"
+                  options={ACCT_KEYS.map((k) => ACCT[k][0])}
                   value={acct}
-                  onChange={(e) => setAcct(e.target.value)}
-                >
-                  <option value="">全部账号</option>
-                  <option value="ext">达人</option>
-                  <option value="mk">营销号</option>
-                  <option value="own">官号</option>
-                  <option value="oc">自有渠道号</option>
-                  <option value="card">商品卡</option>
-                </select>
-                <select
-                  aria-label="归属同事"
-                  className="h-7 rounded-md border bg-background px-2 text-sm"
+                  onChange={setAcct}
+                />
+                <MultiSelect
+                  hideLabel
+                  label="全部同事"
+                  options={[...owners, "未归属"]}
                   value={owner}
-                  onChange={(e) => setOwner(e.target.value)}
-                >
-                  <option value="">全部同事</option>
-                  {owners.map((o) => (
-                    <option key={o}>{o}</option>
-                  ))}
-                  <option>未归属</option>
-                </select>
+                  onChange={setOwner}
+                />
                 <button
                   type="button"
                   aria-label="重新读取"
