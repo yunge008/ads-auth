@@ -11,7 +11,10 @@
 // }
 //
 // 口径（对齐前端确认过的方案）：
-// - "发样记录" 去重 key = (handle, country, sku)，用于 BD 发样数量 / 国家占比"发样达人"
+// - "发样记录" 去重 key = (handle, country, 归一 sku)，用于 BD 发样次数 / 国家占比"发样达人"
+//   归一 sku（负责人 2026-12-03）：去空格、大写、按 "+" 拆开排序再拼回 → "AR311+ar108" = "AR108+AR311"
+// - 发样件数 = 每条发样记录的 sku 按 "+" 拆分、含数字的段数（至少 1）→ "AR108+AR311-B" = 2 件
+// - 发样履约率 = 回收素材 ÷ 发样次数；素材回收率 = 回收素材 ÷ 发样件数（两者分子分母日期各自落区间，可 >100%）
 // - BD 回收有效日期 = register_date（N 列，视频登记日期），不用 post_date（O 列，发布日期）
 // - EDITOR 回收有效日期 = post_date（C 列，语义即发布日期）
 // - 回收素材 = vid 去重计数（BD、EDITOR 分别计数，不合并去重）
@@ -80,6 +83,15 @@ function safeDiv(a: number, b: number): number | null {
 //   "3331-A", "AR3331" (their digit run is "3331", not "333") — never a plain substring match.
 // - a token with no digits at all (e.g. "B", "K") matches by case-insensitive substring
 //   against the whole sku, so "B" matches any sku containing a "B" anywhere (e.g. "333-B").
+// 归一 SKU：去空格、大写、按 "+"（含全角）拆段后排序再拼回。
+function normSku(sku: string): string {
+  return sku.replace(/\s+/g, "").toUpperCase().replace(/＋/g, "+").split("+").filter(Boolean).sort().join("+");
+}
+// 件数 = 按 "+" 拆分后含数字的段数；全无数字（或空）记 1。
+function skuPieces(normed: string): number {
+  const n = normed.split("+").filter((p) => /\d/.test(p)).length;
+  return Math.max(1, n);
+}
 function skuDigitTokens(s: string): string[] {
   return s.match(/\d+/g) ?? [];
 }
@@ -191,14 +203,14 @@ Deno.serve(async (req) => {
     const { start_date: start, end_date: end } = body;
 
     // ---- 发样记录（三元组 handle|country|sku 去重）----
-    type SendRec = { key: string; staff: string; country: string; sku: string; handle: string; fan: number | null; date: string };
+    type SendRec = { key: string; staff: string; country: string; sku: string; pieces: number; handle: string; fan: number | null; date: string };
     const sendMap = new Map<string, SendRec>();
     for (const r of bdRows) {
       if (!inRange(r.sample_date, start, end)) continue;
-      const sku = r.sku ?? "";
+      const sku = normSku(r.sku ?? "");
       const key = `${r.handle}|${r.country}|${sku}`;
       if (!sendMap.has(key)) {
-        sendMap.set(key, { key, staff: r.staff_name, country: r.country, sku, handle: r.handle, fan: r.fan_count, date: r.sample_date! });
+        sendMap.set(key, { key, staff: r.staff_name, country: r.country, sku, pieces: skuPieces(sku), handle: r.handle, fan: r.fan_count, date: r.sample_date! });
       }
     }
     const sendEvents = Array.from(sendMap.values());
@@ -209,7 +221,7 @@ Deno.serve(async (req) => {
     for (const r of bdRows) {
       if (!r.vid || !inRange(r.register_date, start, end)) continue;
       if (!bdRecMap.has(r.vid)) {
-        bdRecMap.set(r.vid, { vid: r.vid, staff: r.staff_name, country: r.country, sku: r.sku ?? "", handle: r.handle, fan: r.fan_count, date: r.register_date! });
+        bdRecMap.set(r.vid, { vid: r.vid, staff: r.staff_name, country: r.country, sku: normSku(r.sku ?? ""), handle: r.handle, fan: r.fan_count, date: r.register_date! });
       }
     }
     const bdRecEvents = Array.from(bdRecMap.values());
@@ -220,7 +232,7 @@ Deno.serve(async (req) => {
     for (const r of editorRows) {
       if (!r.vid || !inRange(r.post_date, start, end)) continue;
       if (!edRecMap.has(r.vid)) {
-        edRecMap.set(r.vid, { vid: r.vid, staff: r.staff_name, country: r.country, sku: r.sku ?? "", date: r.post_date! });
+        edRecMap.set(r.vid, { vid: r.vid, staff: r.staff_name, country: r.country, sku: normSku(r.sku ?? ""), date: r.post_date! });
       }
     }
     const edRecEvents = Array.from(edRecMap.values());
@@ -230,11 +242,14 @@ Deno.serve(async (req) => {
     // ---- KPI ----
     const bdSampleTotal = sendEvents.length;
     const bdRecoverTotal = bdRecEvents.length;
+    const bdPiecesTotal = sendEvents.reduce((a, x) => a + x.pieces, 0);
     const editorOutputTotal = edRecEvents.length;
     const summary = {
       bd_sample_total: bdSampleTotal,
       bd_recover_total: bdRecoverTotal,
-      bd_recover_rate: safeDiv(bdRecoverTotal, bdSampleTotal),
+      bd_sample_pieces: bdPiecesTotal,
+      bd_recover_rate: safeDiv(bdRecoverTotal, bdSampleTotal), // 发样履约率
+      bd_piece_recover_rate: safeDiv(bdRecoverTotal, bdPiecesTotal), // 素材回收率
       bd_daily_avg_recover: equivDays > 0 ? bdRecoverTotal / equivDays : null,
       editor_output_total: editorOutputTotal,
       editor_daily_avg_output: equivDays > 0 ? editorOutputTotal / equivDays : null,
@@ -242,17 +257,20 @@ Deno.serve(async (req) => {
     };
 
     // ---- 回收明细表：按 人员[/国家][/SKU] 分组，国家/SKU 两个维度独立勾选 ----
-    type GroupAgg = { staff: string; role: "BD" | "EDITOR"; country: string; sku: string; sampleKeys: Set<string>; recVids: Set<string> };
+    type GroupAgg = { staff: string; role: "BD" | "EDITOR"; country: string; sku: string; sampleKeys: Set<string>; pieces: number; recVids: Set<string> };
     const groups = new Map<string, GroupAgg>();
     const groupKey = (staff: string, role: "BD" | "EDITOR", country: string, sku: string) =>
       `${role}|${staff}${groupCountry ? `|${country}` : ""}${groupSku ? `|${sku}` : ""}`;
     const getGroup = (staff: string, role: "BD" | "EDITOR", country: string, sku: string) => {
       const k = groupKey(staff, role, country, sku);
       let g = groups.get(k);
-      if (!g) { g = { staff, role, country: groupCountry ? country : "", sku: groupSku ? sku : "", sampleKeys: new Set(), recVids: new Set() }; groups.set(k, g); }
+      if (!g) { g = { staff, role, country: groupCountry ? country : "", sku: groupSku ? sku : "", sampleKeys: new Set(), pieces: 0, recVids: new Set() }; groups.set(k, g); }
       return g;
     };
-    for (const s of sendEvents) getGroup(s.staff, "BD", s.country, s.sku).sampleKeys.add(s.key);
+    for (const s of sendEvents) {
+      const g = getGroup(s.staff, "BD", s.country, s.sku);
+      if (!g.sampleKeys.has(s.key)) { g.sampleKeys.add(s.key); g.pieces += s.pieces; }
+    }
     for (const r of bdRecEvents) getGroup(r.staff, "BD", r.country, r.sku).recVids.add(r.vid);
     for (const r of edRecEvents) getGroup(r.staff, "EDITOR", r.country, r.sku).recVids.add(r.vid);
 
@@ -262,8 +280,9 @@ Deno.serve(async (req) => {
         const recovered = g.recVids.size;
         return {
           staff_name: g.staff, role: g.role, country: g.country, sku: g.sku,
-          samples, recovered,
-          rate: g.role === "BD" ? safeDiv(recovered, samples ?? 0) : null,
+          samples, pieces: g.role === "BD" ? g.pieces : null, recovered,
+          rate: g.role === "BD" ? safeDiv(recovered, samples ?? 0) : null, // 发样履约率
+          piece_rate: g.role === "BD" ? safeDiv(recovered, g.pieces) : null, // 素材回收率
         };
       })
       .sort((a, b) => (b.recovered - a.recovered) || a.staff_name.localeCompare(b.staff_name, "zh"));

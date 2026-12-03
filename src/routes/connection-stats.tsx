@@ -16,7 +16,7 @@ export const Route = createFileRoute("/connection-stats")({
 // ---------- types ----------
 type GroupedRow = {
   staff_name: string; role: "BD" | "EDITOR"; country: string; sku: string;
-  samples: number | null; recovered: number; rate: number | null;
+  samples: number | null; pieces: number | null; recovered: number; rate: number | null; piece_rate: number | null;
 };
 type CountryPieItem = { country: string; count: number };
 type TierPieItem = { tier: string; count: number };
@@ -28,7 +28,8 @@ type QueryResp = {
   countries: string[] | null;
   staff: { bd: string[]; editor: string[] } | null;
   summary: {
-    bd_sample_total: number; bd_recover_total: number; bd_recover_rate: number | null;
+    bd_sample_total: number; bd_sample_pieces: number; bd_recover_total: number;
+    bd_recover_rate: number | null; bd_piece_recover_rate: number | null;
     bd_daily_avg_recover: number | null; editor_output_total: number; editor_daily_avg_output: number | null;
     equivalent_days: number;
   };
@@ -82,18 +83,44 @@ function todayIso() { return new Date().toISOString().slice(0, 10); }
 function agoIso(days: number) { return new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10); }
 
 // Flex-row "table" column layout, shared by header/body/footer so widths stay in sync.
+// 指标列口径（负责人 2026-12-03 确认）
+const METRIC_COLS: { key: "samples" | "pieces" | "recovered" | "rate" | "piece_rate"; label: string; flex: number; align: "right"; help: string[] }[] = [
+  { key: "samples", label: "发样次数", flex: 0.85, align: "right", help: [
+    "按发样日期落区间",
+    "达人 + 国家 + SKU 去重",
+    "SKU 忽略大小写 · 空格 · + 两侧顺序",
+    "AR108+AR311 一行 = 1 次；分两行 = 2 次",
+  ] },
+  { key: "pieces", label: "发样件数", flex: 0.85, align: "right", help: [
+    "每次发样的 SKU 按 + 拆分，含数字的段 = 1 件",
+    "AR108+AR311-B = 2 件；AR108 = 1 件",
+    "分两行登记 = 1 + 1 = 2 件",
+  ] },
+  { key: "recovered", label: "回收素材", flex: 0.85, align: "right", help: [
+    "VID（7 开头 19 位）去重，与 SKU 件数无关",
+    "BD 按视频登记日期落区间 · 剪辑按发布日期",
+    "同一 VID 登在多行只算 1，归第一行的人员 / SKU",
+  ] },
+  { key: "rate", label: "发样履约率", flex: 1, align: "right", help: [
+    "回收素材 ÷ 发样次数",
+    "分子 · 分母日期各自落区间 → 可 >100%",
+  ] },
+  { key: "piece_rate", label: "素材回收率", flex: 1, align: "right", help: [
+    "回收素材 ÷ 发样件数",
+    "分子 · 分母日期各自落区间 → 可 >100%",
+  ] },
+];
+
 // 国家 / SKU 两个分组维度各自独立勾选，都不勾 = 只按人员汇总。
 function buildCols(groupCountry: boolean, groupSku: boolean) {
   const any = groupCountry || groupSku;
-  const cols: { key: string; label: string; flex: number; align: "left" | "right" }[] = [
+  const cols: { key: string; label: string; flex: number; align: "left" | "right"; help?: string[] }[] = [
     { key: "staff_name", label: "人员", flex: any ? 1.15 : 1.3, align: "left" },
   ];
   if (groupCountry) cols.push({ key: "country", label: "国家", flex: 0.8, align: "left" });
   if (groupSku) cols.push({ key: "sku", label: "SKU", flex: 1.4, align: "left" });
   cols.push(
-    { key: "samples", label: "发样数量", flex: 0.9, align: "right" },
-    { key: "recovered", label: "回收素材", flex: 0.9, align: "right" },
-    { key: "rate", label: "素材回收率", flex: groupCountry && groupSku ? 1.6 : 1.8, align: "right" },
+    ...METRIC_COLS,
   );
   return cols;
 }
@@ -274,8 +301,9 @@ function ConnectionStatsPage() {
   const totals = React.useMemo(() => {
     const rows = data?.grouped_rows ?? [];
     const samples = rows.reduce((a, r) => a + (r.samples ?? 0), 0);
+    const pieces = rows.reduce((a, r) => a + (r.pieces ?? 0), 0);
     const recovered = rows.reduce((a, r) => a + r.recovered, 0);
-    return { samples, recovered };
+    return { samples, pieces, recovered };
   }, [data]);
 
   // ---- 国家占比 ----
@@ -399,7 +427,8 @@ function ConnectionStatsPage() {
               "来源：BD 建联表（发样 / 回收）+ 剪辑登记表（产出）",
               "每晚北京 23:00 自动同步飞书",
               "要即时数据 → 「同步飞书数据」",
-              "回收率 = 回收素材 ÷ 发样",
+              "发样履约率 = 回收素材 ÷ 发样次数",
+              "素材回收率 = 回收素材 ÷ 发样件数",
             ]} />
           </HelpTip>
         </div>
@@ -417,9 +446,9 @@ function ConnectionStatsPage() {
       {/* KPI cards — single row, label left / value right */}
       <div className="flex-none grid grid-cols-3 xl:grid-cols-6 gap-2">
         {[
-          { label: "BD发样总数", value: s ? fmtNum(s.bd_sample_total) : "—" },
+          { label: "BD发样次数", value: s ? fmtNum(s.bd_sample_total) : "—" },
           { label: "BD回收素材", value: s ? fmtNum(s.bd_recover_total) : "—" },
-          { label: "整体回收率", value: s ? fmtPct(s.bd_recover_rate) : "—", accent: true },
+          { label: "发样履约率", value: s ? fmtPct(s.bd_recover_rate) : "—", accent: true },
           { label: "BD日均回收素材", value: s && s.bd_daily_avg_recover != null ? s.bd_daily_avg_recover.toFixed(1) : "—" },
           { label: "剪辑总素材产出", value: s ? fmtNum(s.editor_output_total) : "—" },
           { label: "剪辑日均素材产出", value: s && s.editor_daily_avg_output != null ? s.editor_daily_avg_output.toFixed(1) : "—" },
@@ -530,8 +559,9 @@ function ConnectionStatsPage() {
           <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
             <div className="flex-none flex items-center gap-2 px-3 py-1.5 bg-muted/50 border-y text-xs">
               {cols.map((c) => (
-                <div key={c.key} style={{ flex: `${c.flex} 1 0`, textAlign: c.align }}>
+                <div key={c.key} style={{ flex: `${c.flex} 1 0`, textAlign: c.align }} className="flex items-center gap-0.5 min-w-0">
                   <SortTH k={c.key} label={c.label} align={c.align} sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+                  {c.help && <HelpTip label={c.label}><Bullets items={c.help} /></HelpTip>}
                 </div>
               ))}
             </div>
@@ -551,13 +581,17 @@ function ConnectionStatsPage() {
                   </div>
                   {groupCountry && <div style={{ flex: "0.8 1 0" }} className="text-muted-foreground truncate">{r.country}</div>}
                   {groupSku && <div style={{ flex: "1.4 1 0" }} className="font-mono text-xs text-muted-foreground/90 truncate">{r.sku}</div>}
-                  <div style={{ flex: "0.9 1 0", textAlign: "right" }} className="font-mono">{r.samples == null ? "—" : fmtNum(r.samples)}</div>
-                  <div style={{ flex: "0.9 1 0", textAlign: "right" }} className="font-mono">{fmtNum(r.recovered)}</div>
-                  <div style={{ flex: groupCountry && groupSku ? "1.6 1 0" : "1.8 1 0", textAlign: "right" }}>
-                    <span className={`font-mono text-xs whitespace-nowrap ${r.rate != null && r.rate >= 0.5 ? "text-primary font-semibold" : ""}`}>
-                      {fmtPct(r.rate)}
-                    </span>
-                  </div>
+                  {METRIC_COLS.map((c) => {
+                    const v = r[c.key];
+                    const isRate = c.key === "rate" || c.key === "piece_rate";
+                    return (
+                      <div key={c.key} style={{ flex: `${c.flex} 1 0`, textAlign: "right" }} className="font-mono">
+                        {isRate
+                          ? <span className={`text-xs whitespace-nowrap ${v != null && v >= 0.5 ? "text-primary font-semibold" : ""}`}>{fmtPct(v)}</span>
+                          : v == null ? "—" : fmtNum(v)}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
               {!sortedRows.length && (
@@ -579,9 +613,15 @@ function ConnectionStatsPage() {
               <div style={{ flex: `${cols[0].flex} 1 0` }}>合计</div>
               {groupCountry && <div style={{ flex: "0.8 1 0" }} />}
               {groupSku && <div style={{ flex: "1.4 1 0" }} />}
-              <div style={{ flex: "0.9 1 0", textAlign: "right" }} className="font-mono">{fmtNum(totals.samples)}</div>
-              <div style={{ flex: "0.9 1 0", textAlign: "right" }} className="font-mono">{fmtNum(totals.recovered)}</div>
-              <div style={{ flex: groupCountry && groupSku ? "1.6 1 0" : "1.8 1 0", textAlign: "right" }} className="font-mono">{s ? fmtPct(s.bd_recover_rate) : "—"}</div>
+              {METRIC_COLS.map((c) => (
+                <div key={c.key} style={{ flex: `${c.flex} 1 0`, textAlign: "right" }} className="font-mono">
+                  {c.key === "samples" ? fmtNum(totals.samples)
+                    : c.key === "pieces" ? fmtNum(totals.pieces)
+                    : c.key === "recovered" ? fmtNum(totals.recovered)
+                    : c.key === "rate" ? (s ? fmtPct(s.bd_recover_rate) : "—")
+                    : (s ? fmtPct(s.bd_piece_recover_rate) : "—")}
+                </div>
+              ))}
             </div>
           </CardContent>
         </Card>
@@ -716,12 +756,12 @@ function ConnectionStatsPage() {
                   <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: C_EDIT }} />剪辑素材
                 </button>
                 {showRate && (
-                  <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 inline-block" style={{ background: C_LINE }} />回收率（右轴）</span>
+                  <span className="inline-flex items-center gap-1"><span className="w-3 h-0.5 inline-block" style={{ background: C_LINE }} />履约率（右轴）</span>
                 )}
                 <HelpTip label="发样数量 / 回收素材数量">
                   <Bullets items={[
                     "点图例 → 显示 / 隐藏该系列",
-                    "点下方同事 → 深色柱 = 其数量，浅橙虚线 = 其回收率",
+                    "点下方同事 → 深色柱 = 其数量，浅橙虚线 = 其履约率",
                     "灰色同事：不在同事筛选内，或当前范围无数据",
                   ]} />
                 </HelpTip>
@@ -777,12 +817,12 @@ function ConnectionStatsPage() {
                       {showSend && <div className="flex justify-between gap-4"><span className="opacity-70">发样</span><span className="font-mono">{hv.sample}</span></div>}
                       {showBD && <div className="flex justify-between gap-4"><span className="opacity-70">BD素材</span><span className="font-mono">{hv.recover}</span></div>}
                       {showEditor && <div className="flex justify-between gap-4"><span className="opacity-70">剪辑素材</span><span className="font-mono">{hv.editor_recover}</span></div>}
-                      {showRate && <div className="flex justify-between gap-4"><span className="opacity-70">回收率</span><span className="font-mono">{fmtPct(hv.rate)}</span></div>}
+                      {showRate && <div className="flex justify-between gap-4"><span className="opacity-70">履约率</span><span className="font-mono">{fmtPct(hv.rate)}</span></div>}
                       {highlightStaff && (showSend || showBD) && (
                         <>
                           {showSend && <div className="mt-1 pt-1 border-t border-white/20 flex justify-between gap-4"><span className="opacity-70">{highlightStaff} 发样</span><span className="font-mono">{hv.by_staff[highlightStaff]?.sample ?? 0}</span></div>}
                           {showBD && <div className={`flex justify-between gap-4 ${showSend ? "" : "mt-1 pt-1 border-t border-white/20"}`}><span className="opacity-70">{highlightStaff} BD素材</span><span className="font-mono">{hv.by_staff[highlightStaff]?.recover ?? 0}</span></div>}
-                          {showRate && <div className="flex justify-between gap-4"><span className="opacity-70">{highlightStaff} 回收率</span><span className="font-mono">{hv.by_staff[highlightStaff]?.sample ? fmtPct(hv.by_staff[highlightStaff].recover / hv.by_staff[highlightStaff].sample) : "—"}</span></div>}
+                          {showRate && <div className="flex justify-between gap-4"><span className="opacity-70">{highlightStaff} 履约率</span><span className="font-mono">{hv.by_staff[highlightStaff]?.sample ? fmtPct(hv.by_staff[highlightStaff].recover / hv.by_staff[highlightStaff].sample) : "—"}</span></div>}
                         </>
                       )}
                     </div>
