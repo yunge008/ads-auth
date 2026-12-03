@@ -33,12 +33,22 @@ const yymmdd = (s) => s.slice(2).replace(/-/g, "");
 
 // 结束：设退出码让 Node 自然退出（Windows 上直接 process.exit 偶发 UV_HANDLE_CLOSING 断言）；10 秒后仍未退出再强制退出
 const finish = (code) => { process.exitCode = code; setTimeout(() => process.exit(code), 10000).unref(); };
+// 整次运行硬上限（1203：负责人发现 cmd 窗口卡住无反应）：超过就重开紫鸟并强制退出，nightly.bat 随之关窗口
+const totalLimitMin = Math.max(10, Number(cfg.total_timeout_min || 90));
+setTimeout(async () => {
+  log("汇总", `超过 ${totalLimitMin} 分钟仍未结束，强制退出`);
+  await Promise.race([restore().catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]);
+  process.exit(1);
+}, totalLimitMin * 60_000).unref();
 const zn = ziniao(cfg.ziniao);
 const zlog = (m) => log("紫鸟", m);
 let closedNormal = false, zStores = [];
 // 跑完（含中途出错）：退出自动化模式的紫鸟，重新打开普通模式（只在本次关过普通模式时；config.ziniao.reopen_after=false 或 --keep-open 不重开）
+// --reopen（nightly.bat 用，负责人 2026-12-03）：不管跑之前紫鸟开没开，跑完都打开普通模式的紫鸟
+let restored = false;
 const restore = async () => {
-  if (!closedNormal || cfg.ziniao.reopen_after === false || flag("--keep-open")) return;
+  if (restored || (!closedNormal && !flag("--reopen")) || cfg.ziniao.reopen_after === false || flag("--keep-open")) return;
+  restored = true;
   closedNormal = false;
   await zn.exitWebdriver(zlog);
   zn.openNormal(zlog);
