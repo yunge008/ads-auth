@@ -103,7 +103,7 @@
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export` | 手动 | 每达人 1 次 | ≈2.8/s |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing` | 手动/定时 | 每页 | ≈2.8/s |
-| `/product/202309/products/{x}` | `tts-export`、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
+| `/product/202309/products/{x}` | `tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
 | `/product/202309/inventory/search` | `sea-inventory` | SEA 库存每日 2 次 | 每批 | 低 |
 | `/product/202309/products/{x}/inventory/update` | `sea-inventory`（开关关闭） | — | 0 | — |
 | `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing` | 少量 | 1/店 | 低 |
@@ -194,7 +194,7 @@
 
 1. 跑 `bash tools/check-api-limits.sh`：列出代码里有、本文没登记的接口路径 → 补登记表（调用方、触发、每次调用量、峰值）。
 2. 新增**定时任务**：填 §4 时间线，看同一时刻是否与同桶任务叠加。
-3. 新增**批量/循环调用**：BC 必须串行（复用 `ttGet`），估算 QPM，加上 §4 同时段其他任务后不超过 `/gmv_max/report/get/` 240 QPM、其他接口 600 QPM；Shop 复用 `ttsCall`（≥350ms 间隔），Analytics 类按单店 ≤1 次/秒设计。
+3. 新增**批量/循环调用**：BC 必须串行（复用 `ttGet`），估算 QPM，加上 §4 同时段其他任务后不超过 `/gmv_max/report/get/` 240 QPM、其他接口 600 QPM；Shop 复用 `ttsCall`（同一店铺 ≥350ms 间隔；1203.516 起按店铺分别计，不同店可并行），Analytics 类按单店 ≤1 次/秒设计。
 4. 失败处理：限流失败必须**写进状态表并在下一轮重试**，或**发飞书**，不允许只 `console.error`（Edge Function 日志负责人无权限看，等于静默）。
 5. 改完在本文「最后更新」写版本号。
 

@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Help } from "@/components/reviews/shared";
 import { ttsApi } from "@/lib/ttsApi";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
-import { runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
+import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "店铺数据导出 - TikTok授权工具" }] }),
@@ -130,17 +130,20 @@ function TtsExportPage() {
       if (kind === "products") {
         Object.assign(all, await runTtsProductsExport(sel.map((s) => ({ shop_id: s.shop_id, region: s.site, activityId: activityIds[s.shop_id] ?? "" })), setProgress));
       } else {
-        for (const [i, s] of sel.entries()) {
-          const tag = sel.length > 1 ? `[${i + 1}/${sel.length} ${s.site}] ` : "";
+        const prog = new Map<string, string>();
+        await runPool(sel, SHOP_CONCURRENCY, async (s) => {
+          const tag = sel.length > 1 ? `${s.site} ` : "";
+          const report = (m: string) => { prog.set(s.site, tag + m); setProgress([...prog.values()].join(" ｜ ")); };
           try {
-            const r = await runTtsMonthlyExport(kind, { shop_id: s.shop_id, region: s.site }, sortedMonths, (m) => setProgress(tag + m));
+            const r = await runTtsMonthlyExport(kind, { shop_id: s.shop_id, region: s.site }, sortedMonths, report);
             all.files.push(...r.files); all.rows += r.rows;
             all.errors.push(...r.errors.map((e) => `${s.site} ${e}`));
             for (const n of r.notes) if (!all.notes.includes(n)) all.notes.push(n);
           } catch (e) {
             all.errors.push(`${s.site} 整店失败：${(e as Error).message}`);
           }
-        }
+          prog.set(s.site, `${s.site} 完成`);
+        });
       }
       setOutput(JSON.stringify({ kind, shops: sel.map((s) => s.site), months: kind === "products" ? undefined : sortedMonths, complete: all.errors.length === 0, ...all }, null, 2));
       if (!all.files.length) toast.error("没有生成文件，详见回传内容");

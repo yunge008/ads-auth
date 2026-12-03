@@ -102,13 +102,16 @@ export type TtsResult<T = unknown> = {
   attempts: number;
 };
 
-// 同一 isolate 内串行限速：两次请求间隔 ≥ 350ms（≈3 QPS，沿用现有经验值）。
-let lastCallAt = 0;
+// 限速：同一店铺两次请求间隔 ≥ 350ms（≈3 QPS，沿用现有经验值）。
+// 按店铺分别计（TikTok Shop 限额按 App × Shop 计）：同一 isolate 并发处理多个店铺的请求时互不拖慢；
+// 同一店铺的并发请求按预约时间排队，不会同时发出（1203.516 前是全 isolate 共用一个间隔）。
+const nextSlot = new Map<string, number>();
 const MIN_GAP_MS = 350;
-async function throttle() {
-  const wait = lastCallAt + MIN_GAP_MS - Date.now();
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastCallAt = Date.now();
+async function throttle(key: string) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(key) ?? 0);
+  nextSlot.set(key, at + MIN_GAP_MS);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
 
 export type TtsCallOpts = {
@@ -197,7 +200,7 @@ export async function ttsCall<T = unknown>(opts: TtsCallOpts): Promise<TtsResult
     q.sign = await ttsSign(opts.path, q, bodyStr, appSecret);
 
     const url = `${TTS_API_HOST}${opts.path}?${new URLSearchParams(q).toString()}`;
-    await throttle();
+    await throttle(opts.shopCipher || opts.accessToken || "");
     let httpStatus = 0;
     let json: { code?: number; message?: string; request_id?: string; data?: T } = {};
     let retryable = false;

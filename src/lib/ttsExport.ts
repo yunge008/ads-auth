@@ -115,6 +115,16 @@ async function exportFinance(shop: { shop_id: string; region: string }, months: 
   return s;
 }
 
+/** 同时导出的店铺数。TikTok Shop 限额按 App × Shop 计，不同店互不占额度；同店仍 ≥350ms 一次（_shared/tts.ts） */
+export const SHOP_CONCURRENCY = 6;
+/** 最多 n 个并发跑完 items（按顺序取任务） */
+export async function runPool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
 /** 最新商品：后台「批量编辑-全部信息」模板格式（前 5 行表头，第 6 行起数据），最右加「活动价」。
  *  多个店铺时合并成一个文件，最左加「站点」列；属性列取各店并集；单店失败不影响其他店 */
 async function exportProducts(shops: Array<{ shop_id: string; region: string; activityId: string }>, onProgress?: ExportProgress): Promise<ExportSummary> {
@@ -123,10 +133,12 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
   let fixedKeys: string[] = [], fixedLabels: string[] = [];
   const attrNames: Record<string, string> = {};
   const parts: Array<{ region: string; rows: Cell[][]; nFixed: number }> = [];
-  for (const [i, shop] of shops.entries()) {
-    const tag = multi ? `[${i + 1}/${shops.length} ${shop.region}] ` : "";
+  const prog = new Map<string, string>();
+  await runPool(shops, SHOP_CONCURRENCY, async (shop) => {
+    const tag = multi ? `${shop.region} ` : "";
+    const report: ExportProgress = (m) => { prog.set(shop.region, m); onProgress?.([...prog.values()].join(" ｜ ")); };
     try {
-      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, onProgress, `${tag}商品：`);
+      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, report, `${tag}商品：`);
       const nFixed = r.columns.indexOf("__attrs");
       fixedKeys = r.columns.slice(0, nFixed);
       fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
@@ -139,7 +151,9 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
       if (!multi) throw e;
       s.errors.push(`${shop.region}: 整店失败 ${(e as Error).message}`);
     }
-  }
+    prog.set(shop.region, `${shop.region} 完成`);
+  });
+  parts.sort((a, b) => shops.findIndex((x) => x.region === a.region) - shops.findIndex((x) => x.region === b.region));
   const attrKeys = Object.keys(attrNames).sort().map((id) => `product_property/${id}`);
   const site = multi ? ["site"] : [], siteLabel = multi ? ["站点"] : [];
   const aoa: (string | number)[][] = [
