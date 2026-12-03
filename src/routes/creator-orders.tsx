@@ -238,7 +238,12 @@ function by(rows: Row[], key: (r: Row) => string, days: string[]): Group[] {
     const k = key(r);
     (m.get(k) ?? m.set(k, []).get(k)!).push(r);
   }
-  return [...m.entries()].map(([k, rs]) => ({ k, rows: rs, ...agg(rs, days) }));
+  // 组内按 订单 → 花费 → GMV 降序：rows[0] 是该组代表行（显示的 VID / 主 SKU / 达人），须为出单最多的那条
+  return [...m.entries()].map(([k, rs]) => ({
+    k,
+    rows: rs.sort((a, b) => b.o - a.o || b.c - a.c || b.g - a.g),
+    ...agg(rs, days),
+  }));
 }
 const creatorKey = (r: Row) =>
   `${r.site}|${r.acct === "card" ? "商品卡" : (r.handle ?? `vid:${r.vid}`)}`;
