@@ -1,5 +1,5 @@
 // Read editor feishu sheets -> upsert staff_vid_map (source_type='EDITOR').
-// Body: { sheets?: {name, sheet_name}[] }  default: all active staff_sheets with role='EDITOR'.
+// Body: { sheets?: {name, sheet_name}[] }  default: all active staff_sheets with role='EDITOR' + sheet「其他同事」（离职剪辑，B 列=同事）.
 // Editor sheet columns (1-indexed):
 //   B=同事 C=日期 D=国家 E=账号 F=SKU G=VID H=备注
 // 另：同表「发布账号表」（A 区域 / D 账户 / E 昵称 / F 代号，第 3 行起）整表替换写入 co_own_accounts，
@@ -18,6 +18,9 @@ import { loadSheetConfig, makeOptionalResolver, staffSheetName } from "../_share
 
 const VID_RE = /^7\d{18}$/;
 const OWN_SHEET = "发布账号表";
+// 离职剪辑合表（负责人 2026-12-03）：B 列写谁就归谁（剪辑、非在职），不进人员表
+const OTHER_SHEET = "其他同事";
+const OTHER_SKIP = new Set(["", "其他"]);
 const normHandle = (x: string) => x.trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
 const normName = (x: string) => {
   const t = x.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -170,6 +173,32 @@ Deno.serve(async (req) => {
       }
     }
 
+    // 「其他同事」：默认全量同步时一起读；B 列已在上面单独读过的同事跳过，避免重复
+    let otherRows = 0;
+    if (!bodySheets?.length) {
+      const sid = resolve(OTHER_SHEET);
+      if (!sid) missing.push(OTHER_SHEET);
+      else {
+        const done = new Set(targets.map((t) => t.name));
+        for (const r of await readRange(token, spreadsheetToken, `${sid}!A2:H`)) {
+          const row = r ?? [];
+          const staff = cellText(row[1]);
+          if (OTHER_SKIP.has(staff) || done.has(staff)) continue;
+          const vid = cellText(row[6]);
+          if (!VID_RE.test(vid)) continue;
+          rows.push({
+            country: normalizeSiteCode(cellText(row[3])),
+            staff_name: staff,
+            vid,
+            source_type: "EDITOR",
+            source_sheet: OTHER_SHEET,
+            registered_sku: cellText(row[5]) || null,
+          });
+          otherRows++;
+        }
+      }
+    }
+
     // Dedupe by unique key (country, staff_name, vid, source_type) — last wins
     const dedup = new Map<string, (typeof rows)[number]>();
     for (const r of rows) dedup.set(`${r.country}|${r.staff_name}|${r.vid}|${r.source_type}`, r);
@@ -198,7 +227,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ upserted, missing_sheets: missing, unnamed_staff: unnamedStaff, own_accounts: ownAccounts }),
+      JSON.stringify({ upserted, other_rows: otherRows, missing_sheets: missing, unnamed_staff: unnamedStaff, own_accounts: ownAccounts }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e) {
