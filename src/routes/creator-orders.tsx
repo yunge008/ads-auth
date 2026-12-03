@@ -539,7 +539,12 @@ function CreatorOrdersPage() {
   // 先出第一屏（1201.436）：①只取合计 + 走势 + 订单前几页达人 ②后台再取全量，到达后切换维度/排序/筛选才可用
   const load = React.useCallback(() => {
     const id = ++reqId.current;
-    type QR = Omit<Resp, "rows"> & { rows?: Row[]; packed?: Packed; partial?: FirstScreen | null; stale?: string | null };
+    type QR = Omit<Resp, "rows"> & {
+      rows?: Row[];
+      packed?: Packed;
+      partial?: FirstScreen | null;
+      stale?: string | null;
+    };
     const apply = (r: QR) => {
       if (id !== reqId.current) return;
       setData({ ...r, rows: r.packed ? unpackRows(r.packed) : (r.rows ?? []) });
@@ -600,6 +605,8 @@ function CreatorOrdersPage() {
     !owner.length &&
     !q.trim();
   const waitFull = !!partial && !defaultView;
+  // 遮罩：已有旧数据时重新读取（换日期 / 手动刷新）、或筛选后在等全量
+  const refreshing = (loading && !!data) || waitFull;
   const rows = React.useMemo(() => {
     const qq = q.trim().toLowerCase();
     if (waitFull) return [];
@@ -663,7 +670,11 @@ function CreatorOrdersPage() {
 
   const groups = React.useMemo(() => {
     const gs =
-      dim === "creator" ? crG : dim === "vid" ? vidSkuG : by(rows, (r) => `${r.site}|${r.spu}`, days);
+      dim === "creator"
+        ? crG
+        : dim === "vid"
+          ? vidSkuG
+          : by(rows, (r) => `${r.site}|${r.spu}`, days);
     const k = sort.k;
     const val = (g: Group): string | number =>
       k === "handle"
@@ -871,7 +882,8 @@ function CreatorOrdersPage() {
   const body: React.ReactNode[] = [];
   for (const g of groups.slice(cur * pageSize, (cur + 1) * pageSize)) {
     const r = g.rows[0];
-    const isHot = dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(vidKey(g.rows[0])) : false;
+    const isHot =
+      dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(vidKey(g.rows[0])) : false;
     const nV = new Set(g.rows.map((x) => x.vid)).size,
       nC = new Set(g.rows.map(creatorKey)).size;
     const hotCls = isHot ? "shadow-[inset_3px_0_0_#d9480f]" : "";
@@ -1181,96 +1193,117 @@ function CreatorOrdersPage() {
               </div>
             </div>
 
-            <section
-              aria-label="汇总"
-              className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8"
-            >
-              {kpi("g", money(tot.g))}
-              {kpi("o", f(tot.o))}
-              {kpi("c", money(tot.c))}
-              {kpi("roi", f(tot.roi, 2))}
-              {plain("CTR", pct(tot.ctr))}
-              {plain("CVR", pct(tot.cvr))}
-              {plain("CPA", f(tot.cpa, 2))}
-              {partial
-                ? plain("爆单", "—", "读取全部数据中…")
-                : plain(
-                    "爆单",
-                    String(hotC.size + hotV.size),
-                    `达人 ${hotC.size} · 素材 ${hotV.size}`,
-                  )}
-            </section>
-
-            {multi && <Chart tot={tot} days={days} pick={pick} />}
-
-            <section ref={tableRef} className="min-w-0 scroll-mt-0 rounded-lg border bg-card">
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[1560px] table-fixed border-collapse text-sm">
-                  <colgroup>
-                    {COLS.map((c) => (
-                      <col key={c[0]} style={{ width: c[3] }} />
-                    ))}
-                  </colgroup>
-                  <thead ref={theadRef}>
-                    <tr>
-                      {COLS.map(([n, k, num, , tip]) => (
-                        <th
-                          key={n}
-                          className={`border-b px-2.5 py-2 text-xs font-medium text-muted-foreground ${num ? "text-right" : "text-left"} ${k ? "cursor-pointer hover:text-foreground" : ""}`}
-                          onClick={
-                            k
-                              ? () => setSort((s) => ({ k, dir: s.k === k ? -s.dir : -1 }))
-                              : undefined
-                          }
-                        >
-                          {n}
-                          {tip && <Help text={tip} />}
-                          {sort.k === k ? (sort.dir < 0 ? " ↓" : " ↑") : ""}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {body.length ? (
-                      body
-                    ) : (
-                      <tr>
-                        <td colSpan={COLS.length} className="p-8 text-center text-muted-foreground">
-                          {loading ? "读取中…" : on.size ? "所选日期没有数据" : "未选站点"}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <div
-                ref={footRef}
-                className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs text-muted-foreground"
+            {/* 换日期 / 筛选后等数据期间：盖住旧数据，免得误以为数据没变（负责人 2026-12-03） */}
+            <div className="relative grid min-w-0 gap-3" aria-busy={refreshing}>
+              {refreshing && (
+                <div className="absolute inset-0 z-20 rounded-lg bg-background/70 backdrop-blur-[3px]">
+                  <div
+                    role="status"
+                    className="sticky top-1/3 flex items-center justify-center gap-2 py-16 text-base text-muted-foreground"
+                  >
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    刷新中…
+                  </div>
+                </div>
+              )}
+              <section
+                aria-label="汇总"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8"
               >
-                <span>{totalGroups} 行</span>
-                <span className="ml-auto flex items-center gap-1" aria-label="分页">
-                  <button
-                    type="button"
-                    disabled={cur === 0}
-                    onClick={() => goPage(cur - 1)}
-                    className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
-                  >
-                    ‹ 上一页
-                  </button>
-                  <span className="px-2 tabular-nums">
-                    第 {cur + 1} / {pages} 页
+                {kpi("g", money(tot.g))}
+                {kpi("o", f(tot.o))}
+                {kpi("c", money(tot.c))}
+                {kpi("roi", f(tot.roi, 2))}
+                {plain("CTR", pct(tot.ctr))}
+                {plain("CVR", pct(tot.cvr))}
+                {plain("CPA", f(tot.cpa, 2))}
+                {partial
+                  ? plain("爆单", "—", "读取全部数据中…")
+                  : plain(
+                      "爆单",
+                      String(hotC.size + hotV.size),
+                      `达人 ${hotC.size} · 素材 ${hotV.size}`,
+                    )}
+              </section>
+
+              {multi && <Chart tot={tot} days={days} pick={pick} />}
+
+              <section ref={tableRef} className="min-w-0 scroll-mt-0 rounded-lg border bg-card">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[1560px] table-fixed border-collapse text-sm">
+                    <colgroup>
+                      {COLS.map((c) => (
+                        <col key={c[0]} style={{ width: c[3] }} />
+                      ))}
+                    </colgroup>
+                    <thead ref={theadRef}>
+                      <tr>
+                        {COLS.map(([n, k, num, , tip]) => (
+                          <th
+                            key={n}
+                            className={`border-b px-2.5 py-2 text-xs font-medium text-muted-foreground ${num ? "text-right" : "text-left"} ${k ? "cursor-pointer hover:text-foreground" : ""}`}
+                            onClick={
+                              k
+                                ? () => setSort((s) => ({ k, dir: s.k === k ? -s.dir : -1 }))
+                                : undefined
+                            }
+                          >
+                            {n}
+                            {tip && <Help text={tip} />}
+                            {sort.k === k ? (sort.dir < 0 ? " ↓" : " ↑") : ""}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {body.length ? (
+                        body
+                      ) : (
+                        <tr>
+                          <td
+                            colSpan={COLS.length}
+                            className="p-8 text-center text-muted-foreground"
+                          >
+                            {loading || waitFull
+                              ? "读取中…"
+                              : on.size
+                                ? "所选日期没有数据"
+                                : "未选站点"}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div
+                  ref={footRef}
+                  className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <span>{totalGroups} 行</span>
+                  <span className="ml-auto flex items-center gap-1" aria-label="分页">
+                    <button
+                      type="button"
+                      disabled={cur === 0}
+                      onClick={() => goPage(cur - 1)}
+                      className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
+                    >
+                      ‹ 上一页
+                    </button>
+                    <span className="px-2 tabular-nums">
+                      第 {cur + 1} / {pages} 页
+                    </span>
+                    <button
+                      type="button"
+                      disabled={cur >= pages - 1 || (!!partial && cur >= loadedPages - 1)}
+                      onClick={() => goPage(cur + 1)}
+                      className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
+                    >
+                      下一页 ›
+                    </button>
                   </span>
-                  <button
-                    type="button"
-                    disabled={cur >= pages - 1 || (!!partial && cur >= loadedPages - 1)}
-                    onClick={() => goPage(cur + 1)}
-                    className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
-                  >
-                    下一页 ›
-                  </button>
-                </span>
-              </div>
-            </section>
+                </div>
+              </section>
+            </div>
           </>
         )}
 
