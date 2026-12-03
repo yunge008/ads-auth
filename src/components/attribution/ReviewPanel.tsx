@@ -45,6 +45,18 @@ type AliasVoteDetail =
   | { kind: "vs_registry"; vidEvidence: Vote; registryOwner: string }
   | { kind: "vs_existing_alias"; newVote: Vote; existingBd: string };
 
+/** 飞书动作结果 → 一句话；未知字段退回 JSON */
+function summarize(action: string, r: Record<string, unknown>): string {
+  const n = (k: string) => Number(r[k] ?? 0);
+  if (action === "write-reviews") {
+    if (!n("appended") && !n("updated")) return `飞书已是最新（待处理 ${n("pending")} · 人工判定 ${n("manual")}）`;
+    return `新增 ${n("appended")} 行 · 更新 ${n("updated")} 行（待处理 ${n("pending")} · 人工判定 ${n("manual")}）`;
+  }
+  if (action === "write-ownership") return `写入 ${n("rows")} 行`;
+  const { warnings: _w, ...rest } = r;
+  return JSON.stringify(rest);
+}
+
 /** 状态筛选：人工判定 = status RESOLVED（只有网页判定 / 读回飞书 / 导入判定会写 RESOLVED；manual_bd 空 = 人工选了按默认） */
 type StatusFilter = "PENDING" | "MANUAL" | "AUTO" | "STALE" | "ALL";
 const STATUS_FILTER_LABELS: Record<StatusFilter, string> = {
@@ -446,7 +458,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
     try {
       const r = await feishuAction<Record<string, unknown>>(action);
       const warnings = (r.warnings as string[] | undefined) ?? [];
-      toast.success(`${label}完成：${JSON.stringify({ ...r, warnings: undefined })}`);
+      toast.success(`${label}：${summarize(action, r)}`);
       for (const w of warnings) toast.warning(w);
       await load();
     } catch (e) {
@@ -489,7 +501,8 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
           <Help label="归因审查说明" text={[
             "一行 = 一条冲突；点行展开看候选归属与依据，再提交判定",
             "判定立即写库，并同步飞书「归因审查」表；人工判定优先级最高、不被自动覆盖",
-            "也可在飞书表 J/K 列填写 → 「读回飞书判定」",
+            "也可在飞书「归因审查」J/K 列填写 → 「读回审查表判定」",
+            "回写审查表 = 待处理 + 人工判定；按规则 / 已过时不写",
             "「按规则」= 规则已判，不计待处理：建联表优先 · 保护期 90 天 · 昵称优先 · 只认登记当天是站点负责人的人",
             "证据：登记日期 + VID，✓ = 登记当天是该站点负责人（没填登记日期按 VID 发布日）",
           ]} />
@@ -520,10 +533,10 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
           <span className="ml-auto inline-flex flex-wrap items-center gap-2">
             <ReviewExcelPanel reviews={visible} staffNames={staff} onApplied={load} />
             <Button size="sm" variant="outline" onClick={() => run("write-reviews", "回写审查表")} disabled={!!busy}>
-              <Upload className="h-4 w-4 mr-1.5" />回写飞书
+              <Upload className="h-4 w-4 mr-1.5" />回写审查表
             </Button>
             <Button size="sm" variant="outline" onClick={() => run("read-judgments", "读回人工判定")} disabled={!!busy}>
-              <Download className="h-4 w-4 mr-1.5" />读回飞书判定
+              <Download className="h-4 w-4 mr-1.5" />读回审查表判定
             </Button>
             <Button size="sm" variant="outline" onClick={() => run("write-ownership", "更新达人归因表")} disabled={!!busy}>
               <BookUser className="h-4 w-4 mr-1.5" />更新「达人归因表」

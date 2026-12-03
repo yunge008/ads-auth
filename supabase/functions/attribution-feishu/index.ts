@@ -68,8 +68,8 @@ function perfSpreadsheetToken(): string {
 }
 const SHEET_OWNERSHIP = "\u5f52\u56e0\u8bb0\u5f55";
 const PERF_SPREADSHEET_LABEL = "BD\u526a\u8f91\u5956\u91d1\u8868\u6d4b\u7b97"; // BD剪辑奖金表测算
-/** 达人归因表表头（A:H），sheet 新建为空时写入第 1 行 */
-const OWNERSHIP_HEADER = ["类型", "名称", "归一化键", "站点", "当前BD", "最后登记日期", "转移/证据", "交接提示"];
+/** 达人归因表表头（A:K），每次更新覆盖第 1 行 */
+const OWNERSHIP_HEADER = ["类型", "名称", "归一化键", "站点", "当前BD", "首次登记", "当前BD最后登记", "保护期至", "结论", "判定过程（90 天保护期，按登记日期）", "站点交接"];
 /** 归因审查表头（A:L），sheet 新建为空时写入第 1 行 */
 const REVIEWS_HEADER = ["审查ID", "类型", "主体", "候选BD", "默认处理", "证据摘要", "首次发现", "最近发现", "状态", "人工判定BD", "人工备注", "采纳标记"];
 /** 归档 sheet 的默认名，与 attribution-sync-creators 一致；实际用哪个名字由配置表 ARCHIVE 行决定。 */
@@ -600,59 +600,78 @@ Deno.serve(async (req) => {
 
     // ---------- 审查项追加 ----------
     if (action === "write-reviews") {
+      // 1203.537：写「待处理 + 人工判定」两类（按规则 AUTO / 已过时 STALE 不写，数量上千且无需人看）。
+      // 已在表里的行：DB 已人工判定而表里状态不是「已裁决」→ 更新 I:L；不在表里的追加。
       const { ss, sid } = await sheetOf("REVIEWS", SHEET_REVIEWS_NAME);
       await ensureHeader(token, ss, sid, REVIEWS_HEADER);
-      const existing = await readRange(token, ss, `${sid}!A2:A`);
-      const seen = new Set(existing.map((r) => cellText((r ?? [])[0])).filter(Boolean));
+      const existing = await readRange(token, ss, `${sid}!A2:L`);
+      const rowOf = new Map<string, { idx: number; status: string; bd: string }>();
+      existing.forEach((r, i) => {
+        const k = cellText((r ?? [])[0]);
+        if (k) rowOf.set(k, { idx: i + 2, status: cellText((r ?? [])[8]), bd: cellText((r ?? [])[9]) });
+      });
 
-      const open: Array<{
+      type Rv = {
         review_key: string;
         review_type: string;
         subject: string;
         detail: unknown;
         default_resolution: string | null;
+        manual_bd: string | null;
+        manual_note: string | null;
+        status: string;
         first_seen_at: string;
         last_seen_at: string;
-      }> = [];
-      {
-        let from = 0;
-        for (;;) {
-          const { data, error } = await db
-            .from("attribution_review")
-            .select("review_key, review_type, subject, detail, default_resolution, first_seen_at, last_seen_at")
-            .eq("status", "OPEN")
-            .range(from, from + 999);
-          if (error) throw new Error(error.message);
-          const rows = (data ?? []) as typeof open;
-          open.push(...rows);
-          if (rows.length < 1000) break;
-          from += 1000;
+      };
+      const all: Rv[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await db
+          .from("attribution_review")
+          .select("review_key, review_type, subject, detail, default_resolution, manual_bd, manual_note, status, first_seen_at, last_seen_at")
+          .in("status", ["OPEN", "RESOLVED"])
+          .order("id")
+          .range(from, from + 999);
+        if (error) throw new Error(error.message);
+        const rows = (data ?? []) as Rv[];
+        all.push(...rows);
+        if (rows.length < 1000) break;
+      }
+      // detail.auto = 规则已定（AUTO 状态未建时仍是 OPEN），不写
+      const pending = all.filter((r) => r.status === "OPEN" && !(r.detail as { auto?: boolean } | null)?.auto);
+      const manual = all.filter((r) => r.status === "RESOLVED");
+      const ijkl = (r: Rv) => r.status === "RESOLVED"
+        ? ["已裁决", r.manual_bd || "忽略", r.manual_note ?? "", "已采纳"]
+        : ["待处理", "", "", ""];
+
+      const appendRows: unknown[][] = [];
+      const updates: Array<{ range: string; values: unknown[][] }> = [];
+      for (const r of [...pending, ...manual]) {
+        const hit = rowOf.get(r.review_key);
+        if (!hit) {
+          appendRows.push([
+            r.review_key,
+            TYPE_LABELS[r.review_type] ?? r.review_type,
+            r.subject,
+            candidatesSummary(r.detail),
+            r.default_resolution ?? "",
+            JSON.stringify(r.detail ?? {}).slice(0, 480),
+            (r.first_seen_at ?? "").slice(0, 10),
+            (r.last_seen_at ?? "").slice(0, 10),
+            ...ijkl(r),
+          ]);
+        } else if (r.status === "RESOLVED" && (hit.status !== "已裁决" || hit.bd !== (r.manual_bd || "忽略"))) {
+          updates.push({ range: `${sid}!I${hit.idx}:L${hit.idx}`, values: [ijkl(r)] });
         }
       }
-      // detail.auto = 规则已定（AUTO 状态未建时仍是 OPEN），不写进飞书待判表
-      const fresh = open.filter((r) => !seen.has(r.review_key) && !(r.detail as { auto?: boolean } | null)?.auto);
-      const rows: unknown[][] = fresh.map((r) => {
-        const candidates = candidatesSummary(r.detail);
-        return [
-          r.review_key,
-          TYPE_LABELS[r.review_type] ?? r.review_type,
-          r.subject,
-          candidates,
-          r.default_resolution ?? "",
-          JSON.stringify(r.detail ?? {}).slice(0, 480),
-          (r.first_seen_at ?? "").slice(0, 10),
-          (r.last_seen_at ?? "").slice(0, 10),
-          "待处理",
-          "",
-          "",
-          "",
-        ];
+      for (let i = 0; i < updates.length; i += 100) await writeValues(token, ss, updates.slice(i, i + 100));
+      if (appendRows.length) await writeRowsAt(token, ss, sid, existing.length + 2, "L", appendRows);
+      return json({
+        appended: appendRows.length,
+        updated: updates.length,
+        pending: pending.length,
+        manual: manual.length,
+        spreadsheet: ss,
       });
-      if (rows.length) {
-        const start = existing.length + 2;
-        await writeRowsAt(token, ss, sid, start, "I", rows);
-      }
-      return json({ appended: rows.length, open_total: open.length });
     }
 
     // ---------- 读回人工判定 ----------
@@ -987,14 +1006,15 @@ Deno.serve(async (req) => {
 
     // ---------- 达人归因表镜像（覆盖写） ----------
     if (action === "write-ownership") {
+      // 1203.537：每行给出「结论 + 判定过程」，按登记时间线重放 90 天保护期（与 resolveOwnership 同口径）
       const { ss, sid } = await sheetOf("OWNERSHIP", SHEET_OWNERSHIP_NAME);
-      await ensureHeader(token, ss, sid, OWNERSHIP_HEADER);
+      type Ev = { bd: string; date: string | null; sheet?: string; row?: number | null };
       const [ownRows, aliasRows, hRows] = await Promise.all([
-        pageAll<{ key_type: string; match_key: string; display_name: string | null; country: string; owner_bd: string; owner_last_register_date: string | null; transfer_count: number }>(
-          (f, t) => db.from("creator_ownership").select("key_type, match_key, display_name, country, owner_bd, owner_last_register_date, transfer_count").range(f, t),
+        pageAll<{ key_type: string; match_key: string; display_name: string | null; country: string; owner_bd: string; first_register_date: string | null; owner_last_register_date: string | null; transfer_count: number; evidence: { timeline?: Ev[]; grabs?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean } | null }>(
+          (f, t) => db.from("creator_ownership").select("key_type, match_key, display_name, country, owner_bd, first_register_date, owner_last_register_date, transfer_count, evidence").order("id").range(f, t),
         ),
-        pageAll<{ alias_norm: string; alias_display: string | null; country: string; bd_name: string; source: string; evidence_vids: number }>(
-          (f, t) => db.from("creator_alias").select("alias_norm, alias_display, country, bd_name, source, evidence_vids").range(f, t),
+        pageAll<{ alias_norm: string; alias_display: string | null; country: string; bd_name: string; source: string; evidence_vids: number; evidence: { vids?: string[]; review_key?: string; note?: string } | null; decided_by: string | null }>(
+          (f, t) => db.from("creator_alias").select("alias_norm, alias_display, country, bd_name, source, evidence_vids, evidence, decided_by").order("id").range(f, t),
         ),
         pageAll<{ country: string; from_bd: string; to_bd: string; handover_date: string }>(
           (f, t) => db.from("site_handovers").select("country, from_bd, to_bd, handover_date").range(f, t),
@@ -1003,43 +1023,106 @@ Deno.serve(async (req) => {
       const handoverNote = (country: string, bd: string) =>
         hRows
           .filter((h) => h.country === country && (h.from_bd === bd || h.to_bd === bd))
-          .map((h) => `${h.handover_date} ${h.from_bd}→${h.to_bd}（发布在此日前归${h.from_bd}，之后归${h.to_bd}）`)
+          .map((h) => `${h.handover_date} ${h.from_bd}→${h.to_bd}`)
           .join(" | ");
+      const DAYS = 90;
+      const addD = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+      const diffD = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+      const md = (d: string) => d.slice(5);
+
+      /** 重放：返回 [结论, 判定过程] */
+      const explain = (ev: { timeline?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean } | null): [string, string] => {
+        const tl = (ev?.timeline ?? []).filter((e) => !!e.date).sort((a, b) => a.date!.localeCompare(b.date!));
+        if (!tl.length) return ["无登记证据", ""];
+        const steps: string[] = [];
+        let owner = tl[0].bd;
+        let last = tl[0].date!;
+        let runCount = 1; // 当前归属人的连续续登次数
+        let transfers = 0;
+        let grabs = 0;
+        const flushRun = () => {
+          if (runCount > 1) steps.push(`${owner} 续登 ${runCount - 1} 次，最后 ${last}`);
+          runCount = 0;
+        };
+        steps.push(`${tl[0].date} ${owner} 首次登记（${tl[0].sheet ?? ""}）`);
+        for (const e of tl.slice(1)) {
+          if (e.bd === owner) {
+            runCount++;
+            if (e.date! > last) last = e.date!;
+            continue;
+          }
+          const d = diffD(last, e.date!);
+          if (d >= DAYS) {
+            flushRun();
+            steps.push(`${e.date} ${e.bd} 登记：距 ${owner} 最后 ${md(last)} 已 ${d} 天 ≥${DAYS} → 转移给 ${e.bd}`);
+            owner = e.bd;
+            last = e.date!;
+            runCount = 1;
+            transfers++;
+          } else {
+            grabs++;
+            steps.push(`${e.date} ${e.bd} 登记：距 ${owner} 最后 ${md(last)} 仅 ${d} 天，保护至 ${addD(last, DAYS - 1)} → 不转移`);
+          }
+        }
+        flushRun();
+        const skipped = ev?.skippedNoDate?.length ?? 0;
+        if (skipped) steps.push(`无日期登记 ${skipped} 行不参与`);
+        if (ev?.ownerRecovered === false) steps.push(`${owner} 未回收素材 → 归因记「BD-账号（无素材）」`);
+        const verdict = [
+          transfers ? `转移 ${transfers} 次` : "首登即归属",
+          grabs ? `保护期内被抢登 ${grabs} 次（无效）` : "",
+        ].filter(Boolean).join("；");
+        return [verdict, steps.join("\n").slice(0, 2000)];
+      };
 
       const rows: unknown[][] = [];
       for (const o of ownRows) {
+        const [verdict, process] = explain(o.evidence);
         rows.push([
           o.key_type === "NICKNAME" ? "昵称" : "用户名",
           o.display_name ?? o.match_key,
           o.match_key,
           o.country,
           o.owner_bd,
+          o.first_register_date ?? "",
           o.owner_last_register_date ?? "",
-          o.transfer_count > 0 ? `转移${o.transfer_count}次` : "",
+          o.owner_last_register_date ? addD(o.owner_last_register_date, DAYS - 1) : "",
+          verdict,
+          process,
           handoverNote(o.country, o.owner_bd),
         ]);
       }
       for (const a of aliasRows) {
+        const manual = a.source === "MANUAL";
+        const vids = a.evidence?.vids ?? [];
+        const badName = /^\d*$/.test((a.bd_name ?? "").trim());
         rows.push([
-          a.source === "MANUAL" ? "别名-人工" : "别名-推断",
+          manual ? "别名-人工" : "别名-推断",
           a.alias_display ?? a.alias_norm,
           a.alias_norm,
           a.country,
           a.bd_name,
           "",
-          a.source === "MANUAL" ? "人工判定" : `证据VID×${a.evidence_vids}`,
+          "",
+          "",
+          manual ? "人工判定" : `VID 推断${badName ? "（⚠ BD 名无效，旧数据）" : ""}`,
+          manual
+            ? `审查 ${a.evidence?.review_key ?? ""} 人工判给 ${a.bd_name}${a.decided_by ? `（${a.decided_by}）` : ""}${a.evidence?.note ? `：${a.evidence.note}` : ""}`
+            : `该达人的 ${a.evidence_vids} 条素材 VID 登记在 ${a.bd_name} 名下：${vids.slice(0, 5).join("、")}${vids.length > 5 ? " 等" : ""}`,
           handoverNote(a.country, a.bd_name),
         ]);
       }
       rows.sort((x, y) => String(x[4]).localeCompare(String(y[4])) || String(x[1]).localeCompare(String(y[1])));
 
-      await writeRowsAt(token, ss, sid, 2, "H", rows);
-      // 清掉上次残留的多余行
+      // 表头每次覆盖（系统表，列会随版本调整）
+      await writeValues(token, ss, [{ range: `${sid}!A1:K1`, values: [OWNERSHIP_HEADER] }]);
+      await writeRowsAt(token, ss, sid, 2, "K", rows);
+      // 清掉上次残留的多余行（旧版只到 H/J 列，统一清到 K）
       const old = await readRange(token, ss, `${sid}!A2:A`);
       const leftover = old.length - rows.length;
       if (leftover > 0) {
-        const blanks = Array.from({ length: leftover }, () => ["", "", "", "", "", "", "", ""]);
-        await writeRowsAt(token, ss, sid, 2 + rows.length, "H", blanks);
+        const blanks = Array.from({ length: leftover }, () => Array(11).fill(""));
+        await writeRowsAt(token, ss, sid, 2 + rows.length, "K", blanks);
       }
       return json({ rows: rows.length, spreadsheet: ss });
     }
