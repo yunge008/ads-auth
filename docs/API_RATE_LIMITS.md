@@ -148,7 +148,7 @@
 |---|---|---|---|---|
 | `creator-orders-step` | 每 5 分钟（每次 ≤25s） | — | BC report / campaign；Shop analytics 视频 | BC 应用桶；Shop 各店 |
 | `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在本小时日常同步做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
-| `gmv-max-monitor` | 每小时 :17/:47 开一轮，:22/:27/:52/:57 续跑（每次 ≤25s） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
+| `gmv-max-monitor` | 每小时 :47 开一轮，:52/:57 续跑（每次 ≤25s；1203.479 起每小时 1 份，快照数据读 co_daily，不再调报表，只剩组列表 / 组 info / 时区 / 商品详情） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
 | `tts-daily-sync` | 22:40/22:52（每次 ≤8 分钟；1203.478 起每天 1 轮） | 新加坡 06:40–07:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |

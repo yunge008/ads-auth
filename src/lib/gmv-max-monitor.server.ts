@@ -97,12 +97,11 @@ const addDays = (d: string, n: number) =>
   new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 
 /** 本轮时刻：最近一个 :17 或 :47（UTC 分钟，新加坡与 UTC 差整小时，分钟相同） */
+/** 快照时刻：每小时 :47 一份（1203.479 负责人定：改为每小时，数据取自达人出单该小时的同步，:47 时一般已同步完） */
 export function currentSlot(t = Date.now()): string {
   const d = new Date(t);
-  const m = d.getUTCMinutes();
-  const base = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours()));
-  let s = base.getTime() + (m >= 47 ? 47 : m >= 17 ? 17 : -13) * 60_000;
-  if (s > t) s -= 30 * 60_000;
+  let s = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours()) + 47 * 60_000;
+  if (s > t) s -= 3600_000;
   return new Date(s).toISOString();
 }
 
@@ -243,9 +242,41 @@ async function stepCampaigns(db: SupabaseClient, adv: Adv, token: string, deadli
   return { campaigns: list.length, info: done, info_pending: stale.length - done };
 }
 
-/** 当天（广告户时区）截至此刻的 组 × 商品 × 素材 累计。写法同达人出单 fetchAdvDay，只是保留组 ID。 */
+/** 当天（广告户时区）截至此刻的 组 × 商品 × 素材 累计。
+ *  1203.479（负责人定）：优先直接读达人出单每小时同步的 co_daily（同一份 BC 报表，带组 id），不再自己调报表；
+ *  co_daily 里还没有该户当天带组 id 的数据（列未建 / 本小时还没同步到）时，才退回自己调报表（原写法）。 */
 async function stepIntraday(db: SupabaseClient, adv: Adv, token: string, slot: string, tz: string) {
   const { day, time } = localParts(tz, Date.parse(slot));
+  {
+    const fromCo: { cid: string; spu: string; vid: string; cost: number; gmv: number; orders: number }[] = [];
+    let ok = true;
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db
+        .from("co_daily")
+        .select("campaign_id::text,spu::text,vid::text,cost_c,gmv_c,orders")
+        .eq("advertiser_id", adv.advertiser_id)
+        .eq("stat_date", day)
+        .not("campaign_id", "is", null)
+        .order("vid")
+        .order("spu")
+        .range(from, from + 999);
+      if (error) { ok = false; break; }
+      for (const r of (data ?? []) as { campaign_id: string; spu: string; vid: string; cost_c: number; gmv_c: number; orders: number }[])
+        fromCo.push({ cid: r.campaign_id, spu: r.spu, vid: r.vid, cost: r.cost_c, gmv: r.gmv_c, orders: r.orders });
+      if (!data || data.length < 1000) break;
+    }
+    if (ok && fromCo.length) {
+      await db.from("gmm_intraday").delete().eq("snap_at", slot).eq("advertiser_id", adv.advertiser_id);
+      for (const part of chunk(fromCo, 1000)) {
+        const { error } = await db.from("gmm_intraday").insert(
+          part.map((x) => ({ snap_at: slot, advertiser_id: adv.advertiser_id, local_day: day, campaign_id: x.cid, vid: x.vid, spu: x.spu, cost_c: x.cost, gmv_c: x.gmv, orders: x.orders })),
+        );
+        if (error) throw new Error(error.message);
+      }
+      await db.from("gmm_snap").upsert({ snap_at: slot, advertiser_id: adv.advertiser_id, local_day: day, local_time: time, rows: fromCo.length, error: null });
+      return { local: `${day} ${time}`, rows: fromCo.length, source: "co_daily" };
+    }
+  }
   const { data: cs } = await db
     .from("gmm_campaign")
     .select("campaign_id::text")

@@ -298,6 +298,27 @@ export async function syncAll(
       .filter((day) => opts.backfill || activeOn.has(`${adv.advertiser_id}|${day}`))
       .map((day) => ({ adv, day })),
   );
+  // 监控规则改读 co_daily（1203.479）：监控站点的户按「广告户时区的今天」每小时也要刷
+  // （如 MX 比新加坡晚 14 小时，新加坡上午时 MX 的今天 = 新加坡昨天，原本只每 6 小时刷一次）
+  if (!opts.backfill && !opts.only) {
+    const { data: gs } = await db.from("gmm_settings").select("countries").eq("id", 1).maybeSingle();
+    const mc = new Set(((gs?.countries as string[] | null) ?? []).map(String));
+    if (mc.size) {
+      const { data: tzs } = await db.from("gmm_adv").select("advertiser_id::text,timezone");
+      const tzOf = new Map(((tzs ?? []) as { advertiser_id: string; timezone: string | null }[]).map((r) => [r.advertiser_id, r.timezone]));
+      for (const adv of advs) {
+        const tz = tzOf.get(adv.advertiser_id);
+        if (!mc.has(adv.country) || !tz || !all.find((a) => a.advertiser_id === adv.advertiser_id)?.active) continue;
+        let local = "";
+        try {
+          local = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+        } catch {
+          continue;
+        }
+        if (!units.some((u) => u.adv.advertiser_id === adv.advertiser_id && u.day === local)) units.push({ adv, day: local });
+      }
+    }
+  }
   const deadAdv = new Set<string>(); // 回补时取不到组列表（无授权 / 已删）的户，本次请求内跳过它其余日期
   const report: { advertiser: string; day: string; rows?: number; error?: string }[] = [];
   const campCache = new Map<string, { token: string; campaigns: string[] }>();
