@@ -664,26 +664,28 @@ function ConnectionStatsPage() {
               </div>
             </div>
             <div
-              className="grid gap-x-2 gap-y-0.5 min-w-0 flex-1 content-center"
-              style={{ gridTemplateColumns: countryPieItems.length > 6 ? "1fr 1fr" : "1fr" }}
+              className="grid gap-x-3 gap-y-1 min-w-0 flex-1 content-center justify-center text-[12.5px]"
+              style={{ gridTemplateColumns: `repeat(${countryPieItems.length > 6 ? 2 : 1}, 10px auto auto auto)` }}
             >
               {countryPieItems.map((it) => (
-                <div key={it.country}
-                  className="grid items-center gap-x-1 text-[10.5px] px-1 py-0.5 rounded cursor-pointer min-w-0 w-fit"
+                <button type="button" key={it.country}
+                  aria-pressed={pieCountryDrill === it.country}
+                  className="grid items-center px-1 py-0.5 rounded cursor-pointer text-left"
                   style={{
-                    gridTemplateColumns: "8px auto auto auto",
+                    gridColumn: "span 4",
+                    gridTemplateColumns: "subgrid",
                     background: pieCountryDrill === it.country ? "rgba(0,0,0,.06)" : "transparent",
                     fontWeight: pieCountryDrill === it.country ? 600 : 400,
                   }}
                   onClick={() => setPieCountryDrill((p) => (p === it.country ? null : it.country))}
                 >
-                  <span className="w-2 h-2 rounded-sm" style={{ background: countryColor(it.country) }} />
-                  <span className="truncate max-w-[60px]">{it.country}</span>
-                  <span className="text-right font-mono text-muted-foreground">{fmtNum(it.count)}</span>
-                  <span className="text-right font-mono">{fmtPct(countryPieTotal ? it.count / countryPieTotal : null)}</span>
-                </div>
+                  <span className="w-2.5 h-2.5 rounded-sm" style={{ background: countryColor(it.country) }} />
+                  <span className="whitespace-nowrap">{it.country}</span>
+                  <span className="text-right font-mono tabular-nums">{fmtPct(countryPieTotal ? it.count / countryPieTotal : null)}</span>
+                  <span className="text-right font-mono tabular-nums text-muted-foreground">{fmtNum(it.count)}</span>
+                </button>
               ))}
-              {!countryPieItems.length && <div className="text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>}
+              {!countryPieItems.length && <div className="col-span-full text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>}
             </div>
           </CardContent>
         </Card>
@@ -710,16 +712,21 @@ function ConnectionStatsPage() {
                 <div className="font-mono text-lg font-semibold">{fmtNum(tierTotal)}</div>
               </div>
             </div>
-            <div className="grid gap-x-1.5 gap-y-1 min-w-0 text-[10.5px] w-fit" style={{ gridTemplateColumns: "8px auto auto auto auto" }}>
+            <div className="grid gap-x-3 gap-y-1 min-w-0 flex-1 content-center justify-center items-center text-[12.5px]" style={{ gridTemplateColumns: "10px auto auto auto auto auto" }}>
+              <span /><span />
+              <span className="text-right text-[11px] text-muted-foreground">其他</span>
+              <span className="text-right text-[11px] text-muted-foreground">MX</span>
+              <span /><span />
               {tierSource.map((it) => {
                 const th = data?.fan_tier_pie.thresholds[it.tier];
                 return (
                   <React.Fragment key={it.tier}>
-                    <span className="w-2 h-2 rounded-sm self-center" style={{ background: TIER_COLOR[it.tier] }} />
+                    <span className="w-2.5 h-2.5 rounded-sm" style={{ background: TIER_COLOR[it.tier] }} />
                     <span className="font-semibold whitespace-nowrap">{it.tier}</span>
-                    <span className="font-mono text-[9.5px] text-muted-foreground truncate">{th ? `其他${th.其他}·MX${th.MX}` : ""}</span>
-                    <span className="text-right font-mono">{fmtPct(tierTotal ? it.count / tierTotal : null)}</span>
-                    <span className="text-right font-mono text-muted-foreground whitespace-nowrap">{it.count}人</span>
+                    <span className="text-right font-mono tabular-nums text-[11.5px] text-muted-foreground whitespace-nowrap">{th?.其他 ?? ""}</span>
+                    <span className="text-right font-mono tabular-nums text-[11.5px] text-muted-foreground whitespace-nowrap">{th?.MX ?? ""}</span>
+                    <span className="text-right font-mono tabular-nums">{fmtPct(tierTotal ? it.count / tierTotal : null)}</span>
+                    <span className="text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">{fmtNum(it.count)}</span>
                   </React.Fragment>
                 );
               })}
