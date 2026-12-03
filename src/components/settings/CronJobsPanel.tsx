@@ -19,7 +19,23 @@ type Job = {
   last_message: string | null;
   runs_48h: number;
   fails_48h: number;
+  logged?: boolean;
+  http?: { at: string; status: number | null; timed_out: boolean | null; error: string | null; content: string | null; expired: boolean } | null;
+  http_fails_48h?: number;
 };
+
+/** 接口返回摘要：JSON 里有 error 就显示 error，否则 ok + 耗时 / 进度等少量字段 */
+function summarize(content: string | null): { ok: boolean | null; text: string } {
+  if (!content) return { ok: null, text: "" };
+  try {
+    const j = JSON.parse(content) as Record<string, unknown>;
+    if (j.error) return { ok: false, text: String(j.error) };
+    const keys = Object.entries(j).filter(([k, v]) => k !== "ok" && v != null && typeof v !== "object").slice(0, 4);
+    return { ok: j.ok === false ? false : true, text: keys.map(([k, v]) => `${k}=${v}`).join(" · ") };
+  } catch {
+    return { ok: null, text: content.slice(0, 200) };
+  }
+}
 
 /** 任务说明（未列出的按调用地址显示） */
 const DESC: Record<string, string> = {
@@ -126,7 +142,7 @@ export function CronJobsPanel() {
       <div className="rounded-lg border">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">定时任务</span>
-          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "上次运行 / 日志 = 数据库定时器记录（cron.job_run_details）", "定时器只发起调用：「成功」= 请求已发出；后台任务（如归因快照）本身成败看对应页面", "近 48 小时：运行次数 / 失败次数"]} />
+          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "log = 接口实际返回：HTTP 状态 + 返回内容摘要（报错时显示报错）", "接口返回只保留约 6 小时，更早的只显示「已发出」", "未启动 = 定时器没能发起调用（多为数据库太忙）；接口失败 = 返回 4xx/5xx、超时或 ok=false", "后台任务（如归因快照）本身跑完与否看对应页面"]} />
           <Button size="sm" variant="outline" className="ml-auto h-7" onClick={load} disabled={loading} aria-label="刷新">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>
@@ -163,12 +179,32 @@ export function CronJobsPanel() {
                         {fmtTime(j.last_start)}
                         {j.last_start && j.last_end && <div className="text-[11px] text-muted-foreground">用时 {((Date.parse(j.last_end) - Date.parse(j.last_start)) / 1000).toFixed(1)}s</div>}
                       </td>
-                      <td className="max-w-[28rem]">
-                        <span className={ok ? "text-emerald-700 dark:text-emerald-400" : j.last_status ? "text-destructive" : "text-muted-foreground"}>
-                          {j.last_status ?? "—"}
-                        </span>
-                        <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">48h {j.runs_48h} 次{j.fails_48h ? ` · 失败 ${j.fails_48h}` : ""}</span>
-                        {j.last_message && <div className="truncate font-mono text-[11px] text-muted-foreground" title={j.last_message}>{j.last_message}</div>}
+                      <td className="max-w-[30rem]">
+                        {j.http && !j.http.expired ? (() => {
+                          const sm = summarize(j.http.content);
+                          const bad = j.http.timed_out || !!j.http.error || (j.http.status ?? 0) >= 400 || sm.ok === false;
+                          return (
+                            <>
+                              <span className={bad ? "text-destructive" : "text-emerald-700 dark:text-emerald-400"}>
+                                {j.http.timed_out ? "超时" : j.http.error ? "请求失败" : `HTTP ${j.http.status}`}{sm.ok === false ? " · 报错" : ""}
+                              </span>
+                              <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">48h {j.runs_48h} 次{j.fails_48h ? ` · 未启动 ${j.fails_48h}` : ""}{j.http_fails_48h ? ` · 接口失败 ${j.http_fails_48h}` : ""}</span>
+                              <div className={`truncate font-mono text-[11px] ${bad ? "text-destructive" : "text-muted-foreground"}`} title={j.http.error ?? j.http.content ?? ""}>
+                                {j.http.error ?? sm.text ?? ""}
+                              </div>
+                            </>
+                          );
+                        })() : (
+                          <>
+                            <span className={ok ? "text-emerald-700 dark:text-emerald-400" : j.last_status ? "text-destructive" : "text-muted-foreground"}>
+                              {ok ? "已发出" : j.last_status ?? "—"}
+                            </span>
+                            <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">48h {j.runs_48h} 次{j.fails_48h ? ` · 未启动 ${j.fails_48h}` : ""}</span>
+                            <div className="truncate text-[11px] text-muted-foreground" title={j.last_message ?? ""}>
+                              {!j.logged ? "未接调用记录（命令不是单条 net.http_post，或未跑 migration 20261203200000）" : j.http?.expired ? "接口返回已过期（只保留约 6 小时）" : (j.last_message ?? "")}
+                            </div>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
