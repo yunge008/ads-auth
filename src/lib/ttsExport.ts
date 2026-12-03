@@ -15,6 +15,8 @@ type Chunk = {
   errors: string[];
 };
 export type ExportProgress = (msg: string) => void;
+/** 多店导出按站点回报：state 缺省 = 进行中 */
+export type SiteProgress = (site: string, msg: string, state?: "run" | "done" | "err") => void;
 export type ExportSummary = { files: string[]; rows: number; errors: string[]; notes: string[] };
 
 /** 循环调用直到 next_cursor 为空；收集全部行、首片 meta、错误 */
@@ -127,18 +129,17 @@ export async function runPool<T>(items: T[], n: number, fn: (item: T) => Promise
 
 /** 最新商品：后台「批量编辑-全部信息」模板格式（前 5 行表头，第 6 行起数据），最右加「活动价」。
  *  多个店铺时合并成一个文件，最左加「站点」列；属性列取各店并集；单店失败不影响其他店 */
-async function exportProducts(shops: Array<{ shop_id: string; region: string; activityId: string }>, onProgress?: ExportProgress): Promise<ExportSummary> {
+async function exportProducts(shops: Array<{ shop_id: string; region: string; activityId: string }>, onProgress?: SiteProgress): Promise<ExportSummary> {
   const s: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
   const multi = shops.length > 1;
   let fixedKeys: string[] = [], fixedLabels: string[] = [];
   const attrNames: Record<string, string> = {};
   const parts: Array<{ region: string; rows: Cell[][]; nFixed: number }> = [];
-  const prog = new Map<string, string>();
   await runPool(shops, SHOP_CONCURRENCY, async (shop) => {
-    const tag = multi ? `${shop.region} ` : "";
-    const report: ExportProgress = (m) => { prog.set(shop.region, m); onProgress?.([...prog.values()].join(" ｜ ")); };
+    const report: ExportProgress = (m) => onProgress?.(shop.region, m);
+    let failed = false;
     try {
-      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, report, `${tag}商品：`);
+      const r = await runAll({ kind: "products", shop_id: shop.shop_id, activity_id: shop.activityId, status: "ALL" }, report, "");
       const nFixed = r.columns.indexOf("__attrs");
       fixedKeys = r.columns.slice(0, nFixed);
       fixedLabels = (r.meta.fixed_labels as string[] | undefined) ?? fixedKeys;
@@ -148,10 +149,12 @@ async function exportProducts(shops: Array<{ shop_id: string; region: string; ac
       s.errors.push(...r.errors.map((e) => (multi ? `${shop.region}: ${e}` : e)));
       s.notes.push(`${multi ? `${shop.region} ` : ""}活动 ${String(r.meta.activity_id || "（未填）")}「${String(r.meta.activity_title ?? "")}」含 ${String(r.meta.activity_sku_count ?? 0)} 个 SKU 价格；本次 ${r.rows.length} 个 SKU 中 ${withPrice} 个匹配到活动价`);
     } catch (e) {
+      failed = true;
+      onProgress?.(shop.region, `失败：${(e as Error).message}`, "err");
       if (!multi) throw e;
       s.errors.push(`${shop.region}: 整店失败 ${(e as Error).message}`);
     }
-    prog.set(shop.region, `${shop.region} 完成`);
+    if (!failed) onProgress?.(shop.region, "完成", "done");
   });
   parts.sort((a, b) => shops.findIndex((x) => x.region === a.region) - shops.findIndex((x) => x.region === b.region));
   const attrKeys = Object.keys(attrNames).sort().map((id) => `product_property/${id}`);
@@ -200,7 +203,7 @@ async function exportAffiliate(shop: { shop_id: string; region: string }, months
 /** 商品信息（当前最新，不分时间）：多店合并一个文件，加「站点」列 */
 export function runTtsProductsExport(
   shops: Array<{ shop_id: string; region: string; activityId: string }>,
-  onProgress?: ExportProgress,
+  onProgress?: SiteProgress,
 ): Promise<ExportSummary> {
   return exportProducts(shops, onProgress);
 }

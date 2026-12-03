@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Help } from "@/components/reviews/shared";
 import { ttsApi } from "@/lib/ttsApi";
 import { invokeFn } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
 import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, type ExportSummary } from "@/lib/ttsExport";
 
@@ -92,7 +93,8 @@ function TtsExportPage() {
   const [months, setMonths] = React.useState<Set<string>>(() => new Set([recentMonths()[1]]));
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
   const [busy, setBusy] = React.useState<RunKey | null>(null);
-  const [progress, setProgress] = React.useState("");
+  type SiteState = { msg: string; state: "wait" | "run" | "done" | "err" };
+  const [progress, setProgress] = React.useState<Array<[string, SiteState]>>([]);
   const [output, setOutput] = React.useState("");
   const chips = React.useMemo(recentMonths, []);
 
@@ -146,25 +148,27 @@ function TtsExportPage() {
     if (!sel.length) { toast.error("请先选择店铺"); return; }
     if (kind !== "products" && !months.size) { toast.error("请先选择月份"); return; }
     setBusy(kind);
-    setProgress("开始…");
+    // 每个已选站点一格，开始即全部显示「排队」，各自更新；结束后保留最终状态到下次导出
+    setProgress(sel.map((s) => [s.site, { msg: "排队", state: "wait" }]));
+    const report = (site: string, msg: string, state: SiteState["state"] = "run") =>
+      setProgress((cur) => cur.map(([k, v]) => [k, k === site ? { msg, state } : v]));
     const all: ExportSummary = { files: [], rows: 0, errors: [], notes: [] };
     try {
       if (kind === "products") {
-        Object.assign(all, await runTtsProductsExport(sel.map((s) => ({ shop_id: s.shop_id, region: s.site, activityId: activityIds[s.shop_id] ?? "" })), setProgress));
+        Object.assign(all, await runTtsProductsExport(sel.map((s) => ({ shop_id: s.shop_id, region: s.site, activityId: activityIds[s.shop_id] ?? "" })), report));
       } else {
-        const prog = new Map<string, string>();
         await runPool(sel, SHOP_CONCURRENCY, async (s) => {
-          const tag = sel.length > 1 ? `${s.site} ` : "";
-          const report = (m: string) => { prog.set(s.site, tag + m); setProgress([...prog.values()].join(" ｜ ")); };
+          report(s.site, "开始…");
           try {
-            const r = await runTtsMonthlyExport(kind, { shop_id: s.shop_id, region: s.site }, sortedMonths, report);
+            const r = await runTtsMonthlyExport(kind, { shop_id: s.shop_id, region: s.site }, sortedMonths, (m) => report(s.site, m));
             all.files.push(...r.files); all.rows += r.rows;
             all.errors.push(...r.errors.map((e) => `${s.site} ${e}`));
             for (const n of r.notes) if (!all.notes.includes(n)) all.notes.push(n);
+            report(s.site, r.errors.length ? `完成，${r.errors.length} 处错误 · ${r.rows.toLocaleString()} 行` : `完成 · ${r.rows.toLocaleString()} 行`, r.errors.length ? "err" : "done");
           } catch (e) {
             all.errors.push(`${s.site} 整店失败：${(e as Error).message}`);
+            report(s.site, `失败：${(e as Error).message}`, "err");
           }
-          prog.set(s.site, `${s.site} 完成`);
         });
       }
       setOutput(JSON.stringify({ kind, shops: sel.map((s) => s.site), months: kind === "products" ? undefined : sortedMonths, complete: all.errors.length === 0, ...all }, null, 2));
@@ -177,7 +181,7 @@ function TtsExportPage() {
       toast.error(`导出失败：${msg}`);
     } finally {
       setBusy(null);
-      setProgress("");
+      setProgress((cur) => cur.map(([k, v]) => [k, v.state === "wait" || v.state === "run" ? { msg: "未完成", state: "err" } : v]));
     }
   };
 
@@ -246,7 +250,20 @@ function TtsExportPage() {
           </CardContent>
         </Card>
 
-        {progress && <p className="text-xs text-muted-foreground">{progress}</p>}
+        {progress.length > 0 && (
+          <ul aria-label="各站点导出进度" className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(13rem,1fr))]">
+            {progress.map(([site, p]) => (
+              <li key={site} className={cn("rounded-md border px-3 py-2 text-xs",
+                p.state === "done" && "border-emerald-300 bg-emerald-50 text-emerald-800",
+                p.state === "err" && "border-red-300 bg-red-50 text-red-800",
+                p.state === "run" && "border-primary/40 bg-primary/5",
+                p.state === "wait" && "text-muted-foreground")}>
+                <div className="font-medium">{site}</div>
+                <div className="break-words" aria-live="polite">{p.msg}</div>
+              </li>
+            ))}
+          </ul>
+        )}
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
