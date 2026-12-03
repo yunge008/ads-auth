@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
 
-2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.525，部署时 HEAD `5ded926`，改动在 `supabase/functions/tts-export/index.ts`），source_sha256 `33f873b6`；不带口令 POST（body 带 `kind=activity_get`）返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.524 的商品导出对齐后台表（SKU 级重量、单 SKU 默认变体、货到付款留空、去掉起拍价与商品属性列）已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
+2026-12-03 核验：`tts-export` 已按 main 提交 `5ded926` 重新部署（1203.526，改动在 `supabase/functions/tts-export/index.ts`），source_sha256 `33f873b6`；不带口令 POST（body 带 `kind=activity_get`）返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.524 的商品导出对齐后台表（SKU 级重量、单 SKU 默认变体、货到付款留空、去掉起拍价与商品属性列）已上线。⚠️ main 随后又前进到 `e64e57a`（1203.525 撤回服务器存储、去掉 tts-export 的 runs_*/file_* 分支），该版源码**尚未部署**。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.522，部署时 HEAD `2d053c8`，改动在 `supabase/functions/tts-export/index.ts`：新增 `kind=activity_get` / `activity_set`），source_sha256 `a6ffae9f`；不带口令 POST（body 带 `kind=activity_get`）返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.520 的折扣活动 ID 存库已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.519，部署时 HEAD `bcb30b5`，改动在 `supabase/functions/tts-export/index.ts`），source_sha256 `1fe0ca9b`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.518 的订单退货口径（全部申请计入，与后台一致）已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`tts-export` 已按 main 最新提交重新部署（1203.517，部署时 HEAD `9d051d8`，含 `_shared/tts.ts` 按店铺分别计限速），source_sha256 `d8f95dbc`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.516 的多店并行导出已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
