@@ -599,7 +599,8 @@ Deno.serve(async (req) => {
           from += 1000;
         }
       }
-      const fresh = open.filter((r) => !seen.has(r.review_key));
+      // detail.auto = 规则已定（AUTO 状态未建时仍是 OPEN），不写进飞书待判表
+      const fresh = open.filter((r) => !seen.has(r.review_key) && !(r.detail as { auto?: boolean } | null)?.auto);
       const rows: unknown[][] = fresh.map((r) => {
         const candidates = candidatesSummary(r.detail);
         return [

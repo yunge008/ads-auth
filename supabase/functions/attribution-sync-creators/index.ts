@@ -531,7 +531,8 @@ Deno.serve(async (req) => {
             handleLastDate: h.ownerLastDate,
             handleDisplay: h.displayName,
           },
-          defaultResolution: `匹配时昵称归属优先，默认归 ${n.ownerBd}`,
+          defaultResolution: `匹配时昵称归属优先，归 ${n.ownerBd}`,
+          auto: true,
         });
       }
     }

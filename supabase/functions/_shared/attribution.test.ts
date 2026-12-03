@@ -865,3 +865,110 @@ Deno.test("回收日期：没填登记日期用发样日期，但不早于 VID �
   assertEquals(recoveryDate(null, null, "123"), null);
   assertEquals(recoveryDate(null, "2026-03-01", "123"), "2026-03-01");
 });
+
+// ---------- 2026-12-03：多人证据 / VID 双登记按「登记当天是否站点负责人」自动判（负责人口径，变更） ----------
+import { handoverChainHead } from "./attribution.ts";
+
+/** 同一昵称两条 VID：李汝华 05-01 登记、何莎莎 06-01 登记，另有一行无 VID */
+function multiRows() {
+  return [
+    row({ key: "a", vid: "7400000000000000001" }),
+    row({ key: "b", vid: "7400000000000000002" }),
+    row({ key: "c", vid: "" }),
+  ];
+}
+function multiRegs(d1 = "2026-05-01", d2 = "2026-06-01", s1 = "李汝华", s2 = "何莎莎") {
+  return new Map([
+    ["7400000000000000001", [{ staff: s1, role: "BD" as const, registerDate: d1, country: "PH" }]],
+    ["7400000000000000002", [{ staff: s2, role: "BD" as const, registerDate: d2, country: "PH" }]],
+  ]);
+}
+const perms = (list: Array<[string, string, string | null]>) =>
+  new Map([["PH", list.map(([staff, start, end]) => ({ staff, country: "PH", start, end }))]]);
+const aliasReview = (reviews: { type: string; detail: unknown; auto?: boolean }[]) =>
+  reviews.find((r) => r.type === "ALIAS_VOTE_CONFLICT") as { detail: { rule: string; chosen: string | null }; auto?: boolean };
+
+Deno.test("多人证据：登记时都不是站点负责人 → 不归任何人、不等人判；库里旧别名也不用", () => {
+  const norm = normalizeName("王姐好物");
+  const vidAlias = new Map([[identityKey("PH", norm), { bd: "李汝华", country: "PH" }]]);
+  const { rows, reviews, newAliases } = attributeRows(multiRows(), ctx({ vidRegs: multiRegs(), vidAlias, sitePermissions: new Map() }));
+  const r = aliasReview(reviews);
+  assertEquals([r.detail.rule, r.auto], ["NO_SITE_OWNER", true]);
+  assertEquals(newAliases.length, 0);
+  assertEquals(rows.find((x) => x.key === "c")!.bucket, "UNMATCHED");
+  // VID 行照常归登记人
+  assertEquals(rows.find((x) => x.key === "a")!.staff, "李汝华");
+});
+
+Deno.test("多人证据：只有一人登记时是站点负责人（之后不负责也算）→ 别名归他", () => {
+  const { rows, reviews, newAliases } = attributeRows(
+    multiRows(),
+    ctx({ vidRegs: multiRegs(), sitePermissions: perms([["何莎莎", "2026-05-15", "2026-07-31"]]) }),
+  );
+  const r = aliasReview(reviews);
+  assertEquals([r.detail.rule, r.detail.chosen, r.auto], ["ONE_SITE_OWNER", "何莎莎", true]);
+  assertEquals(newAliases.map((a) => a.bd), ["何莎莎"]);
+  assertEquals(rows.find((x) => x.key === "c")!.staff, "何莎莎");
+});
+
+Deno.test("多人证据：前后任交接链 → 别名归前任，按发布时间分段", () => {
+  const norm = normalizeName("王姐好物");
+  const ctx0 = ctx({
+    vidRegs: multiRegs("2026-05-01", "2026-07-20", "阿木", "李汝华"),
+    sitePermissions: perms([["阿木", "2024-01-01", "2026-06-30"], ["李汝华", "2026-07-01", null]]),
+    handovers: new Map([["PH", HANDOVER]]),
+    creatorActions: actions([["阿木", ["2026-05-01"]], ["李汝华", ["2026-07-20"]]], norm),
+  });
+  const r = aliasReview(attributeRows(multiRows(), ctx0).reviews);
+  assertEquals([r.detail.rule, r.detail.chosen, r.auto], ["HANDOVER_CHAIN", "阿木", true]);
+  const after = attributeRows([...multiRows().slice(0, 2), row({ key: "c", vid: "", postedAt: "2026-08-01T00:00:00Z" })], ctx0).rows;
+  assertEquals(after.find((x) => x.key === "c")!.staff, "李汝华");
+  const before = attributeRows([...multiRows().slice(0, 2), row({ key: "c", vid: "", postedAt: "2026-06-01T00:00:00Z" })], ctx0).rows;
+  assertEquals(before.find((x) => x.key === "c")!.staff, "阿木");
+});
+
+Deno.test("多人证据：同期都是负责人且非交接 → 仍等人判", () => {
+  const { reviews, newAliases } = attributeRows(
+    multiRows(),
+    ctx({ vidRegs: multiRegs(), sitePermissions: perms([["李汝华", "2026-01-01", null], ["何莎莎", "2026-01-01", null]]) }),
+  );
+  const r = aliasReview(reviews);
+  assertEquals([r.detail.rule, r.auto], ["MULTI_SITE_OWNER", false]);
+  assertEquals(newAliases.length, 0);
+});
+
+Deno.test("多人证据：建联表已有归属 → 按建联表，不等人判", () => {
+  const norm = normalizeName("王姐好物");
+  const ownership = new Map([[identityKey("PH", norm), { bd: "林乐欣", keyType: "NICKNAME" as const, country: "PH" }]]);
+  const { rows, reviews } = attributeRows(multiRows(), ctx({ vidRegs: multiRegs(), ownership }));
+  const r = aliasReview(reviews);
+  assertEquals([r.detail.rule, r.auto], ["REGISTRY", true]);
+  assertEquals(rows.find((x) => x.key === "c")!.staff, "林乐欣");
+});
+
+Deno.test("多人证据：人工判过忽略 → 规则想归人也不归", () => {
+  const scoped = identityKey("PH", normalizeName("王姐好物"));
+  const { rows, reviews } = attributeRows(
+    multiRows(),
+    ctx({ vidRegs: multiRegs(), sitePermissions: perms([["何莎莎", "2026-05-15", null]]), reviewOverrides: new Map([[`ALIAS:${scoped}`, ""]]) }),
+  );
+  assertEquals(aliasReview(reviews).auto, false);
+  assertEquals(rows.find((x) => x.key === "c")!.bucket, "UNMATCHED");
+});
+
+Deno.test("VID 双登记（都是 BD）：只有一人登记当天是站点负责人 → 归他", () => {
+  const { rows, reviews } = attributeRows(
+    [row()],
+    ctx({ vidRegs: DUAL_REGS, sitePermissions: perms([["李汝华", "2026-04-01", "2026-05-31"]]), asOfDate: "2026-09-20" }),
+  );
+  assertEquals([rows[0].staff, rows[0].matchType], ["李汝华", "VID"]);
+  assertEquals((reviews[0].detail as { rule: string }).rule, "OWNER_AT_REGISTRATION");
+  assertEquals(reviews[0].auto, true);
+});
+
+Deno.test("handoverChainHead", () => {
+  const hs: Handover[] = [{ fromBd: "湘红", toBd: "林乐欣", date: "2026-05-01" }, { fromBd: "阿木", toBd: "李汝华", date: "2026-07-01" }];
+  assertEquals(handoverChainHead(hs, ["林乐欣", "湘红"]), "湘红");
+  assertEquals(handoverChainHead(hs, ["林乐欣", "阿木"]), null);
+  assertEquals(handoverChainHead(hs, ["阿木"]), null);
+});

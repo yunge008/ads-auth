@@ -35,11 +35,33 @@ type VidDualDetail = {
   candidates: Array<{ staff: string; role: string; registerDate: string | null; country: string }>;
   chosen: string;
   overridden: boolean;
+  atRegistration?: Array<{ staff: string; date: string | null; siteOwner: boolean }>;
 };
+/** 1203.525 起每条 VID 证据带登记日期与当天是否站点负责人；旧审查项只有 vids */
+type VidEvidence = { vid: string; date: string | null; siteOwner: boolean };
+type Vote = { bd: string; vids: string[]; count: number; eligible?: boolean; evidence?: VidEvidence[] };
 type AliasVoteDetail =
-  | { kind: "multi_bd"; votes: Array<{ bd: string; vids: string[]; count: number }> }
-  | { kind: "vs_registry"; vidEvidence: { bd: string; vids: string[] }; registryOwner: string }
-  | { kind: "vs_existing_alias"; newVote: { bd: string; vids: string[] }; existingBd: string };
+  | { kind: "multi_bd"; votes: Vote[]; chosen?: string | null; registryOwner?: string | null }
+  | { kind: "vs_registry"; vidEvidence: Vote; registryOwner: string }
+  | { kind: "vs_existing_alias"; newVote: Vote; existingBd: string };
+
+/** 规则已定（AUTO）、重算后不再出现（STALE）都不算待处理；库还没加 AUTO 状态时按 detail.auto 认 */
+export const isPending = (r: { status: string; detail?: unknown }) =>
+  r.status === "OPEN" && !(r.detail as { auto?: boolean } | null)?.auto;
+
+/** VID 证据 → 候选表一行的日期与「来源/证据」列：按登记日期排，标出当天是否站点负责人 */
+function voteCells(v: Vote): Pick<ConflictRow, "firstDate" | "lastDate" | "note"> {
+  const ev = v.evidence;
+  if (!ev?.length) return { firstDate: "", lastDate: "", note: v.vids.slice(0, 3).join("、") };
+  const dates = ev.map((e) => e.date).filter(Boolean) as string[];
+  return {
+    firstDate: dates[0] ?? "",
+    lastDate: dates[dates.length - 1] ?? "",
+    note: ev.map((e) => `${e.date ?? "无日期"} ${e.vid}${e.siteOwner ? " ✓" : ""}`).join("；"),
+  };
+}
+const voteBasis = (v: Vote, label: string) =>
+  `${label} ×${v.count}${v.eligible === undefined ? "" : v.eligible ? " · 登记时负责站点" : " · 登记时不负责站点"}`;
 type GrabDetail = {
   keyType: "NICKNAME" | "HANDLE";
   owner: string;
@@ -114,6 +136,10 @@ function conflictRows(r: ReviewRec): ConflictRow[] {
         basis: `VID 登记（${c.role === "EDITOR" ? "剪辑" : "BD"}）`,
         country: c.country || country,
         lastDate: c.registerDate ?? "",
+        note: (() => {
+          const a = dd.atRegistration?.find((x) => x.staff === c.staff);
+          return a ? (a.siteOwner ? "登记时负责站点" : "登记时不负责站点") : "";
+        })(),
         isDefault: c.staff === dd.chosen,
       }),
     );
@@ -166,20 +192,18 @@ function conflictRows(r: ReviewRec): ConflictRow[] {
   if (r.review_type === "ALIAS_VOTE_CONFLICT") {
     const dd = d as unknown as AliasVoteDetail;
     if (dd.kind === "multi_bd") {
-      return dd.votes.map((v) => row({
-        staff: v.bd,
-        basis: `VID 证据 ×${v.count}`,
-        note: v.vids.slice(0, 3).join("、"),
-      }));
+      const out = dd.votes.map((v) => row({ staff: v.bd, basis: voteBasis(v, "VID 证据"), ...voteCells(v), isDefault: v.bd === dd.chosen }));
+      if (dd.registryOwner) out.push(row({ staff: dd.registryOwner, basis: "建联表归属", isDefault: true }));
+      return out;
     }
     if (dd.kind === "vs_registry") {
       return [
-        row({ staff: dd.vidEvidence.bd, basis: "本次 VID 证据", note: dd.vidEvidence.vids.slice(0, 3).join("、") }),
+        row({ staff: dd.vidEvidence.bd, basis: voteBasis(dd.vidEvidence, "VID 证据"), ...voteCells(dd.vidEvidence) }),
         row({ staff: dd.registryOwner, basis: "建联表归属", isDefault: true }),
       ];
     }
     return [
-      row({ staff: dd.newVote.bd, basis: "本次新证据", note: dd.newVote.vids.slice(0, 3).join("、") }),
+      row({ staff: dd.newVote.bd, basis: voteBasis(dd.newVote, "本次新证据"), ...voteCells(dd.newVote) }),
       row({ staff: dd.existingBd, basis: "已有别名", isDefault: true }),
     ];
   }
@@ -304,7 +328,7 @@ function ReviewRow({ r, staff, onSubmitted, open, onToggle }: { r: ReviewRec; st
         <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.first_seen_at ?? "").slice(0, 10) || "—"}</td>
         <td className="whitespace-nowrap tabular-nums text-xs text-muted-foreground">{(r.last_seen_at ?? "").slice(0, 10) || "—"}</td>
         <td className="whitespace-nowrap">
-          {r.manual_bd ? <span className="text-xs">→ {r.manual_bd}</span> : <Badge variant={r.status === "OPEN" ? "destructive" : "outline"} className="font-normal">{r.status === "OPEN" ? "待处理" : "已裁决"}</Badge>}
+          {r.manual_bd ? <span className="text-xs">→ {r.manual_bd}</span> : <Badge variant={isPending(r) ? "destructive" : "outline"} className="font-normal">{isPending(r) ? "待处理" : r.status === "RESOLVED" ? "已裁决" : r.status === "STALE" ? "已过时" : "按规则"}</Badge>}
         </td>
       </tr>
       {open && (
@@ -415,7 +439,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
     }
   };
 
-  const open = reviews.filter((r) => r.status === "OPEN");
+  const open = reviews.filter(isPending);
   const types = React.useMemo(
     () => Array.from(new Set(reviews.map((r) => r.review_type))).sort(),
     [reviews],
@@ -444,7 +468,8 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
             "一行 = 一条冲突；点行展开看候选归属与依据，再提交判定",
             "判定立即写库，并同步飞书「归因审查」表；人工判定优先级最高、不被自动覆盖",
             "也可在飞书表 J/K 列填写 → 「读回飞书判定」",
-            "别名冲突（VID 证据）本身没有登记日期，只有发现时间",
+            "「按规则」= 规则已判，不计待处理：建联表优先 · 保护期 90 天 · 昵称优先 · 只认登记当天是站点负责人的人",
+            "证据：登记日期 + VID，✓ = 登记当天是该站点负责人（没填登记日期按 VID 发布日）",
           ]} />
           <select
             aria-label="类型"
@@ -458,7 +483,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
             ))}
           </select>
           <Button size="sm" variant={showResolved ? "secondary" : "outline"} onClick={() => setShowResolved((v) => !v)}>
-            含已裁决
+            含已裁决 / 按规则
           </Button>
           <Button size="sm" variant="outline" onClick={load} disabled={loading} aria-label="刷新">
             <RotateCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />

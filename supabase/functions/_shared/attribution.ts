@@ -365,6 +365,11 @@ export type ReviewItem = {
   subject: string;
   detail: unknown;
   defaultResolution: string;
+  /**
+   * true = 规则已经定了怎么处理，不用人判（落库 status=AUTO，审查页默认不列、不计「待处理」）。
+   * 负责人 2026-12-03：能按规则判的不要再让人判；只有规则真判不了的才留 OPEN。
+   */
+  auto?: boolean;
 };
 
 export type NewAlias = {
@@ -606,6 +611,7 @@ export function resolveOwnership(
         subject: last?.display ?? matchKey,
         detail: { keyType, owner, ownerLastDate: ownerLast, grabs },
         defaultResolution: `保护期（90 自然天）内抢注无效，归属维持 ${owner}（最后建联 ${ownerLast ?? "无日期"}）`,
+        auto: true,
       });
     }
   }
@@ -648,6 +654,34 @@ export function isSiteOwner(
   const list = perms?.get((country ?? "").toUpperCase());
   if (!list?.length) return false;
   return list.some((p) => p.staff === staff && p.start <= onDate && (!p.end || onDate <= p.end));
+}
+
+/** 某同事登记该 VID 的日期：他在该 VID 上日期最新的一条登记；没填日期退回 VID 发布日（UTC，只作「当时是否站点负责人」的判断） */
+export function vidRegDate(ctx: Pick<AttrContext, "vidRegs">, vid: string, staff: string): string | null {
+  let d: string | null = null;
+  for (const r of ctx.vidRegs.get(vid) ?? []) {
+    if (r.staff === staff && r.registerDate && (!d || r.registerDate > d)) d = r.registerDate;
+  }
+  return d ?? vidDay(vid);
+}
+
+/** VID 发布日（UTC 日期）；解不出 → null */
+function vidDay(vid: string): string | null {
+  const p = vidToPostedAt(vid);
+  return p ? p.toISOString().slice(0, 10) : null;
+}
+
+/**
+ * 一组同事是否构成该站点的交接链（A→B、B→C…，site_handovers）。是 → 返回链头（最早的前任），否则 null。
+ * 别名归链头后，昵称路径的 applyHandover 会按发布时间与继任者首次接手日自动分段。
+ */
+export function handoverChainHead(handovers: Handover[] | undefined, staff: string[]): string | null {
+  if (staff.length < 2 || !handovers?.length) return null;
+  const set = new Set(staff);
+  const tos = new Set<string>();
+  for (const h of handovers) if (set.has(h.fromBd) && set.has(h.toBd)) tos.add(h.toBd);
+  const heads = staff.filter((s) => !tos.has(s));
+  return heads.length === 1 && tos.size === staff.length - 1 ? heads[0] : null;
 }
 
 /**
@@ -707,7 +741,42 @@ function pickVidOwner(
     }
   }
 
-  // 规则：登记日期最新的人是站点负责人，其他候选都不是 → 归他
+  // 规则 1（2026-12-03，负责人口径，变更）：都是 BD 时，只有一人「登记该 VID 当天是站点负责人」→ 归他。
+  // 登记日期没填用 VID 发布日判。有剪辑参与的不走这条（BD 与剪辑同时登记仍等人判）。
+  const site0 = rowCountry || candidates.find((c) => c.country)?.country || "";
+  if (candidates.every((c) => c.role === "BD")) {
+    const atReg = candidates.map((c) => {
+      const d = c.registerDate ?? vidDay(vid);
+      return { c, d, owner: !!d && isSiteOwner(ctx.sitePermissions, site0, c.staff, d) };
+    });
+    const el = atReg.filter((x) => x.owner);
+    if (el.length === 1) {
+      const c = el[0].c;
+      return {
+        staff: c.staff,
+        role: c.role,
+        country: c.country,
+        review: {
+          reviewKey,
+          type: "VID_DUAL_SOURCE",
+          subject: vid,
+          detail: {
+            ...detailBase,
+            atRegistration: atReg.map((x) => ({ staff: x.c.staff, date: x.d, siteOwner: x.owner })),
+            chosen: c.staff,
+            overridden: false,
+            rule: "OWNER_AT_REGISTRATION",
+            site: site0,
+            asOf,
+          },
+          defaultResolution: `只有 ${c.staff} 登记时（${el[0].d}）是 ${site0} 负责人 → 归 ${c.staff}`,
+          auto: true,
+        },
+      };
+    }
+  }
+
+  // 规则 2：登记日期最新的人是站点负责人，其他候选都不是 → 归他
   const sorted = [...candidates].sort((a, b) => {
     const da = a.registerDate ?? "";
     const db = b.registerDate ?? "";
@@ -729,6 +798,7 @@ function pickVidOwner(
         subject: vid,
         detail: { ...detailBase, chosen: newest.staff, overridden: false, rule: "NEWEST_IS_SITE_OWNER", site, asOf },
         defaultResolution: `最新登记人 ${newest.staff} 是 ${site} 当前负责人、其余候选都不是 → 按规则归 ${newest.staff}`,
+        auto: true,
       },
     };
   }
@@ -862,46 +932,122 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
   // ---- 别名推断 ----
   const newAliases: NewAlias[] = [];
   const newAliasMap = new Map<string, AliasRecord>();
+  /** 多人证据且规则判「不归任何人」的昵称：已落库的旧 VID 推断别名本次也不用 */
+  const aliasBlocked = new Set<string>();
+  /** 多人证据判为交接链的昵称：按发布时间取当时那一任 */
+  const aliasSegments = new Map<string, Array<{ bd: string; from: string }>>();
   for (const [scoped, byBd] of votes) {
     const { country: aliasCountry, normalizedName: norm } = splitIdentityKey(scoped);
     if (lookupIdentity(ctx.manualAlias, aliasCountry, norm)) continue;
     const bds = Array.from(byBd.keys());
     const display = displayByNorm.get(scoped) ?? norm;
+    const own = lookupIdentity(ctx.ownership, aliasCountry, norm);
+    /** 每个候选 BD 的 VID 证据带上登记日期、当天是不是该站点负责人：审查页按时间线看，规则也按它判 */
+    const evidenceOf = (bd: string) => {
+      const all = Array.from(byBd.get(bd) ?? []).map((vid) => {
+        const date = vidRegDate(ctx, vid, bd);
+        return { vid, date, siteOwner: !!date && isSiteOwner(ctx.sitePermissions, aliasCountry, bd, date) };
+      }).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+      return { bd, count: all.length, eligible: all.some((e) => e.siteOwner), vids: all.slice(0, 20).map((e) => e.vid), evidence: all.slice(0, 20), allEvidence: all };
+    };
+    const rk = `ALIAS:${scoped}`;
     if (bds.length > 1) {
-      reviewByKey.set(`ALIAS:${scoped}`, {
-        reviewKey: `ALIAS:${scoped}`,
+      // 2026-12-03（负责人口径，变更）：同一达人昵称的 VID 证据分属多人时按规则判，不再一律等人判。
+      //   ① 建联表已有归属 → 无 VID 的行本来就按建联表走，别名用不上；
+      //   ② 只认「登记该 VID 当天是该站点负责人」的人（之后不负责了也算）：
+      //      0 人 → 不归任何人；1 人 → 别名归他；几人恰是站点交接前后任 → 别名归最早的前任，昵称路径按交接分段；
+      //   ③ 其余（同期多人都是负责人）才等人判。
+      // 人工判过「忽略」的保持不归任何人。
+      const votesDetail = bds.map(evidenceOf);
+      const ignored = ctx.reviewOverrides.get(rk) === "";
+      const eligible = votesDetail.filter((v) => v.eligible).map((v) => v.bd);
+      let chosen: string | null = null;
+      /** 交接链：各任从哪天起接手（继任者 = 他第一条「登记当天是站点负责人」的 VID 证据日） */
+      let segments: Array<{ bd: string; from: string }> | null = null;
+      let rule: string;
+      let resolution: string;
+      let auto = true;
+      if (own) {
+        rule = "REGISTRY";
+        resolution = `建联表已归 ${own.bd}，无 VID 的行按建联表`;
+      } else if (!eligible.length) {
+        rule = "NO_SITE_OWNER";
+        resolution = "登记时都不是该站点负责人 → 不归任何人";
+      } else if (eligible.length === 1) {
+        chosen = eligible[0];
+        rule = "ONE_SITE_OWNER";
+        resolution = `只有 ${chosen} 登记时是站点负责人 → 归 ${chosen}`;
+      } else {
+        const head = handoverChainHead(ctx.handovers.get(aliasCountry), eligible);
+        if (head) {
+          chosen = head;
+          rule = "HANDOVER_CHAIN";
+          segments = votesDetail
+            .filter((v) => v.eligible)
+            .map((v) => ({ bd: v.bd, from: v.bd === head ? "" : (v.allEvidence.find((e) => e.siteOwner)?.date ?? "") }))
+            .sort((a, b) => a.from.localeCompare(b.from));
+          resolution = `站点交接前后任 → 按发布时间分段：${segments.map((x) => (x.from ? `${x.from} 起 ${x.bd}` : x.bd)).join(" → ")}`;
+        } else {
+          rule = "MULTI_SITE_OWNER";
+          resolution = "多人登记时都是站点负责人，别名不生效，等人工判定";
+          auto = false;
+        }
+      }
+      if (ignored && chosen) {
+        chosen = null;
+        auto = false;
+        resolution = "人工已判忽略：不归任何人";
+      }
+      if (!chosen && !own) aliasBlocked.add(scoped);
+      reviewByKey.set(rk, {
+        reviewKey: rk,
         type: "ALIAS_VOTE_CONFLICT",
         subject: display,
         detail: {
           kind: "multi_bd",
-          votes: bds.map((bd) => ({ bd, vids: Array.from(byBd.get(bd) ?? []).slice(0, 20), count: byBd.get(bd)?.size ?? 0 })),
+          country: aliasCountry,
+          votes: votesDetail.map(({ allEvidence: _a, ...v }) => v),
+          registryOwner: own?.bd ?? null,
+          rule,
+          chosen,
+          segments,
         },
-        defaultResolution: "别名不生效，未匹配行走建联表归属/无建联",
+        defaultResolution: resolution,
+        auto,
       });
+      if (chosen && segments) {
+        // 交接链只在本次生效、不落库：落库的别名是单个 BD，没有时间分段
+        aliasSegments.set(scoped, segments);
+        newAliasMap.set(scoped, { bd: chosen, country: aliasCountry });
+      } else if (chosen) {
+        newAliases.push({ aliasNorm: norm, aliasDisplay: display, bd: chosen, country: aliasCountry, evidenceVids: Array.from(byBd.get(chosen) ?? []) });
+        newAliasMap.set(scoped, { bd: chosen, country: aliasCountry });
+      }
       continue;
     }
     const bd = bds[0];
     const vids = Array.from(byBd.get(bd) ?? []);
-    const own = lookupIdentity(ctx.ownership, aliasCountry, norm);
     if (own && own.bd !== bd) {
-      reviewByKey.set(`ALIAS:${scoped}`, {
-        reviewKey: `ALIAS:${scoped}`,
+      reviewByKey.set(rk, {
+        reviewKey: rk,
         type: "ALIAS_VOTE_CONFLICT",
         subject: display,
-        detail: { kind: "vs_registry", vidEvidence: { bd, vids: vids.slice(0, 20) }, registryOwner: own.bd },
-        defaultResolution: `与建联表归属冲突，默认按建联表归 ${own.bd}`,
+        detail: { kind: "vs_registry", country: aliasCountry, vidEvidence: evidenceOf(bd), registryOwner: own.bd },
+        defaultResolution: `建联表归 ${own.bd}，按建联表`,
+        auto: true,
       });
       continue;
     }
     if (own) continue; // 建联表已覆盖同一 BD，无需别名
     const existing = lookupIdentity(ctx.vidAlias, aliasCountry, norm);
     if (existing && existing.bd !== bd) {
-      reviewByKey.set(`ALIAS:${scoped}`, {
-        reviewKey: `ALIAS:${scoped}`,
+      reviewByKey.set(rk, {
+        reviewKey: rk,
         type: "ALIAS_VOTE_CONFLICT",
         subject: display,
-        detail: { kind: "vs_existing_alias", newVote: { bd, vids: vids.slice(0, 20) }, existingBd: existing.bd },
+        detail: { kind: "vs_existing_alias", country: aliasCountry, newVote: evidenceOf(bd), existingBd: existing.bd },
         defaultResolution: `保持已有别名归 ${existing.bd}`,
+        auto: true,
       });
       continue;
     }
@@ -957,7 +1103,18 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     const excluded = excludedByRow.get(row.key);
     const manual = lookupIdentity(ctx.manualAlias, row.country, norm);
     const own = lookupIdentity(ctx.ownership, row.country, norm);
-    const alias = lookupIdentity(ctx.vidAlias, row.country, norm) ?? lookupIdentity(newAliasMap, row.country, norm);
+    // 本次推断（含多人证据按规则判出的）优先于库里旧的 VID 推断别名；单人证据与旧别名不一致时本次不会推断，所以只影响多人证据那批
+    const scopedKey = identityKey(row.country || "", norm);
+    const segs = aliasSegments.get(scopedKey);
+    let alias = aliasBlocked.has(scopedKey)
+      ? undefined
+      : lookupIdentity(newAliasMap, row.country, norm) ?? lookupIdentity(ctx.vidAlias, row.country, norm);
+    if (segs && alias) {
+      // 没有发布时间 → 取最后一任（当前负责人）
+      const day = postedAt ? postedAt.slice(0, 10) : null;
+      const seg = [...segs].reverse().find((x) => day === null || !x.from || x.from <= day) ?? segs[0];
+      alias = { bd: seg.bd, country: alias.country };
+    }
     // 依次取 人工别名 → 建联归属 → VID 推断别名；白名单「不归给」的同事（含交接后落到他）跳到下一个来源
     const sources: Array<[AliasRecord | OwnershipRecord | undefined, MatchType]> = [
       [manual, "ALIAS_MANUAL"],

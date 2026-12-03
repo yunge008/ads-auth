@@ -142,7 +142,7 @@ export type ReviewRec = {
   default_resolution: string | null;
   manual_bd: string | null;
   manual_note: string | null;
-  status: "OPEN" | "RESOLVED";
+  status: "OPEN" | "RESOLVED" | "AUTO" | "STALE";
   first_seen_at: string;
   last_seen_at: string;
 };

@@ -281,11 +281,12 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   }
 
   // 7) 人工判定（审查表读回）
+  // 值 "" = 人工判了「忽略（不归任何人）」：规则想归给某人时以人工为准
   const reviewOverrides = new Map<string, string>();
   const rvRows = await pageAll<{ review_key: string; manual_bd: string | null }>((f, t) =>
-    db.from("attribution_review").select("review_key, manual_bd").not("manual_bd", "is", null).order("id").range(f, t),
+    db.from("attribution_review").select("review_key, manual_bd").eq("status", "RESOLVED").order("id").range(f, t),
   );
-  for (const r of rvRows) if (r.manual_bd) reviewOverrides.set(r.review_key, r.manual_bd);
+  for (const r of rvRows) reviewOverrides.set(r.review_key, r.manual_bd ?? "");
 
   // 8) 人工白名单（最高优先级）。表很小，不按站点收窄（规则可以「不限站点」）
   const whitelist = await loadWhitelistIndex(db);
@@ -396,30 +397,55 @@ export async function persistRunArtifacts(db: SupabaseClient, result: AttrRunRes
 
   if (result.reviews.length) {
     const now = new Date().toISOString();
-    const reviewByKey = new Map<string, {
+    type Row = {
       review_key: string;
       review_type: ReviewItem["type"];
       subject: string;
       detail: unknown;
       default_resolution: string;
       last_seen_at: string;
-    }>();
-    for (const r of result.reviews) {
-      reviewByKey.set(r.reviewKey, {
+      status?: "OPEN" | "AUTO";
+    };
+    const byKey = new Map<string, ReviewItem>();
+    for (const r of result.reviews) byKey.set(r.reviewKey, r);
+    const items = Array.from(byKey.values());
+    // 人工判过的（RESOLVED）不动状态；只有「忽略」且规则也判不归任何人的，转成 AUTO —— 规则已覆盖，不必再留人工记录（负责人 2026-12-03）
+    // 人工判过的通常只有几十条，整表拉 RESOLVED 比按 key 分块 .in() 稳（key 含 emoji/控制符，URL 易超长）
+    const resolved = new Map<string, string | null>();
+    const resolvedRows = await pageAll<{ review_key: string; manual_bd: string | null }>((f, t) =>
+      db.from("attribution_review").select("review_key, manual_bd").eq("status", "RESOLVED").order("id").range(f, t),
+    );
+    for (const r of resolvedRows) resolved.set(r.review_key, r.manual_bd);
+    const withStatus: Row[] = [];
+    const keepStatus: Row[] = [];
+    for (const r of items) {
+      const row: Row = {
         review_key: r.reviewKey,
         review_type: r.type,
         subject: r.subject,
-        detail: r.detail,
+        detail: r.auto ? { ...(r.detail as object), auto: true } : r.detail,
         default_resolution: r.defaultResolution,
         last_seen_at: now,
-      });
+      };
+      const man = resolved.get(r.reviewKey);
+      const ignoredSameAsRule = man === null && r.auto && (r.detail as { chosen?: string | null })?.chosen == null;
+      if (man !== undefined && !ignoredSameAsRule) keepStatus.push(row);
+      else withStatus.push({ ...row, status: r.auto ? "AUTO" : "OPEN" });
     }
-    const rows = Array.from(reviewByKey.values());
-    for (let i = 0; i < rows.length; i += 500) {
-      // onConflict 只更新 payload 内字段：manual_bd / status / first_seen_at 保持不动
-      const { error } = await db.from("attribution_review").upsert(rows.slice(i, i + 500), { onConflict: "review_key" });
-      if (error) throw new Error(error.message);
-    }
+    const upsert = async (rows: Row[]) => {
+      for (let i = 0; i < rows.length; i += 500) {
+        // onConflict 只更新 payload 内字段：keepStatus 那批不带 status，manual_bd / first_seen_at 始终不动
+        const chunk = rows.slice(i, i + 500);
+        let { error } = await db.from("attribution_review").upsert(chunk, { onConflict: "review_key" });
+        // 20261203240000 未执行时 status 不认 AUTO：退回 OPEN（审查页按 detail.auto 识别），不让快照失败
+        if (error && /check constraint|violates/i.test(error.message) && chunk.some((r) => r.status === "AUTO")) {
+          ({ error } = await db.from("attribution_review").upsert(chunk.map((r) => (r.status === "AUTO" ? { ...r, status: "OPEN" as const } : r)), { onConflict: "review_key" }));
+        }
+        if (error) throw new Error(error.message);
+      }
+    };
+    await upsert(withStatus);
+    await upsert(keepStatus);
   }
   return { aliases, reviews: result.reviews.length };
 }
