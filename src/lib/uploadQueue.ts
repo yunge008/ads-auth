@@ -8,7 +8,7 @@
 // 另外把「可序列化的那部分」镜像进 sessionStorage，整页刷新后仍能看到上一轮的进度表（文件内容不可恢复，
 // 这类条目标记 restored=true，只作展示）。
 import type { CurrencyTotal, ParsedFile, ParsedRow } from "@/lib/adExcel";
-import { parseAdExcel } from "@/lib/adExcel";
+import { parseAdExcel, POSTED_AT_OPTIONAL_BEFORE } from "@/lib/adExcel";
 import { snapshotApi, uploadApi, type AttributionReport } from "@/lib/attributionApi";
 
 export type QueueStatus = "parsed" | "queued" | "uploading" | "finalizing" | "done" | "failed";
@@ -225,6 +225,11 @@ export const uploadQueue = {
     for (const it of ready) {
       if (!it.country || !/^\d{4}-\d{2}$/.test(it.month)) {
         cb.onError(`${it.fileName}：站点/月份未填写完整`);
+        return;
+      }
+      // 解析时按文件名月份放行了缺「发布时间」列，之后月份被手动改到 2026 起的，仍要阻断
+      if (it.diagnostics?.noPostedAtColumn && it.month >= POSTED_AT_OPTIONAL_BEFORE) {
+        cb.onError(`${it.fileName}：缺少列「发布时间 / Time posted」，${POSTED_AT_OPTIONAL_BEFORE} 起的月份必须有该列`);
         return;
       }
     }

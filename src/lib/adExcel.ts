@@ -54,8 +54,17 @@ export type ParsedFile = {
     unmappedHeaders: string[];
     /** 没被识别、列名像金额/订单、且有非 0 数值的列 —— 新增的钱不许悄悄丢掉（例：2026-10 起的 Cost (affiliate)） */
     unmappedMoney?: { header: string; nonZeroRows: number; sum: number }[];
+    /** 表头没有「发布时间」列（只有 POSTED_AT_OPTIONAL_BEFORE 之前的月份放行） */
+    noPostedAtColumn?: boolean;
   };
 };
+
+/**
+ * 早于此月（YYYY-MM）的文件缺「发布时间」列照样放行（负责人 2026-12-03 定）：
+ * 2025 年 TikTok 导出没有该列，库内 2025-04～10 已入库的 33 个文件发布时间全为空，补传 2025 月份按同一口径（延续）。
+ * 2026-01 起仍按 2026-11-23 规则阻断。
+ */
+export const POSTED_AT_OPTIONAL_BEFORE = "2026-01";
 
 const FILE_RE = /^(.+?)\s*MAX\s*(\d{6})(?:\D[^.]*)?\.xlsx?$/i;
 
@@ -235,7 +244,9 @@ export async function parseAdExcel(file: File): Promise<ParsedFile> {
       else enHits++;
     }
   });
-  const missing = REQUIRED.filter((k) => !colIdx.has(k));
+  const fromName = parseFileName(file.name);
+  const postedAtOptional = !!fromName && fromName.month < POSTED_AT_OPTIONAL_BEFORE;
+  const missing = REQUIRED.filter((k) => !colIdx.has(k) && !(k === "posted_at" && postedAtOptional));
   if (missing.length) {
     const labels = missing.map((k) => REQUIRED_LABELS[k] ?? k).join("、");
     const extra = missing.includes("currency")
@@ -332,7 +343,6 @@ export async function parseAdExcel(file: File): Promise<ParsedFile> {
     curMap.set(cur, ct);
   }
 
-  const fromName = parseFileName(file.name);
   return {
     fileName: file.name,
     country: fromName?.country ?? null,
@@ -349,6 +359,7 @@ export async function parseAdExcel(file: File): Promise<ParsedFile> {
       unmappedMoney: moneyCols
         .filter((m) => m.nonZeroRows > 0)
         .map((m) => ({ header: m.header, nonZeroRows: m.nonZeroRows, sum: Math.round(m.sum * 100) / 100 })),
+      noPostedAtColumn: !colIdx.has("posted_at"),
     },
   };
 }

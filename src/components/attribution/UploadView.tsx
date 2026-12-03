@@ -154,6 +154,9 @@ export function UploadView({
       if (d.badNumberCells) {
         out.push(`${n}：有 ${d.badNumberCells} 个金额单元格解析不出数字（样本：${d.badNumberSamples.join(" / ")}），这些行的成本/GMV 记为 0。`);
       }
+      if (d.noPostedAtColumn) {
+        out.push(`${n}：无「发布时间」列（2025 历史月放行），与已入库 2025 月份同口径。`);
+      }
       for (const m of d.unmappedMoney ?? []) {
         out.push(`${n}：未识别的金额列「${m.header}」有 ${m.nonZeroRows} 行非 0（合计 ${m.sum}），这部分没有计入成本/GMV，请确认口径。`);
       }
