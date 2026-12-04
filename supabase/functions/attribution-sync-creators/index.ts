@@ -537,23 +537,33 @@ Deno.serve(async (req) => {
     const nickGroups = new Map<string, RegistryEntry[]>();
     const handleGroups = new Map<string, RegistryEntry[]>();
     // 1204.551：发样日与登记日各算一次接触（与引擎 ownerTimeline 同口径；原来只取 登记日 ?? 发样日）
+    // 1205.555：同一达人键下「同一同事 + 同一日期」只留一条（recovered 取或）。旧建联表并入后 8.5 万行、单键最多 389 条，
+    // 解析撞 546 WORKER_RESOURCE_LIMIT；同人同日重复对时间线判定无影响（本地用线上 85,397 行核对 46,733 个归属逐键一致）。
+    const seenEntry = new Map<string, RegistryEntry>();
+    const pushEntry = (groups: Map<string, RegistryEntry[]>, groupKey: string, e: RegistryEntry) => {
+      const dk = `${groups === nickGroups ? "N" : "H"}\u001e${groupKey}\u001e${e.staff}\u001e${e.date ?? ""}`;
+      const prev = seenEntry.get(dk);
+      if (prev) {
+        if (e.recovered) prev.recovered = true;
+        return;
+      }
+      seenEntry.set(dk, e);
+      const arr = groups.get(groupKey) ?? [];
+      arr.push(e);
+      groups.set(groupKey, arr);
+    };
     for (const r of bdRows) {
       const dates = [...new Set([r.sample_date, r.register_date].filter((d): d is string => !!d))];
       for (const date of dates.length ? dates : [null]) {
         if (r.nickname_norm) {
-          const groupKey = identityKey(r.country, r.nickname_norm);
-          const arr = nickGroups.get(groupKey) ?? [];
-          arr.push({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
-          nickGroups.set(groupKey, arr);
+          pushEntry(nickGroups, identityKey(r.country, r.nickname_norm), { matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
         }
         if (r.handle_norm) {
-          const groupKey = identityKey(r.country, r.handle_norm);
-          const arr = handleGroups.get(groupKey) ?? [];
-          arr.push({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
-          handleGroups.set(groupKey, arr);
+          pushEntry(handleGroups, identityKey(r.country, r.handle_norm), { matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
         }
       }
     }
+    seenEntry.clear();
     // 昵称 → 已知粉丝量（同名多行取最大值，缺失为 null）
     const followerByNick = new Map<string, number>();
     for (const r of bdRows) {
@@ -700,7 +710,13 @@ function ownRow(o: {
     first_register_date: o.firstDate,
     owner_last_register_date: o.ownerLastDate,
     transfer_count: o.transferCount,
-    evidence: o.evidence,
+    // 1205.555：有 steps（新口径）时 timeline 与之重复，且只有在没有 steps 时才被读取（attribution-feishu 判定过程）→ 不存，归属表体积约减半
+    evidence: (() => {
+      const ev = o.evidence as { steps?: unknown[]; timeline?: unknown } | null;
+      if (!ev?.steps?.length) return o.evidence;
+      const { timeline: _t, ...rest } = ev;
+      return rest;
+    })(),
     resolved_at: new Date().toISOString(),
   };
 }
