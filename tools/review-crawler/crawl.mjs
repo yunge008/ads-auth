@@ -157,6 +157,8 @@ for (const g of groups) {
     let cached = null, crawlFails = 0, uploadFails = 0;
     for (let attempt = 1; ; attempt++) {
       let from = null, to = null, got = null;
+      // aborted：本次已判超时 → 后台还在跑的旧采集不再重试/打日志（12-04 MX-NE 超时后旧采集仍在后台跑）；last：最近一次采集进度时间
+      let aborted = false, last = Date.now();
       try {
         // 取标签（负责人 2026-12-01：直接开新标签，不用先等）：
         //   第 1 次直接新开；被紫鸟关掉 → 第 2 次等紫鸟标签稳定后再新开；仍被关 → 第 3 次借用紫鸟自己的主标签
@@ -178,7 +180,7 @@ for (const g of groups) {
             if (!page || page.isClosed()) page = await pick(i);
             try { return await fn(page); }
             catch (e) {
-              if (!isPageClosed(e) || i >= 3) throw e;
+              if (aborted || !isPageClosed(e) || i >= 3) throw e;
               log(site, `评价页标签被紫鸟关闭，换一种方式重来（第 ${i} 次）`);
               page = null;
             }
@@ -205,12 +207,20 @@ for (const g of groups) {
           if (!opt("--from") && cu && addDays(cu, 1) < from) from = [addDays(cu, 1), addDays(to, -(maxCatchUp - 1))].sort().reverse()[0];
           if (!DATE.test(from) || !DATE.test(to) || from > to) throw new CrawlError(`日期段无效：${from} ~ ${to}`);
           log(site, `采集 ${from} ~ ${to}${cu ? `（系统抓取覆盖至 ${cu}）` : ""}`);
-          // 单站点超时（1202.453）：12-02 03:22 MX-AR 卡在接口直连试探、无报错，后面 MX-NE/MX-SJ/PH2 全没跑
+          // 超时两道（1204）：① 连续 stall_min 分钟（默认 3）没有任何采集进度 → 判卡住（12-02 MX-AR、12-04 MX-NE/MX-SJ 都卡在接口直连试探）；
+          //               ② 整站超过 site_timeout_min 分钟（默认 10）
           const siteTimeoutMs = Math.max(1, Number(cfg.site_timeout_min || 10)) * 60_000;
+          const stallMs = Math.max(1, Number(cfg.stall_min || 3)) * 60_000;
+          const t0 = Date.now(); last = t0;
           let timer;
-          r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => log(site, m) })),
-            new Promise((_, rej) => { timer = setTimeout(() => rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成（页面或接口无响应），跳过本站点`)), siteTimeoutMs); }),
-          ]).finally(() => clearTimeout(timer));
+          r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => { if (aborted) return; last = Date.now(); log(site, m); } })),
+            new Promise((_, rej) => {
+              timer = setInterval(() => {
+                if (Date.now() - last > stallMs) { aborted = true; rej(new CrawlError(`连续 ${stallMs / 60_000} 分钟没有采集进度（页面或接口无响应）`)); }
+                else if (Date.now() - t0 > siteTimeoutMs) { aborted = true; rej(new CrawlError(`超过 ${siteTimeoutMs / 60_000} 分钟未完成`)); }
+              }, 5000);
+            }),
+          ]).finally(() => clearInterval(timer));
           // 评价页时区（紫鸟店铺浏览器按店铺所在地设置）：评论时间就是这个时区；逐日星级换算成新加坡日期入库
           const tzMin = await withPage((pg) => pg.evaluate(() => -new Date().getTimezoneOffset())).catch(() => 480);
           p = buildUpload(r.rows, { shop_key: site, from, to, tzMin, file: `${site} ${yymmdd(from)}-${yymmdd(to)}（自动采集）` });
@@ -236,12 +246,14 @@ for (const g of groups) {
       } catch (e) {
         let msg = e.message;
         // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
-        if (/分钟未完成/.test(e.message)) {
+        if (aborted) {
           // 超时先看是不是滑动验证码（负责人 2026-12-02：12-02 MX-AR 卡在滑动验证码）：检查本店铺所有标签页
+          // 只认「看得见」的验证码弹层：TikTok 页面常驻的安全脚本元素（secsdk）不算（12-04 MX-NE/MX-SJ 误判为验证码，重来即成功）
           const hasCaptcha = async (pg) => Promise.race([new Promise((r) => setTimeout(() => r(false), 5000)), pg.evaluate(() => {
-            const sel = '[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], [class*="secsdk" i], [id*="verify" i][class*="slide" i]';
+            const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 60 && b.height > 60 && cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.1; };
+            const els = [...document.querySelectorAll('[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], iframe[src*="verify" i]')];
             const t = (document.body?.innerText || "").slice(0, 20000);
-            return !!document.querySelector(sel) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza|arrastra|滑块|拖动|验证码/i.test(t);
+            return els.some(vis) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza para|arrastra la|拖动滑块|滑动验证/i.test(t);
           }).catch(() => false)]);
           let captcha = false;
           for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg)) { captcha = true; break; }
@@ -266,6 +278,7 @@ for (const g of groups) {
         results.push({ site, ok: false, tries: attempt, from, to, ...(got ?? {}), msg });
         log(site, `失败：${msg}`);
         if (!learnMode) await record(site, false, { msg, range_from: from, range_to: to });
+        break; // 最终失败：结束本站点（1204 修：原来漏了 break，失败后又在同一窗口重跑，汇总里一站两行，且一直失败会无限重跑）
       }
     }
   }
