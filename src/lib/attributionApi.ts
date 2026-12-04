@@ -209,8 +209,12 @@ export type SyncCreatorsResult = {
  *
  * `onProgress` 用来把「正在读第几批 sheet」透出去，否则用户面对一个转两分钟的按钮无从判断死活。
  */
-export async function syncCreators(onProgress?: (p: { processed: string[]; remaining: string[]; round: number }) => void) {
-  let next: { sheets?: string[]; resolve_only?: boolean } | undefined;
+export async function syncCreators(
+  onProgress?: (p: { processed: string[]; remaining: string[]; round: number }) => void,
+  /** 只读这几个 sheet（如只手动读的「达人建联表（旧）」），读完照常解析归属 */
+  sheets?: string[],
+) {
+  let next: { sheets?: string[]; resolve_only?: boolean } | undefined = sheets?.length ? { sheets } : undefined;
   const processedAll: string[] = [];
   let missingAll: string[] = [];
   let vidPrecisionLost = 0;

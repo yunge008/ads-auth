@@ -1,5 +1,6 @@
 // GMV 归因 · 管理视图：全量进度板（含离职/6 桶口径）+ Excel 上传 + 审查与飞书回写。
 import * as React from "react";
+import { invokeFn } from "@/lib/api";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,17 @@ import { attributionView } from "@/lib/attributionView";
  * 「数据准备」三个按钮的说明文案。写在按钮右侧的「?」里，不占版面。
  * 口径提醒：这三个按钮只更新基础数据；归因结果每次出报表时按当下数据现算，不需要重传广告表。
  */
-const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "export", { title: string; lines: string[] }> = {
+const SYNC_HELP: Record<"creators" | "targets" | "handovers" | "progress" | "export" | "history", { title: string; lines: string[] }> = {
+  history: {
+    title: "历史表（只手动）",
+    lines: [
+      "旧数据不再更新 → 每晚不读，改了才点",
+      "旧建联表 = 主表格「达人建联表（旧）」：A 列同事的发样 / 登记 → 参与归属与保护期（D1）",
+      "旧建联表 A 列不在人员表的同事（小梁等）跳过，完成后提示人数",
+      "离职剪辑 = 剪辑表「其他同事」：B 列同事的 VID → 剪辑 VID 归因",
+      "读完后点「重算」才进快照",
+    ],
+  },
   creators: {
     title: "同步达人登记",
     lines: [
@@ -310,6 +321,26 @@ function MonthlyView() {
     }
   };
 
+  const [histMsg, setHistMsg] = React.useState<{ text: string; tone: SyncTone } | null>(null);
+  const doHistory = async (kind: "old" | "editors") => {
+    setBusy(`hist-${kind}`);
+    setHistMsg({ text: kind === "old" ? "读旧建联表…" : "读离职剪辑…", tone: "run" });
+    try {
+      if (kind === "old") {
+        const r = await syncCreators(({ remaining }) => setHistMsg({ text: remaining.length ? "读旧建联表…" : "解析归属中…", tone: "run" }), ["达人建联表（旧）"]);
+        const skipped = Object.entries((r as { old_sheet_skipped?: Record<string, number> }).old_sheet_skipped ?? {});
+        setHistMsg({ text: `旧建联表完成 · 归属 ${r.ownership_keys} 键${skipped.length ? ` · 跳过不在人员表：${skipped.map(([n, c]) => `${n} ${c}`).join("、")}` : ""}`, tone: "ok" });
+      } else {
+        const r = await invokeFn<{ upserted: number; other_rows: number; missing_sheets: string[] }>("feishu-read-editors", {}, { timeout: 300000 });
+        setHistMsg({ text: `离职剪辑完成 · 其他同事 ${r.other_rows} 条 VID · 剪辑 VID 共写入 ${r.upserted}${r.missing_sheets?.length ? ` · 缺 ${r.missing_sheets.join("、")}` : ""}`, tone: r.missing_sheets?.length ? "warn" : "ok" });
+      }
+    } catch (e) {
+      setHistMsg({ text: (e as Error).message, tone: "bad" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const doSync = async (kind: "creators" | "targets" | "handovers" | "progress") => {
     setBusy(kind);
     const t0 = Date.now();
@@ -511,6 +542,18 @@ function MonthlyView() {
                 </tr>
                 );
               })}
+              <tr className={rowCls}>
+                <td><Dot tone={histMsg?.tone === "ok" ? "ok" : histMsg?.tone === "bad" ? "bad" : "idle"} /></td>
+                <td>
+                  <div className="flex items-center gap-1 font-medium">历史表<SyncHelp kind="history" /></div>
+                  <div className="text-xs text-muted-foreground">达人建联表（旧） / 剪辑表「其他同事」</div>
+                  {histMsg && <div className={`max-w-[28rem] truncate text-xs ${histMsg.tone === "bad" ? "text-destructive" : "text-muted-foreground"}`} title={histMsg.text} role="status">{histMsg.text}</div>}
+                </td>
+                <td className="whitespace-nowrap text-right space-x-1">
+                  <Button size="sm" variant="outline" className="h-7" onClick={() => doHistory("old")} disabled={!!busy}>{busy === "hist-old" ? "同步中…" : "旧建联表"}</Button>
+                  <Button size="sm" variant="outline" className="h-7" onClick={() => doHistory("editors")} disabled={!!busy}>{busy === "hist-editors" ? "同步中…" : "离职剪辑"}</Button>
+                </td>
+              </tr>
               <tr className={rowCls}>
                 <td><Dot tone={snapTone} /></td>
                 <td>

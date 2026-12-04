@@ -70,6 +70,9 @@ function parseFollowerCount(v: unknown): number | null {
   const n = Math.round(base * mult);
   return n >= 0 && n < 1e12 ? n : null;
 }
+/** 旧建联总表（2024～2026 各 BD 混在一张表，A 列为负责同事） */
+const OLD_SHEET_TITLE = "\u8fbe\u4eba\u5efa\u8054\u8868\uff08\u65e7\uff09"; // 达人建联表（旧）
+
 /**
  * 归档 sheet 的默认名。实际用哪个名字由配置表 `feishu_sheet_config` 的 ARCHIVE 行决定
  * （设置 → 飞书表名称），这里只是配置表还没跑 migration 时的退路。
@@ -186,7 +189,7 @@ Deno.serve(async (req) => {
       return r.name;
     };
 
-    type Job = { sheet: string; kind: "JIANLIAN" | "ARCHIVE" | "EDITOR"; staffName: string; active: boolean };
+    type Job = { sheet: string; kind: "JIANLIAN" | "ARCHIVE" | "EDITOR" | "OLD"; staffName: string; active: boolean };
     const jobs: Job[] = [
       ...(jianlianEnabled ? staff.filter((s) => s.role === "BD") : [])
         .map((t): Job => ({ sheet: sheetOf(t, "JIANLIAN"), kind: "JIANLIAN", staffName: t.name, active: !!t.active }))
@@ -195,8 +198,14 @@ Deno.serve(async (req) => {
       ...editors
         .map((t): Job => ({ sheet: sheetOf(t, "EDITOR"), kind: "EDITOR", staffName: t.name, active: !!t.active }))
         .filter((j) => !!j.sheet),
+      // 「达人建联表（旧）」（负责人 2026-12-04 定 D1：作为历史发样动作参与归属）。旧数据不再更新 →
+      // 只在点名时读（{ sheets: [OLD_SHEET_TITLE] }，归因管理「同步旧建联表」按钮），每晚不读；已入库的行每晚照常参与归属解析。
+      ...(jianlianEnabled ? [{ sheet: OLD_SHEET_TITLE, kind: "OLD" as const, staffName: "", active: false }] : []),
     ];
-    const todo = onlySheets ? jobs.filter((j) => onlySheets.has(j.sheet)) : jobs;
+    const todo = onlySheets ? jobs.filter((j) => onlySheets.has(j.sheet)) : jobs.filter((j) => j.kind !== "OLD");
+    /** 旧建联表里不在人员表的同事（小梁等离职，负责人 12-03 定不加人员表）→ 跳过，按人计数汇报 */
+    const oldSkipped = new Map<string, number>();
+    const staffNames = new Set(staff.filter((s) => s.role === "BD").map((s) => s.name));
 
     /** 网关抖动（521/502/503/504、HTML 错误页、fetch failed）自动重试，业务错误立即抛出 */
     const isTransient = (msg: string) =>
@@ -286,6 +295,46 @@ Deno.serve(async (req) => {
               vid,
               registered_sku: cellText(r[10]) || null,
               follower_count: followerIdx >= 0 ? parseFollowerCount(r[followerIdx]) : null,
+            });
+          }
+        } else if (job.kind === "OLD") {
+          const sid = mainOptional(job.sheet);
+          if (!sid) {
+            missing.push(job.sheet);
+            continue;
+          }
+          // 列同「建联-*」：A 负责同事 B 发样日期 C 站点 D 用户名 E 昵称 K SKU N 登记日期 P VID；第 1 行「必填」、第 2 行表头
+          const raw = await readRange(token, mainToken, `${sid}!A3:P`, 300);
+          for (let i = 0; i < raw.length; i++) {
+            const r = raw[i] ?? [];
+            const bd = cellText(r[0]);
+            const handleRaw = cellText(r[3]);
+            const nicknameRaw = cellText(r[4]);
+            const vid = readVid(r[15]);
+            const handleNorm = normalizeName(handleRaw);
+            const nicknameNorm = normalizeName(nicknameRaw);
+            if (!handleNorm && !nicknameNorm && !vid) continue;
+            if (!bd || !staffNames.has(bd)) {
+              oldSkipped.set(bd || "(空)", (oldSkipped.get(bd || "(空)") ?? 0) + 1);
+              continue;
+            }
+            rows.push({
+              source: "JIANLIAN",
+              source_sheet: job.sheet,
+              row_number: i + 3,
+              role: "BD",
+              staff_name: bd,
+              staff_active: activeByName.get(bd) ?? false,
+              register_date: parseDate(r[13]),
+              sample_date: parseDate(r[1]),
+              country: readSite(r[2]),
+              handle_raw: handleRaw,
+              handle_norm: handleNorm,
+              nickname_raw: nicknameRaw,
+              nickname_norm: nicknameNorm,
+              vid,
+              registered_sku: cellText(r[10]) || null,
+              follower_count: null,
             });
           }
         } else if (job.kind === "ARCHIVE") {
@@ -386,6 +435,7 @@ Deno.serve(async (req) => {
         registry_vid_rows: writtenVidRows,
         follower_rows: followerRows,
         missing_sheets: missing,
+        old_sheet_skipped: Object.fromEntries(oldSkipped),
         unnamed_staff: unnamedStaff,
         disabled_sources: disabledSources,
         vid_precision_lost: vidPrecisionLost,
