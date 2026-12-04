@@ -1099,7 +1099,31 @@ Deno.serve(async (req) => {
           }
         }
       }
-      const permRows = Array.from(new Map(perms.map((p) => [`${p.staff_name}|${p.country}|${p.start_date}`, p])).values());
+      // 同一人同一站点的区间有重叠（如飞书同时有 VN 阿南 2026/1/31 起、2026/2/1 起两行）→ 合并成一段，
+      // 否则撞 staff_site_permissions_no_overlap（1205.554）
+      const permRows: typeof perms = [];
+      const mergedNotes: string[] = [];
+      {
+        const groups = new Map<string, typeof perms>();
+        for (const p of perms) {
+          const k = `${p.staff_name}|${p.country}`;
+          (groups.get(k) ?? groups.set(k, []).get(k)!).push(p);
+        }
+        for (const list of groups.values()) {
+          list.sort((a, b) => a.start_date.localeCompare(b.start_date));
+          let cur = { ...list[0] };
+          for (const p of list.slice(1)) {
+            if (cur.end_date === null || p.start_date <= cur.end_date) {
+              mergedNotes.push(`${p.country} ${p.staff_name}：${cur.start_date}–${cur.end_date ?? "至今"} 与 ${p.start_date}–${p.end_date ?? "至今"} 重叠，已合并`);
+              if (cur.end_date !== null && (p.end_date === null || p.end_date > cur.end_date)) cur.end_date = p.end_date;
+            } else {
+              permRows.push(cur);
+              cur = { ...p };
+            }
+          }
+          permRows.push(cur);
+        }
+      }
       // 全量重建（交接）
       {
         const { error } = await db.from("site_handovers").delete().gte("handover_date", "1900-01-01");
@@ -1111,12 +1135,20 @@ Deno.serve(async (req) => {
       }
       // 全量重建（站点权限）：飞书一行都读不到时不清空，免得读表故障把权限表清掉
       if (permRows.length) {
+        // 写入失败时把旧行写回，不让权限表被清空（1205.554：之前先删后插，插入失败后表为空，所有登记失去保护期）
+        const { data: oldPerms, error: re } = await db
+          .from("staff_site_permissions")
+          .select("staff_name, country, start_date, end_date, note");
+        if (re) throw new Error(re.message);
         const { error: de } = await db.from("staff_site_permissions").delete().gte("start_date", "1900-01-01");
         if (de) throw new Error(de.message);
         const { error: ie } = await db.from("staff_site_permissions").insert(permRows);
-        if (ie) throw new Error(`站点权限：${ie.message}`);
+        if (ie) {
+          if (oldPerms?.length) await db.from("staff_site_permissions").insert(oldPerms);
+          throw new Error(`站点权限：${ie.message}（已恢复原有 ${oldPerms?.length ?? 0} 行）`);
+        }
       }
-      return json({ synced: finalRows.length, permissions: permRows.length, skipped, initial_assignments: initialAssignments, spreadsheet: perf.ss });
+      return json({ synced: finalRows.length, permissions: permRows.length, merged: mergedNotes, skipped, initial_assignments: initialAssignments, spreadsheet: perf.ss });
     }
 
     // ---------- 达人归因表镜像（覆盖写） ----------
