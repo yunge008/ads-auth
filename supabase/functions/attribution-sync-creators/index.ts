@@ -300,6 +300,9 @@ Deno.serve(async (req) => {
             const vid = readVid(r[4]);
             const nicknameNorm = normalizeName(nicknameRaw);
             if (!nicknameNorm && !vid) continue;
+            // P 列「达人名字」实际是用户名（负责人 2026-12-04 定 D2；21,153 行里 99.93% 是用户名格式）。
+            // **变更**：像用户名的同时写进 handle（按用户名匹配），昵称照旧保留作后备；含空格等不像用户名的只当昵称。
+            const looksHandle = /^@?[a-z0-9._]{2,30}$/.test(nicknameNorm);
             rows.push({
               source: "ARCHIVE",
               source_sheet: LOG_SHEET_TITLE,
@@ -310,8 +313,8 @@ Deno.serve(async (req) => {
               register_date: parseDate(r[1]),
               sample_date: null,
               country: readSite(r[2]),
-              handle_raw: "",
-              handle_norm: "",
+              handle_raw: looksHandle ? nicknameRaw : "",
+              handle_norm: looksHandle ? nicknameNorm : "",
               nickname_raw: nicknameRaw,
               nickname_norm: nicknameNorm,
               vid,
