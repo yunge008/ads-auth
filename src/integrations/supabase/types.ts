@@ -4782,6 +4782,14 @@ export type Database = {
           vids: number
         }[]
       }
+      attribution_apply_run_countries: {
+        Args: { _month: string }
+        Returns: string[]
+      }
+      attribution_apply_run_country: {
+        Args: { _country: string; _month: string; _run_id: string }
+        Returns: number
+      }
       attribution_backfill_agg_usd: {
         Args: { _limit?: number }
         Returns: number
@@ -4930,6 +4938,26 @@ export type Database = {
           gmv_usd: number
           orders: number
           rows_count: number
+          vids: number
+        }[]
+      }
+      attribution_run_compact: {
+        Args: { _run_id: string }
+        Returns: {
+          bucket: string
+          cost_native: number
+          cost_usd: number
+          country: string
+          creators: number
+          currency: string
+          gmv_native: number
+          gmv_usd: number
+          has_rate: boolean
+          match_type: string
+          orders: number
+          role: string
+          rows_count: number
+          staff: string
           vids: number
         }[]
       }
