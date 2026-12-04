@@ -232,7 +232,15 @@ export type WhitelistIndex = {
   byVid: Map<string, WhitelistRule[]>;
   /** key = `${country}|${昵称}`，country 为 '*' 表示规则不限站点 */
   byNick: Map<string, WhitelistRule[]>;
+  /** 通配规则（值以 * 结尾，按前缀匹配，1204）：行的昵称/用户名以 prefix 开头即命中 */
+  prefix?: Array<{ prefix: string; rule: WhitelistRule }>;
 };
+
+/** 昵称/用户名规则的值以「*」结尾 = 通配（前缀匹配），返回前缀；不是通配返回 null。VID 不支持通配。 */
+export function whitelistPrefix(dim: WhitelistDim, key: string): string | null {
+  if (dim === "VID" || !key.endsWith("*")) return null;
+  return key.replace(/\*+$/, "");
+}
 
 /** 白名单键归一化：昵称/用户名小写、去首尾空白、去开头 @；VID 只去空白 */
 export function whitelistKey(dim: WhitelistDim, raw: string | null | undefined): string {
@@ -259,8 +267,25 @@ export function buildWhitelistIndex(
     m.set(k, arr);
   };
   const nickKey = (country: string, nick: string) => `${country || "*"}|${nick}`;
+  const prefix: Array<{ prefix: string; rule: WhitelistRule }> = [];
   for (const r of rules) {
     if (!r.key) continue;
+    const p = whitelistPrefix(r.dim, r.key);
+    if (p) {
+      // 通配：行上的昵称/用户名直接按前缀比；用户名通配再经 建联登记昵称 / VID↔用户名 展开到所有匹配的具体用户名
+      prefix.push({ prefix: p, rule: r });
+      if (r.dim === "HANDLE") {
+        for (const [h, nicks] of handleNicks ?? []) {
+          if (!h.startsWith(p)) continue;
+          for (const n of nicks) {
+            if (r.country && n.country && n.country !== r.country) continue;
+            push(byNick, nickKey(r.country || n.country, n.nick), r);
+          }
+        }
+        for (const [h, vids] of handleVids ?? []) if (h.startsWith(p)) for (const v of vids) push(byVid, v, r);
+      }
+      continue;
+    }
     if (r.dim === "VID") push(byVid, r.key, r);
     else if (r.dim === "NICKNAME") push(byNick, nickKey(r.country, r.key), r);
     else {
@@ -272,7 +297,7 @@ export function buildWhitelistIndex(
       for (const v of handleVids?.get(r.key) ?? []) push(byVid, v, r);
     }
   }
-  return { byVid, byNick };
+  return { byVid, byNick, prefix };
 }
 
 const DIM_RANK: Record<WhitelistDim, number> = { VID: 3, HANDLE: 2, NICKNAME: 1 };
@@ -304,6 +329,7 @@ export function matchWhitelist(
   if (nick) {
     for (const r of idx.byNick.get(`*|${nick}`) ?? []) hits.add(r);
     if (row.country) for (const r of idx.byNick.get(`${row.country}|${nick}`) ?? []) hits.add(r);
+    for (const x of idx.prefix ?? []) if (nick.startsWith(x.prefix)) hits.add(x.rule);
   }
   if (!hits.size) return empty;
   const month = row.month || ctxMonth || "";

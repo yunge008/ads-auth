@@ -22,7 +22,9 @@ import {
   normalizeName,
   vidToPostedAt,
   buildWhitelistIndex,
+  matchWhitelist,
   whitelistKey,
+  whitelistPrefix,
   type WhitelistRule,
 } from "./attribution.ts";
 
@@ -319,6 +321,14 @@ export async function loadWhitelistIndex(db: SupabaseClient) {
   }
   const rows = (data ?? []) as Array<{ id: string; dim: string; match_key: string; country: string; action: string; staff_name: string; month_from: string | null; month_to: string | null }>;
   if (!rows.length) return undefined;
+  return indexWhitelistRules(db, rows);
+}
+
+/** 白名单行 → 规则 + 用户名展开 → 索引（loadWhitelistIndex 与「预览命中」共用） */
+export async function indexWhitelistRules(
+  db: SupabaseClient,
+  rows: Array<{ id: string; dim: string; match_key: string; country: string; action: string; staff_name: string; month_from: string | null; month_to: string | null }>,
+) {
   const { data: staff } = await db.from("staff_sheets").select("name, role");
   const roleOf = new Map<string, Role>();
   for (const r of (staff ?? []) as Array<{ name: string; role: string }>) if (!roleOf.has(r.name)) roleOf.set(r.name, r.role as Role);
@@ -357,7 +367,65 @@ export async function loadWhitelistIndex(db: SupabaseClient) {
       handleVids.set(h, [...(handleVids.get(h) ?? []), String(r.vid)]);
     }
   }
-  return buildWhitelistIndex(rules, handleNicks, handleVids);
+  await expandWildcardHandles(db, rules, handleNicks, handleVids);
+  return Object.assign(buildWhitelistIndex(rules, handleNicks, handleVids), { handleNicks, handleVids });
+}
+
+/** LIKE 里的 % _ \ 转义，前缀按字面匹配 */
+const likePrefix = (p: string) => `${p.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+/**
+ * 用户名通配规则（如 winfamily*，1204）展开到具体用户名：
+ *   · 建联登记的 用户名 → 昵称（GMV MAX 导出表只有昵称）
+ *   · co_vid 与接口虚拟上传（source=api）的 VID → 用户名
+ * 结果并入 handleNicks / handleVids，buildWhitelistIndex 按前缀挂到规则上。
+ */
+export async function expandWildcardHandles(
+  db: SupabaseClient,
+  rules: WhitelistRule[],
+  handleNicks: Map<string, Array<{ country: string; nick: string }>>,
+  handleVids: Map<string, string[]>,
+) {
+  const prefixes = [...new Set(rules.filter((r) => r.dim === "HANDLE").map((r) => whitelistPrefix("HANDLE", r.key)).filter((p): p is string => !!p))];
+  if (!prefixes.length) return;
+  const addNick = (hRaw: string, nickRaw: string | null, country: string) => {
+    const h = whitelistKey("HANDLE", hRaw);
+    const nick = whitelistKey("NICKNAME", nickRaw);
+    if (!h || !nick || !prefixes.some((p) => h.startsWith(p))) return;
+    const arr = handleNicks.get(h) ?? [];
+    if (!arr.some((x) => x.country === country && x.nick === nick)) arr.push({ country, nick });
+    handleNicks.set(h, arr);
+  };
+  const addVid = (hRaw: string, vid: string) => {
+    const h = whitelistKey("HANDLE", hRaw);
+    if (!h || !vid || !prefixes.some((p) => h.startsWith(p))) return;
+    const arr = handleVids.get(h) ?? [];
+    if (!arr.includes(vid)) arr.push(vid);
+    handleVids.set(h, arr);
+  };
+  const { data: apiUps } = await db.from("ad_uploads").select("id").eq("source", "api");
+  const apiIds = ((apiUps ?? []) as Array<{ id: string }>).map((u) => u.id);
+  for (const p of prefixes) {
+    for (const pat of [likePrefix(p), likePrefix(`@${p}`)]) {
+      const reg = await pageAll<{ handle_norm: string; nickname_norm: string | null; country: string }>((f, t) =>
+        db.from("creator_registry").select("handle_norm, nickname_norm, country").ilike("handle_norm", pat).order("id").range(f, t),
+      );
+      for (const r of reg) {
+        addNick(r.handle_norm, r.nickname_norm, r.country ?? "");
+        addNick(r.handle_norm, r.handle_norm, r.country ?? ""); // 用户名本身也可能就是昵称
+      }
+      const cv = await pageAll<{ vid: string; handle: string }>((f, t) =>
+        db.from("co_vid").select("vid, handle").ilike("handle", pat).order("vid").range(f, t),
+      );
+      for (const r of cv) addVid(r.handle, String(r.vid));
+    }
+    if (apiIds.length) {
+      const api = await pageAll<{ id: string; vid: string; account_name: string }>((f, t) =>
+        db.from("ad_upload_agg_nz").select("id, vid, account_name").in("upload_id", apiIds).ilike("account_name", likePrefix(p)).order("id").range(f, t),
+      );
+      for (const r of api) addVid(r.account_name, String(r.vid ?? ""));
+    }
+  }
 }
 
 // ---------- 引擎产物落库 ----------
@@ -1030,4 +1098,62 @@ export async function buildMonthlyReport(db: SupabaseClient, month: string): Pro
 
   const detail: MonthlyDetailRow[] = pairs.map((p, i) => ({ ...p, activeDays: rpcRows[i]?.active_days ?? 0 }));
   return { report, detail, persisted };
+}
+
+// ---------- 白名单「预览命中」（1204，负责人：设好通配即能看到匹配了哪些达人 + 近 3 个月命中 GMV） ----------
+
+export type WhitelistPreview = {
+  months: string[];
+  /** 展开出来的具体用户名（用户名规则 / 通配） */
+  handles: string[];
+  accounts: Array<{ country: string; account: string; vids: number; gmv: Record<string, number>; total: number }>;
+  totals: Record<string, number>;
+  total: number;
+};
+
+/**
+ * 用一条规则（不必已保存）按归因同一套匹配逻辑扫最近 3 个月已入库的广告数据（status=READY），
+ * 统计命中的账号与 GMV（USD）。白名单是最高优先级，命中即生效，所以这就是跑完归因后这条规则管到的 GMV。
+ */
+export async function previewWhitelistRule(
+  db: SupabaseClient,
+  rule: { dim: string; match_key: string; country: string; action: string; staff_name: string },
+): Promise<WhitelistPreview> {
+  const idx = await indexWhitelistRules(db, [{ id: "preview", ...rule, month_from: null, month_to: null }]);
+  const { data: ups, error } = await db.from("ad_uploads").select("id, country, month").eq("status", "READY").order("month", { ascending: false });
+  if (error) throw new Error(error.message);
+  const all = (ups ?? []) as Array<{ id: string; country: string; month: string }>;
+  const months = [...new Set(all.map((u) => u.month))].slice(0, 3).sort();
+  const pick = all.filter((u) => months.includes(u.month) && (!rule.country || u.country === rule.country));
+  const acc = new Map<string, WhitelistPreview["accounts"][number] & { vidSet: Set<string> }>();
+  const totals: Record<string, number> = Object.fromEntries(months.map((m) => [m, 0]));
+  const queue = [...pick];
+  const worker = async () => {
+    for (let u = queue.shift(); u; u = queue.shift()) {
+      const up = u;
+      const rows = await pageAll<{ id: string; vid: string | null; account_name: string | null; gmv_usd: number | null }>((f, t) =>
+        db.from("ad_upload_agg_nz").select("id, vid, account_name, gmv_usd").eq("upload_id", up.id).order("id").range(f, t),
+      );
+      for (const r of rows) {
+        const m = matchWhitelist(idx, { vid: String(r.vid ?? ""), accountName: r.account_name ?? "", country: up.country, month: up.month }, up.month);
+        if (!m.assign && !m.exclude.size && !m.conflict) continue;
+        const k = `${up.country}|${r.account_name ?? ""}`;
+        const a = acc.get(k) ?? { country: up.country, account: r.account_name ?? "", vids: 0, gmv: {}, total: 0, vidSet: new Set<string>() };
+        const g = Number(r.gmv_usd ?? 0);
+        a.gmv[up.month] = (a.gmv[up.month] ?? 0) + g;
+        a.total += g;
+        if (r.vid) a.vidSet.add(String(r.vid));
+        acc.set(k, a);
+        totals[up.month] = (totals[up.month] ?? 0) + g;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const accounts = [...acc.values()]
+    .map(({ vidSet, ...a }) => ({ ...a, vids: vidSet.size, total: r2(a.total), gmv: Object.fromEntries(Object.entries(a.gmv).map(([m, v]) => [m, r2(v)])) }))
+    .sort((a, b) => b.total - a.total);
+  const handles = [...new Set([...idx.handleNicks.keys(), ...idx.handleVids.keys()])].sort();
+  for (const m of months) totals[m] = r2(totals[m] ?? 0);
+  return { months, handles, accounts, totals, total: r2(Object.values(totals).reduce((s, v) => s + v, 0)) };
 }

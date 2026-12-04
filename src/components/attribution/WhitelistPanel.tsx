@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, Eye, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,14 @@ const ACT_LABEL: Record<Act, string> = { ASSIGN: "归给", EXCLUDE: "不归给" 
 const nk = (r: WlRow) => `${r.dim}|${r.match_key ?? ""}|${r.country}|${r.action}|${r.staff_name}`;
 const EMPTY: WlRow = { dim: "VID", match_value: "", country: "", action: "ASSIGN", staff_name: "", month_from: null, month_to: null, enabled: true, reason: null, created_by: null };
 const sel = "h-8 rounded-md border bg-background px-2 text-sm";
+type Preview = {
+  months: string[];
+  handles: string[];
+  accounts: Array<{ country: string; account: string; vids: number; gmv: Record<string, number>; total: number }>;
+  totals: Record<string, number>;
+  total: number;
+};
+const usd = (v: number | undefined) => (v ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "–");
 
 /** 归因管理 → 人工白名单：最高优先级；飞书「人工归因意见」为主表，网页改动先读飞书再整表写回 */
 export function WhitelistPanel() {
@@ -40,6 +48,7 @@ export function WhitelistPanel() {
   const [sheetUrl, setSheetUrl] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [edit, setEdit] = React.useState<{ key: string | null; row: WlRow } | null>(null);
+  const [pv, setPv] = React.useState<{ title: string; data: Preview | null; error?: string } | null>(null);
 
   const load = React.useCallback(async () => {
     const r = await feishuAction<{ rows: WlRow[]; last_sync: typeof lastSync; sheet_url: string }>("whitelist-list");
@@ -68,6 +77,17 @@ export function WhitelistPanel() {
   const sync = () => run("从飞书同步", () => feishuAction("sync-whitelist"));
   const save = () => edit && run("保存", () => feishuAction("whitelist-save", { wl_key: edit.key, wl_row: edit.row }));
   const remove = (r: WlRow) => run("删除", () => feishuAction("whitelist-save", { wl_key: nk(r), wl_row: null }));
+
+  const preview = async (r: WlRow) => {
+    const title = `${DIM_LABEL[r.dim]} ${r.match_value}${r.country ? ` · ${r.country}` : ""}`;
+    setPv({ title, data: null });
+    try {
+      const data = await feishuAction<Preview>("whitelist-preview", { wl_row: r });
+      setPv({ title, data });
+    } catch (e) {
+      setPv({ title, data: null, error: (e as Error).message });
+    }
+  };
 
   const set = (p: Partial<WlRow>) => setEdit((e) => (e ? { ...e, row: { ...e.row, ...p } } : e));
   const editor = edit ? (
@@ -106,6 +126,7 @@ export function WhitelistPanel() {
       <TableCell><Input aria-label="原因" className="h-8 w-40" value={edit.row.reason ?? ""} onChange={(e) => set({ reason: e.target.value || null })} /></TableCell>
       <TableCell className="text-xs text-muted-foreground">{edit.row.created_by ?? ""}</TableCell>
       <TableCell className="whitespace-nowrap">
+        <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="预览命中" title="预览命中" disabled={!edit.row.match_value.trim()} onClick={() => preview(edit.row)}><Eye className="h-3.5 w-3.5" /></Button>
         <Button size="sm" className="h-7" disabled={busy || !edit.row.match_value.trim() || !edit.row.staff_name} onClick={save}>保存</Button>
         <Button size="sm" variant="ghost" className="h-7" disabled={busy} onClick={() => setEdit(null)}>取消</Button>
       </TableCell>
@@ -132,6 +153,8 @@ export function WhitelistPanel() {
           "「归给」与「不归给」同一人同时命中：归给优先",
           "不归给「任何人」：这条 VID/达人不算给任何同事 → 无建联；它所在维度 ≥ 归给的维度时压过归给",
           "用户名经 建联登记的用户名↔昵称、视频接口的 VID↔用户名 展开匹配",
+          "值末尾 * = 前缀通配：winfamily* → 所有 winfamily 开头的用户名/昵称；VID 不支持",
+          "预览命中 = 最近 3 个月已入库广告数据按同一规则匹配的账号与 GMV（USD），未保存也能看",
           "站点空 = 全部站点；起止月空 = 不限；按快照月份判断",
           "改完下次重算快照生效（每晚 23:30，或页面重算）",
           "飞书为主表：网页改动先读飞书再整表写回；每晚 23:00 只读飞书",
@@ -145,7 +168,7 @@ export function WhitelistPanel() {
           <TableHeader>
             <TableRow>
               <TableHead>维度</TableHead><TableHead>值</TableHead><TableHead>站点</TableHead><TableHead>动作</TableHead><TableHead>同事</TableHead>
-              <TableHead>生效月</TableHead><TableHead>状态</TableHead><TableHead>原因</TableHead><TableHead>填写人</TableHead><TableHead className="w-24" />
+              <TableHead>生效月</TableHead><TableHead>状态</TableHead><TableHead>原因</TableHead><TableHead>填写人</TableHead><TableHead className="w-32" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -163,6 +186,7 @@ export function WhitelistPanel() {
                   <TableCell className="max-w-[14rem] truncate text-xs" title={r.reason ?? ""}>{r.reason}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">{r.created_by}</TableCell>
                   <TableCell className="whitespace-nowrap">
+                    <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="预览命中" title="预览命中" onClick={() => preview(r)}><Eye className="h-3.5 w-3.5" /></Button>
                     <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="编辑" disabled={busy || !!edit} onClick={() => setEdit({ key: nk(r), row: { ...r } })}><Pencil className="h-3.5 w-3.5" /></Button>
                     <Button size="icon" variant="ghost" className="h-7 w-7" aria-label="删除" disabled={busy || !!edit} onClick={() => remove(r)}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </TableCell>
@@ -175,6 +199,50 @@ export function WhitelistPanel() {
           </TableBody>
         </Table>
       </div>
+      {pv && (
+        <section aria-label="预览命中" className="space-y-2 rounded-md border p-3">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="font-medium">{pv.title}</span>
+            {pv.data && (
+              <span className="text-muted-foreground" title={pv.data.handles.join("\n")}>
+                {pv.data.accounts.length} 个账号 · {usd(pv.data.total)}{pv.data.handles.length ? ` · 用户名 ${pv.data.handles.length}` : ""}
+              </span>
+            )}
+            <Button size="icon" variant="ghost" className="ml-auto h-7 w-7" aria-label="关闭预览" onClick={() => setPv(null)}><X className="h-3.5 w-3.5" /></Button>
+          </div>
+          {!pv.data && !pv.error && <Loader2 aria-label="加载中" className="h-4 w-4 animate-spin text-muted-foreground" />}
+          {pv.error && <p className="text-sm text-red-600 dark:text-red-400">{pv.error}</p>}
+          {pv.data && (
+            <div className="max-h-96 overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>站点</TableHead><TableHead>账号</TableHead><TableHead className="text-right">VID</TableHead>
+                    {pv.data.months.map((m) => <TableHead key={m} className="text-right">{m}</TableHead>)}
+                    <TableHead className="text-right">合计</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow className="font-medium">
+                    <TableCell colSpan={3}>合计</TableCell>
+                    {pv.data.months.map((m) => <TableCell key={m} className="text-right tabular-nums">{usd(pv.data!.totals[m])}</TableCell>)}
+                    <TableCell className="text-right tabular-nums">{usd(pv.data.total)}</TableCell>
+                  </TableRow>
+                  {pv.data.accounts.map((a) => (
+                    <TableRow key={`${a.country}|${a.account}`}>
+                      <TableCell>{a.country}</TableCell>
+                      <TableCell className="max-w-[16rem] truncate" title={a.account}>{a.account}</TableCell>
+                      <TableCell className="text-right tabular-nums">{a.vids}</TableCell>
+                      {pv.data!.months.map((m) => <TableCell key={m} className="text-right tabular-nums">{usd(a.gmv[m])}</TableCell>)}
+                      <TableCell className="text-right tabular-nums">{usd(a.total)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
     </TooltipProvider>
   );

@@ -972,3 +972,28 @@ Deno.test("handoverChainHead", () => {
   assertEquals(handoverChainHead(hs, ["林乐欣", "阿木"]), null);
   assertEquals(handoverChainHead(hs, ["阿木"]), null);
 });
+
+Deno.test("白名单通配（1204）：用户名 winfamily* 前缀匹配；经 VID 展开命中 Excel 昵称；不误中其他 win 开头", () => {
+  const rule: WhitelistRule = { id: "w", dim: "HANDLE", key: whitelistKey("HANDLE", "winfamily*"), country: "TH", action: "EXCLUDE", staff: "任何人", role: "BD", monthFrom: null, monthTo: null };
+  const handleVids = new Map([["winfamily_mookda01", ["9001"]], ["winsaksit", ["9002"]]]);
+  const handleNicks = new Map([["winfamily_eve01", [{ country: "TH", nick: "eve nick" }]]]);
+  const idx = buildWhitelistIndex([rule], handleNicks, handleVids);
+  const hit = (vid: string, accountName: string, country = "TH") => matchWhitelist(idx, { vid, accountName, country }, "2026-11").exclude.has("任何人");
+  assertEquals(hit("1", "winfamily_rnv16"), true); // 接口行：昵称位置就是用户名
+  assertEquals(hit("9001", "Win family (Mookda)"), true); // Excel 行：经 VID→用户名
+  assertEquals(hit("1", "Eve Nick"), true); // 经建联登记 用户名→昵称
+  assertEquals(hit("9002", "Win มิวสิค Live.รีวิว"), false); // winsaksit 不是 winfamily 开头
+  assertEquals(hit("1", "winmarmyint04"), false);
+  assertEquals(hit("1", "winfamily_rnv16", "PH"), false); // 规则限 TH
+});
+
+Deno.test("白名单通配校验：* 只能在末尾、前缀 ≥3、VID 不支持", async () => {
+  const { parseWlRow } = await import("./whitelist-sheet.ts");
+  const staff = new Set(["林丽洪"]);
+  const ok = parseWlRow(["达人用户名", "winfamily*", "TH", "不归给", "任何人"], staff);
+  assertEquals(ok && "row" in ok ? ok.row.match_key : null, "winfamily*");
+  const bad = (v: string, dim = "达人用户名") => { const r = parseWlRow([dim, v, "", "不归给", "任何人"], staff); return !!r && "error" in r; };
+  assertEquals(bad("win*fam"), true);
+  assertEquals(bad("wi*"), true);
+  assertEquals(bad("75000000000000000*", "VID"), true);
+});

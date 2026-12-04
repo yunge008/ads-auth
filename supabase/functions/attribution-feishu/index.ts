@@ -33,8 +33,8 @@ import { cronAuthed } from "../_shared/cron.ts";
 import { cellText, parseDate } from "../_shared/cells.ts";
 import { configuredSheetName, loadSheetConfig, makeSheetResolver, normTitle, staffSheetName } from "../_shared/sheetConfig.ts";
 import { type SheetRename, renameSourceSheets } from "../_shared/sheetRename.ts";
-import { normalizeName, splitIdentityKey } from "../_shared/attribution.ts";
-import { buildMonthlyReport } from "../_shared/attribution-report.ts";
+import { normalizeName, splitIdentityKey, whitelistKey, type WhitelistDim } from "../_shared/attribution.ts";
+import { buildMonthlyReport, previewWhitelistRule } from "../_shared/attribution-report.ts";
 import { naturalKey, parseWlSheet, toSheetCells, WL_HEADER, type WlRow } from "../_shared/whitelist-sheet.ts";
 
 /** cron 身份只放行这两个动作：纯读飞书配置表 + 写自己库，任何回写飞书的 action 仍必须带管理口令。 */
@@ -332,6 +332,22 @@ Deno.serve(async (req) => {
       if (error) throw new Error(error.message);
       const { data: st } = await db.from("gmv_max_sync_state").select("note, last_synced_at").eq("id", "attribution_whitelist").maybeSingle();
       return json({ rows: data ?? [], last_sync: st ?? null, sheet_url: `https://lnihysziqd.feishu.cn/sheets/${perfSpreadsheetToken()}` });
+    }
+
+    // 白名单预览命中（1204）：按当前填写的一条规则（可未保存）扫最近 3 个月已入库广告数据，只读库
+    if (action === "whitelist-preview") {
+      const w = body.wl_row ?? {};
+      const dim = (w.dim ?? "VID") as WhitelistDim;
+      const key = whitelistKey(dim, String(w.match_value ?? ""));
+      if (!key) throw new Error("值为空");
+      const preview = await previewWhitelistRule(db, {
+        dim,
+        match_key: key,
+        country: String(w.country ?? "").trim().toUpperCase(),
+        action: String(w.action ?? "EXCLUDE"),
+        staff_name: String(w.staff_name ?? "") || "任何人",
+      });
+      return json(preview);
     }
 
     // 月度进度「数据就绪度」的圆点：每晚 23:00 飞书同步的最近一次结果 + 该月最近一次回写飞书进度（1203.539）

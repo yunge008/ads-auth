@@ -4,7 +4,7 @@
 // 每晚 23:00 只读飞书重建数据库，不写飞书。数据库里只存校验通过的行，校验不过的留在飞书，K 列写原因。
 //
 // 列：A 维度 | B 值 | C 站点 | D 动作 | E 同事 | F 起始月 | G 结束月 | H 状态 | I 原因 | J 填写人 | K 系统校验
-import { normalizeSiteCode, whitelistKey, WL_ANYONE, type WhitelistAction, type WhitelistDim } from "./attribution.ts";
+import { normalizeSiteCode, whitelistKey, whitelistPrefix, WL_ANYONE, type WhitelistAction, type WhitelistDim } from "./attribution.ts";
 
 export const WL_HEADER = ["维度", "值", "站点", "动作", "同事", "起始月", "结束月", "状态", "原因", "填写人", "系统校验（系统写，勿填）"];
 export const WL_DIM_LABEL: Record<WhitelistDim, string> = { VID: "VID", NICKNAME: "达人昵称", HANDLE: "达人用户名" };
@@ -66,6 +66,12 @@ export function parseWlRow(cells: unknown[], staff: Set<string>): null | { row: 
   if (!dim) return { error: `A 维度只能填 VID / 达人昵称 / 达人用户名（现为「${c[0]}」）` };
   const key = whitelistKey(dim, c[1]);
   if (!key) return { error: "B 值为空" };
+  if (key.includes("*")) {
+    if (dim === "VID") return { error: "VID 不支持通配符 *" };
+    const p = whitelistPrefix(dim, key);
+    if (p === null || p.includes("*")) return { error: `通配符 * 只能放在末尾（如 winfamily*），现为「${c[1]}」` };
+    if (p.length < 3) return { error: `通配前缀至少 3 个字符，现为「${c[1]}」` };
+  }
   if (dim === "VID" && !/^\d{15,22}$/.test(key)) return { error: `B 不是 VID（需 15–22 位数字，现为「${c[1]}」；注意设成文本格式防丢精度）` };
   const country = c[2] ? normalizeSiteCode(c[2]) : "";
   if (country && !/^[A-Z]{2,3}(-[A-Z]{2})?$/.test(country)) return { error: `C 站点写英文简写（PH/TH/MX-AR…），现为「${c[2]}」` };
