@@ -151,6 +151,10 @@ export type VidRegistration = {
   role: Role;
   registerDate: string | null; // 'YYYY-MM-DD'
   country: string;
+  /** 登记人这几行登记里最早的发样日（N1′：VID 从发布日起算，但不早于登记人自己的发样日）；没有 = 只有登记、没发样 */
+  sampleDate?: string | null;
+  /** 这些登记行上的达人键（identityKey(站点, 昵称/用户名)）：N1′ 按登记行本身的达人查发样日，不按广告表昵称（昵称会改、会重名） */
+  creatorKeys?: string[];
 };
 
 export type Handover = { fromBd: string; toBd: string; date: string }; // date: 'YYYY-MM-DD'
@@ -207,6 +211,8 @@ export type AttrContext = {
    * 不给 = 退回 ownership（同步时算好的当前归属，整行归一人）。
    */
   creatorBdActions?: CreatorActions;
+  /** key = identityKey(站点, 归一化名) + "\u001f" + BD → 该 BD 对这个达人最早的发样日（N1′，1204.550） */
+  creatorFirstSample?: Map<string, string>;
 };
 
 /** 该 BD 截至 cutoff（含）是否回收过这个达人；日期为空的 VID 登记视为一直回收过 */
@@ -378,6 +384,8 @@ export type AttrInputRow = {
   orders: number;
   /** YYYY-MM，可选；白名单按月生效时用，没有就用 ctx.month */
   month?: string;
+  /** 引擎内部用：只判本月 1..dayTo 号这几天（N1′ 发样日之前那几天走达人路径），份额 = dayTo / 月天数 */
+  dayTo?: number;
 };
 
 export type AttrRowResult = {
@@ -773,6 +781,11 @@ export function ownerTimeline(
   return segs;
 }
 
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
 /** 某天归谁；早于第一次动作 → null */
 export function ownerOn(segs: OwnerSegment[], day: string): string | null {
   let bd: string | null = null;
@@ -784,11 +797,10 @@ export function ownerOn(segs: OwnerSegment[], day: string): string | null {
 }
 
 /** 某月（YYYY-MM）按自然日拆：连续同一归属人合并成一段，bd=null 是还没人接触的日子（D8：动作当天算进去） */
-export function monthSplit(segs: OwnerSegment[], month: string): Array<{ bd: string | null; days: number; total: number }> {
-  const [y, m] = month.split("-").map(Number);
-  const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+export function monthSplit(segs: OwnerSegment[], month: string, toDay?: number): Array<{ bd: string | null; days: number; total: number }> {
+  const total = daysInMonth(month);
   const out: Array<{ bd: string | null; days: number; total: number }> = [];
-  for (let d = 1; d <= total; d++) {
+  for (let d = 1; d <= Math.min(total, toDay ?? total); d++) {
     const day = `${month}-${String(d).padStart(2, "0")}`;
     const bd = ownerOn(segs, day);
     const last = out[out.length - 1];
@@ -1003,6 +1015,31 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
         continue;
       }
       const country = row.country || picked.country || "";
+      // N1′（1204.550，负责人 12-04，**变更**）：BD 登记的 VID 从发布日起算，但不早于登记人自己对这个达人的最早发样日；
+      // 发样日之前的 GMV 走达人路径。只有登记（授权记录）没发样 → 不限；剪辑登记 → 不限。月度表按日历天数拆。
+      const vidMonth = row.month || ctx.month;
+      let vidFrom = 1;
+      if (picked.role === "BD" && vidMonth) {
+        const mine = regs.filter((r) => r.staff === picked.staff);
+        const dates = mine.map((r) => r.sampleDate).filter((d): d is string => !!d);
+        for (const k of new Set(mine.flatMap((r) => r.creatorKeys ?? []))) {
+          const d = ctx.creatorFirstSample?.get(`${k}\u001f${picked.staff}`);
+          if (d) dates.push(d);
+        }
+        const first = dates.sort()[0];
+        if (first && first > `${vidMonth}-01`) {
+          const total = daysInMonth(vidMonth);
+          vidFrom = first.slice(0, 7) > vidMonth ? total + 1 : Number(first.slice(8, 10));
+        }
+      }
+      if (vidFrom > 1) {
+        const total = daysInMonth(vidMonth!);
+        if (vidFrom > total) {
+          pending.push(row); // 整月都在发样日之前 → 整行走达人路径
+          continue;
+        }
+        pending.push({ ...row, dayTo: vidFrom - 1 });
+      }
       results.push({
         key: row.key,
         bucket: "STAFF",
@@ -1010,6 +1047,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
         source: picked.role,
         matchType: "VID",
         country,
+        ...(vidFrom > 1 ? { share: (daysInMonth(vidMonth!) - vidFrom + 1) / daysInMonth(vidMonth!) } : {}),
       });
       // 别名投票：仅 BD 的 VID 匹配行；自有账号不投票（不能因为 BD 登记过一条就把整个账号推成该 BD 的别名）
       const norm = normalizeName(row.accountName);
@@ -1173,6 +1211,9 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
   // ---- Pass 2：昵称路径（仅 BD）----
   for (const row of pending) {
     const norm = normalizeName(row.accountName);
+    // N1′ 拆出来的「发样日之前那几天」：只判本月 1..dayTo 号，份额 = dayTo / 月天数
+    const subMonth = row.month || ctx.month;
+    const sub: { share?: number } = row.dayTo && subMonth ? { share: row.dayTo / daysInMonth(subMonth) } : {};
     // A7 发布时间来源顺序：GMV MAX 导出列 → 飞书素材登记日期。**没有就是没有**，不用 VID 反推。
     //
     // 「飞书素材登记日期」按两条线找，取最早的一条 —— 最早那次才代表「这条素材什么时候有的」：
@@ -1190,12 +1231,12 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       if (dates.length) postedAt = dates.sort()[0];
     }
     if (!norm) {
-      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country, ...sub });
       continue;
     }
     // 自有账号：达人维度（人工别名 / 建联归属 / VID 推断别名）一律不用 → 未归因自有素材（1201.434，变更）
     if (isOwnRow(row)) {
-      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country, ...sub });
       continue;
     }
     const excluded = excludedByRow.get(row.key);
@@ -1228,8 +1269,8 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       const atPub = pubDay ? ownerOn(segsOwn, pubDay) : null;
       const month = row.month || ctx.month;
       let parts: Array<{ bd: string | null; w: number }>;
-      if (atPub) parts = [{ bd: atPub, w: 1 }];
-      else if (month) parts = monthSplit(segsOwn, month).map((x) => ({ bd: x.bd, w: x.days / x.total }));
+      if (atPub) parts = [{ bd: atPub, w: sub.share ?? 1 }];
+      else if (month) parts = monthSplit(segsOwn, month, row.dayTo).map((x) => ({ bd: x.bd, w: x.days / x.total }));
       else parts = [{ bd: ownerOn(segsOwn, ctx.asOfDate ?? new Date().toISOString().slice(0, 10)), w: 1 }];
       const merged: Array<{ bd: string | null; w: number }> = [];
       for (const p of parts) {
@@ -1238,7 +1279,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
         if (last && last.bd === bd) last.w += p.w;
         else merged.push({ bd, w: p.w });
       }
-      const multi = merged.length > 1;
+      const multi = merged.length > 1 || !!row.dayTo;
       merged.forEach((p, i) => {
         const split = multi ? { share: p.w, part: i } : {};
         if (!p.bd) {
@@ -1291,7 +1332,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       break;
     }
     if (!picked) {
-      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country });
+      results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country, ...sub });
       continue;
     }
     const { matchType, country, finalBd, applied, transferDate, handover } = picked;
@@ -1311,6 +1352,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       matchType,
       country,
       handoverApplied: applied,
+      ...sub,
     });
   }
 
@@ -1330,6 +1372,21 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       },
       defaultResolution: `${agg.count} 行发布时间来自 VID 推算且落在实际转移日 ±5 天内，可能误归，建议人工抽查`,
     });
+  }
+
+  // 同一行拆成多段（N2/D9 按天、N1′ 发样日前后）：统一编段号，份额缺省视为 0（不会出现，防御）
+  const byKey = new Map<string, AttrRowResult[]>();
+  for (const r of results) {
+    const arr = byKey.get(r.key) ?? [];
+    arr.push(r);
+    byKey.set(r.key, arr);
+  }
+  for (const arr of byKey.values()) {
+    if (arr.length < 2) {
+      if (arr[0] && arr[0].share !== undefined && Math.abs(arr[0].share - 1) < 1e-9) { delete arr[0].share; delete arr[0].part; }
+      continue;
+    }
+    arr.forEach((r, i) => { r.part = i; r.share = r.share ?? 0; });
   }
 
   return { rows: results, reviews: Array.from(reviewByKey.values()), newAliases };

@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-04（1204.549）
+最后更新：2026-12-04（1204.550）
 
 ---
 
@@ -50,7 +50,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G31 | 历史表手动同步（1204.546，D1 + S6）：Lovable 部署 `attribution-sync-creators` + Publish；之后归因管理「历史表」行点 [旧建联表]、[离职剪辑]，再重算 | 🔧 Lovable + 页面操作 | ⚠️ 待部署 |
 | G32 | 同一 VID 多人登记转人工（1204.547，D6）：Lovable 部署 `attribution-run`、`attribution-upload`、`attribution-sync-creators`、`attribution-feishu`、`attribution-identity-build` + 重算 11 月；之后在「审查与回写」判 8 条 VID 双登记 | 🔧 Lovable + 页面操作 | ⚠️ 待部署 |
 | G33 | 按天折算基础（1204.548）：跑 `20261204200000_attr_run_keys_split.sql`（**必须先于 1204.549 起的函数部署**，否则拆分键撞主键）| 🔧 SQL | ⚠️ 待执行；本身不改数字 |
-| G34 | 达人归属时间线（1204.549，N2/N4/D8/D9/D10/D11）：G33 SQL 跑完后 Lovable 部署 `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators`、`attribution-identity-build`、`feishu-read-editors`；之后「同步达人登记」+ 旧建联表 + 重算 2026-08～11 | 🔧 SQL 顺序 + Lovable + 页面操作 | ⚠️ 待部署；🙋 站点负责表缺早期记录（VN 2026-02 前、JP 2025-06 前、MY 2026-07 前、MX-NE 2025-11 前、MX-SJ 2026-04 前、PH2 2026-05 前），这些时段的登记全都没有保护期 |
+| G34 | 达人归属时间线 + VID 起算（1204.549–550，N2/N4/D8/D9/D10/D11/N1′）：G33 SQL 跑完后 Lovable 部署 `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators`、`attribution-identity-build`、`feishu-read-editors`；之后「同步达人登记」+ 旧建联表 + 重算 2026-08～11 | 🔧 SQL 顺序 + Lovable + 页面操作 | ⚠️ 待部署；🙋 站点负责表缺早期记录（VN 2026-02 前、JP 2025-06 前、MY 2026-07 前、MX-NE 2025-11 前、MX-SJ 2026-04 前、PH2 2026-05 前），这些时段的登记全都没有保护期 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列；1203.512：商品导出补商品识别码两列，「全部店铺」合并导出前端已生效；1203.518：订单导出退货口径改为全部申请计入，与后台一致；1203.520：折扣活动 ID 改存库，预览与正式页共用；1203.525：导出记录存本浏览器 24 小时（撤回 1203.523 服务器方案，不需 SQL）；1203.524：商品导出按后台表核对后修 SKU 级重量 / 单 SKU 默认变体 / 货到付款留空，去掉起拍价与商品属性列；1203.529：订单导出 7 店 11 月与后台逐列比对后修 取消单退货件数/退款金额、配送方式中文、承运商、US 时间格式；🙋 JP/MX 三店应用缺订单权限 `seller.order.info`，US 缺联盟订单权限） | 🔧 Lovable | ⚠️ 1203.518、1203.520 已部署（1203.522）；1203.524、1203.525 已部署（1203.527，线上源码与 main 一致）；1203.529 已部署（1203.530，source `077038c8`）；之后负责人逐店测试 订单 / 财务结算 / 联盟订单 三个按钮与后台导出比对（页面导出此前未逐列核对，联盟订单从未核对） |
 
 ---

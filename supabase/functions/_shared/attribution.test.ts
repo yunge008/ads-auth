@@ -1083,3 +1083,26 @@ Deno.test("引擎：发布时间只认导出表/接口，登记日期推出来�
   const r = attributeRows([tlRow({ postedAt: "2025-06-01", postedAtSource: "registry" })], ctx).rows;
   assertEquals(r.map((x) => x.staff), ["阿木", "李汝华"]);
 });
+
+// ---------- 1204.550 N1′ VID 起算不早于登记人发样日 ----------
+Deno.test("N1′：VID 登记人 8-10 才发样 → 8 月 1–9 日走达人路径，10–31 日归登记人", () => {
+  const ctx = tlCtx([["李汝华", ["2026-07-29"]]], "2026-08");
+  ctx.vidRegs = new Map([["7670999043413183762", [{ staff: "阿木", role: "BD", registerDate: "2026-08-20", country: "PH", sampleDate: "2026-08-10" }]]]);
+  const r = attributeRows([tlRow({ vid: "7670999043413183762" })], ctx).rows;
+  const got = r.map((x) => [x.staff, x.matchType, Math.round((x.share ?? 1) * 31)]).sort();
+  assertEquals(got, [["李汝华", "REGISTRY", 9], ["阿木", "VID", 22]]);
+});
+
+Deno.test("N1′：只有登记没发样（授权记录）→ VID 整行归登记人；剪辑同样不限", () => {
+  const ctx = tlCtx([["李汝华", ["2026-07-29"]]], "2026-08");
+  ctx.vidRegs = new Map([["1", [{ staff: "阿木", role: "BD", registerDate: "2026-08-20", country: "PH" }]], ["2", [{ staff: "小莫", role: "EDITOR", registerDate: "2026-08-20", country: "PH", sampleDate: "2026-08-25" }]]]);
+  const r = attributeRows([tlRow({ key: "a", vid: "1" }), tlRow({ key: "b", vid: "2" })], ctx).rows;
+  assertEquals(r.map((x) => [x.staff, x.share]), [["阿木", undefined], ["小莫", undefined]]);
+});
+
+Deno.test("N1′：发样日在下个月 → 本月整行走达人路径", () => {
+  const ctx = tlCtx([["李汝华", ["2026-07-29"]]], "2026-08");
+  ctx.vidRegs = new Map([["1", [{ staff: "阿木", role: "BD", registerDate: "2026-09-20", country: "PH", sampleDate: "2026-09-02" }]]]);
+  const r = attributeRows([tlRow({ vid: "1" })], ctx).rows;
+  assertEquals(r.map((x) => [x.staff, x.matchType, x.share]), [["李汝华", "REGISTRY", undefined]]);
+});

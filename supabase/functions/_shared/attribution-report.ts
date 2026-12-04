@@ -112,7 +112,10 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     // 同 (staff, role) 去重，保留日期较新的
     const idx = arr.findIndex((r) => r.staff === reg.staff && r.role === reg.role);
     if (idx >= 0) {
+      const minSample = [arr[idx].sampleDate, reg.sampleDate].filter((d): d is string => !!d).sort()[0];
+      const keys = [...new Set([...(arr[idx].creatorKeys ?? []), ...(reg.creatorKeys ?? [])])];
       if ((reg.registerDate ?? "") > (arr[idx].registerDate ?? "")) arr[idx] = reg;
+      arr[idx] = { ...arr[idx], sampleDate: minSample ?? null, creatorKeys: keys };
     } else {
       arr.push(reg);
     }
@@ -133,8 +136,11 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     role: string;
     register_date: string | null;
     country: string;
+    sample_date?: string | null;
+    nickname_norm?: string | null;
+    handle_norm?: string | null;
   }>((f, t) =>
-    scoped(db.from("creator_registry").select("vid, staff_name, role, register_date, country"))
+    scoped(db.from("creator_registry").select("vid, staff_name, role, register_date, country, sample_date, nickname_norm, handle_norm"))
       .neq("vid", "")
       .order("id")
       .range(f, t),
@@ -147,6 +153,8 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
       role: r.role as Role,
       registerDate: r.register_date,
       country: r.country ?? "",
+      sampleDate: r.sample_date ?? null,
+      creatorKeys: [r.nickname_norm, r.handle_norm].filter((n): n is string => !!n).map((n) => identityKey(r.country, n)),
     });
   }
 
@@ -196,6 +204,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   //    光有交接日不够，得知道 toBd 对这个具体达人在交接日之后有没有动过手。
   const creatorActions: CreatorActions = new Map();
   const creatorBdActions: CreatorActions = new Map();
+  const creatorFirstSample = new Map<string, string>();
   // 达人 × BD 第一次回收素材的日期（登记 VID 的最早日期）：引擎按快照月末判「无素材」
   const creatorRecovered = new Map<string, string>();
   {
@@ -296,6 +305,29 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
         merged.set(nk, out);
       }
       for (const [nk, m] of merged) creatorBdActions.set(nk, m);
+      // N1′（1204.550）：BD × 达人最早发样日（只算发样日，不算登记日）；昵称键同样并入同一行的用户名
+      const firstByKey = new Map<string, Map<string, string>>(); // 达人键 → 同事 → 最早发样日
+      for (const r of rows) {
+        if (!r.staff_name || r.role === "EDITOR" || isAuthOnlyStaff(r.staff_name) || !r.sample_date) continue;
+        for (const norm of [r.nickname_norm, r.handle_norm]) {
+          if (!norm) continue;
+          const k = identityKey(r.country, norm);
+          const m = firstByKey.get(k) ?? new Map<string, string>();
+          const cur = m.get(r.staff_name);
+          if (!cur || r.sample_date < cur) m.set(r.staff_name, r.sample_date);
+          firstByKey.set(k, m);
+        }
+      }
+      for (const [k, m] of firstByKey) {
+        const all = new Map(m);
+        for (const hk of nickHandles.get(k) ?? []) {
+          for (const [staff, d] of firstByKey.get(hk) ?? []) {
+            const cur = all.get(staff);
+            if (!cur || d < cur) all.set(staff, d);
+          }
+        }
+        for (const [staff, d] of all) creatorFirstSample.set(`${k}\u001f${staff}`, d);
+      }
     }
     // 每个 (达人, 同事) 的日期升序去重，applyHandover 靠顺序取「第一次动作」
     for (const m of [creatorActions, creatorBdActions]) {
@@ -349,7 +381,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     }
   }
 
-  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, creatorBdActions, creatorRecovered, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
+  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, creatorBdActions, creatorFirstSample, creatorRecovered, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
 }
 
 /** 读启用中的白名单并建索引；用户名规则展开到登记昵称与 co_vid 的 VID。表不存在（migration 未跑）时视为空。 */
