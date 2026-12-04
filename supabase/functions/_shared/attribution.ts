@@ -664,7 +664,8 @@ export function resolveOwnership(
           continue;
         }
         const handedOver = !!opts.handovers?.get(site)?.some((h) => h.fromBd === owner && h.toBd === e.staff && e.date! > h.date);
-        if (protectedUntil && e.date! < protectedUntil && !handedOver) {
+        const stillOwner = ownerOnDay(owner, e.date!); // 离职 / 不再负责该站点 → 保护期失效（R9 离职公共池）
+        if (protectedUntil && e.date! < protectedUntil && !handedOver && stillOwner) {
           grabs.push({ bd: e.staff, date: e.date, sheet: e.sheet, row: e.rowNumber });
           steps.push(`${e.date} ${e.staff} 登记：${owner} 保护期到 ${protectedUntil} → 无效`);
           continue;
@@ -777,7 +778,8 @@ export type OwnerSegment = { bd: string; from: string };
  *   · 第一个有动作的 BD 从他的第一次动作日起归他（N2：之前的 GMV 不归任何人）；
  *   · 动作当天是该站点负责人（staff_site_permissions）→ 从这天起 90 天保护期，期间别人登记无效（D10）；
  *     不是负责人 → 照样算归属，但**没有保护期**（N4），下一个登记的人（负责人或不是）从他的登记日接手；
- *   · 站点交接（site_handovers）：交接日之后继任者对这个达人的第一次动作直接接手，不受保护期限制（原规则延续）。
+ *   · 站点交接（site_handovers）：交接日之后继任者对这个达人的第一次动作直接接手，不受保护期限制（原规则延续）；
+ *   · 归属人离职 / 不再负责该站点（站点权限到期）→ 保护期随之失效，之后任何人第一次接触即接手（R9 离职公共池）。
  * 返回按日期升序的分段；空数组 = 没有任何 BD 动作。
  */
 export function ownerTimeline(
@@ -812,7 +814,9 @@ export function ownerTimeline(
       continue;
     }
     const handedOver = !!handovers?.some((h) => h.fromBd === holder && h.toBd === e.staff && e.date > h.date);
-    if (protectedUntil && e.date < protectedUntil && !handedOver) continue; // 负责人保护期内，登记无效
+    // 保护期只在归属人仍负责该站点时有效：离职 / 不再负责（权限到期）→ 回公共池，谁先接触归谁（R9 离职公共池，与 skill 一致）
+    const stillOwner = isSiteOwner(perms, site, holder, e.date);
+    if (protectedUntil && e.date < protectedUntil && !handedOver && stillOwner) continue; // 负责人保护期内，登记无效
     holder = e.staff;
     protectedUntil = e.owner ? addDaysISO(e.date, protectionDays) : null;
     if (segs[segs.length - 1].from === e.date) segs[segs.length - 1] = { bd: holder, from: e.date };
