@@ -651,6 +651,37 @@ async function snapshotStart(
   }
 }
 
+/**
+ * 落明细 + 取紧凑汇总。1205.553 起按站点分段调 `attribution_apply_run_country`，
+ * 一次写整月（09 月约 19 万行）要 110～170 秒，会被网关以 upstream request timeout 掐断；
+ * 分段后单次最大的 PH 约占四成。新函数不存在（SQL 未执行）时退回旧的整月 `attribution_apply_run`。
+ */
+async function applyRunRows(db: ReturnType<typeof admin>, runId: string, month: string): Promise<CompactRow[]> {
+  const missingFn = (e: { code?: string; message?: string } | null) =>
+    !!e && (e.code === "PGRST202" || /Could not find the function/i.test(e.message ?? ""));
+  const { data: countries, error: cErr } = await db.rpc("attribution_apply_run_countries", { _month: month });
+  if (missingFn(cErr)) {
+    const { data, error } = await db.rpc("attribution_apply_run", { _run_id: runId, _month: month });
+    if (error) throw new Error(`聚合失败：${error.message}`);
+    return (data ?? []) as CompactRow[];
+  }
+  if (cErr) throw new Error(`聚合失败（取站点）：${cErr.message}`);
+  for (const c of (countries ?? []) as string[]) {
+    const t = Date.now();
+    let { data: n, error } = await db.rpc("attribution_apply_run_country", { _run_id: runId, _month: month, _country: c });
+    if (error && /timeout|50[234]/i.test(error.message)) {
+      // 该站点先删后写，重跑无副作用；网关偶发超时重试一次
+      console.warn(`聚合 ${month} ${c} 重试一次：${error.message}`);
+      ({ data: n, error } = await db.rpc("attribution_apply_run_country", { _run_id: runId, _month: month, _country: c }));
+    }
+    if (error) throw new Error(`聚合失败（${c}）：${error.message}`);
+    console.log(`buildSnapshot ${month}: 聚合 ${c} ${Number(n ?? 0)} 行 ${Date.now() - t}ms`);
+  }
+  const { data, error } = await db.rpc("attribution_run_compact", { _run_id: runId });
+  if (error) throw new Error(`聚合失败（汇总）：${error.message}`);
+  return (data ?? []) as CompactRow[];
+}
+
 /** 建快照最后一步：所有分片判完之后，在库内聚合成明细与汇总，写进快照行。 */
 async function snapshotFinish(
   db: ReturnType<typeof admin>,
@@ -670,12 +701,7 @@ async function snapshotFinish(
     ]);
 
     // ---- 4) 数据库内聚合：落明细 + 返回紧凑汇总 ----
-    const { data: compactData, error: applyErr } = await db.rpc("attribution_apply_run", {
-      _run_id: runId,
-      _month: month,
-    });
-    if (applyErr) throw new Error(`聚合失败：${applyErr.message}`);
-    const compact = (compactData ?? []) as CompactRow[];
+    const compact = await applyRunRows(db, runId, month);
     assertNotCapped("attribution_apply_run 紧凑汇总", compact);
     console.log(`buildSnapshot ${month}: 聚合耗时 ${Date.now() - tWrite}ms，紧凑汇总 ${compact.length} 行`);
 
