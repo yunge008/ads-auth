@@ -122,6 +122,8 @@ const HEADER_MAP: Record<string, keyof ParsedRow> = {
   "authorizationtype": "authorization_type",
   "cost": "cost",
   "skuorders": "orders",
+  // 2025 年英文导出叫「Orders (SKU)」（1203.541 补传 2025-08 时发现，此前未识别 → 订单数全记 0）
+  "orders(sku)": "orders",
   "grossrevenue": "gross_revenue",
   "productadimpressions": "impressions",
   "productadclicks": "clicks",
