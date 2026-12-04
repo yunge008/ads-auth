@@ -438,9 +438,9 @@ function MonthlyView() {
     const secs = Math.floor((Date.now() - m.t0) / 1000);
     const cls = m.tone === "ok" ? "text-emerald-700 dark:text-emerald-400" : m.tone === "bad" ? "text-destructive" : m.tone === "warn" ? "text-amber-600" : "text-muted-foreground";
     return (
-      <span role="status" aria-live="polite" className={`mr-2 inline-block max-w-[22rem] truncate align-middle text-xs ${cls}`} title={m.text}>
+      <div role="status" aria-live="polite" className={`truncate text-xs ${cls}`} title={m.text}>
         {m.text}{m.tone === "run" ? ` · ${secs}s` : ""}
-      </span>
+      </div>
     );
   };
 
@@ -482,7 +482,8 @@ function MonthlyView() {
     d.setUTCMonth(d.getUTCMonth() - i);
     return d.toISOString().slice(0, 7);
   });
-  const rowCls = "border-t [&>td]:px-3 [&>td]:py-2 align-top";
+  // 中间列 w-full + max-w-0：长状态文字在列内截断（悬停看全文），不把右侧按钮挤出面板（1205.556）
+  const rowCls = "border-t [&>td]:px-3 [&>td]:py-2 align-top [&>td:nth-child(2)]:w-full [&>td:nth-child(2)]:max-w-0";
   const Dot = ({ tone }: { tone: "ok" | "warn" | "bad" | "idle" }) => (
     <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${tone === "ok" ? "bg-emerald-500" : tone === "warn" ? "bg-amber-500" : tone === "bad" ? "bg-red-500" : "bg-muted-foreground/40"}`} />
   );
@@ -522,7 +523,7 @@ function MonthlyView() {
               <tr className={rowCls}>
                 <td><Dot tone={run?.upload_count ? "ok" : "idle"} /></td>
                 <td><div className="font-medium">广告数据</div><div className="text-xs text-muted-foreground">{run ? `${run.upload_count} 个批次 · ${run.raw_rows.toLocaleString()} 行 → ${run.agg_rows.toLocaleString()} 组` : "该月还没有快照"}</div></td>
-                <td className="text-right text-xs text-muted-foreground">上传在「Excel 上传」</td>
+                <td className="whitespace-nowrap text-right text-xs text-muted-foreground">上传在「Excel 上传」</td>
               </tr>
               {([
                 ["creators", "达人登记", "飞书建联表 / 剪辑表 / 授权记录"],
@@ -536,9 +537,10 @@ function MonthlyView() {
                   <td>
                     <div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div>
                     <div className="text-xs text-muted-foreground">{sub}</div>
-                    <div className={`max-w-[28rem] truncate text-xs ${st.tone === "bad" ? "text-destructive" : st.tone === "warn" ? "text-amber-600" : "text-muted-foreground"}`} title={st.text}>{st.text}</div>
+                    <div className={`truncate text-xs ${st.tone === "bad" ? "text-destructive" : st.tone === "warn" ? "text-amber-600" : "text-muted-foreground"}`} title={st.text}>{st.text}</div>
+                    <SyncNote k={k} />
                   </td>
-                  <td className="whitespace-nowrap text-right"><SyncNote k={k} /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
+                  <td className="whitespace-nowrap text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
                 </tr>
                 );
               })}
@@ -547,7 +549,7 @@ function MonthlyView() {
                 <td>
                   <div className="flex items-center gap-1 font-medium">历史表<SyncHelp kind="history" /></div>
                   <div className="text-xs text-muted-foreground">达人建联表（旧） / 剪辑表「其他同事」</div>
-                  {histMsg && <div className={`max-w-[28rem] truncate text-xs ${histMsg.tone === "bad" ? "text-destructive" : "text-muted-foreground"}`} title={histMsg.text} role="status">{histMsg.text}</div>}
+                  {histMsg && <div className={`truncate text-xs ${histMsg.tone === "bad" ? "text-destructive" : "text-muted-foreground"}`} title={histMsg.text} role="status">{histMsg.text}</div>}
                 </td>
                 <td className="whitespace-nowrap text-right space-x-1">
                   <Button size="sm" variant="outline" className="h-7" onClick={() => doHistory("old")} disabled={!!busy}>{busy === "hist-old" ? "同步中…" : "旧建联表"}</Button>
@@ -570,8 +572,8 @@ function MonthlyView() {
               </tr>
               <tr className={rowCls}>
                 <td><Dot tone={syncState?.progress?.last_synced_at ? "ok" : "idle"} /></td>
-                <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="text-xs text-muted-foreground">绩效统计记录 sheet{syncState?.progress?.last_synced_at ? ` · 最近 ${fmtTime(syncState.progress.last_synced_at)}（${syncState.progress.note ?? ""}）` : " · 本月未回写"}</div></td>
-                <td className="whitespace-nowrap text-right"><SyncNote k="progress" /><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
+                <td><div className="flex items-center gap-1 font-medium">回写飞书进度<SyncHelp kind="progress" /></div><div className="truncate text-xs text-muted-foreground" title={syncState?.progress?.note ?? undefined}>绩效统计记录 sheet{syncState?.progress?.last_synced_at ? ` · 最近 ${fmtTime(syncState.progress.last_synced_at)}（${syncState.progress.note ?? ""}）` : " · 本月未回写"}</div><SyncNote k="progress" /></td>
+                <td className="whitespace-nowrap text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync("progress")} disabled={!!busy || !report}>回写</Button></td>
               </tr>
               <tr className={rowCls}>
                 <td />
