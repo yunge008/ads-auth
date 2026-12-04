@@ -34,8 +34,11 @@ import {
   staffSheetName,
 } from "../_shared/sheetConfig.ts";
 import {
+  type Handover,
   type RegistryEntry,
   type ReviewItem,
+  type SitePermission,
+  PROTECTION_DAYS,
   hasCjk,
   identityKey,
   isHeaderLikeSite,
@@ -533,19 +536,22 @@ Deno.serve(async (req) => {
     // ---- 保护期归属解析（仅 BD 行；NICKNAME / HANDLE 各一遍）----
     const nickGroups = new Map<string, RegistryEntry[]>();
     const handleGroups = new Map<string, RegistryEntry[]>();
+    // 1204.551：发样日与登记日各算一次接触（与引擎 ownerTimeline 同口径；原来只取 登记日 ?? 发样日）
     for (const r of bdRows) {
-      const date = r.register_date ?? r.sample_date;
-      if (r.nickname_norm) {
-        const groupKey = identityKey(r.country, r.nickname_norm);
-        const arr = nickGroups.get(groupKey) ?? [];
-        arr.push({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
-        nickGroups.set(groupKey, arr);
-      }
-      if (r.handle_norm) {
-        const groupKey = identityKey(r.country, r.handle_norm);
-        const arr = handleGroups.get(groupKey) ?? [];
-        arr.push({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
-        handleGroups.set(groupKey, arr);
+      const dates = [...new Set([r.sample_date, r.register_date].filter((d): d is string => !!d))];
+      for (const date of dates.length ? dates : [null]) {
+        if (r.nickname_norm) {
+          const groupKey = identityKey(r.country, r.nickname_norm);
+          const arr = nickGroups.get(groupKey) ?? [];
+          arr.push({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
+          nickGroups.set(groupKey, arr);
+        }
+        if (r.handle_norm) {
+          const groupKey = identityKey(r.country, r.handle_norm);
+          const arr = handleGroups.get(groupKey) ?? [];
+          arr.push({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
+          handleGroups.set(groupKey, arr);
+        }
       }
     }
     // 昵称 → 已知粉丝量（同名多行取最大值，缺失为 null）
@@ -556,8 +562,27 @@ Deno.serve(async (req) => {
       followerByNick.set(k, Math.max(followerByNick.get(k) ?? 0, r.follower_count));
     }
 
-    const nickRes = resolveOwnership(nickGroups, "NICKNAME");
-    const handleRes = resolveOwnership(handleGroups, "HANDLE");
+    // 1204.551（负责人 12-04 N4/D10，**变更**）：只有登记当天是站点负责人才有保护期；站点交接后继任者首次接触直接接手
+    const perms = new Map<string, SitePermission[]>();
+    const hos = new Map<string, Handover[]>();
+    {
+      const [{ data: pr, error: pe }, { data: hr, error: he }] = await Promise.all([
+        db.from("staff_site_permissions").select("staff_name, country, start_date, end_date"),
+        db.from("site_handovers").select("country, from_bd, to_bd, handover_date"),
+      ]);
+      if (pe) throw new Error(`读取站点权限失败：${pe.message}`);
+      if (he) throw new Error(`读取站点交接失败：${he.message}`);
+      for (const r of (pr ?? []) as Array<{ staff_name: string; country: string; start_date: string; end_date: string | null }>) {
+        const k = (r.country ?? "").toUpperCase();
+        perms.set(k, [...(perms.get(k) ?? []), { staff: r.staff_name, country: k, start: r.start_date, end: r.end_date }]);
+      }
+      for (const r of (hr ?? []) as Array<{ country: string; from_bd: string; to_bd: string; handover_date: string }>) {
+        const k = (r.country ?? "").toUpperCase();
+        hos.set(k, [...(hos.get(k) ?? []), { fromBd: r.from_bd, toBd: r.to_bd, date: r.handover_date }]);
+      }
+    }
+    const nickRes = resolveOwnership(nickGroups, "NICKNAME", PROTECTION_DAYS, { perms, handovers: hos });
+    const handleRes = resolveOwnership(handleGroups, "HANDLE", PROTECTION_DAYS, { perms, handovers: hos });
 
     // 同一字符串同时作为昵称和用户名、归属不同 BD → KEYTYPE_CONFLICT
     const reviews: ReviewItem[] = [...nickRes.reviews, ...handleRes.reviews];

@@ -1125,7 +1125,7 @@ Deno.serve(async (req) => {
       const { ss, sid } = await sheetOf("OWNERSHIP", SHEET_OWNERSHIP_NAME);
       type Ev = { bd: string; date: string | null; sheet?: string; row?: number | null };
       const [ownRows, aliasRows, hRows] = await Promise.all([
-        pageAll<{ key_type: string; match_key: string; display_name: string | null; country: string; owner_bd: string; first_register_date: string | null; owner_last_register_date: string | null; transfer_count: number; evidence: { timeline?: Ev[]; grabs?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean } | null }>(
+        pageAll<{ key_type: string; match_key: string; display_name: string | null; country: string; owner_bd: string; first_register_date: string | null; owner_last_register_date: string | null; transfer_count: number; evidence: { timeline?: Ev[]; grabs?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean; steps?: string[] } | null }>(
           (f, t) => db.from("creator_ownership").select("key_type, match_key, display_name, country, owner_bd, first_register_date, owner_last_register_date, transfer_count, evidence").order("id").range(f, t),
         ),
         pageAll<{ alias_norm: string; alias_display: string | null; country: string; bd_name: string; source: string; evidence_vids: number; evidence: { vids?: string[]; review_key?: string; note?: string } | null; decided_by: string | null }>(
@@ -1146,7 +1146,18 @@ Deno.serve(async (req) => {
       const md = (d: string) => d.slice(5);
 
       /** 重放：返回 [结论, 判定过程] */
-      const explain = (ev: { timeline?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean } | null): [string, string] => {
+      const explain = (ev: { timeline?: Ev[]; grabs?: Ev[]; skippedNoDate?: Ev[]; ownerRecovered?: boolean; steps?: string[] } | null): [string, string] => {
+        // 1204.551 起同步时已按新口径（站点负责人才有保护期）写好判定过程，直接用
+        if (ev?.steps?.length) {
+          const transfers = ev.steps.filter((x) => x.includes("→ 转给")).length;
+          const grabs = ev.grabs?.length ?? 0;
+          const extra = [
+            ev.skippedNoDate?.length ? `无日期登记 ${ev.skippedNoDate.length} 行不参与` : "",
+            ev.ownerRecovered === false ? "未回收素材 → 归因记「BD-账号（无素材）」" : "",
+          ].filter(Boolean);
+          const verdict = [transfers ? `转移 ${transfers} 次` : "首登即归属", grabs ? `负责人保护期内被登记 ${grabs} 次（无效）` : ""].filter(Boolean).join("；");
+          return [verdict, [...ev.steps, ...extra].join("\n").slice(0, 2000)];
+        }
         const tl = (ev?.timeline ?? []).filter((e) => !!e.date).sort((a, b) => a.date!.localeCompare(b.date!));
         if (!tl.length) return ["无登记证据", ""];
         const steps: string[] = [];

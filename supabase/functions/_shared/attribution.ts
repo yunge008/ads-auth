@@ -613,6 +613,11 @@ export function resolveOwnership(
   groups: Map<string, RegistryEntry[]>,
   keyType: "NICKNAME" | "HANDLE",
   protectionDays = PROTECTION_DAYS,
+  /**
+   * 给了 = 1204.551 新口径（与引擎 ownerTimeline 一致，负责人 12-04 N4/D10）：登记当天是站点负责人才有保护期；
+   * 站点交接后继任者首次登记直接接手。不给 = 旧口径（任何人登记都有 90 天保护期）。
+   */
+  opts?: { perms?: Map<string, SitePermission[]>; handovers?: Map<string, Handover[]> },
 ): { owners: OwnershipResolution[]; reviews: ReviewItem[] } {
   const owners: OwnershipResolution[] = [];
   const reviews: ReviewItem[] = [];
@@ -631,11 +636,43 @@ export function resolveOwnership(
     let ownerLast: string | null = null;
     let firstDate: string | null = null;
     let transferCount = 0;
+    /** 新口径：当前归属人的保护期截止日（不含）；null = 没有保护期 */
+    let protectedUntil: string | null = null;
+    const steps: string[] = [];
+    const site = (entries[entries.length - 1]?.country ?? "").toUpperCase();
+    const ownerOnDay = (staff: string, d: string) => !!opts && isSiteOwner(opts.perms, site, staff, d);
+    if (opts) {
+      // 同一天：非负责人排前（负责人同日登记总归负责人），与 ownerTimeline 一致
+      entries.sort((a, b) => a.date!.localeCompare(b.date!) || Number(ownerOnDay(a.staff, a.date!)) - Number(ownerOnDay(b.staff, b.date!)) || a.staff.localeCompare(b.staff));
+    }
     const grabs: Array<{ bd: string; date: string | null; sheet: string; row: number | null }> = [];
     const timeline: Array<{ bd: string; date: string | null; sheet: string; row: number | null }> = [];
 
     for (const e of entries) {
       timeline.push({ bd: e.staff, date: e.date, sheet: e.sheet, row: e.rowNumber });
+      if (opts) {
+        const so = ownerOnDay(e.staff, e.date!);
+        const until = so ? addDaysISO(e.date!, protectionDays) : null;
+        if (!owner) {
+          owner = e.staff; ownerLast = e.date; firstDate = e.date; protectedUntil = until;
+          steps.push(`${e.date} ${e.staff} 首次接触${so ? "（站点负责人，保护到 " + until + "）" : "（非站点负责人，无保护期）"}`);
+          continue;
+        }
+        if (e.staff === owner) {
+          if (e.date! > (ownerLast ?? "")) ownerLast = e.date;
+          if (until && (!protectedUntil || until > protectedUntil)) protectedUntil = until;
+          continue;
+        }
+        const handedOver = !!opts.handovers?.get(site)?.some((h) => h.fromBd === owner && h.toBd === e.staff && e.date! > h.date);
+        if (protectedUntil && e.date! < protectedUntil && !handedOver) {
+          grabs.push({ bd: e.staff, date: e.date, sheet: e.sheet, row: e.rowNumber });
+          steps.push(`${e.date} ${e.staff} 登记：${owner} 保护期到 ${protectedUntil} → 无效`);
+          continue;
+        }
+        steps.push(`${e.date} ${e.staff} 登记${handedOver ? "（站点交接后首次接触）" : protectedUntil ? "（" + owner + " 保护期已过）" : "（" + owner + " 无保护期）"} → 转给 ${e.staff}${so ? "，保护到 " + until : "，无保护期"}`);
+        owner = e.staff; ownerLast = e.date; protectedUntil = until; transferCount++;
+        continue;
+      }
       if (!owner) {
         owner = e.staff;
         ownerLast = e.date;
@@ -673,6 +710,7 @@ export function resolveOwnership(
         grabs,
         skippedNoDate: skipped.map((e) => ({ bd: e.staff, sheet: e.sheet, row: e.rowNumber })),
         ownerRecovered,
+        ...(opts ? { steps, rule: "1204.551" } : {}),
       },
     });
 
@@ -682,7 +720,9 @@ export function resolveOwnership(
         type: "PROTECTION_GRAB",
         subject: last?.display ?? matchKey,
         detail: { keyType, owner, ownerLastDate: ownerLast, grabs },
-        defaultResolution: `保护期（90 自然天）内抢注无效，归属维持 ${owner}（最后建联 ${ownerLast ?? "无日期"}）`,
+        defaultResolution: opts
+          ? `站点负责人保护期（90 自然天）内登记无效，归属维持 ${owner}（保护到 ${protectedUntil ?? "—"}）`
+          : `保护期（90 自然天）内抢注无效，归属维持 ${owner}（最后建联 ${ownerLast ?? "无日期"}）`,
         auto: true,
       });
     }

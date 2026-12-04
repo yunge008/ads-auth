@@ -20,6 +20,7 @@ import {
   attributeRows,
   pairResults,
   ownerTimeline,
+  resolveOwnership as resolveOwnership2,
   ownerOn,
   monthSplit,
   diffDays,
@@ -1105,4 +1106,15 @@ Deno.test("N1′：发样日在下个月 → 本月整行走达人路径", () =>
   ctx.vidRegs = new Map([["1", [{ staff: "阿木", role: "BD", registerDate: "2026-09-20", country: "PH", sampleDate: "2026-09-02" }]]]);
   const r = attributeRows([tlRow({ vid: "1" })], ctx).rows;
   assertEquals(r.map((x) => [x.staff, x.matchType, x.share]), [["李汝华", "REGISTRY", undefined]]);
+});
+
+// ---------- 1204.551 当前归属表同口径 ----------
+Deno.test("resolveOwnership 新口径：非负责人无保护期、负责人保护期内登记无效", () => {
+  const e = (staff: string, date: string) => ({ staff, date, sheet: "s", rowNumber: 1, display: "x", country: "PH" });
+  const g = new Map([["k1", [e("林乐欣", "2026-01-02"), e("阿木", "2026-01-03")]], ["k2", [e("阿木", "2026-01-03"), e("林乐欣", "2026-02-01")]]]);
+  const { owners, reviews } = resolveOwnership2(g, "NICKNAME", 90, { perms: TL_PERMS });
+  assertEquals(owners.map((o) => o.ownerBd), ["阿木", "阿木"]);
+  assertEquals(reviews.length, 1);
+  const old = resolveOwnership2(g, "NICKNAME");
+  assertEquals(old.owners.map((o) => o.ownerBd), ["林乐欣", "阿木"]);
 });
