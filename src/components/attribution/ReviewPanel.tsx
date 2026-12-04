@@ -35,7 +35,7 @@ type VidDualDetail = {
   candidates: Array<{ staff: string; role: string; registerDate: string | null; country: string }>;
   chosen: string;
   overridden: boolean;
-  atRegistration?: Array<{ staff: string; date: string | null; siteOwner: boolean }>;
+  atRegistration?: Array<{ staff: string; date: string | null; siteOwner: boolean; ownerNow?: boolean; actions?: number; firstAction?: string | null; lastAction?: string | null }>;
 };
 /** 1203.525 起每条 VID 证据带登记日期与当天是否站点负责人；旧审查项只有 vids */
 type VidEvidence = { vid: string; date: string | null; siteOwner: boolean };
@@ -164,10 +164,16 @@ function conflictRows(r: ReviewRec): ConflictRow[] {
         staff: c.staff,
         basis: `VID 登记（${c.role === "EDITOR" ? "剪辑" : "BD"}）`,
         country: c.country || country,
+        firstDate: dd.atRegistration?.find((x) => x.staff === c.staff)?.firstAction ?? "",
         lastDate: c.registerDate ?? "",
         note: (() => {
           const a = dd.atRegistration?.find((x) => x.staff === c.staff);
-          return a ? (a.siteOwner ? "登记时负责站点" : "登记时不负责站点") : "";
+          if (!a) return "";
+          return [
+            a.siteOwner ? "登记时负责站点" : "登记时不负责站点",
+            a.ownerNow === undefined ? "" : a.ownerNow ? "现负责" : "现不负责",
+            a.actions === undefined ? "" : a.actions ? `该达人动作 ${a.actions} 次（${a.firstAction ?? "?"}~${a.lastAction ?? "?"}）` : "该达人无发样/登记",
+          ].filter(Boolean).join(" · ");
         })(),
         isDefault: c.staff === dd.chosen,
       }),

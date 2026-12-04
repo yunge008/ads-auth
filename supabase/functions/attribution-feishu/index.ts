@@ -150,14 +150,19 @@ function evidenceSummary(type: string, detail: unknown): string {
   const chosen = d.chosen ? String(d.chosen) : "";
   if (type === "VID_DUAL_SOURCE") {
     const cands = (d.candidates as Array<{ staff?: string; role?: string; registerDate?: string | null }> | undefined) ?? [];
-    const at = new Map(((d.atRegistration as Array<{ staff?: string; siteOwner?: boolean }> | undefined) ?? []).map((x) => [x.staff, x.siteOwner]));
+    type Ev = { staff?: string; siteOwner?: boolean; actions?: number; firstAction?: string | null; lastAction?: string | null };
+    const at = new Map(((d.atRegistration as Ev[] | undefined) ?? []).map((x) => [x.staff, x]));
     const who = cands.map((c) => {
-      const so = at.get(c.staff);
-      return `${tagBd(c.staff, c.role ?? "BD")} ${c.registerDate ? `${mmdd(c.registerDate)} 登记` : "登记无日期"}${so === undefined ? "" : so ? "（当天站点负责人）" : "（当天非站点负责人）"}`;
+      const e = at.get(c.staff);
+      const so = e?.siteOwner;
+      // 1204 起带该同事对这个达人的历史动作（发样/登记）次数与首末日期，辅助人工判
+      const hist = e?.actions === undefined ? "" : e.actions ? `，历史动作 ${e.actions} 次 ${mmdd(e.firstAction ?? "")}~${mmdd(e.lastAction ?? "")}` : "，无历史动作";
+      return `${tagBd(c.staff, c.role ?? "BD")} ${c.registerDate ? `${mmdd(c.registerDate)} 登记` : "登记无日期"}${so === undefined ? "" : so ? "（当天站点负责人" : "（当天非站点负责人"}${so === undefined ? "" : `${hist}）`}`;
     }).join("、");
     const owners = Array.isArray(d.siteOwners) && (d.siteOwners as string[]).length ? `站点负责人：${(d.siteOwners as string[]).join("、")}` : "";
     const rule = d.rule === "OWNER_AT_REGISTRATION" ? `按规则归 ${chosen}（登记当天是站点负责人）`
       : d.rule === "NEWEST_IS_SITE_OWNER" ? `按规则归 ${chosen}（最新登记且为站点负责人）`
+      : d.rule === "MANUAL_REQUIRED" ? "同一 VID 多人登记，人工判"
       : d.rule === "UNRESOLVED" ? (cands.every((c) => c.role === "EDITOR") ? "都是剪辑、无站点负责人可依，规则无法判定" : "规则无法判定")
       : chosen ? `归 ${chosen}` : "";
     return `${pre}同一 VID：${who}${owners ? ` · ${owners}` : ""}${rule ? ` → ${rule}` : ""}`;

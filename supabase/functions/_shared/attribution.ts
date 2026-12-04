@@ -728,6 +728,7 @@ function pickVidOwner(
   regs: VidRegistration[],
   ctx: AttrContext,
   rowCountry: string,
+  accountName = "",
 ): { staff: string; role: Role; country: string; review: ReviewItem | null } | { staff: null; review: ReviewItem } {
   const distinctStaff = new Map<string, VidRegistration>();
   for (const r of regs) {
@@ -767,69 +768,25 @@ function pickVidOwner(
     }
   }
 
-  // 规则 1（2026-12-03，负责人口径，变更）：都是 BD 时，只有一人「登记该 VID 当天是站点负责人」→ 归他。
-  // 登记日期没填用 VID 发布日判。有剪辑参与的不走这条（BD 与剪辑同时登记仍等人判）。
-  const site0 = rowCountry || candidates.find((c) => c.country)?.country || "";
-  if (candidates.every((c) => c.role === "BD")) {
-    const atReg = candidates.map((c) => {
-      const d = c.registerDate ?? vidDay(vid);
-      return { c, d, owner: !!d && isSiteOwner(ctx.sitePermissions, site0, c.staff, d) };
-    });
-    const el = atReg.filter((x) => x.owner);
-    if (el.length === 1) {
-      const c = el[0].c;
-      return {
-        staff: c.staff,
-        role: c.role,
-        country: c.country,
-        review: {
-          reviewKey,
-          type: "VID_DUAL_SOURCE",
-          subject: vid,
-          detail: {
-            ...detailBase,
-            atRegistration: atReg.map((x) => ({ staff: x.c.staff, date: x.d, siteOwner: x.owner })),
-            chosen: c.staff,
-            overridden: false,
-            rule: "OWNER_AT_REGISTRATION",
-            site: site0,
-            asOf,
-          },
-          defaultResolution: `只有 ${c.staff} 登记时（${el[0].d}）是 ${site0} 负责人 → 归 ${c.staff}`,
-          auto: true,
-        },
-      };
-    }
-  }
-
-  // 规则 2：登记日期最新的人是站点负责人，其他候选都不是 → 归他
-  const sorted = [...candidates].sort((a, b) => {
-    const da = a.registerDate ?? "";
-    const db = b.registerDate ?? "";
-    if (da !== db) return da > db ? -1 : 1;
-    return a.staff.localeCompare(b.staff);
-  });
-  const newest = sorted[0];
-  const site = rowCountry || newest.country || "";
-  const newestIsOwner = isSiteOwner(ctx.sitePermissions, site, newest.staff, asOf);
-  const othersAreOwner = sorted.slice(1).filter((c) => isSiteOwner(ctx.sitePermissions, site, c.staff, asOf));
-  if (newest.registerDate && newestIsOwner && othersAreOwner.length === 0) {
+  // 2026-12-04（负责人 D6，变更）：同一条 VID 被两人以上登记 = 登记有问题，一律人工判，不再按「站点负责人」自动归
+  // （撤回 1203.528 规则 1「登记当天是站点负责人」与 A5 规则 2「最新登记人是当前负责人」）。
+  // 证据：各人登记日期、登记当天/现在是否负责该站点、对这个达人的历史动作（发样/登记日期）。
+  const site = rowCountry || candidates.find((c) => c.country)?.country || "";
+  const acts = accountName ? ctx.creatorActions?.get(identityKey(site, normalizeName(accountName))) : undefined;
+  const evidence = candidates.map((c) => {
+    const d = c.registerDate ?? vidDay(vid);
+    const hist = acts?.get(c.staff) ?? [];
     return {
-      staff: newest.staff,
-      role: newest.role,
-      country: newest.country,
-      review: {
-        reviewKey,
-        type: "VID_DUAL_SOURCE",
-        subject: vid,
-        detail: { ...detailBase, chosen: newest.staff, overridden: false, rule: "NEWEST_IS_SITE_OWNER", site, asOf },
-        defaultResolution: `最新登记人 ${newest.staff} 是 ${site} 当前负责人、其余候选都不是 → 按规则归 ${newest.staff}`,
-        auto: true,
-      },
+      staff: c.staff,
+      role: c.role,
+      date: d,
+      siteOwner: !!d && isSiteOwner(ctx.sitePermissions, site, c.staff, d),
+      ownerNow: isSiteOwner(ctx.sitePermissions, site, c.staff, asOf),
+      actions: hist.length,
+      firstAction: hist[0] ?? null,
+      lastAction: hist[hist.length - 1] ?? null,
     };
-  }
-
-  // 其余情况不猜：VID 层放弃，等人判
+  });
   return {
     staff: null,
     review: {
@@ -838,16 +795,15 @@ function pickVidOwner(
       subject: vid,
       detail: {
         ...detailBase,
+        atRegistration: evidence,
         chosen: null,
         overridden: false,
-        rule: "UNRESOLVED",
+        rule: "MANUAL_REQUIRED",
         site,
         asOf,
-        siteOwners: [newest, ...sorted.slice(1)]
-          .filter((c) => isSiteOwner(ctx.sitePermissions, site, c.staff, asOf))
-          .map((c) => c.staff),
+        siteOwners: evidence.filter((e) => e.ownerNow).map((e) => e.staff),
       },
-      defaultResolution: `多人登记且无法按「站点负责人」规则判定，VID 归因不生效，等人工判定（本行改走达人昵称路径）`,
+      defaultResolution: "同一 VID 多人登记 → 人工判定；判定前 VID 归因不生效，本行走达人路径",
     },
   };
 }
@@ -923,7 +879,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       ? regsAll.filter((r) => !wlExcluded(excluded, r.staff) && (!own || r.role === "EDITOR"))
       : regsAll;
     if (regs?.length) {
-      const picked = pickVidOwner(row.vid, regs, ctx, row.country);
+      const picked = pickVidOwner(row.vid, regs, ctx, row.country, row.accountName);
       if (picked.review) reviewByKey.set(picked.review.reviewKey, picked.review);
       if (picked.staff === null) {
         // A5：多人登记且规则判不了 → VID 层放弃，这一行落到昵称路径，等人工判定
