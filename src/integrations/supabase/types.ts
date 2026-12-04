@@ -776,8 +776,11 @@ export type Database = {
           creative_type: string
           handover_applied: boolean
           match_type: string | null
+          part: number
           role: string | null
           run_id: string
+          share_from: number
+          share_to: number
           staff: string | null
           vid: string
         }
@@ -789,8 +792,11 @@ export type Database = {
           creative_type?: string
           handover_applied?: boolean
           match_type?: string | null
+          part?: number
           role?: string | null
           run_id: string
+          share_from?: number
+          share_to?: number
           staff?: string | null
           vid?: string
         }
@@ -801,8 +807,11 @@ export type Database = {
           creative_type?: string
           handover_applied?: boolean
           match_type?: string | null
+          part?: number
           role?: string | null
           run_id?: string
+          share_from?: number
+          share_to?: number
           staff?: string | null
           vid?: string
         }
