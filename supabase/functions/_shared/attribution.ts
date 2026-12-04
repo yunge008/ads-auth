@@ -201,6 +201,12 @@ export type AttrContext = {
    * 不传 = 退回 ownership.recovered（同步时的全历史标记，交接后不判）。
    */
   creatorRecovered?: Map<string, string>;
+  /**
+   * 达人 × BD 的全部接触日期（只算 BD 角色、不含「手动授权」）：发样日与登记日都算一次动作，升序去重。
+   * 给了就按「归属时间线」判达人路径（1204.549：发样日起算、非负责人无保护期、转移当月按天拆、交接前视频按发布时归属）；
+   * 不给 = 退回 ownership（同步时算好的当前归属，整行归一人）。
+   */
+  creatorBdActions?: CreatorActions;
 };
 
 /** 该 BD 截至 cutoff（含）是否回收过这个达人；日期为空的 VID 登记视为一直回收过 */
@@ -503,8 +509,7 @@ function firstActionAfter(dates: string[] | undefined, handoverDate: string): st
  *   · 动过手 → 只有发布时间 ≥ 该转移日的行才切给新 BD，之前的行仍归原 BD
  *   · 发布时间未知（null）→ 视为「当前归属」，只要新 BD 动过手就按已转移处理
  *
- * 反向（发布日 < 转移日 但当前判定已是新 BD）→ 归回原 BD，处理登记已更新、但视频是交接前发的情况。
- * 这条规则只作用于昵称/账号路径，VID 强匹配不受影响（VID 是谁登记的就是谁的）。
+ * 只剩正向（1204.549 删除反向回拨）；现在只用于人工别名 / VID 推断别名，建联归属改走 ownerTimeline。
  */
 export function applyHandover(
   baseBd: string,
@@ -537,20 +542,8 @@ export function applyHandover(
     }
   }
 
-  if (p !== null) {
-    // 反向：按日期降序。同样只在新 BD 确实接手过的前提下才回拨
-    for (let i = handoversForCountry.length - 1; i >= 0; i--) {
-      const h = handoversForCountry[i];
-      if (bd !== h.toBd) continue;
-      const t = transferDateOf(h);
-      if (!t) continue;
-      if (p < t) {
-        bd = h.fromBd;
-        transferDate = t;
-        hit = h;
-      }
-    }
-  }
+  // 反向回拨（发布日早于转移日 → 归原 BD）1204.549 删除（负责人 12-04 N3/D11）：它按站点交接回拨、不看原 BD 碰没碰过这个达人
+  // （Ivan Mateo：阿木零记录，11 月 664.40 却回拨给阿木）。建联归属改走 ownerTimeline，「交接前发布的视频归发布时归属人」只认真有动作的人。
 
   return { bd, applied: bd !== baseBd, transferDate, handover: hit };
 }
@@ -725,6 +718,84 @@ export function isSiteOwner(
   const list = perms?.get((country ?? "").toUpperCase());
   if (!list?.length) return false;
   return list.some((p) => p.staff === staff && p.start <= onDate && (!p.end || onDate <= p.end));
+}
+
+// ---------- 达人归属时间线（1204.549，负责人 2026-12-04 N2/N4/D8/D9/D10/D11） ----------
+
+export type OwnerSegment = { bd: string; from: string };
+
+/**
+ * 按接触动作（发样日、登记日）重放出「哪天起归谁」。规则：
+ *   · 第一个有动作的 BD 从他的第一次动作日起归他（N2：之前的 GMV 不归任何人）；
+ *   · 动作当天是该站点负责人（staff_site_permissions）→ 从这天起 90 天保护期，期间别人登记无效（D10）；
+ *     不是负责人 → 照样算归属，但**没有保护期**（N4），下一个登记的人（负责人或不是）从他的登记日接手；
+ *   · 站点交接（site_handovers）：交接日之后继任者对这个达人的第一次动作直接接手，不受保护期限制（原规则延续）。
+ * 返回按日期升序的分段；空数组 = 没有任何 BD 动作。
+ */
+export function ownerTimeline(
+  byStaff: Map<string, string[]> | undefined,
+  site: string,
+  perms: Map<string, SitePermission[]> | undefined,
+  handovers: Handover[] | undefined,
+  protectionDays = PROTECTION_DAYS,
+): OwnerSegment[] {
+  if (!byStaff?.size) return [];
+  const events: Array<{ staff: string; date: string; owner: boolean }> = [];
+  for (const [staff, dates] of byStaff) {
+    for (const d of dates) events.push({ staff, date: d, owner: isSiteOwner(perms, site, staff, d) });
+  }
+  // 同一天：非负责人排前、负责人排后（负责人同日登记总归负责人）；再按名字定序，保证可重放
+  events.sort((a, b) => a.date.localeCompare(b.date) || Number(a.owner) - Number(b.owner) || a.staff.localeCompare(b.staff));
+  const segs: OwnerSegment[] = [];
+  let holder = "";
+  let protectedUntil: string | null = null;
+  for (const e of events) {
+    if (!holder) {
+      holder = e.staff;
+      protectedUntil = e.owner ? addDaysISO(e.date, protectionDays) : null;
+      segs.push({ bd: holder, from: e.date });
+      continue;
+    }
+    if (e.staff === holder) {
+      if (e.owner) {
+        const until = addDaysISO(e.date, protectionDays);
+        if (!protectedUntil || until > protectedUntil) protectedUntil = until;
+      }
+      continue;
+    }
+    const handedOver = !!handovers?.some((h) => h.fromBd === holder && h.toBd === e.staff && e.date > h.date);
+    if (protectedUntil && e.date < protectedUntil && !handedOver) continue; // 负责人保护期内，登记无效
+    holder = e.staff;
+    protectedUntil = e.owner ? addDaysISO(e.date, protectionDays) : null;
+    if (segs[segs.length - 1].from === e.date) segs[segs.length - 1] = { bd: holder, from: e.date };
+    else segs.push({ bd: holder, from: e.date });
+  }
+  return segs;
+}
+
+/** 某天归谁；早于第一次动作 → null */
+export function ownerOn(segs: OwnerSegment[], day: string): string | null {
+  let bd: string | null = null;
+  for (const s of segs) {
+    if (s.from <= day) bd = s.bd;
+    else break;
+  }
+  return bd;
+}
+
+/** 某月（YYYY-MM）按自然日拆：连续同一归属人合并成一段，bd=null 是还没人接触的日子（D8：动作当天算进去） */
+export function monthSplit(segs: OwnerSegment[], month: string): Array<{ bd: string | null; days: number; total: number }> {
+  const [y, m] = month.split("-").map(Number);
+  const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const out: Array<{ bd: string | null; days: number; total: number }> = [];
+  for (let d = 1; d <= total; d++) {
+    const day = `${month}-${String(d).padStart(2, "0")}`;
+    const bd = ownerOn(segs, day);
+    const last = out[out.length - 1];
+    if (last && last.bd === bd) last.days++;
+    else out.push({ bd, days: 1, total });
+  }
+  return out;
 }
 
 /** 某同事登记该 VID 的日期：他在该 VID 上日期最新的一条登记；没填日期退回 VID 发布日（UTC，只作「当时是否站点负责人」的判断） */
@@ -1141,6 +1212,53 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       const day = postedAt ? postedAt.slice(0, 10) : null;
       const seg = [...segs].reverse().find((x) => day === null || !x.from || x.from <= day) ?? segs[0];
       alias = { bd: seg.bd, country: alias.country };
+    }
+    // 建联归属走时间线（1204.549，负责人 12-04 N2/N4/D8/D9/D10/D11，**变更**）：人工别名仍最优先；
+    // 这个达人只要有 BD 动作，就只按时间线判，不再落到 VID 推断别名（与原来「建联归属优先于别名」一致）。
+    //   · 有真实发布时间（导出表 / 接口）且发布当天已有归属人 → 整行归发布时的归属人（D11：交接前发布的视频归原来真接触过的人）；
+    //   · 否则按 GMV 所在月逐日拆：哪天归谁就拿哪天的份额，还没人接触的日子不归人（N2 + D8 当天算 + D9 转移当月拆）。
+    //     月度表没有按日 GMV，按日历天数拆（负责人 Q3：没有日数据时按日历天数）。
+    const tlSite = row.country || "";
+    const manualUsable = !!manual?.bd && !wlExcluded(excluded, manual.bd);
+    const segsOwn = ctx.creatorBdActions && tlSite && !manualUsable
+      ? ownerTimeline(ctx.creatorBdActions.get(identityKey(tlSite, norm)), tlSite, ctx.sitePermissions, ctx.handovers.get(tlSite))
+      : null;
+    if (segsOwn?.length) {
+      const pubDay = row.postedAt && (row.postedAtSource === "sheet" || row.postedAtSource === "meta") ? row.postedAt.slice(0, 10) : null;
+      const atPub = pubDay ? ownerOn(segsOwn, pubDay) : null;
+      const month = row.month || ctx.month;
+      let parts: Array<{ bd: string | null; w: number }>;
+      if (atPub) parts = [{ bd: atPub, w: 1 }];
+      else if (month) parts = monthSplit(segsOwn, month).map((x) => ({ bd: x.bd, w: x.days / x.total }));
+      else parts = [{ bd: ownerOn(segsOwn, ctx.asOfDate ?? new Date().toISOString().slice(0, 10)), w: 1 }];
+      const merged: Array<{ bd: string | null; w: number }> = [];
+      for (const p of parts) {
+        const bd = p.bd && !wlExcluded(excluded, p.bd) ? p.bd : null; // 白名单「不归给」→ 这段不归人
+        const last = merged[merged.length - 1];
+        if (last && last.bd === bd) last.w += p.w;
+        else merged.push({ bd, w: p.w });
+      }
+      const multi = merged.length > 1;
+      merged.forEach((p, i) => {
+        const split = multi ? { share: p.w, part: i } : {};
+        if (!p.bd) {
+          results.push({ key: row.key, bucket: unmatchedBucket(row), country: row.country, ...split });
+          return;
+        }
+        const novid = !!ctx.creatorRecovered &&
+          !recoveredBy(ctx.creatorRecovered, `${identityKey(tlSite, norm)}\u001f${p.bd}`, recoveryCutoff(row));
+        results.push({
+          key: row.key,
+          bucket: "STAFF",
+          staff: p.bd,
+          source: "BD",
+          matchType: novid ? "REGISTRY_NOVID" : "REGISTRY",
+          country: tlSite,
+          handoverApplied: segsOwn.length > 1,
+          ...split,
+        });
+      });
+      continue;
     }
     // 依次取 人工别名 → 建联归属 → VID 推断别名；白名单「不归给」的同事（含交接后落到他）跳到下一个来源
     const sources: Array<[AliasRecord | OwnershipRecord | undefined, MatchType]> = [

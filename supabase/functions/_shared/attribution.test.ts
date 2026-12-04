@@ -19,6 +19,9 @@ import {
   isSiteOwner,
   attributeRows,
   pairResults,
+  ownerTimeline,
+  ownerOn,
+  monthSplit,
   diffDays,
   classifyAttribution,
   hasCjk,
@@ -352,11 +355,10 @@ Deno.test("applyHandover: 发布时间未知 → 按「当前归属」处理，�
   // V3 §四：无 posted_site_date 且无 VID 归因的行将改为进 PENDING，不再走这条兜底
 });
 
-Deno.test("applyHandover: 反向回拨 —— 登记已更新但视频发在交接前", () => {
+Deno.test("applyHandover: 1204.549 删除反向回拨 —— 交接前发布的视频不再按站点交接退回原 BD", () => {
   const r = applyHandover("李汝华", "PH", "wang888", "2026-05-01", HANDOVER, actions([["李汝华", ["2026-07-20"]]]));
-  assertEquals(r.bd, "阿木");
-  assertEquals(r.applied, true);
-  assertEquals(r.transferDate, "2026-07-20");
+  assertEquals(r.bd, "李汝华");
+  assertEquals(r.applied, false);
 });
 
 Deno.test("applyHandover: 无交接记录 / 空名字 → 原样返回", () => {
@@ -1017,4 +1019,67 @@ Deno.test("pairResults：不拆的行原样返回", () => {
   const input = { key: "b", creativeType: "video", vid: "", accountName: "y", country: "PH", postedAt: null, postedAtSource: null, currency: "USD", cost: 1, grossRevenue: 2, orders: 3 } as AttrInputRow;
   const pairs = pairResults([input], [{ key: "b", bucket: "UNMATCHED", country: "PH" }]);
   assertEquals(pairs[0].input, input);
+});
+
+// ---------- 1204.549 达人归属时间线 ----------
+const TL_PERMS = new Map([["PH", [
+  { staff: "阿木", country: "PH", start: "2024-01-01", end: "2026-06-30" },
+  { staff: "李汝华", country: "PH", start: "2026-07-01", end: null },
+]]]);
+const PH_HO: Handover[] = [{ fromBd: "阿木", toBd: "李汝华", date: "2026-07-01" }];
+
+Deno.test("时间线 N2：Ivan Mateo 只有李汝华 7-29 发样 → 7 月 3/31 归她，之前不归人", () => {
+  const segs = ownerTimeline(actions([["李汝华", ["2026-07-29", "2026-08-10"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, PH_HO);
+  assertEquals(segs, [{ bd: "李汝华", from: "2026-07-29" }]);
+  assertEquals(monthSplit(segs, "2026-07"), [{ bd: null, days: 28, total: 31 }, { bd: "李汝华", days: 3, total: 31 }]);
+  assertEquals(monthSplit(segs, "2026-08"), [{ bd: "李汝华", days: 31, total: 31 }]);
+  assertEquals(ownerOn(segs, "2026-06-24"), null);
+});
+
+Deno.test("时间线 保护期满转移：jclyde 阿木 2026-02-02 最后发样，李汝华 9-07 接手；交接前发布日归阿木", () => {
+  const segs = ownerTimeline(actions([["阿木", ["2025-05-16", "2026-02-02"]], ["李汝华", ["2026-09-07"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, PH_HO);
+  assertEquals(segs, [{ bd: "阿木", from: "2025-05-16" }, { bd: "李汝华", from: "2026-09-07" }]);
+  assertEquals(ownerOn(segs, "2025-11-04"), "阿木");
+  assertEquals(monthSplit(segs, "2026-09"), [{ bd: "阿木", days: 6, total: 30 }, { bd: "李汝华", days: 24, total: 30 }]);
+});
+
+Deno.test("时间线 N4：非负责人登记无保护期，负责人次日登记即接手", () => {
+  const segs = ownerTimeline(actions([["林乐欣", ["2026-01-02"]], ["阿木", ["2026-01-03"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, undefined);
+  assertEquals(segs, [{ bd: "林乐欣", from: "2026-01-02" }, { bd: "阿木", from: "2026-01-03" }]);
+});
+
+Deno.test("时间线 D10：非负责人之间后登记接手；负责人保护期内非负责人登记无效", () => {
+  const a = ownerTimeline(actions([["林乐欣", ["2026-01-02"]], ["湘红", ["2026-01-10"]], ["阿木", ["2026-01-20"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, undefined);
+  assertEquals(a.map((x) => x.bd), ["林乐欣", "湘红", "阿木"]);
+  const b = ownerTimeline(actions([["阿木", ["2026-01-03"]], ["林乐欣", ["2026-02-01"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, undefined);
+  assertEquals(b, [{ bd: "阿木", from: "2026-01-03" }]);
+});
+
+Deno.test("时间线 站点交接：继任者交接后第一次动作直接接手，不受保护期限制", () => {
+  const segs = ownerTimeline(actions([["阿木", ["2026-06-20"]], ["李汝华", ["2026-07-20"]]]).get(identityKey("PH", "wang888")), "PH", TL_PERMS, PH_HO);
+  assertEquals(segs, [{ bd: "阿木", from: "2026-06-20" }, { bd: "李汝华", from: "2026-07-20" }]);
+});
+
+function tlRow(over: Partial<AttrInputRow>): AttrInputRow {
+  return { key: "r", creativeType: "video", vid: "", accountName: "Ivan Mateo", country: "PH", postedAt: null, postedAtSource: null, currency: "USD", cost: 0, grossRevenue: 0, orders: 0, ...over };
+}
+function tlCtx(acts: Array<[string, string[]]>, month: string): AttrContext {
+  const a = new Map([[identityKey("PH", "ivan mateo"), new Map(acts)]]);
+  return { vidRegs: new Map(), manualAlias: new Map(), ownership: new Map(), vidAlias: new Map(), handovers: new Map([["PH", PH_HO]]),
+    creatorActions: a, creatorBdActions: a, reviewOverrides: new Map(), sitePermissions: TL_PERMS, month };
+}
+
+Deno.test("引擎 D11：有发布时间且发布时已有归属人 → 整行归他；发布时没人 → 按 GMV 月逐日拆", () => {
+  const ctx = tlCtx([["阿木", ["2025-05-16", "2026-02-02"]], ["李汝华", ["2026-09-07"]]], "2026-11");
+  const before = attributeRows([tlRow({ postedAt: "2025-11-04", postedAtSource: "sheet" })], ctx).rows;
+  assertEquals(before.map((r) => [r.staff, r.share]), [["阿木", undefined]]);
+  const ivan = tlCtx([["李汝华", ["2026-07-29"]]], "2026-07");
+  const r = attributeRows([tlRow({ postedAt: "2026-06-24", postedAtSource: "sheet" })], ivan).rows;
+  assertEquals(r.map((x) => [x.bucket, x.staff ?? null, Math.round((x.share ?? 1) * 31)]), [["UNMATCHED", null, 28], ["STAFF", "李汝华", 3]]);
+});
+
+Deno.test("引擎：发布时间只认导出表/接口，登记日期推出来的不算（按月逐日拆）", () => {
+  const ctx = tlCtx([["阿木", ["2025-05-16"]], ["李汝华", ["2026-09-07"]]], "2026-09");
+  const r = attributeRows([tlRow({ postedAt: "2025-06-01", postedAtSource: "registry" })], ctx).rows;
+  assertEquals(r.map((x) => x.staff), ["阿木", "李汝华"]);
 });

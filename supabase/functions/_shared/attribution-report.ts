@@ -195,6 +195,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
   // 5) 达人登记动作时间线：站点交接要按「新 BD 何时真正接手这个达人」判定，
   //    光有交接日不够，得知道 toBd 对这个具体达人在交接日之后有没有动过手。
   const creatorActions: CreatorActions = new Map();
+  const creatorBdActions: CreatorActions = new Map();
   // 达人 × BD 第一次回收素材的日期（登记 VID 的最早日期）：引擎按快照月末判「无素材」
   const creatorRecovered = new Map<string, string>();
   {
@@ -257,10 +258,51 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
         creatorActions.set(key, byStaff);
       }
     }
+    // 归属时间线（1204.549）：只算 BD，发样日与登记日都是一次接触（发样日起算 GMV，最后一次接触起算保护期）
+    for (const r of rows) {
+      if (!r.staff_name || r.role === "EDITOR" || isAuthOnlyStaff(r.staff_name)) continue;
+      const dates = [r.sample_date, r.register_date].filter((d): d is string => !!d);
+      if (!dates.length) continue;
+      for (const norm of [r.nickname_norm, r.handle_norm]) {
+        if (!norm) continue;
+        const key = identityKey(r.country, norm);
+        const byStaff = creatorBdActions.get(key) ?? new Map<string, string[]>();
+        const list = byStaff.get(r.staff_name) ?? [];
+        list.push(...dates);
+        byStaff.set(r.staff_name, list);
+        creatorBdActions.set(key, byStaff);
+      }
+    }
+    // 昵称 → 同一行登记过的用户名：昵称键的时间线并入这些用户名下的全部动作（单跳，用户名键不反向并昵称）。
+    // 例 jclyde（PH）：阿木 22 行昵称列填成了粉丝数（10.63 等）、用户名 jclyde_；李汝华的行昵称 jclyde + 用户名 jclyde_
+    // → 广告表昵称「jclyde」的时间线要带上阿木 2025-05-16 起的发样，否则看不到他接触过（1204.549）。
+    {
+      const nickHandles = new Map<string, Set<string>>();
+      for (const r of rows) {
+        if (!r.staff_name || r.role === "EDITOR" || isAuthOnlyStaff(r.staff_name) || !r.nickname_norm || !r.handle_norm) continue;
+        const nk = identityKey(r.country, r.nickname_norm);
+        const hk = identityKey(r.country, r.handle_norm);
+        if (nk === hk) continue;
+        const set = nickHandles.get(nk) ?? new Set<string>();
+        set.add(hk);
+        nickHandles.set(nk, set);
+      }
+      const merged = new Map<string, Map<string, string[]>>();
+      for (const [nk, hks] of nickHandles) {
+        const out = new Map<string, string[]>();
+        for (const k of [nk, ...hks]) {
+          for (const [staff, list] of creatorBdActions.get(k) ?? []) out.set(staff, [...(out.get(staff) ?? []), ...list]);
+        }
+        merged.set(nk, out);
+      }
+      for (const [nk, m] of merged) creatorBdActions.set(nk, m);
+    }
     // 每个 (达人, 同事) 的日期升序去重，applyHandover 靠顺序取「第一次动作」
-    for (const byStaff of creatorActions.values()) {
-      for (const [staff, list] of byStaff) {
-        byStaff.set(staff, Array.from(new Set(list)).sort());
+    for (const m of [creatorActions, creatorBdActions]) {
+      for (const byStaff of m.values()) {
+        for (const [staff, list] of byStaff) {
+          byStaff.set(staff, Array.from(new Set(list)).sort());
+        }
       }
     }
   }
@@ -307,7 +349,7 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     }
   }
 
-  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, creatorRecovered, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
+  return { vidRegs, manualAlias, ownership, vidAlias, handovers, creatorActions, creatorBdActions, creatorRecovered, reviewOverrides, sitePermissions, whitelist, month: scope?.month, ownAccounts };
 }
 
 /** 读启用中的白名单并建索引；用户名规则展开到登记昵称与 co_vid 的 VID。表不存在（migration 未跑）时视为空。 */
