@@ -383,7 +383,52 @@ export type AttrRowResult = {
   /** 有效站点：行自带国家，否则用归属记录的国家 */
   country: string;
   handoverApplied?: boolean;
+  /**
+   * 按天折算（2026-12-04，负责人 N2/D9）：同一输入行可拆给多人，引擎对同一个 key 依次输出多条结果，
+   * share = 这一段占整行的比例（各段相加 = 1）；part = 段号（0 起，按时间先后）。不拆的行两项都不给（= 整行）。
+   * 金额按 share 拆，订单按累计比例取整拆（scaleInput），各段相加恰好等于原值。
+   */
+  share?: number;
+  part?: number;
 };
+
+/** 同一 key 的各段 → 累计区间 [from, to)；最后一段 to 固定为 1，避免浮点误差丢金额 */
+export function splitRanges(results: AttrRowResult[]): Map<string, Array<{ result: AttrRowResult; from: number; to: number; part: number }>> {
+  const out = new Map<string, Array<{ result: AttrRowResult; from: number; to: number; part: number }>>();
+  for (const r of results) {
+    const arr = out.get(r.key) ?? [];
+    arr.push({ result: r, from: 0, to: 1, part: arr.length });
+    out.set(r.key, arr);
+  }
+  for (const arr of out.values()) {
+    if (arr.length === 1) continue;
+    let cum = 0;
+    arr.forEach((x, i) => {
+      x.from = cum;
+      x.to = i === arr.length - 1 ? 1 : Math.min(1, cum + (x.result.share ?? 0));
+      cum = x.to;
+    });
+  }
+  return out;
+}
+
+/** 输入行按 [from, to) 拆：金额乘比例，订单 = floor(总×to) − floor(总×from)（各段相加 = 原订单数） */
+export function scaleInput(input: AttrInputRow, from: number, to: number): AttrInputRow {
+  if (from === 0 && to === 1) return input;
+  const f = to - from;
+  const ord = (x: number) => Math.floor(input.orders * x + 1e-9);
+  return { ...input, cost: input.cost * f, grossRevenue: input.grossRevenue * f, orders: ord(to) - ord(from) };
+}
+
+/** 输入 + 结果 → (拆分后的输入, 结果) 对；没有结果的输入不出现 */
+export function pairResults(inputs: AttrInputRow[], results: AttrRowResult[]): Array<{ input: AttrInputRow; result: AttrRowResult }> {
+  const ranges = splitRanges(results);
+  const out: Array<{ input: AttrInputRow; result: AttrRowResult }> = [];
+  for (const input of inputs) {
+    for (const x of ranges.get(input.key) ?? []) out.push({ input: scaleInput(input, x.from, x.to), result: x.result });
+  }
+  return out;
+}
 
 export type ReviewItem = {
   reviewKey: string;

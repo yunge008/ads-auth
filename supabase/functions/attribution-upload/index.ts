@@ -38,6 +38,8 @@ import {
   type AttrRowResult,
   type AttrRunResult,
   attributeRows,
+  pairResults,
+  splitRanges,
   hasCjk,
   identityKey,
   isHeaderLikeSite,
@@ -199,8 +201,9 @@ async function attributeNow(
   const ctx = await loadAttrContext(db);
   const run = attributeRows(inputs, ctx);
   if (opts?.persist) await persistRunArtifacts(db, run);
-  const byKey = new Map(run.rows.map((r) => [r.key, r]));
-  const pairs: LivePair[] = inputs.map((input, i) => ({ input, result: byKey.get(input.key)!, agg: aggRows[i] }));
+  // 一行可能按天拆给多人（share）：金额按比例拆开
+  const aggByKey = new Map(inputs.map((input, i) => [input.key, aggRows[i]]));
+  const pairs: LivePair[] = pairResults(inputs, run.rows).map((p) => ({ ...p, agg: aggByKey.get(p.input.key)! }));
   return { pairs, run };
 }
 
@@ -538,11 +541,12 @@ async function snapshotJudgeNext(
 
   const engineRun = attributeRows(inputs, ctx);
   await persistRunArtifacts(db, engineRun);
-  const resultByKey = new Map(engineRun.rows.map((r) => [r.key, r]));
-
-  const rows = keys.map((k, i) => {
-    const res = resultByKey.get(`k:${i}`);
-    return {
+  // 一个键可能按天拆给多人：每段一行（part 0、1…），share_from/share_to 是累计比例，库内按比例拆金额
+  // （依赖 migration 20261204200000_attr_run_keys_split；没跑时多段键会撞主键报错）
+  const ranges = splitRanges(engineRun.rows);
+  const rows = keys.flatMap((k, i) => {
+    const parts = ranges.get(`k:${i}`) ?? [{ result: undefined as AttrRowResult | undefined, from: 0, to: 1, part: 0 }];
+    return parts.map(({ result: res, from, to, part }) => ({
       country: k.country ?? "",
       vid: k.vid ?? "",
       account_name: k.account_name ?? "",
@@ -552,7 +556,8 @@ async function snapshotJudgeNext(
       role: res?.source ?? null,
       match_type: res?.matchType ?? null,
       handover_applied: res?.handoverApplied ?? false,
-    };
+      ...(parts.length > 1 ? { part, share_from: from, share_to: to } : {}),
+    }));
   });
   if (rows.length) {
     const { error: wErr } = await db.rpc("attribution_write_run_keys", { _run_id: runId, _rows: rows });

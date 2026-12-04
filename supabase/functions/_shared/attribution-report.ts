@@ -17,6 +17,7 @@ import {
   type SitePermission,
   type VidRegistration,
   attributeRows,
+  pairResults,
   identityKey,
   normalizeCreativeType,
   normalizeName,
@@ -646,7 +647,7 @@ export function aggregateResults(
     totals.gmv += gmvUsd;
     totals.cost += costUsd;
     totals.orders += input.orders;
-    totals.rows++;
+    if (!result.part) totals.rows++; // 按天拆开的行只在第一段计行数
 
     if (result.bucket === "PRODUCT_CARD") {
       productCard.gmv += gmvUsd;
@@ -1090,13 +1091,14 @@ export async function buildMonthlyReport(db: SupabaseClient, month: string): Pro
   const run = attributeRows(inputs, ctx);
   const persisted = await persistRunArtifacts(db, run);
 
-  const resultByKey = new Map(run.rows.map((r) => [r.key, r]));
-  const pairs = inputs.map((input) => ({ input, result: resultByKey.get(input.key)! }));
+  // 一行可能按天拆给多人（share）：金额按比例拆开再汇总
+  const activeByKey = new Map(inputs.map((input, i) => [input.key, rpcRows[i]?.active_days ?? 0]));
+  const pairs = pairResults(inputs, run.rows);
 
   const [targets, exchangeRates, staffMeta] = await Promise.all([loadTargets(db, month), loadExchangeRates(db), loadStaffMeta(db)]);
   const report = aggregateResults(pairs, { period: { start, end }, month, targets, exchangeRates, staffMeta });
 
-  const detail: MonthlyDetailRow[] = pairs.map((p, i) => ({ ...p, activeDays: rpcRows[i]?.active_days ?? 0 }));
+  const detail: MonthlyDetailRow[] = pairs.map((p) => ({ ...p, activeDays: activeByKey.get(p.input.key) ?? 0 }));
   return { report, detail, persisted };
 }
 

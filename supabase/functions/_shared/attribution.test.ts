@@ -18,6 +18,7 @@ import {
   applyHandover,
   isSiteOwner,
   attributeRows,
+  pairResults,
   diffDays,
   classifyAttribution,
   hasCjk,
@@ -997,4 +998,23 @@ Deno.test("白名单通配校验：* 只能在末尾、前缀 ≥3、VID 不支�
   assertEquals(bad("win*fam"), true);
   assertEquals(bad("wi*"), true);
   assertEquals(bad("75000000000000000*", "VID"), true);
+});
+
+// ---------- 1204.548 按天拆分基础 ----------
+Deno.test("pairResults：一行拆两段，金额按比例、订单取整后相加等于原值", () => {
+  const input = { key: "a", creativeType: "video", vid: "1", accountName: "x", country: "PH", postedAt: null, postedAtSource: null, currency: "USD", cost: 31, grossRevenue: 310, orders: 7 } as AttrInputRow;
+  const pairs = pairResults([input], [
+    { key: "a", bucket: "UNMATCHED", country: "PH", share: 28 / 31, part: 0 },
+    { key: "a", bucket: "STAFF", staff: "李汝华", country: "PH", share: 3 / 31, part: 1 },
+  ]);
+  assertEquals(pairs.length, 2);
+  assertEquals(Math.round(pairs[1].input.grossRevenue * 100) / 100, 30);
+  assertEquals(Math.round((pairs[0].input.grossRevenue + pairs[1].input.grossRevenue) * 100) / 100, 310);
+  assertEquals(pairs[0].input.orders + pairs[1].input.orders, 7);
+});
+
+Deno.test("pairResults：不拆的行原样返回", () => {
+  const input = { key: "b", creativeType: "video", vid: "", accountName: "y", country: "PH", postedAt: null, postedAtSource: null, currency: "USD", cost: 1, grossRevenue: 2, orders: 3 } as AttrInputRow;
+  const pairs = pairResults([input], [{ key: "b", bucket: "UNMATCHED", country: "PH" }]);
+  assertEquals(pairs[0].input, input);
 });
