@@ -1,5 +1,5 @@
 // 上传状态矩阵：行=月份（新→旧），列=站点，格子=该站点该月的上传/入库状态。
-// 格子左侧的数字 = 该格已入库（归并完成）的文件数；状态文字始终按整格居中，不受数字宽度影响。
+// 格子里的数字 = 该格文件数（多于 1 个才显示；部分入库显示 已入库/总数），与状态文字同一行排开、不重叠。
 // COUNTRY_ORDER 里的站点是固定列，即使一条上传记录都没有也保留列（格子留空），方便一眼看出哪个站点整月没传。
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
@@ -116,15 +116,14 @@ export function UploadStatusMatrix({ history }: { history: UploadRec[] }) {
                   ].join("\n");
                   return (
                     <TableCell key={c} className="text-center p-1">
-                      {/* 归因文件数绝对定位在左侧，状态文字仍按整格居中——数字位数变化不会把文字推偏 */}
+                      {/* 1205.577：原来文件数绝对定位在左侧，列窄时压住「已入库」→ 改为同一行排开；只有 1 个文件时不显示数字（悬停仍有明细） */}
                       <span
                         title={title}
-                        className={`relative block w-full rounded px-1.5 py-1 text-[11px] whitespace-nowrap ${STATUS_CLASS[status]}`}
+                        aria-label={`${STATUS_LABEL[status]}，已入库 ${ready} / 共 ${counted} 个文件`}
+                        className={`flex w-full items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] whitespace-nowrap ${STATUS_CLASS[status]}`}
                       >
-                        <span className="absolute left-1.5 top-1/2 -translate-y-1/2 tabular-nums opacity-70">
-                          {ready}
-                        </span>
-                        {STATUS_LABEL[status]}
+                        {counted > 1 && <span className="tabular-nums opacity-70">{ready === counted ? counted : `${ready}/${counted}`}</span>}
+                        <span>{STATUS_LABEL[status]}</span>
                       </span>
                     </TableCell>
                   );
