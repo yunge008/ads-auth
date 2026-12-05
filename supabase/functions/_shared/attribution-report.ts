@@ -27,6 +27,7 @@ import {
   whitelistKey,
   whitelistPrefix,
   type WhitelistRule,
+  mapHandlesToNicknames,
 } from "./attribution.ts";
 
 /**
@@ -339,6 +340,9 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     }
   }
 
+  // 5b) 接口来源用户名 → 昵称对照（阶段 B ②，D1，**变更**；只在本月有已生效的接口上传时才做，Excel 月份零影响）
+  await mapApiHandles(db, scope, { ownership, manualAlias, vidAlias, creatorBdActions, creatorFirstSample, creatorRecovered });
+
   // 6) 站点权限区间：A5 的「VID 双登记归谁」要按「谁是该站点当前负责人」判。
   //    表为空 = 规则判不了任何冲突 → 全部落到人工判定，这正是「不设兜底」想要的行为。
   const sitePermissions = new Map<string, SitePermission[]>();
@@ -501,6 +505,53 @@ export async function expandWildcardHandles(
       for (const r of api) addVid(r.account_name, String(r.vid ?? ""));
     }
   }
+}
+
+/**
+ * 接口虚拟上传（source=api、status=READY）里的达人名是用户名（co_vid.handle）。用户名键在登记里查不到动作时，
+ * 用同一 VID 在 co_vid 里的昵称对照（mapHandlesToNicknames）。没有生效的接口上传 → 直接返回，不读任何表。
+ */
+async function mapApiHandles(
+  db: SupabaseClient,
+  scope: AttrContextScope | undefined,
+  ctx: Pick<AttrContext, "ownership" | "manualAlias" | "vidAlias" | "creatorBdActions" | "creatorFirstSample" | "creatorRecovered">,
+): Promise<number> {
+  let q = db.from("ad_uploads").select("id, country").eq("source", "api").eq("status", "READY");
+  if (scope?.month) q = q.eq("month", scope.month);
+  if (scope?.country) q = q.eq("country", scope.country);
+  const { data: ups, error } = await q;
+  if (error) {
+    if (/column .*source.* does not exist|schema cache/i.test(error.message)) return 0;
+    throw new Error(`读取接口上传失败：${error.message}`);
+  }
+  const uploads = (ups ?? []) as Array<{ id: string; country: string }>;
+  if (!uploads.length) return 0;
+  const vidHandle = new Map<string, { country: string; handle: string }>();
+  for (const u of uploads) {
+    const rows = await pageAll<{ vid: string | null; account_name: string | null }>((f, t) =>
+      db.from("ad_upload_agg_nz").select("vid, account_name").eq("upload_id", u.id).neq("vid", "").order("id").range(f, t),
+    );
+    for (const r of rows) {
+      const h = normalizeName(r.account_name);
+      if (r.vid && h && /^\d{1,19}$/.test(r.vid)) vidHandle.set(r.vid, { country: u.country, handle: h });
+    }
+  }
+  const pairs = new Map<string, Set<string>>();
+  const vids = [...vidHandle.keys()];
+  for (let i = 0; i < vids.length; i += 300) {
+    const { data, error: e2 } = await db.from("co_vid").select("vid, nickname").in("vid", vids.slice(i, i + 300)).not("nickname", "is", null);
+    if (e2) throw new Error(`读取 co_vid 昵称失败：${e2.message}`);
+    for (const r of (data ?? []) as Array<{ vid: string | number; nickname: string | null }>) {
+      const vh = vidHandle.get(String(r.vid));
+      const nk = normalizeName(r.nickname);
+      if (!vh || !nk) continue;
+      const hk = identityKey(vh.country, vh.handle);
+      const set = pairs.get(hk) ?? new Set<string>();
+      set.add(identityKey(vh.country, nk));
+      pairs.set(hk, set);
+    }
+  }
+  return mapHandlesToNicknames(pairs, ctx);
 }
 
 // ---------- 引擎产物落库 ----------

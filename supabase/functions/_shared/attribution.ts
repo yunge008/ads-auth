@@ -215,6 +215,65 @@ export type AttrContext = {
   creatorFirstSample?: Map<string, string>;
 };
 
+/**
+ * 接口来源（阶段 B ②，负责人 2026-11-30 D1：用户名优先 + 昵称对照，**变更**）：接口行的达人名是用户名（handle），
+ * 用户名键本身有登记动作就直接用（用户名优先）；用户名键没有任何 BD 动作、但同一 VID 的接口昵称有 → 把昵称键的
+ * 时间线 / 最早发样 / 回收 / 建联归属复制到用户名键。只补空缺，不覆盖用户名键已有的数据。
+ * pairs：identityKey(站点, 用户名) → 该用户名在接口里出现过的昵称键集合（co_vid）。返回补了多少个用户名键。
+ */
+export function mapHandlesToNicknames(
+  pairs: Map<string, Set<string>>,
+  ctx: Pick<AttrContext, "ownership" | "manualAlias" | "vidAlias" | "creatorBdActions" | "creatorFirstSample" | "creatorRecovered">,
+): number {
+  let mapped = 0;
+  const sep = "\u001f";
+  for (const [hk, nks] of pairs) {
+    const nicks = [...nks].filter((nk) => nk !== hk);
+    if (!nicks.length) continue;
+    let changed = false;
+    const hasActions = (ctx.creatorBdActions?.get(hk)?.size ?? 0) > 0;
+    if (!hasActions && ctx.creatorBdActions) {
+      const out = new Map<string, string[]>();
+      for (const nk of nicks) {
+        for (const [staff, list] of ctx.creatorBdActions.get(nk) ?? []) out.set(staff, [...(out.get(staff) ?? []), ...list]);
+      }
+      if (out.size) {
+        for (const [staff, list] of out) out.set(staff, Array.from(new Set(list)).sort());
+        ctx.creatorBdActions.set(hk, out);
+        changed = true;
+        const copyByStaff = (m: Map<string, string> | undefined) => {
+          if (!m) return;
+          for (const staff of out.keys()) {
+            const target = `${hk}${sep}${staff}`;
+            if (m.has(target)) continue;
+            const vals = nicks.map((nk) => m.get(`${nk}${sep}${staff}`)).filter((v): v is string => v !== undefined);
+            if (!vals.length) continue;
+            // "" = 登记没日期视为一直回收过，排序时最早
+            m.set(target, vals.sort()[0]);
+          }
+        };
+        copyByStaff(ctx.creatorFirstSample);
+        copyByStaff(ctx.creatorRecovered);
+      }
+    }
+    // 建联归属 / 人工别名 / VID 推断别名：昵称键只指向一个人时才补（指向多人 = 有歧义，不猜）
+    for (const m of [ctx.ownership, ctx.manualAlias, ctx.vidAlias] as Array<Map<string, { bd: string }>>) {
+      if (m.has(hk)) continue;
+      const bds = new Map<string, { bd: string }>();
+      for (const nk of nicks) {
+        const r = m.get(nk);
+        if (r) bds.set(r.bd, r);
+      }
+      if (bds.size === 1) {
+        m.set(hk, [...bds.values()][0]);
+        changed = true;
+      }
+    }
+    if (changed) mapped++;
+  }
+  return mapped;
+}
+
 /** 该 BD 截至 cutoff（含）是否回收过这个达人；日期为空的 VID 登记视为一直回收过 */
 export function recoveredBy(m: Map<string, string>, key: string, cutoff: string | null): boolean {
   const d = m.get(key);

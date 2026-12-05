@@ -1127,3 +1127,35 @@ Deno.test("时间线 离职公共池：何莎莎 PH 负责到 10-15，10-19 李�
   const segs = ownerTimeline(actions([["何莎莎", ["2026-10-01"]], ["李汝华", ["2026-10-19"]]]).get(identityKey("PH", "wang888")), "PH", perms, undefined);
   assertEquals(segs, [{ bd: "何莎莎", from: "2026-10-01" }, { bd: "李汝华", from: "2026-10-19" }]);
 });
+
+// ---------- 1205 阶段 B ②：接口用户名优先 + 昵称对照（D1，变更） ----------
+import { mapHandlesToNicknames, type CreatorActions } from "./attribution.ts";
+
+Deno.test("接口用户名：用户名键没动作 → 用 co_vid 昵称键的时间线，整行归昵称登记人", () => {
+  const ctx = tlCtx([["李汝华", ["2026-09-07"]]], "2026-11"); // 只有昵称「ivan mateo」有登记
+  ctx.creatorFirstSample = new Map([[`${identityKey("PH", "ivan mateo")}\u001f李汝华`, "2026-09-07"]]);
+  const hk = identityKey("PH", "ivan_m88");
+  const n = mapHandlesToNicknames(new Map([[hk, new Set([identityKey("PH", "ivan mateo")])]]), ctx);
+  assertEquals(n, 1);
+  assertEquals(ctx.creatorFirstSample.get(`${hk}\u001f李汝华`), "2026-09-07");
+  const r = attributeRows([tlRow({ accountName: "ivan_m88", postedAt: "2026-11-02", postedAtSource: "sheet" })], ctx).rows;
+  assertEquals(r.map((x) => x.staff), ["李汝华"]);
+});
+
+Deno.test("接口用户名：用户名键自己有动作 → 不用昵称（用户名优先），不覆盖", () => {
+  const nk = identityKey("PH", "ivan mateo");
+  const hk = identityKey("PH", "ivan_m88");
+  const a: CreatorActions = new Map([[nk, new Map([["李汝华", ["2026-09-07"]]])], [hk, new Map([["阿木", ["2026-02-02"]]])]]);
+  const ctx = { ...tlCtx([], "2026-11"), creatorActions: a, creatorBdActions: a };
+  assertEquals(mapHandlesToNicknames(new Map([[hk, new Set([nk])]]), ctx), 0);
+  assertEquals([...ctx.creatorBdActions!.get(hk)!.keys()], ["阿木"]);
+});
+
+Deno.test("接口用户名：昵称键建联归属指向两人 → 有歧义不补", () => {
+  const ctx = tlCtx([], "2026-11");
+  ctx.ownership.set(identityKey("PH", "a"), { bd: "阿木", keyType: "NICKNAME", country: "PH" });
+  ctx.ownership.set(identityKey("PH", "b"), { bd: "李汝华", keyType: "NICKNAME", country: "PH" });
+  const hk = identityKey("PH", "h1");
+  assertEquals(mapHandlesToNicknames(new Map([[hk, new Set([identityKey("PH", "a"), identityKey("PH", "b")])]]), ctx), 0);
+  assertEquals(ctx.ownership.has(hk), false);
+});
