@@ -2,12 +2,12 @@
 import fs from "node:fs";
 const src = fs.readFileSync(new URL("../../.env", import.meta.url), "utf8");
 const KEY = (src.match(/(sb_publishable_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9._-]{100,})/) ?? [])[1];
-const URL = "https://ifwyjsdvptbfuqhonnzd.supabase.co/rest/v1/rpc/ai_db_query";
+const ENDPOINT = "https://ifwyjsdvptbfuqhonnzd.supabase.co/rest/v1/rpc/ai_db_query";
 export let QUERIES = 0;
 export async function sql(q: string): Promise<any[]> {
   for (let i = 0; ; i++) {
     QUERIES++;
-    const r = await fetch(URL, { method: "POST", headers: { apikey: KEY!, "Content-Type": "application/json", "x-ai-db-key": "dummy" }, body: JSON.stringify({ q, max_rows: 2000 }) });
+    const r = await fetch(ENDPOINT, { method: "POST", headers: { apikey: KEY!, "Content-Type": "application/json", "x-ai-db-key": "dummy" }, body: JSON.stringify({ q, max_rows: 2000 }) });
     const j: any = await r.json();
     if (Array.isArray(j)) return j;
     if (i >= 3) throw new Error(JSON.stringify(j) + " :: " + q.slice(0, 300));
