@@ -29,6 +29,8 @@ export type EngSettings = {
   id: number;
   enabled: boolean;
   min_items: number;
+  min_engraved: number;
+  single_no_msg: boolean;
   lookback_days: number;
   shop_ids: string[];
   feishu_spreadsheet: string | null;
@@ -59,7 +61,7 @@ type Row = {
   engrave_skus: string;
   order_status: string | null;
   status: "OPEN" | "CLOSED";
-  close_reason: CloseReason | "件数变化" | null;
+  close_reason: CloseReason | "不符合规则" | null;
   first_flagged_at: string;
   last_checked_at: string;
   closed_at: string | null;
@@ -379,14 +381,14 @@ export async function runEngraveFollowup(
       }
     };
     for (const [id, o] of seen) {
-      if (!matchesRule(o, st.min_items)) {
-        // 已登记但件数变了（部分取消）→ 关闭
+      if (!matchesRule(o, { minItems: st.min_items, minEngraved: st.min_engraved ?? 2, singleNoMsg: st.single_no_msg ?? true })) {
+        // 已登记但不再符合规则（部分取消 / 规则调整）→ 关闭
         const prev = openBy.get(`${shop.shop_id}|${id}`);
         if (prev) {
-          const row: Row = { ...prev, order_status: o.status ?? prev.order_status, status: "CLOSED", close_reason: "件数变化", last_checked_at: nowIso, closed_at: nowIso, check_count: prev.check_count + 1 };
+          const row: Row = { ...prev, order_status: o.status ?? prev.order_status, status: "CLOSED", close_reason: "不符合规则", last_checked_at: nowIso, closed_at: nowIso, check_count: prev.check_count + 1 };
           upserts.push(row);
           lines.push({ row, order: o, noteAtMs: nowMs });
-          closed["件数变化"] = (closed["件数变化"] ?? 0) + 1;
+          closed["不符合规则"] = (closed["不符合规则"] ?? 0) + 1;
         }
         continue;
       }

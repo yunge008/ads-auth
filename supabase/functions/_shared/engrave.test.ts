@@ -18,17 +18,17 @@ Deno.test("刻字 SKU 判定（真实 SKU）", () => {
   eq(isEngravedSku(""), false);
 });
 
-Deno.test("登记规则：整单 ≥3 件且至少 1 件刻字", () => {
+Deno.test("旧规则（min_items=3、min_engraved=1、不看留言）仍可配置", () => {
   // 3 件，1 件刻字 → 登记
-  eq(matchesRule({ id: "a", line_items: [L("AR807-1-2K+Bc8"), L("AR303-A19"), L("AR303-B17")] }), true);
+  eq(matchesRule({ id: "a", line_items: [L("AR807-1-2K+Bc8"), L("AR303-A19"), L("AR303-B17")] }, 3), true);
   // 2 件全刻字 → 不登记
-  eq(matchesRule({ id: "b", line_items: [L("AR807-1-2K"), L("AR807-2-2K")] }), false);
+  eq(matchesRule({ id: "b", line_items: [L("AR807-1-2K"), L("AR807-2-2K")] }, 3), false);
   // 4 件无刻字 → 不登记
-  eq(matchesRule({ id: "c", line_items: [L("AR303-A19"), L("AR303-A19"), L("AR141"), L("AR141")] }), false);
+  eq(matchesRule({ id: "c", line_items: [L("AR303-A19"), L("AR303-A19"), L("AR141"), L("AR141")] }, 3), false);
   // 3 件其中 1 件已取消 → 有效 2 件，不登记
-  eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR141"), L("AR141", { display_status: "CANCELLED" })] }), false);
+  eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR141"), L("AR141", { display_status: "CANCELLED" })] }, 3), false);
   // 赠品不计件
-  eq(matchesRule({ id: "e", line_items: [L("AR807-1-2K"), L("AR141"), L("AR000", { is_gift: true })] }), false);
+  eq(matchesRule({ id: "e", line_items: [L("AR807-1-2K"), L("AR141"), L("AR000", { is_gift: true })] }, 3), false);
 });
 
 Deno.test("刻字 SKU 汇总", () => {
@@ -60,4 +60,13 @@ Deno.test("订单 SKU：刻字排前、件数合并", () => {
   const x = orderSkus({ id: "y", line_items: [L("AR141"), L("AR807-1-2K"), L("AR141"), L("AR807-1-2K"), L("AR000", { is_gift: true })] });
   eq(x.map(skuText), ["AR807-1-2K×2", "AR141×2"]);
   eq(x.map((v) => v.eng), [true, false]);
+});
+
+Deno.test("登记规则第 3 版：刻字 ≥2，或刻字 1 件且无客户留言", () => {
+  const R = { minEngraved: 2, singleNoMsg: true };
+  eq(matchesRule({ id: "a", line_items: [L("AR807-1-2K"), L("AR807-1-2K")] }, R), true, "刻字 2 件");
+  eq(matchesRule({ id: "b", line_items: [L("AR807-1-2K"), L("AR141")] }, R), true, "刻字 1 件、无留言");
+  eq(matchesRule({ id: "c", line_items: [L("AR807-1-2K"), L("AR141")], buyer_message: "front: Lloyd" }, R), false, "刻字 1 件、有留言");
+  eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR807-2-2K")], buyer_message: "x" }, R), true, "刻字 2 件、有留言也登记");
+  eq(matchesRule({ id: "e", line_items: [L("AR141"), L("AR141")] }, R), false, "无刻字");
 });

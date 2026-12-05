@@ -1,6 +1,6 @@
 // 刻字订单客服跟进 —— 纯函数（Deno / Node 通用，无依赖）。
 // 规则（负责人 2026-12-05 定）：
-//   登记：整单有效件数 ≥ min_items（默认 3）且至少 1 件刻字；下单（付款后进入 ON_HOLD / AWAITING_SHIPMENT）即登记。
+//   登记（第 3 版）：刻字 ≥ min_engraved(2) 件，或 刻字 ≥1 件且客户留言为空；下单（付款后进入 ON_HOLD / AWAITING_SHIPMENT）即登记。
 //   关闭：商家备注 seller_note 非空（客户留言 buyer_message 不算，只展示）；客服在飞书「客服处理」选 已解决 / 已无刻字发货 / 已取消；已发货；已取消。
 // 刻字判定：卖家 SKU 按「+」拆分，任一段以 -K / -2K 结尾（不分大小写）。
 //   2026-12-05 用 PH/TH 11-28~12-03 共 15,182 单核对：与变体名 engraving / แกะสลัก 一致，例外只在变体名写法（如「ไม่มีแกะสลัก」「non-engraving」）。
@@ -56,9 +56,17 @@ export const STATUS_CN: Record<string, string> = {
   IN_TRANSIT: "运输中", DELIVERED: "已送达", COMPLETED: "已完成", CANCELLED: "已取消",
 };
 
-export function matchesRule(o: EngOrder, minItems = 3): boolean {
+export type RuleOpts = { minItems?: number; minEngraved?: number; singleNoMsg?: boolean };
+/** 登记规则（负责人 2026-12-05 第 3 版，**变更**：取代「整单 ≥3 件且含刻字」）：
+ *  刻字件数 ≥ minEngraved(2) → 登记；或 刻字 ≥1 件且客户留言为空（singleNoMsg）→ 登记。商家备注非空不登记（由 closeReason 处理）。
+ *  minItems = 整单有效件数下限（默认 1 = 不限）。
+ *  例：AR807-1-2K×2 → 登记；AR807-1-2K + AR141、客户留言空 → 登记；AR807-1-2K + AR141、客户留言「Lloyd」→ 不登记。 */
+export function matchesRule(o: EngOrder, opts: RuleOpts | number = {}): boolean {
+  const { minItems = 1, minEngraved = 2, singleNoMsg = true } = typeof opts === "number" ? { minItems: opts, minEngraved: 1, singleNoMsg: false } : opts;
   const c = countLines(o);
-  return c.items >= minItems && c.engraved >= 1;
+  if (c.items < minItems || c.engraved < 1) return false;
+  if (c.engraved >= minEngraved) return true;
+  return singleNoMsg && !(o.buyer_message ?? "").trim();
 }
 
 /** 飞书「客服处理」下拉（负责人 2026-12-05）。前三项 = 客服已处理完 → 关闭；「沟通 N 次」只记录、继续跟进 */
