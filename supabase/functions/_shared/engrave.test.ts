@@ -1,5 +1,5 @@
 // 跑法：deno test supabase/functions/_shared/engrave.test.ts
-import { bjTime, closeReason, countLines, hoursSince, isEngravedSku, matchesRule } from "./engrave.ts";
+import { bjTime, closeReason, countLines, hoursSince, isEngravedSku, matchesRule, orderSkus, skuText } from "./engrave.ts";
 
 function eq(a: unknown, b: unknown, msg = "") {
   const sa = JSON.stringify(a), sb = JSON.stringify(b);
@@ -51,4 +51,10 @@ Deno.test("关闭原因", () => {
 Deno.test("北京时间与小时数", () => {
   eq(bjTime(1764811800), "2025-12-04 09:30"); // 2025-12-04 01:30 UTC
   eq(hoursSince(1764811800, (1764811800 + 30 * 3600) * 1000), 30);
+});
+
+Deno.test("订单 SKU：刻字排前、件数合并", () => {
+  const x = orderSkus({ id: "y", line_items: [L("AR141"), L("AR807-1-2K"), L("AR141"), L("AR807-1-2K"), L("AR000", { is_gift: true })] });
+  eq(x.map(skuText), ["AR807-1-2K×2", "AR141×2"]);
+  eq(x.map((v) => v.eng), [true, false]);
 });

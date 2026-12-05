@@ -37,6 +37,25 @@ export function countLines(o: EngOrder): { items: number; engraved: number; skus
   return { items: lines.length, engraved: [...eng.values()].reduce((a, b) => a + b, 0), skus };
 }
 
+/** 订单全部 SKU（有效行），按出现件数合并；刻字 SKU 排最前。例：[{sku:"AR807-1-2K", n:2, eng:true}, {sku:"AR141", n:1, eng:false}] */
+export function orderSkus(o: EngOrder): { sku: string; n: number; eng: boolean }[] {
+  const m = new Map<string, { sku: string; n: number; eng: boolean }>();
+  for (const li of (o.line_items ?? []).filter((li) => li.display_status !== "CANCELLED" && !li.is_gift)) {
+    const k = li.seller_sku ?? "";
+    const e = m.get(k) ?? { sku: k, n: 0, eng: isEngravedSku(k) };
+    e.n++;
+    m.set(k, e);
+  }
+  return [...m.values()].sort((a, b) => Number(b.eng) - Number(a.eng));
+}
+export const skuText = (x: { sku: string; n: number }) => (x.n > 1 ? `${x.sku}×${x.n}` : x.sku);
+
+/** 订单状态中文（与店铺数据导出 tts-order-export 的后台子状态一致） */
+export const STATUS_CN: Record<string, string> = {
+  UNPAID: "未付款", ON_HOLD: "待处理", AWAITING_SHIPMENT: "待发货", PARTIALLY_SHIPPING: "部分发货", AWAITING_COLLECTION: "待揽收",
+  IN_TRANSIT: "运输中", DELIVERED: "已送达", COMPLETED: "已完成", CANCELLED: "已取消",
+};
+
 export function matchesRule(o: EngOrder, minItems = 3): boolean {
   const c = countLines(o);
   return c.items >= minItems && c.engraved >= 1;

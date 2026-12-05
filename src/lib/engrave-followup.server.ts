@@ -16,6 +16,9 @@ import {
   countLines,
   hoursSince,
   matchesRule,
+  orderSkus,
+  skuText,
+  STATUS_CN,
   type CloseReason,
   type EngOrder,
 } from "../../supabase/functions/_shared/engrave.ts";
@@ -171,19 +174,35 @@ async function fs<T>(tok: string, method: string, path: string, body?: unknown):
   throw new Error(`飞书 ${path}：限流重试用完`);
 }
 
-/** 表头（A–N 系统写；O「客服处理」、P「客服记录」系统只读不写） */
-export const SHEET_HEADER = ["订单号", "站点", "店铺", "下单时间(北京)", "总件数", "刻字件数", "刻字SKU", "订单状态",
+/** 表头（A–M 系统写；N「客服处理」、O「客服记录」系统只读不写）。负责人 2026-12-05：去掉店铺列（站点代码已区分，如 PH / PH2 / MX-AR）；
+ *  「刻字SKU」改「订单SKU」= 全部 SKU，刻字的排前面并加粗标红；订单状态用中文。 */
+export const SHEET_HEADER = ["订单号", "站点", "下单时间(北京)", "总件数", "刻字件数", "订单SKU", "订单状态",
   "下单至今/至备注(时)", "商家备注", "客户留言", "系统状态", "首次登记", "最近检查", "客服处理", "客服记录"];
+const COL_LAST = "M"; // 系统写到的最后一列
+const COL_RESOLVED = 13; // N「客服处理」（0 起）
+
+type Cell = string | number | { type: "text"; text: string; segmentStyle?: { style: { bold?: boolean; foreColor?: string } } }[];
+/** 订单 SKU 富文本：刻字段加粗标红；无订单原文时用库内文本 */
+function skuCell(o: Order | null, fallback: string): Cell {
+  if (!o) return fallback;
+  const list = orderSkus(o);
+  if (!list.length) return fallback;
+  return list.map((x, i) => ({
+    type: "text" as const,
+    text: (i ? ", " : "") + skuText(x),
+    segmentStyle: { style: x.eng ? { bold: true, foreColor: "#D83931" } : { bold: false } },
+  }));
+}
 
 type SheetLine = { row: Row; order: Order | null; noteAtMs: number };
 
-function sheetValues(x: SheetLine): (string | number)[] {
+function sheetValues(x: SheetLine): Cell[] {
   const r = x.row, o = x.order;
   const createSec = r.create_time ? Math.floor(Date.parse(r.create_time) / 1000) : null;
   const until = r.status === "CLOSED" && r.closed_at ? Date.parse(r.closed_at) : x.noteAtMs;
   return [
-    r.order_id, r.region ?? "", r.shop_name ?? "", bjTime(createSec), r.item_qty, r.engrave_qty, r.engrave_skus,
-    r.order_status ?? "", hoursSince(createSec, until) ?? "", (o?.seller_note ?? "").slice(0, 500), (o?.buyer_message ?? "").slice(0, 500),
+    r.order_id, r.region ?? "", bjTime(createSec), r.item_qty, r.engrave_qty, skuCell(o, r.engrave_skus),
+    STATUS_CN[r.order_status ?? ""] ?? (r.order_status ?? ""), hoursSince(createSec, until) ?? "", (o?.seller_note ?? "").slice(0, 500), (o?.buyer_message ?? "").slice(0, 500),
     r.status === "OPEN" ? "跟进中" : (r.close_reason ?? "已关闭"), bjTime(Math.floor(Date.parse(r.first_flagged_at) / 1000)),
     bjTime(Math.floor(Date.parse(r.last_checked_at) / 1000)),
   ];
@@ -196,7 +215,7 @@ async function readSheet(tok: string, ss: string, sid: string) {
   if (!meta) throw new Error(`飞书表里没有 sheet ${sid}`);
   const n = Math.max(meta.grid_properties?.row_count ?? 1, 1);
   const d = await fs<{ valueRange: { values: (string | number | null)[][] } }>(
-    tok, "GET", `/sheets/v2/spreadsheets/${ss}/values/${encodeURIComponent(`${sid}!A1:O${n}`)}?valueRenderOption=ToString`,
+    tok, "GET", `/sheets/v2/spreadsheets/${ss}/values/${encodeURIComponent(`${sid}!A1:${String.fromCharCode(65 + COL_RESOLVED)}${n}`)}?valueRenderOption=ToString`,
   );
   const rows = d.valueRange.values ?? [];
   const rowOf = new Map<string, number>();
@@ -207,19 +226,19 @@ async function readSheet(tok: string, ss: string, sid: string) {
     const id = String(v?.[0] ?? "").trim();
     if (i === 0 || !id) return;
     rowOf.set(id, i + 1);
-    if (String(v?.[14] ?? "").trim() === "已解决") resolved.add(id);
+    if (String(v?.[COL_RESOLVED] ?? "").trim() === "已解决") resolved.add(id);
   });
   return { rowOf, resolved, lastRow: last, gridRows: n };
 }
 
 async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine[], rowOf: Map<string, number>, lastRow: number, gridRows: number) {
-  const ranges: { range: string; values: (string | number)[][] }[] = [];
-  if (lastRow <= 1) ranges.push({ range: `${sid}!A1:P1`, values: [SHEET_HEADER] });
+  const ranges: { range: string; values: Cell[][] }[] = [];
+  ranges.push({ range: `${sid}!A1:O1`, values: [SHEET_HEADER] }); // 每轮重写表头（列调整后自动生效）
   let next = Math.max(lastRow, 1) + 1;
   const appended: SheetLine[] = [];
   for (const x of lines) {
     const at = rowOf.get(x.row.order_id);
-    if (at) ranges.push({ range: `${sid}!A${at}:N${at}`, values: [sheetValues(x)] });
+    if (at) ranges.push({ range: `${sid}!A${at}:${COL_LAST}${at}`, values: [sheetValues(x)] });
     else appended.push(x);
   }
   if (appended.length) {
@@ -231,10 +250,10 @@ async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine
       });
     }
     await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dataValidation`, {
-      range: `${sid}!O${next}:O${next + appended.length - 1}`, dataValidationType: "list",
+      range: `${sid}!N${next}:N${next + appended.length - 1}`, dataValidationType: "list",
       dataValidation: { conditionValues: ["已解决"], options: { highlightValidData: true, colors: ["#2EA121"] } },
     }).catch(() => undefined);
-    ranges.push({ range: `${sid}!A${next}:N${next + appended.length - 1}`, values: appended.map(sheetValues) });
+    ranges.push({ range: `${sid}!A${next}:${COL_LAST}${next + appended.length - 1}`, values: appended.map(sheetValues) });
     next += appended.length;
   }
   for (let i = 0; i < ranges.length; i += 100) {
@@ -260,14 +279,18 @@ export async function loadSettings(db: SupabaseClient): Promise<EngSettings> {
 }
 
 async function loadShops(db: SupabaseClient, ids: string[]): Promise<ShopCred[]> {
-  const [{ data: shops, error: e1 }, { data: apps, error: e2 }] = await Promise.all([
+  const [{ data: shops, error: e1 }, { data: apps, error: e2 }, { data: sites }] = await Promise.all([
     db.from("tts_shops").select("shop_id,shop_name,region,access_token,shop_cipher,app_code").in("shop_id", ids),
     db.from("tts_apps").select("code,app_key,app_secret"),
+    db.from("advertiser_countries").select("country,shop_id").in("shop_id", ids),
   ]);
   if (e1 || e2) throw new Error((e1 ?? e2)!.message);
+  // 站点代码（PH / PH2 / PHL / MX-AR …）取 advertiser_countries；查不到退回 tts_shops.region
+  const siteBy = new Map<string, string>();
+  for (const a of (sites ?? []) as { country: string; shop_id: string }[]) if (!siteBy.has(String(a.shop_id))) siteBy.set(String(a.shop_id), a.country);
   const appBy = new Map(((apps ?? []) as { code: string; app_key: string; app_secret: string }[]).map((a) => [a.code, a]));
   return ((shops ?? []) as (Omit<ShopCred, "app_key" | "app_secret"> & { app_code: string })[])
-    .map((s) => ({ ...s, shop_id: String(s.shop_id), app_key: appBy.get(s.app_code)?.app_key ?? "", app_secret: appBy.get(s.app_code)?.app_secret ?? "" }))
+    .map((s) => ({ ...s, shop_id: String(s.shop_id), region: siteBy.get(String(s.shop_id)) ?? s.region, app_key: appBy.get(s.app_code)?.app_key ?? "", app_secret: appBy.get(s.app_code)?.app_secret ?? "" }))
     .sort((a, b) => ids.indexOf(a.shop_id) - ids.indexOf(b.shop_id));
 }
 
@@ -328,7 +351,7 @@ export async function runEngraveFollowup(
         shop_id: shop.shop_id, order_id: orderId, region: shop.region, shop_name: shop.shop_name,
         create_time: o?.create_time ? new Date(o.create_time * 1000).toISOString() : (prev?.create_time ?? null),
         item_qty: c?.items ?? prev?.item_qty ?? 0, engrave_qty: c?.engraved ?? prev?.engrave_qty ?? 0,
-        engrave_skus: c?.skus ?? prev?.engrave_skus ?? "", order_status: o?.status ?? prev?.order_status ?? null,
+        engrave_skus: o ? orderSkus(o).map(skuText).join(", ") : (prev?.engrave_skus ?? ""), order_status: o?.status ?? prev?.order_status ?? null,
         status: reason ? "CLOSED" : "OPEN", close_reason: reason,
         first_flagged_at: prev?.first_flagged_at ?? nowIso, last_checked_at: nowIso, closed_at: reason ? nowIso : null,
         check_count: (prev?.check_count ?? 0) + 1,
