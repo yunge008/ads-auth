@@ -2113,9 +2113,11 @@ export type Database = {
           last_report: Json | null
           last_run_at: string | null
           lookback_days: number
+          min_engraved: number
           min_items: number
           running_until: string | null
           shop_ids: string[]
+          single_no_msg: boolean
         }
         ComputedFields: never
         Insert: {
@@ -2127,9 +2129,11 @@ export type Database = {
           last_report?: Json | null
           last_run_at?: string | null
           lookback_days?: number
+          min_engraved?: number
           min_items?: number
           running_until?: string | null
           shop_ids?: string[]
+          single_no_msg?: boolean
         }
         Update: {
           enabled?: boolean
@@ -2140,9 +2144,11 @@ export type Database = {
           last_report?: Json | null
           last_run_at?: string | null
           lookback_days?: number
+          min_engraved?: number
           min_items?: number
           running_until?: string | null
           shop_ids?: string[]
+          single_no_msg?: boolean
         }
         Relationships: []
       }
@@ -2152,6 +2158,8 @@ export type Database = {
           close_reason: string | null
           closed_at: string | null
           create_time: string | null
+          cs_changed_at: string | null
+          cs_status: string | null
           engrave_qty: number
           engrave_skus: string
           first_flagged_at: string
@@ -2170,6 +2178,8 @@ export type Database = {
           close_reason?: string | null
           closed_at?: string | null
           create_time?: string | null
+          cs_changed_at?: string | null
+          cs_status?: string | null
           engrave_qty?: number
           engrave_skus?: string
           first_flagged_at?: string
@@ -2187,6 +2197,8 @@ export type Database = {
           close_reason?: string | null
           closed_at?: string | null
           create_time?: string | null
+          cs_changed_at?: string | null
+          cs_status?: string | null
           engrave_qty?: number
           engrave_skus?: string
           first_flagged_at?: string
