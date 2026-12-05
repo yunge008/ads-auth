@@ -2103,6 +2103,104 @@ export type Database = {
         }
         Relationships: []
       }
+      engrave_followup_settings: {
+        Row: {
+          enabled: boolean
+          feishu_sheet_id: string | null
+          feishu_spreadsheet: string | null
+          id: number
+          last_ok_at: string | null
+          last_report: Json | null
+          last_run_at: string | null
+          lookback_days: number
+          min_items: number
+          running_until: string | null
+          shop_ids: string[]
+        }
+        ComputedFields: never
+        Insert: {
+          enabled?: boolean
+          feishu_sheet_id?: string | null
+          feishu_spreadsheet?: string | null
+          id?: number
+          last_ok_at?: string | null
+          last_report?: Json | null
+          last_run_at?: string | null
+          lookback_days?: number
+          min_items?: number
+          running_until?: string | null
+          shop_ids?: string[]
+        }
+        Update: {
+          enabled?: boolean
+          feishu_sheet_id?: string | null
+          feishu_spreadsheet?: string | null
+          id?: number
+          last_ok_at?: string | null
+          last_report?: Json | null
+          last_run_at?: string | null
+          lookback_days?: number
+          min_items?: number
+          running_until?: string | null
+          shop_ids?: string[]
+        }
+        Relationships: []
+      }
+      engrave_followups: {
+        Row: {
+          check_count: number
+          close_reason: string | null
+          closed_at: string | null
+          create_time: string | null
+          engrave_qty: number
+          engrave_skus: string
+          first_flagged_at: string
+          item_qty: number
+          last_checked_at: string
+          order_id: string
+          order_status: string | null
+          region: string | null
+          shop_id: string
+          shop_name: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          check_count?: number
+          close_reason?: string | null
+          closed_at?: string | null
+          create_time?: string | null
+          engrave_qty?: number
+          engrave_skus?: string
+          first_flagged_at?: string
+          item_qty?: number
+          last_checked_at?: string
+          order_id: string
+          order_status?: string | null
+          region?: string | null
+          shop_id: string
+          shop_name?: string | null
+          status?: string
+        }
+        Update: {
+          check_count?: number
+          close_reason?: string | null
+          closed_at?: string | null
+          create_time?: string | null
+          engrave_qty?: number
+          engrave_skus?: string
+          first_flagged_at?: string
+          item_qty?: number
+          last_checked_at?: string
+          order_id?: string
+          order_status?: string | null
+          region?: string | null
+          shop_id?: string
+          shop_name?: string | null
+          status?: string
+        }
+        Relationships: []
+      }
       feishu_sheet_config: {
         Row: {
           access: string
