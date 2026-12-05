@@ -17,6 +17,8 @@ import {
   hoursSince,
   matchesRule,
   orderSkus,
+  SHEET_CLOSE,
+  SHEET_OPTIONS,
   skuText,
   STATUS_CN,
   type CloseReason,
@@ -62,6 +64,8 @@ type Row = {
   last_checked_at: string;
   closed_at: string | null;
   check_count: number;
+  cs_status: string | null; // 上次读到的飞书「客服处理」值
+  cs_changed_at: string | null; // 系统发现「客服处理」变化的时间 → 飞书「最近检查」列
 };
 
 type Order = EngOrder & { create_time?: number };
@@ -204,7 +208,7 @@ function sheetValues(x: SheetLine): Cell[] {
     r.order_id, r.region ?? "", bjTime(createSec), r.item_qty, r.engrave_qty, skuCell(o, r.engrave_skus),
     STATUS_CN[r.order_status ?? ""] ?? (r.order_status ?? ""), hoursSince(createSec, until) ?? "", (o?.seller_note ?? "").slice(0, 500), (o?.buyer_message ?? "").slice(0, 500),
     r.status === "OPEN" ? "跟进中" : (r.close_reason ?? "已关闭"), bjTime(Math.floor(Date.parse(r.first_flagged_at) / 1000)),
-    bjTime(Math.floor(Date.parse(r.last_checked_at) / 1000)),
+    r.cs_changed_at ? bjTime(Math.floor(Date.parse(r.cs_changed_at) / 1000)) : "",
   ];
 }
 
@@ -219,16 +223,17 @@ async function readSheet(tok: string, ss: string, sid: string) {
   );
   const rows = d.valueRange.values ?? [];
   const rowOf = new Map<string, number>();
-  const resolved = new Set<string>();
+  const csOf = new Map<string, string>(); // 订单号 → 「客服处理」当前值
   let last = 1;
   rows.forEach((v, i) => {
     if ((v ?? []).some((c) => c !== null && c !== "")) last = i + 1;
     const id = String(v?.[0] ?? "").trim();
     if (i === 0 || !id) return;
     rowOf.set(id, i + 1);
-    if (String(v?.[COL_RESOLVED] ?? "").trim() === "已解决") resolved.add(id);
+    const cs = String(v?.[COL_RESOLVED] ?? "").trim();
+    if (cs) csOf.set(id, cs);
   });
-  return { rowOf, resolved, lastRow: last, gridRows: n };
+  return { rowOf, csOf, lastRow: last, gridRows: n };
 }
 
 async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine[], rowOf: Map<string, number>, lastRow: number, gridRows: number) {
@@ -251,7 +256,7 @@ async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine
     }
     await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dataValidation`, {
       range: `${sid}!N${next}:N${next + appended.length - 1}`, dataValidationType: "list",
-      dataValidation: { conditionValues: ["已解决"], options: { highlightValidData: true, colors: ["#2EA121"] } },
+      dataValidation: { conditionValues: SHEET_OPTIONS, options: { highlightValidData: true, colors: SHEET_OPTIONS.map((x) => ((SHEET_CLOSE as readonly string[]).includes(x) ? "#2EA121" : "#F5A623")) } },
     }).catch(() => undefined);
     ranges.push({ range: `${sid}!A${next}:${COL_LAST}${next + appended.length - 1}`, values: appended.map(sheetValues) });
     next += appended.length;
@@ -266,7 +271,7 @@ async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine
 export type RunReport = {
   dry_run: boolean;
   shops: { shop: string; unshipped: number; matched: number; new: number; closed: Record<string, number>; open: number; errors: string[] }[];
-  sheet?: { updated: number; appended: number; resolved_in_sheet: number } | { error: string };
+  sheet?: { updated: number; appended: number; closed_by_cs: number } | { error: string };
   candidates?: { shop: string; order_id: string; create_bj: string; status: string | null; items: number; engraved: number; skus: string; seller_note: string; buyer_message: string; hours: number | null }[];
   problems: string[];
 };
@@ -344,8 +349,10 @@ export async function runEngraveFollowup(
       const key = `${shop.shop_id}|${orderId}`;
       const prev = openBy.get(key);
       const c = o ? countLines(o) : null;
-      const resolved = sheet?.resolved.has(orderId) ?? false;
-      const reason = closeReason(o, resolved);
+      const cs = sheet?.csOf.get(orderId) ?? "";
+      const reason = closeReason(o, cs);
+      // 客服处理列变了（含首次填写）→ 记变化时间，写到飞书「最近检查」；读表失败时沿用上次
+      const csChanged = !!sheet && (prev?.cs_status ?? "") !== cs;
       if (!prev && reason) return; // 首次见到就已有备注 / 已解决 → 不登记
       const row: Row = {
         shop_id: shop.shop_id, order_id: orderId, region: shop.region, shop_name: shop.shop_name,
@@ -355,6 +362,8 @@ export async function runEngraveFollowup(
         status: reason ? "CLOSED" : "OPEN", close_reason: reason,
         first_flagged_at: prev?.first_flagged_at ?? nowIso, last_checked_at: nowIso, closed_at: reason ? nowIso : null,
         check_count: (prev?.check_count ?? 0) + 1,
+        cs_status: sheet ? cs || null : (prev?.cs_status ?? null),
+        cs_changed_at: csChanged && prev ? nowIso : (prev?.cs_changed_at ?? null),
       };
       if (!prev) fresh++;
       if (reason) closed[reason] = (closed[reason] ?? 0) + 1;
@@ -405,7 +414,7 @@ export async function runEngraveFollowup(
   if (st.feishu_spreadsheet && st.feishu_sheet_id && sheet && tok) {
     try {
       const w = await writeSheet(tok, st.feishu_spreadsheet, st.feishu_sheet_id, lines, sheet.rowOf, sheet.lastRow, sheet.gridRows);
-      report.sheet = { ...w, resolved_in_sheet: sheet.resolved.size };
+      report.sheet = { ...w, closed_by_cs: upserts.filter((x) => (SHEET_CLOSE as readonly string[]).includes(x.close_reason ?? "")).length };
     } catch (e) {
       report.sheet = { error: (e as Error).message };
       report.problems.push(`写飞书表失败：${(e as Error).message}`);

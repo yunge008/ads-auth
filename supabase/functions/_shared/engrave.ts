@@ -1,7 +1,7 @@
 // 刻字订单客服跟进 —— 纯函数（Deno / Node 通用，无依赖）。
 // 规则（负责人 2026-12-05 定）：
 //   登记：整单有效件数 ≥ min_items（默认 3）且至少 1 件刻字；下单（付款后进入 ON_HOLD / AWAITING_SHIPMENT）即登记。
-//   关闭：商家备注 seller_note 非空（客户留言 buyer_message 不算，只展示）；客服在飞书「客服处理」填「已解决」；已发货；已取消。
+//   关闭：商家备注 seller_note 非空（客户留言 buyer_message 不算，只展示）；客服在飞书「客服处理」选 已解决 / 已无刻字发货 / 已取消；已发货；已取消。
 // 刻字判定：卖家 SKU 按「+」拆分，任一段以 -K / -2K 结尾（不分大小写）。
 //   2026-12-05 用 PH/TH 11-28~12-03 共 15,182 单核对：与变体名 engraving / แกะสลัก 一致，例外只在变体名写法（如「ไม่มีแกะสลัก」「non-engraving」）。
 //   例：AR807-2-2K+Bc8 → 刻字；AR333-B-K+AR3126-B-K → 刻字；AR303-A19 → 不刻字；AR333-B+B4 → 不刻字。
@@ -61,11 +61,16 @@ export function matchesRule(o: EngOrder, minItems = 3): boolean {
   return c.items >= minItems && c.engraved >= 1;
 }
 
-export type CloseReason = "已备注" | "已解决" | "已发货" | "已取消";
+/** 飞书「客服处理」下拉（负责人 2026-12-05）。前三项 = 客服已处理完 → 关闭；「沟通 N 次」只记录、继续跟进 */
+export const SHEET_CLOSE = ["已解决", "已无刻字发货", "已取消"] as const;
+export const SHEET_OPTIONS = [...SHEET_CLOSE, "沟通1次", "沟通2次", "沟通3次", "沟通4次", "沟通5次"];
 
-/** 已登记订单本轮的结论：null = 继续跟进。优先级：已解决（飞书人工） > 已备注 > 已取消 > 已发货 */
-export function closeReason(o: EngOrder | null, sheetResolved: boolean): CloseReason | null {
-  if (sheetResolved) return "已解决";
+export type CloseReason = "已备注" | "已发货" | "已取消" | (typeof SHEET_CLOSE)[number];
+
+/** 已登记订单本轮的结论：null = 继续跟进。优先级：客服在飞书标的结果 > 已备注 > 已取消 > 已发货 */
+export function closeReason(o: EngOrder | null, sheetValue = ""): CloseReason | null {
+  const v = sheetValue.trim();
+  if ((SHEET_CLOSE as readonly string[]).includes(v)) return v as CloseReason;
   if (!o) return null;
   if ((o.seller_note ?? "").trim()) return "已备注";
   if (o.status === "CANCELLED") return "已取消";

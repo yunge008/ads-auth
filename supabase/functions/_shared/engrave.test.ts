@@ -37,15 +37,18 @@ Deno.test("刻字 SKU 汇总", () => {
 });
 
 Deno.test("关闭原因", () => {
-  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, false), null);
-  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT", buyer_message: "front: Lloyd" }, false), null, "客户留言不算");
-  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT", seller_note: "已要到" }, false), "已备注");
-  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, true), "已解决");
-  eq(closeReason({ id: "1", status: "AWAITING_COLLECTION" }, false), "已发货");
-  eq(closeReason({ id: "1", status: "IN_TRANSIT" }, false), "已发货");
-  eq(closeReason({ id: "1", status: "CANCELLED" }, false), "已取消");
-  eq(closeReason({ id: "1", status: "ON_HOLD" }, false), null);
-  eq(closeReason(null, false), null);
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, ""), null);
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT", buyer_message: "front: Lloyd" }, ""), null, "客户留言不算");
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT", seller_note: "已要到" }, ""), "已备注");
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, "已解决"), "已解决");
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, "已无刻字发货"), "已无刻字发货");
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, " 已取消 "), "已取消");
+  eq(closeReason({ id: "1", status: "AWAITING_SHIPMENT" }, "沟通2次"), null, "沟通 N 次继续跟进");
+  eq(closeReason({ id: "1", status: "AWAITING_COLLECTION" }, ""), "已发货");
+  eq(closeReason({ id: "1", status: "IN_TRANSIT" }, ""), "已发货");
+  eq(closeReason({ id: "1", status: "CANCELLED" }, ""), "已取消");
+  eq(closeReason({ id: "1", status: "ON_HOLD" }, ""), null);
+  eq(closeReason(null, ""), null);
 });
 
 Deno.test("北京时间与小时数", () => {
