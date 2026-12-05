@@ -108,9 +108,15 @@ Deno.serve(async (req) => {
     // 本函数只读飞书 + 重建自己库里的登记/归属表，不回写飞书。
     if (!(await cronAuthed(req))) await checkAdminPasscode(req, "gmv-attribution-admin");
     const db = admin();
-    const body = (await req.json().catch(() => ({}))) as { sheets?: string[]; resolve_only?: boolean };
+    const body = (await req.json().catch(() => ({}))) as { sheets?: string[]; resolve_only?: boolean; resolve_part?: string; batch_id?: string };
     const onlySheets = Array.isArray(body.sheets) && body.sheets.length ? new Set(body.sheets) : null;
     const resolveOnly = !!body.resolve_only;
+    // 1205.574：归属解析拆两次调用（9 万行一次做完撞 546 WORKER_RESOURCE_LIMIT）：
+    // 第 1 次（无 resolve_part）只解析昵称 → 写暂存批次 → 返回 next { resolve_only, resolve_part:"HANDLE", batch_id }；
+    // 第 2 次解析用户名 + 读暂存里的昵称归属做 KEYTYPE 冲突 → 一次事务替换正式表。两个调用方都按 next 通用续调，无需改。
+    const handlePart = resolveOnly && body.resolve_part === "HANDLE";
+    const partBatch = typeof body.batch_id === "string" && /^[0-9a-f-]{36}$/i.test(body.batch_id) ? body.batch_id : null;
+    if (handlePart && !partBatch) throw new Error("resolve_part=HANDLE 缺 batch_id");
 
     // 时间预算：平台 150 秒硬上限，留 40 秒余量，做完一个 sheet 就检查一次。
     const T0 = Date.now();
@@ -539,38 +545,54 @@ Deno.serve(async (req) => {
     // 1204.551：发样日与登记日各算一次接触（与引擎 ownerTimeline 同口径；原来只取 登记日 ?? 发样日）
     // 1205.555：同一达人键下「同一同事 + 同一日期」只留一条（recovered 取或）。旧建联表并入后 8.5 万行、单键最多 389 条，
     // 解析撞 546 WORKER_RESOURCE_LIMIT；同人同日重复对时间线判定无影响（本地用线上 85,397 行核对 46,733 个归属逐键一致）。
+    // 1205.574：12-05 起 RESOLVE 再次 546（9 万行）。分组循环原来每个日期都重算 identityKey（NFKC + 正则）与并查集 find，
+    // 且先建对象再去重 → 改为每行只算一次键与 recovered、站点归一化按站点缓存、重复先判再建对象，粉丝量同一遍收集。
+    // 结果与原写法逐键一致（本地用线上 90,021 行核对）。
+    const sitePrefix = new Map<string, string>();
+    const keyOf = (country: string, norm: string) => {
+      let p = sitePrefix.get(country);
+      if (p === undefined) { p = identityKey(country, ""); sitePrefix.set(country, p); }
+      return p + norm; // = identityKey(country, norm)
+    };
     const seenEntry = new Map<string, RegistryEntry>();
-    const pushEntry = (groups: Map<string, RegistryEntry[]>, groupKey: string, e: RegistryEntry) => {
-      const dk = `${groups === nickGroups ? "N" : "H"}\u001e${groupKey}\u001e${e.staff}\u001e${e.date ?? ""}`;
+    const pushEntry = (groups: Map<string, RegistryEntry[]>, t: "N" | "H", groupKey: string, staff: string, date: string | null, recovered: boolean, make: () => RegistryEntry) => {
+      const dk = `${t}\u001e${groupKey}\u001e${staff}\u001e${date ?? ""}`;
       const prev = seenEntry.get(dk);
       if (prev) {
-        if (e.recovered) prev.recovered = true;
+        if (recovered) prev.recovered = true;
         return;
       }
+      const e = make();
       seenEntry.set(dk, e);
-      const arr = groups.get(groupKey) ?? [];
-      arr.push(e);
-      groups.set(groupKey, arr);
+      const arr = groups.get(groupKey);
+      if (arr) arr.push(e); else groups.set(groupKey, [e]);
     };
+    // 昵称 → 已知粉丝量（同名多行取最大值，缺失为 null）
+    const followerByNick = new Map<string, number>();
     for (const r of bdRows) {
-      const dates = [...new Set([r.sample_date, r.register_date].filter((d): d is string => !!d))];
-      for (const date of dates.length ? dates : [null]) {
-        if (r.nickname_norm) {
-          pushEntry(nickGroups, identityKey(r.country, r.nickname_norm), { matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: recoveredOf(r, "N", r.nickname_norm) });
+      const sd = r.sample_date || null, rd = r.register_date || null;
+      const dates: Array<string | null> = sd && rd ? (sd === rd ? [sd] : [sd, rd]) : [sd ?? rd];
+      if (!handlePart && r.nickname_norm) {
+        const gk = keyOf(r.country, r.nickname_norm);
+        const rec = recoveredOf(r, "N", r.nickname_norm);
+        for (const date of dates) {
+          pushEntry(nickGroups, "N", gk, r.staff_name, date, rec, () => ({ matchKey: r.nickname_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.nickname_raw, country: r.country, recovered: rec }));
         }
-        if (r.handle_norm) {
-          pushEntry(handleGroups, identityKey(r.country, r.handle_norm), { matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: recoveredOf(r, "H", r.handle_norm) });
+        if (r.follower_count != null) followerByNick.set(gk, Math.max(followerByNick.get(gk) ?? 0, r.follower_count));
+      }
+      if (handlePart && r.handle_norm) {
+        const gk = keyOf(r.country, r.handle_norm);
+        const rec = recoveredOf(r, "H", r.handle_norm);
+        for (const date of dates) {
+          pushEntry(handleGroups, "H", gk, r.staff_name, date, rec, () => ({ matchKey: r.handle_norm, staff: r.staff_name, date, sheet: r.source_sheet, rowNumber: r.row_number, display: r.handle_raw, country: r.country, recovered: rec }));
         }
       }
     }
     seenEntry.clear();
-    // 昵称 → 已知粉丝量（同名多行取最大值，缺失为 null）
-    const followerByNick = new Map<string, number>();
-    for (const r of bdRows) {
-      if (r.follower_count == null || !r.nickname_norm) continue;
-      const k = identityKey(r.country, r.nickname_norm);
-      followerByNick.set(k, Math.max(followerByNick.get(k) ?? 0, r.follower_count));
-    }
+    parent.clear();
+    recoveredRoots.clear();
+    const bdRowCount = bdRows.length;
+    bdRows.length = 0; // 9 万行原始登记不再需要，先放掉内存再做解析与写入
 
     // 1204.551（负责人 12-04 N4/D10，**变更**）：只有登记当天是站点负责人才有保护期；站点交接后继任者首次接触直接接手
     const perms = new Map<string, SitePermission[]>();
@@ -591,12 +613,89 @@ Deno.serve(async (req) => {
         hos.set(k, [...(hos.get(k) ?? []), { fromBd: r.from_bd, toBd: r.to_bd, date: r.handover_date }]);
       }
     }
-    const nickRes = resolveOwnership(nickGroups, "NICKNAME", PROTECTION_DAYS, { perms, handovers: hos });
+    const writeNext = async (batchId: string, rows: Array<Record<string, unknown>>) => {
+      for (let i = 0; i < rows.length; i += 500) {
+        const chunk = rows.slice(i, i + 500).map((r) => ({ batch_id: batchId, ...r }));
+        await withRetry("写入归属暂存表失败", async () => await db.from("creator_ownership_next").insert(chunk));
+      }
+    };
+
+    if (!handlePart) {
+      // ---- 第 1 次：昵称 ----
+      const nickRes = resolveOwnership(nickGroups, "NICKNAME", PROTECTION_DAYS, { perms, handovers: hos });
+      nickGroups.clear();
+      // 先写暂存表，全部写完再在第 2 次一个事务替换（swap_creator_ownership）；中途失败正式表保持上一版，残留 1 天后清掉
+      const batchId = crypto.randomUUID();
+      await writeNext(batchId, nickRes.owners.map((o) => ({
+        key_type: "NICKNAME",
+        ...ownRow(o),
+        follower_count: followerByNick.get(identityKey(o.country, o.matchKey)) ?? null,
+      })));
+      await persistRunArtifacts(db, { rows: [], reviews: nickRes.reviews, newAliases: [] });
+      return json({
+        done: false,
+        phase: "RESOLVE_NICKNAME",
+        processed,
+        remaining: [],
+        registry_vid_rows: writtenVidRows,
+        nickname_keys: nickRes.owners.length,
+        next: { resolve_only: true, resolve_part: "HANDLE", batch_id: batchId },
+      });
+    }
+
+    // ---- 第 2 次：用户名 + 昵称/用户名互冲检查 ----
+    const batchId = partBatch!;
     const handleRes = resolveOwnership(handleGroups, "HANDLE", PROTECTION_DAYS, { perms, handovers: hos });
+    handleGroups.clear();
+    // 第 1 次写进暂存的昵称归属（不读 evidence）
+    type NickOwner = { matchKey: string; ownerBd: string; country: string; displayName: string; firstDate: string | null; ownerLastDate: string | null };
+    const nickOwners: NickOwner[] = [];
+    {
+      const { count: nickTotal, error: ce } = await db
+        .from("creator_ownership_next")
+        .select("match_key", { count: "exact", head: true })
+        .eq("batch_id", batchId)
+        .eq("key_type", "NICKNAME");
+      if (ce) throw new Error(`读取昵称暂存失败：${ce.message}`);
+      if (!nickTotal) throw new Error("昵称暂存批次为空（可能已过期或被并发同步替换），请重新点「同步达人登记」");
+      const n = Math.ceil(nickTotal / PAGE);
+      const parts: NickOwner[][] = new Array(n);
+      let np = 0;
+      const readNick = async () => {
+        while (np < n) {
+          const p = np++;
+          type NR = { match_key: string; owner_bd: string; country: string; display_name: string | null; first_register_date: string | null; owner_last_register_date: string | null };
+          let rows: NR[] | null = null;
+          let lastErr = "";
+          for (let a = 0; a < 3 && !rows; a++) {
+            const { data, error } = await db
+              .from("creator_ownership_next")
+              .select("match_key, owner_bd, country, display_name, first_register_date, owner_last_register_date")
+              .eq("batch_id", batchId)
+              .eq("key_type", "NICKNAME")
+              .order("country")
+              .order("match_key")
+              .range(p * PAGE, p * PAGE + PAGE - 1);
+            if (!error) { rows = (data ?? []) as NR[]; break; }
+            lastErr = error.message;
+            if (!isTransient(lastErr)) break;
+            await new Promise((r) => setTimeout(r, 1000 * 2 ** a));
+          }
+          if (!rows) throw new Error(`读取昵称暂存失败：${lastErr}`);
+          parts[p] = rows.map((r) => ({
+            matchKey: r.match_key, ownerBd: r.owner_bd, country: r.country, displayName: r.display_name ?? "",
+            firstDate: r.first_register_date, ownerLastDate: r.owner_last_register_date,
+          }));
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, readNick));
+      for (const pt of parts) nickOwners.push(...(pt ?? []));
+      if (nickOwners.length !== nickTotal) throw new Error(`昵称暂存读到 ${nickOwners.length} / ${nickTotal} 行，请重试`);
+    }
 
     // 同一字符串同时作为昵称和用户名、归属不同 BD → KEYTYPE_CONFLICT
-    const reviews: ReviewItem[] = [...nickRes.reviews, ...handleRes.reviews];
-    const nickOwnerByKey = new Map(nickRes.owners.map((o) => [identityKey(o.country, o.matchKey), o]));
+    const reviews: ReviewItem[] = [...handleRes.reviews];
+    const nickOwnerByKey = new Map(nickOwners.map((o) => [identityKey(o.country, o.matchKey), o]));
     for (const h of handleRes.owners) {
       const n = nickOwnerByKey.get(identityKey(h.country, h.matchKey));
       if (n && n.ownerBd !== h.ownerBd) {
@@ -625,28 +724,18 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ---- 重建 creator_ownership：先写暂存表，全部写完再一个事务替换（swap_creator_ownership）----
-    // 旧做法「先全删再分批插」中途被掐断会留下半张表（2026-11-28：只剩 20000 键），快照照样读。
-    // 现在任何一步失败，正式表都保持上一版；暂存残留由下一次 swap 顺带清掉（> 1 天）。
-    const batchId = crypto.randomUUID();
-    const ownRows = [
-      ...nickRes.owners.map((o) => ({
-        key_type: "NICKNAME",
-        ...ownRow(o),
-        follower_count: followerByNick.get(identityKey(o.country, o.matchKey)) ?? null,
-      })),
-      ...handleRes.owners.map((o) => ({ key_type: "HANDLE", ...ownRow(o) })),
-    ];
-    for (let i = 0; i < ownRows.length; i += 500) {
-      const chunk = ownRows.slice(i, i + 500).map((r) => ({ batch_id: batchId, ...r }));
-      await withRetry("写入归属暂存表失败", async () => await db.from("creator_ownership_next").insert(chunk));
-    }
+    // 第 2 次被调用方重试时（546 / 网关超时）先清掉本批已写的用户名行，避免重复
+    await withRetry("清理用户名暂存失败", async () =>
+      await db.from("creator_ownership_next").delete().eq("batch_id", batchId).eq("key_type", "HANDLE"));
+    await writeNext(batchId, handleRes.owners.map((o) => ({ key_type: "HANDLE", ...ownRow(o) })));
+    let ownershipKeys = 0;
     {
-      const { error } = await db.rpc("swap_creator_ownership", { p_batch: batchId });
+      const { data, error } = await db.rpc("swap_creator_ownership", { p_batch: batchId });
       if (error) throw new Error(`替换归属表失败（正式表保持上一版）：${error.message}`);
+      ownershipKeys = Number(data ?? 0);
     }
 
-    // ---- 审查项落库 ----
+    // ---- 审查项落库（昵称侧已在第 1 次落库）----
     await persistRunArtifacts(db, { rows: [], reviews, newAliases: [] });
     const { count: reviewsOpen } = await db
       .from("attribution_review")
@@ -664,11 +753,11 @@ Deno.serve(async (req) => {
       phase: "RESOLVE",
       processed,
       remaining: [],
-      registry_rows: registryTotal ?? bdRows.length,
-      registry_bd_rows: bdRows.length,
+      registry_rows: registryTotal ?? bdRowCount,
+      registry_bd_rows: bdRowCount,
       registry_vid_rows: writtenVidRows,
       registry_rows_written: writtenRows,
-      ownership_keys: ownRows.length,
+      ownership_keys: ownershipKeys,
       reviews_open: reviewsOpen ?? 0,
       missing_sheets: missing,
       // 人员表没填 sheet 名、模板也生成不出名字的同事
