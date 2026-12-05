@@ -1,0 +1,67 @@
+// 刻字订单客服跟进 —— 纯函数（Deno / Node 通用，无依赖）。
+// 规则（负责人 2026-12-05 定）：
+//   登记：整单有效件数 ≥ min_items（默认 3）且至少 1 件刻字；下单（付款后进入 ON_HOLD / AWAITING_SHIPMENT）即登记。
+//   关闭：商家备注 seller_note 非空（客户留言 buyer_message 不算，只展示）；客服在飞书「客服处理」填「已解决」；已发货；已取消。
+// 刻字判定：卖家 SKU 按「+」拆分，任一段以 -K / -2K 结尾（不分大小写）。
+//   2026-12-05 用 PH/TH 11-28~12-03 共 15,182 单核对：与变体名 engraving / แกะสลัก 一致，例外只在变体名写法（如「ไม่มีแกะสลัก」「non-engraving」）。
+//   例：AR807-2-2K+Bc8 → 刻字；AR333-B-K+AR3126-B-K → 刻字；AR303-A19 → 不刻字；AR333-B+B4 → 不刻字。
+
+export type EngLine = { seller_sku?: string | null; display_status?: string | null; is_gift?: boolean | null };
+export type EngOrder = {
+  id: string;
+  status?: string | null;
+  create_time?: number | null;
+  seller_note?: string | null;
+  buyer_message?: string | null;
+  line_items?: EngLine[] | null;
+};
+
+/** 待发货口径：这些状态 = 还没发货（AWAITING_COLLECTION 起算已发货，与财务口径「发货时间非空」一致） */
+export const UNSHIPPED = new Set(["UNPAID", "ON_HOLD", "AWAITING_SHIPMENT", "PARTIALLY_SHIPPING"]);
+
+export function isEngravedSku(sku: string | null | undefined): boolean {
+  return (sku ?? "").split("+").some((c) => /-\d?K$/i.test(c.trim()));
+}
+
+/** 有效件数（202309 订单接口每件一行）：去掉已取消行与赠品 */
+export function countLines(o: EngOrder): { items: number; engraved: number; skus: string } {
+  const lines = (o.line_items ?? []).filter((li) => li.display_status !== "CANCELLED" && !li.is_gift);
+  const eng = new Map<string, number>();
+  for (const li of lines) {
+    if (isEngravedSku(li.seller_sku)) {
+      const k = li.seller_sku ?? "";
+      eng.set(k, (eng.get(k) ?? 0) + 1);
+    }
+  }
+  const skus = [...eng.entries()].map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(", ");
+  return { items: lines.length, engraved: [...eng.values()].reduce((a, b) => a + b, 0), skus };
+}
+
+export function matchesRule(o: EngOrder, minItems = 3): boolean {
+  const c = countLines(o);
+  return c.items >= minItems && c.engraved >= 1;
+}
+
+export type CloseReason = "已备注" | "已解决" | "已发货" | "已取消";
+
+/** 已登记订单本轮的结论：null = 继续跟进。优先级：已解决（飞书人工） > 已备注 > 已取消 > 已发货 */
+export function closeReason(o: EngOrder | null, sheetResolved: boolean): CloseReason | null {
+  if (sheetResolved) return "已解决";
+  if (!o) return null;
+  if ((o.seller_note ?? "").trim()) return "已备注";
+  if (o.status === "CANCELLED") return "已取消";
+  if (o.status && !UNSHIPPED.has(o.status)) return "已发货";
+  return null;
+}
+
+/** 北京时间 yyyy-mm-dd hh:mm */
+export function bjTime(sec: number | null | undefined): string {
+  if (!sec) return "";
+  return new Date(sec * 1000 + 8 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ");
+}
+
+/** 下单至今（或至关闭）小时数，1 位小数 */
+export function hoursSince(createSec: number | null | undefined, untilMs: number): number | null {
+  if (!createSec) return null;
+  return Math.round((untilMs / 1000 - createSec) / 360) / 10;
+}

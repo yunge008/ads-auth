@@ -1,0 +1,394 @@
+// 刻字订单客服跟进（负责人 2026-12-05）：整单 ≥3 件且含刻字的订单，下单即登记到飞书表，
+// 直到出现商家备注 / 客服在飞书标「已解决」/ 已发货 / 已取消。每天北京 07:50、12:50、16:50 检查（pg_cron `engrave-followup`）。
+// 规则纯函数在 supabase/functions/_shared/engrave.ts（含单测）。
+//
+// 负载控制（Tiny 实例 + Shop 限流）：
+//   · 只调 `/order/202309/orders/search`（ON_HOLD、AWAITING_SHIPMENT 各一遍，近 lookback_days 天下单）+ 已登记单离开待发货后
+//     `/order/202309/orders`（每 50 单 1 次）；店铺串行、每次调用间隔 ≥350ms，429/36009002/5xx 退避 1/2/4/8s。
+//   · 不读 tts_orders；库内只存 engrave_followups（不存备注/留言原文，飞书表每轮从接口现取）。
+//   · 关闭满 30 天删除。
+// dry_run：只取数、只返回结果，不写库、不写飞书。
+import { createHmac } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  bjTime,
+  closeReason,
+  countLines,
+  hoursSince,
+  matchesRule,
+  type CloseReason,
+  type EngOrder,
+} from "../../supabase/functions/_shared/engrave.ts";
+
+export type EngSettings = {
+  id: number;
+  enabled: boolean;
+  min_items: number;
+  lookback_days: number;
+  shop_ids: string[];
+  feishu_spreadsheet: string | null;
+  feishu_sheet_id: string | null;
+  last_run_at: string | null;
+  last_ok_at: string | null;
+  running_until: string | null;
+};
+
+type ShopCred = {
+  shop_id: string;
+  shop_name: string | null;
+  region: string | null;
+  access_token: string;
+  shop_cipher: string | null;
+  app_key: string;
+  app_secret: string;
+};
+
+type Row = {
+  shop_id: string;
+  order_id: string;
+  region: string | null;
+  shop_name: string | null;
+  create_time: string | null;
+  item_qty: number;
+  engrave_qty: number;
+  engrave_skus: string;
+  order_status: string | null;
+  status: "OPEN" | "CLOSED";
+  close_reason: CloseReason | "件数变化" | null;
+  first_flagged_at: string;
+  last_checked_at: string;
+  closed_at: string | null;
+  check_count: number;
+};
+
+type Order = EngOrder & { create_time?: number };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let lastCall = 0;
+
+/** TikTok Shop 签名调用（GET/POST，签名含请求体） */
+async function tts<T>(
+  shop: ShopCred,
+  method: "GET" | "POST",
+  path: string,
+  query: Record<string, string>,
+  body?: unknown,
+): Promise<{ code: number | null; message: string; data: T | null }> {
+  const bodyText = body === undefined ? "" : JSON.stringify(body);
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const wait = 350 - (Date.now() - lastCall);
+    if (wait > 0) await sleep(wait);
+    lastCall = Date.now();
+    const q: Record<string, string> = { ...query, app_key: shop.app_key, timestamp: String(Math.floor(Date.now() / 1000)) };
+    if (shop.shop_cipher) q.shop_cipher = shop.shop_cipher;
+    let s = path;
+    for (const k of Object.keys(q).filter((k) => k !== "sign" && k !== "access_token").sort()) s += k + q[k];
+    s += bodyText;
+    q.sign = createHmac("sha256", shop.app_secret).update(shop.app_secret + s + shop.app_secret).digest("hex");
+    let status = 0;
+    let j: { code?: number; message?: string; data?: T } = {};
+    try {
+      const res = await fetch(`https://open-api.tiktokglobalshop.com${path}?${new URLSearchParams(q)}`, {
+        method,
+        headers: { "content-type": "application/json", "x-tts-access-token": shop.access_token },
+        body: method === "POST" ? bodyText : undefined,
+        signal: AbortSignal.timeout(30_000),
+      });
+      status = res.status;
+      j = (await res.json().catch(() => ({}))) as typeof j;
+    } catch (e) {
+      j = { message: String(e) };
+    }
+    const retry = status === 429 || j.code === 36009002 || status >= 500 || status === 0;
+    if (retry && attempt < 5) {
+      await sleep(1000 * 2 ** (attempt - 1));
+      continue;
+    }
+    return { code: typeof j.code === "number" ? j.code : null, message: j.message ?? `HTTP ${status}`, data: (j.data ?? null) as T | null };
+  }
+  return { code: null, message: "重试用完", data: null };
+}
+
+async function searchUnshipped(shop: ShopCred, lookbackDays: number, errors: string[]): Promise<Order[]> {
+  const out: Order[] = [];
+  const ge = Math.floor(Date.now() / 1000) - lookbackDays * 86400;
+  for (const order_status of ["ON_HOLD", "AWAITING_SHIPMENT"]) {
+    let page_token = "";
+    for (let page = 0; page < 50; page++) {
+      const r = await tts<{ orders?: Order[]; next_page_token?: string }>(
+        shop, "POST", "/order/202309/orders/search",
+        { page_size: "100", sort_field: "create_time", sort_order: "ASC", ...(page_token ? { page_token } : {}) },
+        { order_status, create_time_ge: ge },
+      );
+      if (r.code !== 0) {
+        errors.push(`orders/search ${order_status}：${r.code ?? ""} ${r.message}`);
+        break;
+      }
+      out.push(...(r.data?.orders ?? []));
+      page_token = r.data?.next_page_token ?? "";
+      if (!page_token) break;
+    }
+  }
+  return out;
+}
+
+async function orderDetails(shop: ShopCred, ids: string[], errors: string[]): Promise<Map<string, Order>> {
+  const m = new Map<string, Order>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await tts<{ orders?: Order[] }>(shop, "GET", "/order/202309/orders", { ids: ids.slice(i, i + 50).join(",") });
+    if (r.code !== 0) {
+      errors.push(`orders 详情：${r.code ?? ""} ${r.message}`);
+      continue;
+    }
+    for (const o of r.data?.orders ?? []) m.set(String(o.id), o);
+  }
+  return m;
+}
+
+// ───────────── 飞书 ─────────────
+const FS = "https://open.feishu.cn/open-apis";
+async function feishuToken(): Promise<string> {
+  const app_id = process.env.FEISHU_APP_ID, app_secret = process.env.FEISHU_APP_SECRET;
+  if (!app_id || !app_secret) throw new Error("服务端未读到 FEISHU_APP_ID / FEISHU_APP_SECRET");
+  const r = await fetch(`${FS}/auth/v3/tenant_access_token/internal`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app_id, app_secret }),
+  });
+  const j = (await r.json()) as { code: number; msg: string; tenant_access_token?: string };
+  if (j.code !== 0 || !j.tenant_access_token) throw new Error(`飞书 token：${j.code} ${j.msg}`);
+  return j.tenant_access_token;
+}
+async function fs<T>(tok: string, method: string, path: string, body?: unknown): Promise<T> {
+  for (let i = 0; i < 4; i++) {
+    const r = await fetch(FS + path, {
+      method, headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${tok}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const j = (await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }))) as { code: number; msg: string; data?: T };
+    if (j.code === 90235 || r.status === 429) { await sleep(2000 * (i + 1)); continue; }
+    if (j.code !== 0) throw new Error(`飞书 ${path.split("?")[0]}：${j.code} ${j.msg}`);
+    return j.data as T;
+  }
+  throw new Error(`飞书 ${path}：限流重试用完`);
+}
+
+/** 表头（A–N 系统写；O「客服处理」、P「客服记录」系统只读不写） */
+export const SHEET_HEADER = ["订单号", "站点", "店铺", "下单时间(北京)", "总件数", "刻字件数", "刻字SKU", "订单状态",
+  "下单至今/至备注(时)", "商家备注", "客户留言", "系统状态", "首次登记", "最近检查", "客服处理", "客服记录"];
+
+type SheetLine = { row: Row; order: Order | null; noteAtMs: number };
+
+function sheetValues(x: SheetLine): (string | number)[] {
+  const r = x.row, o = x.order;
+  const createSec = r.create_time ? Math.floor(Date.parse(r.create_time) / 1000) : null;
+  const until = r.status === "CLOSED" && r.closed_at ? Date.parse(r.closed_at) : x.noteAtMs;
+  return [
+    r.order_id, r.region ?? "", r.shop_name ?? "", bjTime(createSec), r.item_qty, r.engrave_qty, r.engrave_skus,
+    r.order_status ?? "", hoursSince(createSec, until) ?? "", (o?.seller_note ?? "").slice(0, 500), (o?.buyer_message ?? "").slice(0, 500),
+    r.status === "OPEN" ? "跟进中" : (r.close_reason ?? "已关闭"), bjTime(Math.floor(Date.parse(r.first_flagged_at) / 1000)),
+    bjTime(Math.floor(Date.parse(r.last_checked_at) / 1000)),
+  ];
+}
+
+/** 读表：订单号 → 行号、客服处理=已解决 的订单号 */
+async function readSheet(tok: string, ss: string, sid: string) {
+  const q = await fs<{ sheets: { sheet_id: string; grid_properties?: { row_count?: number } }[] }>(tok, "GET", `/sheets/v3/spreadsheets/${ss}/sheets/query`);
+  const meta = q.sheets.find((x) => x.sheet_id === sid);
+  if (!meta) throw new Error(`飞书表里没有 sheet ${sid}`);
+  const n = Math.max(meta.grid_properties?.row_count ?? 1, 1);
+  const d = await fs<{ valueRange: { values: (string | number | null)[][] } }>(
+    tok, "GET", `/sheets/v2/spreadsheets/${ss}/values/${encodeURIComponent(`${sid}!A1:O${n}`)}?valueRenderOption=ToString`,
+  );
+  const rows = d.valueRange.values ?? [];
+  const rowOf = new Map<string, number>();
+  const resolved = new Set<string>();
+  let last = 1;
+  rows.forEach((v, i) => {
+    if ((v ?? []).some((c) => c !== null && c !== "")) last = i + 1;
+    const id = String(v?.[0] ?? "").trim();
+    if (i === 0 || !id) return;
+    rowOf.set(id, i + 1);
+    if (String(v?.[14] ?? "").trim() === "已解决") resolved.add(id);
+  });
+  return { rowOf, resolved, lastRow: last, gridRows: n };
+}
+
+async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine[], rowOf: Map<string, number>, lastRow: number, gridRows: number) {
+  const ranges: { range: string; values: (string | number)[][] }[] = [];
+  if (lastRow <= 1) ranges.push({ range: `${sid}!A1:P1`, values: [SHEET_HEADER] });
+  let next = Math.max(lastRow, 1) + 1;
+  const appended: SheetLine[] = [];
+  for (const x of lines) {
+    const at = rowOf.get(x.row.order_id);
+    if (at) ranges.push({ range: `${sid}!A${at}:N${at}`, values: [sheetValues(x)] });
+    else appended.push(x);
+  }
+  if (appended.length) {
+    // 超出网格先扩行（飞书写超出网格会报 90202），并给新行「客服处理」加「已解决」下拉
+    const need = next + appended.length - 1 - gridRows;
+    if (need > 0) {
+      await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dimension_range`, {
+        dimension: { sheetId: sid, majorDimension: "ROWS", length: need },
+      });
+    }
+    await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dataValidation`, {
+      range: `${sid}!O${next}:O${next + appended.length - 1}`, dataValidationType: "list",
+      dataValidation: { conditionValues: ["已解决"], options: { highlightValidData: true, colors: ["#2EA121"] } },
+    }).catch(() => undefined);
+    ranges.push({ range: `${sid}!A${next}:N${next + appended.length - 1}`, values: appended.map(sheetValues) });
+    next += appended.length;
+  }
+  for (let i = 0; i < ranges.length; i += 100) {
+    await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/values_batch_update`, { valueRanges: ranges.slice(i, i + 100) });
+  }
+  return { updated: lines.length - appended.length, appended: appended.length };
+}
+
+// ───────────── 主流程 ─────────────
+export type RunReport = {
+  dry_run: boolean;
+  shops: { shop: string; unshipped: number; matched: number; new: number; closed: Record<string, number>; open: number; errors: string[] }[];
+  sheet?: { updated: number; appended: number; resolved_in_sheet: number } | { error: string };
+  candidates?: { shop: string; order_id: string; create_bj: string; status: string | null; items: number; engraved: number; skus: string; seller_note: string; buyer_message: string; hours: number | null }[];
+  problems: string[];
+};
+
+export async function loadSettings(db: SupabaseClient): Promise<EngSettings> {
+  const { data, error } = await db.from("engrave_followup_settings").select("*").eq("id", 1).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("engrave_followup_settings 无配置行（migration 未执行？）");
+  return data as EngSettings;
+}
+
+async function loadShops(db: SupabaseClient, ids: string[]): Promise<ShopCred[]> {
+  const [{ data: shops, error: e1 }, { data: apps, error: e2 }] = await Promise.all([
+    db.from("tts_shops").select("shop_id,shop_name,region,access_token,shop_cipher,app_code").in("shop_id", ids),
+    db.from("tts_apps").select("code,app_key,app_secret"),
+  ]);
+  if (e1 || e2) throw new Error((e1 ?? e2)!.message);
+  const appBy = new Map(((apps ?? []) as { code: string; app_key: string; app_secret: string }[]).map((a) => [a.code, a]));
+  return ((shops ?? []) as (Omit<ShopCred, "app_key" | "app_secret"> & { app_code: string })[])
+    .map((s) => ({ ...s, shop_id: String(s.shop_id), app_key: appBy.get(s.app_code)?.app_key ?? "", app_secret: appBy.get(s.app_code)?.app_secret ?? "" }))
+    .sort((a, b) => ids.indexOf(a.shop_id) - ids.indexOf(b.shop_id));
+}
+
+export async function runEngraveFollowup(
+  db: SupabaseClient,
+  opts: { dryRun: boolean; shopIds?: string[]; settings: EngSettings },
+): Promise<RunReport> {
+  const st = opts.settings;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const report: RunReport = { dry_run: opts.dryRun, shops: [], problems: [], candidates: opts.dryRun ? [] : undefined };
+  const shopIds = opts.shopIds?.length ? opts.shopIds : st.shop_ids;
+  const shops = await loadShops(db, shopIds);
+  for (const id of shopIds) if (!shops.some((s) => s.shop_id === id)) report.problems.push(`店铺 ${id} 不在 tts_shops`);
+
+  // 飞书「已解决」（dry_run 也读，便于核对；读失败不影响取数）
+  let sheet: Awaited<ReturnType<typeof readSheet>> | null = null;
+  let tok = "";
+  if (st.feishu_spreadsheet && st.feishu_sheet_id) {
+    try {
+      tok = await feishuToken();
+      sheet = await readSheet(tok, st.feishu_spreadsheet, st.feishu_sheet_id);
+    } catch (e) {
+      report.problems.push(`读飞书表失败：${(e as Error).message}`);
+    }
+  }
+
+  const { data: openData, error: openErr } = await db.from("engrave_followups").select("*").eq("status", "OPEN").in("shop_id", shopIds);
+  if (openErr) throw new Error(openErr.message);
+  const openBy = new Map(((openData ?? []) as Row[]).map((r) => [`${r.shop_id}|${r.order_id}`, r]));
+
+  const lines: SheetLine[] = [];
+  const upserts: Row[] = [];
+  for (const shop of shops) {
+    const label = `${shop.region ?? ""} ${shop.shop_name ?? shop.shop_id}`;
+    const errors: string[] = [];
+    const closed: Record<string, number> = {};
+    let fresh = 0, matched = 0;
+    if (!shop.app_key || !shop.app_secret || !shop.access_token) {
+      report.problems.push(`${label}：缺应用凭据或 token`);
+      continue;
+    }
+    const orders = await searchUnshipped(shop, st.lookback_days, errors);
+    const seen = new Map<string, Order>();
+    for (const o of orders) seen.set(String(o.id), o);
+    // 已登记、本轮不在待发货列表里的 → 查详情拿最终状态
+    const gone = [...openBy.values()].filter((r) => r.shop_id === shop.shop_id && !seen.has(r.order_id)).map((r) => r.order_id);
+    const detail = gone.length && !errors.length ? await orderDetails(shop, gone, errors) : new Map<string, Order>();
+
+    const handle = (orderId: string, o: Order | null) => {
+      const key = `${shop.shop_id}|${orderId}`;
+      const prev = openBy.get(key);
+      const c = o ? countLines(o) : null;
+      const resolved = sheet?.resolved.has(orderId) ?? false;
+      const reason = closeReason(o, resolved);
+      if (!prev && reason) return; // 首次见到就已有备注 / 已解决 → 不登记
+      const row: Row = {
+        shop_id: shop.shop_id, order_id: orderId, region: shop.region, shop_name: shop.shop_name,
+        create_time: o?.create_time ? new Date(o.create_time * 1000).toISOString() : (prev?.create_time ?? null),
+        item_qty: c?.items ?? prev?.item_qty ?? 0, engrave_qty: c?.engraved ?? prev?.engrave_qty ?? 0,
+        engrave_skus: c?.skus ?? prev?.engrave_skus ?? "", order_status: o?.status ?? prev?.order_status ?? null,
+        status: reason ? "CLOSED" : "OPEN", close_reason: reason,
+        first_flagged_at: prev?.first_flagged_at ?? nowIso, last_checked_at: nowIso, closed_at: reason ? nowIso : null,
+        check_count: (prev?.check_count ?? 0) + 1,
+      };
+      if (!prev) fresh++;
+      if (reason) closed[reason] = (closed[reason] ?? 0) + 1;
+      upserts.push(row);
+      lines.push({ row, order: o, noteAtMs: nowMs });
+      if (report.candidates) {
+        report.candidates.push({
+          shop: label, order_id: orderId, create_bj: bjTime(o?.create_time), status: o?.status ?? null,
+          items: row.item_qty, engraved: row.engrave_qty, skus: row.engrave_skus,
+          seller_note: o?.seller_note ?? "", buyer_message: (o?.buyer_message ?? "").slice(0, 200),
+          hours: hoursSince(o?.create_time, nowMs),
+        });
+      }
+    };
+    for (const [id, o] of seen) {
+      if (!matchesRule(o, st.min_items)) {
+        // 已登记但件数变了（部分取消）→ 关闭
+        const prev = openBy.get(`${shop.shop_id}|${id}`);
+        if (prev) {
+          const row: Row = { ...prev, order_status: o.status ?? prev.order_status, status: "CLOSED", close_reason: "件数变化", last_checked_at: nowIso, closed_at: nowIso, check_count: prev.check_count + 1 };
+          upserts.push(row);
+          lines.push({ row, order: o, noteAtMs: nowMs });
+          closed["件数变化"] = (closed["件数变化"] ?? 0) + 1;
+        }
+        continue;
+      }
+      matched++;
+      handle(id, o);
+    }
+    if (!errors.length) for (const id of gone) handle(id, detail.get(id) ?? null);
+    const stillOpen = upserts.filter((r) => r.shop_id === shop.shop_id && r.status === "OPEN").length;
+    report.shops.push({ shop: label, unshipped: seen.size, matched, new: fresh, closed, open: stillOpen, errors });
+    for (const e of errors) report.problems.push(`${label}：${e}`);
+  }
+
+  if (opts.dryRun) return report;
+
+  // 写库（每店一批 upsert）+ 清理关闭满 30 天
+  for (let i = 0; i < upserts.length; i += 500) {
+    const { error } = await db.from("engrave_followups").upsert(upserts.slice(i, i + 500), { onConflict: "shop_id,order_id" });
+    if (error) report.problems.push(`写库失败：${error.message}`);
+  }
+  const cutoff = new Date(nowMs - 30 * 86400_000).toISOString();
+  const { error: delErr } = await db.from("engrave_followups").delete().eq("status", "CLOSED").lt("closed_at", cutoff);
+  if (delErr) report.problems.push(`清理失败：${delErr.message}`);
+
+  // 写飞书
+  if (st.feishu_spreadsheet && st.feishu_sheet_id && sheet && tok) {
+    try {
+      const w = await writeSheet(tok, st.feishu_spreadsheet, st.feishu_sheet_id, lines, sheet.rowOf, sheet.lastRow, sheet.gridRows);
+      report.sheet = { ...w, resolved_in_sheet: sheet.resolved.size };
+    } catch (e) {
+      report.sheet = { error: (e as Error).message };
+      report.problems.push(`写飞书表失败：${(e as Error).message}`);
+    }
+  } else if (!st.feishu_spreadsheet) {
+    report.problems.push("未配置飞书表（engrave_followup_settings.feishu_spreadsheet）");
+  }
+  return report;
+}

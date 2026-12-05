@@ -93,8 +93,8 @@
 | `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe | 手动 | 每店 ≤10 次 | 低 |
 | `/customer_service/202309/agents/settings` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
-| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe` | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10） | 每页 100 单 | ≈2.8/s |
-| `/order/202309/orders` | `tts-export` | 同上 | 每 50 单 1 次 | ≈2.8/s |
+| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558） | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进北京 07:50/12:50/16:50（PH、PH2、TH，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
+| `/order/202309/orders` | `tts-export`、刻字跟进 `engrave-followup` | 同上（刻字跟进：已登记单离开待发货后查最终状态） | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
@@ -150,6 +150,7 @@
 | `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在本小时日常同步做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
 | `gmv-max-monitor` | 每小时 :47 开一轮，:52/:57 续跑（每次 ≤25s；1203.479 起每小时 1 份，快照数据读 co_daily，不再调报表，只剩组列表 / 组 info / 时区 / 商品详情） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
 | `tts-daily-sync` | 22:40/22:52（每次 ≤8 分钟；1203.478 起每天 1 轮） | 新加坡 06:40–07:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
+| `engrave-followup`（1205.558，`enabled=false` 时跳过） | 23:50 / 04:50 / 08:50（每轮约 1–3 分钟） | 07:50 / 12:50 / 16:50 | Shop 订单（PH、PH2、TH）+ 飞书表读写 | Shop 各店（与 06:40 订单入库、09:10 SEA 库存不重叠）；不占 BC 桶 |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
 | `xinpin-u-10min`（默认停用） | 每 10 分钟 :03/:13/…/:53 | 同（新加坡同） | 飞书（读 8 张建联表 A:D + 回写「其他同事已建联」列） | — |

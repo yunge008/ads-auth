@@ -254,6 +254,13 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 原文去空值/0 存 jsonb；每轮订单同步先刷新仓库 ID→名称，存 `tts_sync_state`（kind=`warehouses`，cursor 为映射）；**订单原文入库前剔除买家个人信息**（`stripBuyerPii`：去 buyer_email、user_id，收件地址只留 postal_code/region_code/district_info）；口径映射在汇总计算层。未登记且非 0 的字段（结算分项、订单 payment / line_item 金额字段）记入 `tts_sync_state.unknown_fields`，首次出现时路由发飞书；有报错也发飞书。
 - 店铺数据导出记录（1203.525）：页面生成的文件下载到本机的同时存本浏览器 IndexedDB（库 `tts-export-history`），列表在页面下方，保留 24 小时；过期在打开该页时删除（打开即清 + 打开期间每 10 分钟）。不经服务器（1203.523 的服务器方案已撤回，migration 未执行已删）。
 
+### 刻字订单客服跟进（2026-12-05，migration 20261205120000，1205.558）
+- pg_cron `engrave-followup`（UTC `50 23,4,8 * * *` = 北京 07:50/12:50/16:50）→ `/api/public/hooks/engrave-followup-cron`（逻辑 `src/lib/engrave-followup.server.ts`，规则纯函数 `_shared/engrave.ts`）。`engrave_followup_settings.enabled=false` 时跳过；管理员可带口令手动跑，`dry_run` 只返回候选不写。
+- 规则：整单有效件数（去取消行、赠品）≥ `min_items`(3) 且至少 1 件刻字（卖家 SKU 按 + 拆分任一段 `-K`/`-2K` 结尾）→ 下单即登记；关闭 = 商家备注 `seller_note` 非空 / 飞书 O 列「已解决」/ 已发货（AWAITING_COLLECTION 起）/ 已取消 / 件数变化。客户留言只展示不作关闭依据。
+- 取数：每店 `orders/search` ON_HOLD + AWAITING_SHIPMENT（近 `lookback_days`=14 天）；已登记单离开待发货后 `orders?ids=` 查最终状态。店铺串行、≥350ms 间隔、退避重试。不读 `tts_orders`。
+- 存储：`engrave_followups`（每单一行，最小字段，不存备注原文），关闭满 30 天删除。飞书表 A–N 系统写、O「客服处理」/ P「客服记录」只读；同一订单更新同一行。
+- 告警：接口 / 飞书失败、距上次成功 > 6 小时 → `FEISHU_BOT_WEBHOOK`。
+
 ### Listing 评价监控 / 评论查看（2026-11-25，migration 20261126100000；计划 docs/LISTING_REVIEWS_PLAN.md）
 - 页面 `/reviews`（tab key `reviews`）→ Edge Function `reviews`（verifyPasscode(req,'reviews')；step/reconcile 需管理员；cron 身份只放行 step / alert_scan）。
 - 表：`review_daily`（站点×商品×日×来源 crawl/api 的 1–5 星条数 + api 出单量；d ≤ `review_shops.crawl_until` 用 crawl，之后用 api）、`review_texts`（只存有留言/回复的评价）、`review_products`（卖家 SKU、提示状态 below_4）、`review_shops`（抓取覆盖 + 同步游标）、`review_settings`（评价数门槛、提示分数）、`review_uploads`。RPC：`review_series` / `review_table` / `review_alert_scan` / `review_texts_upsert` / `review_products_fill_sku`。
