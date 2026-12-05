@@ -113,10 +113,13 @@ Deno.serve(async (req) => {
     const resolveOnly = !!body.resolve_only;
     // 1205.574：归属解析拆两次调用（9 万行一次做完撞 546 WORKER_RESOURCE_LIMIT）：
     // 第 1 次（无 resolve_part）只解析昵称 → 写暂存批次 → 返回 next { resolve_only, resolve_part:"HANDLE", batch_id }；
-    // 第 2 次解析用户名 + 读暂存里的昵称归属做 KEYTYPE 冲突 → 一次事务替换正式表。两个调用方都按 next 通用续调，无需改。
+    // 第 2 次解析用户名 → 写暂存 → 返回 next { resolve_part:"FINISH" }；
+    // 第 3 次（1205.575）不读登记表：只读暂存的昵称 / 用户名归属（不含 evidence）做 KEYTYPE 冲突 → 审查落库 → 一次事务替换正式表。
+    // 两个调用方都按 next 通用续调，无需改。
     const handlePart = resolveOnly && body.resolve_part === "HANDLE";
+    const finishPart = resolveOnly && body.resolve_part === "FINISH";
     const partBatch = typeof body.batch_id === "string" && /^[0-9a-f-]{36}$/i.test(body.batch_id) ? body.batch_id : null;
-    if (handlePart && !partBatch) throw new Error("resolve_part=HANDLE 缺 batch_id");
+    if ((handlePart || finishPart) && !partBatch) throw new Error(`resolve_part=${body.resolve_part} 缺 batch_id`);
 
     // 时间预算：平台 150 秒硬上限，留 40 秒余量，做完一个 sheet 就检查一次。
     const T0 = Date.now();
@@ -467,6 +470,133 @@ Deno.serve(async (req) => {
       for (const sh of (existing ?? []) as string[]) if (sh && !liveSheets.has(sh)) orphanSheets.push(sh);
     }
 
+    if (finishPart) {
+      // ---- 第 3 次：读暂存（不含 evidence）→ 昵称/用户名互冲检查 → 审查落库 → 替换正式表 ----
+      const batchId = partBatch!;
+      type Staged = { matchKey: string; ownerBd: string; country: string; displayName: string; firstDate: string | null; ownerLastDate: string | null };
+      type SR = { match_key: string; owner_bd: string; country: string; display_name: string | null; first_register_date: string | null; owner_last_register_date: string | null };
+      const staged: Record<"NICKNAME" | "HANDLE", Staged[]> = { NICKNAME: [], HANDLE: [] };
+      const SPAGE = 1000;
+      for (const kt of ["NICKNAME", "HANDLE"] as const) {
+        const { count: total, error: ce } = await db
+          .from("creator_ownership_next")
+          .select("match_key", { count: "exact", head: true })
+          .eq("batch_id", batchId)
+          .eq("key_type", kt);
+        if (ce) throw new Error(`读取归属暂存失败：${ce.message}`);
+        if (!total) throw new Error(`${kt === "NICKNAME" ? "昵称" : "用户名"}暂存批次为空（可能已过期或被并发同步替换），请重新点「同步达人登记」`);
+        const n = Math.ceil(total / SPAGE);
+        const parts: Staged[][] = new Array(n);
+        let np = 0;
+        const readPart = async () => {
+          while (np < n) {
+            const p = np++;
+            let rows: SR[] | null = null;
+            let lastErr = "";
+            for (let a = 0; a < 3 && !rows; a++) {
+              const { data, error } = await db
+                .from("creator_ownership_next")
+                .select("match_key, owner_bd, country, display_name, first_register_date, owner_last_register_date")
+                .eq("batch_id", batchId)
+                .eq("key_type", kt)
+                .order("country")
+                .order("match_key")
+                .range(p * SPAGE, p * SPAGE + SPAGE - 1);
+              if (!error) { rows = (data ?? []) as SR[]; break; }
+              lastErr = error.message;
+              if (!isTransient(lastErr)) break;
+              await new Promise((r) => setTimeout(r, 1000 * 2 ** a));
+            }
+            if (!rows) throw new Error(`读取归属暂存失败：${lastErr}`);
+            parts[p] = rows.map((r) => ({
+              matchKey: r.match_key, ownerBd: r.owner_bd, country: r.country, displayName: r.display_name ?? "",
+              firstDate: r.first_register_date, ownerLastDate: r.owner_last_register_date,
+            }));
+          }
+        };
+        await Promise.all(Array.from({ length: 6 }, readPart));
+        for (const pt of parts) staged[kt].push(...(pt ?? []));
+        if (staged[kt].length !== total) throw new Error(`归属暂存读到 ${staged[kt].length} / ${total} 行，请重试`);
+      }
+
+    // 同一字符串同时作为昵称和用户名、归属不同 BD → KEYTYPE_CONFLICT
+    const reviews: ReviewItem[] = [];
+    const nickOwnerByKey = new Map(staged.NICKNAME.map((o) => [identityKey(o.country, o.matchKey), o]));
+    for (const h of staged.HANDLE) {
+      const n = nickOwnerByKey.get(identityKey(h.country, h.matchKey));
+      if (n && n.ownerBd !== h.ownerBd) {
+        reviews.push({
+          reviewKey: `KEYTYPE:${identityKey(h.country, h.matchKey)}`,
+          type: "KEYTYPE_CONFLICT",
+          subject: n.displayName || h.displayName,
+          // 带上国家与两边各自的建联日期：人在审查页要判「归谁」，光看两个名字判不了，
+          // 必须知道各自是什么时候、在哪个站点登记的。
+          detail: {
+            keyType: "BOTH",
+            country: h.country || n.country,
+            matchKey: h.matchKey,
+            nicknameOwner: n.ownerBd,
+            nicknameFirstDate: n.firstDate,
+            nicknameLastDate: n.ownerLastDate,
+            nicknameDisplay: n.displayName,
+            handleOwner: h.ownerBd,
+            handleFirstDate: h.firstDate,
+            handleLastDate: h.ownerLastDate,
+            handleDisplay: h.displayName,
+          },
+          defaultResolution: `匹配时昵称归属优先，归 ${n.ownerBd}`,
+          auto: true,
+        });
+      }
+    }
+
+      // 先落审查再替换：任何一步失败正式表都保持上一版，调用方重试本步无副作用
+      if (reviews.length) await persistRunArtifacts(db, { rows: [], reviews, newAliases: [] });
+      let ownershipKeys = 0;
+      {
+        const { data, error } = await db.rpc("swap_creator_ownership", { p_batch: batchId });
+        if (error) throw new Error(`替换归属表失败（正式表保持上一版）：${error.message}`);
+        ownershipKeys = Number(data ?? 0);
+      }
+      const { count: reviewsOpen } = await db
+        .from("attribution_review")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "OPEN");
+      const { count: bdTotalFinish } = await db
+        .from("creator_registry")
+        .select("id", { count: "exact", head: true })
+        .eq("role", "BD");
+      // 报表口径统一成「整张登记表有多少行」：分片之后内存里只有最后一片，
+      // 而归属解析只读 BD 行，两个数都不能代表全库，所以单独 count 一次。
+      const { count: registryTotal } = await db
+        .from("creator_registry")
+        .select("id", { count: "exact", head: true });
+
+      return json({
+        done: true,
+        phase: "RESOLVE",
+        processed,
+        remaining: [],
+        registry_rows: registryTotal ?? 0,
+        registry_bd_rows: bdTotalFinish ?? 0,
+        registry_vid_rows: writtenVidRows,
+        registry_rows_written: writtenRows,
+        ownership_keys: ownershipKeys,
+        reviews_open: reviewsOpen ?? 0,
+        missing_sheets: missing,
+        // 人员表没填 sheet 名、模板也生成不出名字的同事
+        unnamed_staff: unnamedStaff,
+        // 配置表里被停用、这一轮整个没读的数据源
+        disabled_sources: disabledSources,
+        // 库里还留着、但已经不属于任何数据源的 source_sheet。
+        // 改名已由 sheetRename 就地迁移，所以这里不空通常意味着人员表删过人或数据源被停用。
+        orphan_sheets: orphanSheets,
+        vid_precision_lost: vidPrecisionLost,
+        follower_rows: followerRows,
+        cjk_sites: cjkList,
+      });
+    }
+
     // ---- 归属解析：从**数据库**读全部 BD 登记行（分片跑完后内存里只有最后一片）----
     const PAGE = 1000;
     const bdRows: Array<{
@@ -643,133 +773,24 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ---- 第 2 次：用户名 + 昵称/用户名互冲检查 ----
+    // ---- 第 2 次：用户名 → 写暂存 → 交给第 3 次替换 ----
     const batchId = partBatch!;
     const handleRes = resolveOwnership(handleGroups, "HANDLE", PROTECTION_DAYS, { perms, handovers: hos });
     handleGroups.clear();
-    // 第 1 次写进暂存的昵称归属（不读 evidence）
-    type NickOwner = { matchKey: string; ownerBd: string; country: string; displayName: string; firstDate: string | null; ownerLastDate: string | null };
-    const nickOwners: NickOwner[] = [];
-    {
-      const { count: nickTotal, error: ce } = await db
-        .from("creator_ownership_next")
-        .select("match_key", { count: "exact", head: true })
-        .eq("batch_id", batchId)
-        .eq("key_type", "NICKNAME");
-      if (ce) throw new Error(`读取昵称暂存失败：${ce.message}`);
-      if (!nickTotal) throw new Error("昵称暂存批次为空（可能已过期或被并发同步替换），请重新点「同步达人登记」");
-      const n = Math.ceil(nickTotal / PAGE);
-      const parts: NickOwner[][] = new Array(n);
-      let np = 0;
-      const readNick = async () => {
-        while (np < n) {
-          const p = np++;
-          type NR = { match_key: string; owner_bd: string; country: string; display_name: string | null; first_register_date: string | null; owner_last_register_date: string | null };
-          let rows: NR[] | null = null;
-          let lastErr = "";
-          for (let a = 0; a < 3 && !rows; a++) {
-            const { data, error } = await db
-              .from("creator_ownership_next")
-              .select("match_key, owner_bd, country, display_name, first_register_date, owner_last_register_date")
-              .eq("batch_id", batchId)
-              .eq("key_type", "NICKNAME")
-              .order("country")
-              .order("match_key")
-              .range(p * PAGE, p * PAGE + PAGE - 1);
-            if (!error) { rows = (data ?? []) as NR[]; break; }
-            lastErr = error.message;
-            if (!isTransient(lastErr)) break;
-            await new Promise((r) => setTimeout(r, 1000 * 2 ** a));
-          }
-          if (!rows) throw new Error(`读取昵称暂存失败：${lastErr}`);
-          parts[p] = rows.map((r) => ({
-            matchKey: r.match_key, ownerBd: r.owner_bd, country: r.country, displayName: r.display_name ?? "",
-            firstDate: r.first_register_date, ownerLastDate: r.owner_last_register_date,
-          }));
-        }
-      };
-      await Promise.all(Array.from({ length: 6 }, readNick));
-      for (const pt of parts) nickOwners.push(...(pt ?? []));
-      if (nickOwners.length !== nickTotal) throw new Error(`昵称暂存读到 ${nickOwners.length} / ${nickTotal} 行，请重试`);
-    }
-
-    // 同一字符串同时作为昵称和用户名、归属不同 BD → KEYTYPE_CONFLICT
-    const reviews: ReviewItem[] = [...handleRes.reviews];
-    const nickOwnerByKey = new Map(nickOwners.map((o) => [identityKey(o.country, o.matchKey), o]));
-    for (const h of handleRes.owners) {
-      const n = nickOwnerByKey.get(identityKey(h.country, h.matchKey));
-      if (n && n.ownerBd !== h.ownerBd) {
-        reviews.push({
-          reviewKey: `KEYTYPE:${identityKey(h.country, h.matchKey)}`,
-          type: "KEYTYPE_CONFLICT",
-          subject: n.displayName || h.displayName,
-          // 带上国家与两边各自的建联日期：人在审查页要判「归谁」，光看两个名字判不了，
-          // 必须知道各自是什么时候、在哪个站点登记的。
-          detail: {
-            keyType: "BOTH",
-            country: h.country || n.country,
-            matchKey: h.matchKey,
-            nicknameOwner: n.ownerBd,
-            nicknameFirstDate: n.firstDate,
-            nicknameLastDate: n.ownerLastDate,
-            nicknameDisplay: n.displayName,
-            handleOwner: h.ownerBd,
-            handleFirstDate: h.firstDate,
-            handleLastDate: h.ownerLastDate,
-            handleDisplay: h.displayName,
-          },
-          defaultResolution: `匹配时昵称归属优先，归 ${n.ownerBd}`,
-          auto: true,
-        });
-      }
-    }
-
-    // 第 2 次被调用方重试时（546 / 网关超时）先清掉本批已写的用户名行，避免重复
+    // 被调用方重试时（546 / 网关超时）先清掉本批已写的用户名行，避免重复
     await withRetry("清理用户名暂存失败", async () =>
       await db.from("creator_ownership_next").delete().eq("batch_id", batchId).eq("key_type", "HANDLE"));
     await writeNext(batchId, handleRes.owners.map((o) => ({ key_type: "HANDLE", ...ownRow(o) })));
-    let ownershipKeys = 0;
-    {
-      const { data, error } = await db.rpc("swap_creator_ownership", { p_batch: batchId });
-      if (error) throw new Error(`替换归属表失败（正式表保持上一版）：${error.message}`);
-      ownershipKeys = Number(data ?? 0);
-    }
-
-    // ---- 审查项落库（昵称侧已在第 1 次落库）----
-    await persistRunArtifacts(db, { rows: [], reviews, newAliases: [] });
-    const { count: reviewsOpen } = await db
-      .from("attribution_review")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "OPEN");
-
-    // 报表口径统一成「整张登记表有多少行」：分片之后内存里只有最后一片，
-    // 而归属解析只读 BD 行，两个数都不能代表全库，所以单独 count 一次。
-    const { count: registryTotal } = await db
-      .from("creator_registry")
-      .select("id", { count: "exact", head: true });
-
+    if (handleRes.reviews.length) await persistRunArtifacts(db, { rows: [], reviews: handleRes.reviews, newAliases: [] });
     return json({
-      done: true,
-      phase: "RESOLVE",
+      done: false,
+      phase: "RESOLVE_HANDLE",
       processed,
       remaining: [],
-      registry_rows: registryTotal ?? bdRowCount,
-      registry_bd_rows: bdRowCount,
       registry_vid_rows: writtenVidRows,
-      registry_rows_written: writtenRows,
-      ownership_keys: ownershipKeys,
-      reviews_open: reviewsOpen ?? 0,
-      missing_sheets: missing,
-      // 人员表没填 sheet 名、模板也生成不出名字的同事
-      unnamed_staff: unnamedStaff,
-      // 配置表里被停用、这一轮整个没读的数据源
-      disabled_sources: disabledSources,
-      // 库里还留着、但已经不属于任何数据源的 source_sheet。
-      // 改名已由 sheetRename 就地迁移，所以这里不空通常意味着人员表删过人或数据源被停用。
-      orphan_sheets: orphanSheets,
-      vid_precision_lost: vidPrecisionLost,
-      follower_rows: followerRows,
-      cjk_sites: cjkList,
+      handle_keys: handleRes.owners.length,
+      registry_bd_rows: bdRowCount,
+      next: { resolve_only: true, resolve_part: "FINISH", batch_id: batchId },
     });
   } catch (e) {
     const status = (e as Error & { status?: number }).status ?? 400;
