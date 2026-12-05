@@ -439,7 +439,7 @@ export async function indexWhitelistRules(
       handleNicks.set(h, arr);
     }
     const cv = await pageAll<{ vid: string; handle: string }>((f, t) =>
-      db.from("co_vid").select("vid, handle").in("handle", variants).order("vid").range(f, t),
+      db.from("co_vid").select("vid::text, handle").in("handle", variants).order("vid").range(f, t),
     );
     for (const r of cv) {
       const h = whitelistKey("HANDLE", r.handle);
@@ -494,7 +494,7 @@ export async function expandWildcardHandles(
         addNick(r.handle_norm, r.handle_norm, r.country ?? ""); // 用户名本身也可能就是昵称
       }
       const cv = await pageAll<{ vid: string; handle: string }>((f, t) =>
-        db.from("co_vid").select("vid, handle").ilike("handle", pat).order("vid").range(f, t),
+        db.from("co_vid").select("vid::text, handle").ilike("handle", pat).order("vid").range(f, t),
       );
       for (const r of cv) addVid(r.handle, String(r.vid));
     }
@@ -539,7 +539,7 @@ async function mapApiHandles(
   const pairs = new Map<string, Set<string>>();
   const vids = [...vidHandle.keys()];
   for (let i = 0; i < vids.length; i += 300) {
-    const { data, error: e2 } = await db.from("co_vid").select("vid, nickname").in("vid", vids.slice(i, i + 300)).not("nickname", "is", null);
+    const { data, error: e2 } = await db.from("co_vid").select("vid::text, nickname").in("vid", vids.slice(i, i + 300)).not("nickname", "is", null);
     if (e2) throw new Error(`读取 co_vid 昵称失败：${e2.message}`);
     for (const r of (data ?? []) as Array<{ vid: string | number; nickname: string | null }>) {
       const vh = vidHandle.get(String(r.vid));

@@ -71,7 +71,7 @@ export async function attributeOwners(db: SupabaseClient, items: OwnerInput[], m
     [svm, reg, posted, ownRows, aliasRows, acts] = await Promise.all([
       inChunks<Svm>(vids, 200, (p) => db.from("staff_vid_map").select("country, staff_name, vid, source_type").in("vid", p)),
       inChunks<Reg>(vids, 200, (p) => db.from("creator_registry").select("vid, staff_name, role, register_date, country").in("vid", p)),
-      inChunks<{ vid: string; posted_local: string | null }>(vids, 300, (p) => db.from("co_vid").select("vid, posted_local").in("vid", p)),
+      inChunks<{ vid: string; posted_local: string | null }>(vids, 300, (p) => db.from("co_vid").select("vid::text, posted_local").in("vid", p)),
       inChunks<Own>(names, 150, (p) => db.from("creator_ownership").select("key_type, match_key, owner_bd, country").in("match_key", p)),
       inChunks<Ali>(names, 150, (p) => db.from("creator_alias").select("alias_norm, bd_name, country, source").in("alias_norm", p)),
       Promise.all([
