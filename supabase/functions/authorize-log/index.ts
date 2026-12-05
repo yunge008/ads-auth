@@ -1,7 +1,7 @@
 // authorize-log: read or append to the authorize_log table.
 // Body: { action: "list", limit?: number }
 //    or { action: "append", source: "manual"|"cron", success, failed, no_account, errors, note? }
-// Auth: passcode header OR x-cron-key bypass.
+// Auth: passcode header + 「执行授权」(home) 页面权限，OR x-cron-key bypass.
 
 import { admin, verifyPasscode } from "../_shared/auth.ts";
 
@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
   try {
     const isCron = await verifyCronKey(req);
     if (!isCron) {
-      await verifyPasscode(req);
+      await verifyPasscode(req, "home");
     }
 
     const body = await req.json();
