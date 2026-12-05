@@ -19,3 +19,20 @@ python3 <repo>/tools/attr-sim/cmp2.py base_08.json api_08.json    # 接口口径
 - `recon_summary.py [起始时间SQL]`：汇总「接口对账」批次报告（每站点×月取最后一批）。
 - 第 5 个参数 = 判定站点负责人用的日期（asOfDate），重放某晚快照时填那天。
 - 结论记录在 `docs/AUTO_DATA_PLAN.md` 第二节「阶段 A+」。
+
+## 用线上真实引擎代码重放某月（1205.568，接口来源切换前后对比）
+
+`shim.mts` 把 supabase-js 查询链翻成 SQL 走 AI 只读通道，所以 `loadAttrContext` / `attributeRows` / `pairResults` 用的是仓库里的原代码，不是 sim.mts 的简化版。
+
+```bash
+cd /tmp/x
+python3 <repo>/tools/attr-sim/pull_uploads_tot.py 2026-11   # tot.json：该月每份上传（excel/api）合计
+python3 <repo>/tools/attr-sim/pull_uploads_keys.py          # keys.json：每份上传的逐键金额
+python3 <repo>/tools/attr-sim/pull_uploads_byup.py          # byup.json：按上传 id（mapApiHandles 用，避开 3 秒超时）
+python3 <repo>/tools/attr-sim/recon_keys.py                 # 接口 vs Excel 逐键对账（D3）
+export NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS=~/.ccr/ca-bundle.crt
+node --experimental-strip-types <repo>/tools/attr-sim/replay.mts excel base.json   # 现状：Excel 来源
+node --experimental-strip-types <repo>/tools/attr-sim/replay.mts api api.json      # 切换后：接口来源（STANDBY 当 READY）
+python3 <repo>/tools/attr-sim/replay_diff.py; python3 <repo>/tools/attr-sim/replay_moves.py
+```
+每遍约 2～3 分钟（读登记上下文）。全程只读。
