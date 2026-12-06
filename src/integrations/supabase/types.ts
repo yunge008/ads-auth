@@ -4922,6 +4922,10 @@ export type Database = {
         Args: { _upload_id: string }
         Returns: number
       }
+      attribution_commit_chunk: {
+        Args: { _chunk: number; _country: string; _rows: Json; _run_id: string }
+        Returns: number
+      }
       attribution_drop_chunk: {
         Args: { _chunk: number; _country: string; _run_id: string }
         Returns: number
