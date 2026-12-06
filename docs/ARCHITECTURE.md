@@ -100,7 +100,7 @@
 - RPC `attribution_build_upload_agg(_upload_id uuid) → (agg_rows, raw_rows)`：在数据库内按
   站点×VID×达人昵称×商品ID×内容类型×币种 重建某批次的归并行（service_role only）。
 - RPC `attribution_runs_prune(_month text, _keep int default 10)`：每月只保留最近 N 条快照（service_role only）。
-- pg_cron job `attribution-snapshot-nightly`：`30 15 * * *`（北京 23:30）→ `/api/public/hooks/attribution-cron`。
+- pg_cron job `attribution-snapshot-nightly`：1206.587 起只保留 job 7，`0 23 * * *`（新加坡 07:00），body `{"offset":0,"count":1}` → `/api/public/hooks/attribution-cron`；job 25 `-2`（07:20）与 job 26 `-3`（07:40）已停用（active=false），定义保留。历史快照与手动重算不变。路由未改，offset=0 实际选择最近一个有 READY 上传的月份，当前为当月；未严格限制日历当月。
 - pg_cron job `feishu-sync-nightly`：`0 15 * * *`（北京 23:00）→ `/api/public/hooks/feishu-sync-cron`。
   **刻意排在快照之前半小时**：快照按「当下的登记数据」现算，先同步登记/目标/交接，当晚快照才吃得到当天的新数据。
   Edge Function 侧的 cron 免口令统一走 `_shared/cron.ts` 的 `cronAuthed(req)`（`x-cron-key` → `verify_gmv_cron_key` RPC）；

@@ -191,3 +191,6 @@
 - ✅ 2026-06-10 [lovable] feishu-read 固定列布局 + 执行授权页可折叠使用说明
 - ✅ 2026-06-26 [codex] 新增飞书表接入指南文档，说明新项目读表、回写、鉴权、secrets 和常见错误
 - ✅ 2026-07-05 [claude] 适配授权码表新列布局（sheet 改名建联-姓名；Q=VID / R=授权码 / J=SKU；回写改 V/W 列；staff_sheets 改名迁移）。**待人工**：① 在 5 张建联表 U 列后加 V=投放日期、W=回写状态表头 ② 部署 3 个 Edge Function + 跑迁移 ③ 小范围验证读取/回写
+
+## Lovable 2026-12-06：日常归因只保留当月
+- ✅ 完成（1206.587）：Lovable；已在线停用 cron job 25/26（active=false），保留 job 7（新加坡 07:00，offset=0/count=1）。执行 SQL 与回退步骤记录在 WORKLOG；只读回归检查在 `supabase/tests/attribution_current_only.sql`。不改归因引擎，不部署，不 Publish。历史快照与手动重算保留；规则/归属变化影响历史时提醒负责人回溯。注意 offset=0 选择最近 READY 月；本次未改路由为严格日历当月。
