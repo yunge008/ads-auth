@@ -518,8 +518,8 @@ export const exportApi = {
 
 };
 
-/** daily：近 30 天日 GMV（与响应里 days 对齐；站点日报开始前为 null）；aliases：合并进来的其他名字（用户名↔昵称，1206.589） */
-export type UnmatchedTrendRow = { country: string; account_name: string; aliases?: string[]; total: number; by_month: Record<string, number>; daily?: Array<number | null> };
+/** daily：近 30 天日 GMV（与响应里 days 对齐；站点日报开始前为 null）；account_name = 昵称；handle = 用户名（默认不显示，1206.591）；aliases：其他曾用名；by_month = 未归因 GMV，all_month = 全部 GMV */
+export type UnmatchedTrendRow = { country: string; account_name: string; handle?: string | null; aliases?: string[]; total: number; by_month: Record<string, number>; all_month?: Record<string, number>; daily?: Array<number | null> };
 
 /** 站点精确匹配后仍未归因、但名字在建联/别名表里登记过（登记在别的站点）的一行。 */
 export type SiteMismatchRow = {

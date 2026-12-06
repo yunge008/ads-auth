@@ -1503,10 +1503,10 @@ Deno.serve(async (req) => {
         return !!n && wlRules.some((r) => (!r.country || r.country === country) && (r.prefix != null ? n.startsWith(r.prefix) : n === r.key));
       };
       const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",") + `|${days[29]}|` + JSON.stringify(wlRules);
-      const cacheKey = `unmatched_trend:${anchorMonth}`;
+      const cacheKey = `unmatched_trend:v2:${anchorMonth}`; // v2 = 1206.591 按用户名串月份
       const hit = await viewCacheGet(db, cacheKey, sig);
       if (hit) return json(hit);
-      type Agg = { country: string; account_name: string; byMonth: Map<string, number> };
+      type Agg = { country: string; account_name: string; names: string[]; byMonth: Map<string, number>; allMonth: Map<string, number> };
       const aggMap = new Map<string, Agg>();
       const missingSnapshots: string[] = [];
       // 自有账号不算「未归因达人」（2026-12-01 起单列为「未归因自有素材」）；旧快照里它们还在 UNMATCHED，这里统一剔除
@@ -1527,7 +1527,7 @@ Deno.serve(async (req) => {
       const trendRpc = async () => {
         const { data, error } = await db.rpc("attr_unmatched_trend", { _months: months });
         if (error) throw new Error(/attr_unmatched_trend|schema cache|does not exist/i.test(error.message) ? "库函数 attr_unmatched_trend 未创建（需执行 migration 20261203120000）" : error.message);
-        return data as { months_ready: string[]; runs_unfilled: Array<{ month: string; id: string }>; rows: Array<{ country: string; name_norm: string; account_name: string | null; by_month: Record<string, number> }> };
+        return data as { months_ready: string[]; runs_unfilled: Array<{ month: string; id: string }>; rows: Array<{ country: string; name_norm: string; account_name: string | null; names?: string[] | null; by_month: Record<string, number>; all_month?: Record<string, number> | null }> };
       };
       let tr = await trendRpc();
       for (const u of tr.runs_unfilled ?? []) {
@@ -1541,7 +1541,7 @@ Deno.serve(async (req) => {
       for (const r of tr.rows ?? []) {
         const norm = r.name_norm;
         if (!norm || ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
-        aggMap.set(`${r.country}|${norm}`, { country: r.country, account_name: (r.account_name ?? "").trim(), byMonth: new Map(Object.entries(r.by_month ?? {}).map(([k, v]) => [k, num(v)])) });
+        aggMap.set(`${r.country}|${norm}`, { country: r.country, account_name: (r.account_name ?? "").trim(), names: (r.names ?? [r.account_name ?? ""]).map((x) => (x ?? "").trim()).filter(Boolean), byMonth: new Map(Object.entries(r.by_month ?? {}).map(([k, v]) => [k, num(v)])), allMonth: new Map(Object.entries(r.all_month ?? r.by_month ?? {}).map(([k, v]) => [k, num(v)])) });
       }
       // 用户名 ↔ 昵称合并（1206.589）：11 月起接口来源存用户名、之前 Excel 存昵称 → 同一达人断成两行。
       // co_vid 同一 VID 有用户名+昵称 → 一对；昵称只对应 1 个用户名才合并（例：「win family (mookda)」对
@@ -1559,12 +1559,12 @@ Deno.serve(async (req) => {
         }
         for (const [nk, hs] of nickHandles) if (hs.size === 1) target.set(nk, [...hs][0]);
       }
-      type Merged = { country: string; names: Array<{ name: string; last: string; gmv: number }>; byMonth: Map<string, number>; daily: Map<string, number> };
+      type Merged = { country: string; key: string; names: Array<{ name: string; last: string; gmv: number }>; byMonth: Map<string, number>; allMonth: Map<string, number>; daily: Map<string, number> };
       const merged = new Map<string, Merged>();
       const keyOf = (k: string) => target.get(k) ?? k;
       for (const [k, a] of aggMap) {
         const mk = keyOf(k);
-        const m: Merged = merged.get(mk) ?? { country: a.country, names: [], byMonth: new Map(), daily: new Map() };
+        const m: Merged = merged.get(mk) ?? { country: a.country, key: mk.slice(mk.indexOf("|") + 1), names: [], byMonth: new Map(), allMonth: new Map(), daily: new Map() };
         let last = "";
         let gmv = 0;
         for (const [mo, v] of a.byMonth) {
@@ -1572,10 +1572,11 @@ Deno.serve(async (req) => {
           if (v > 0 && mo > last) last = mo;
           gmv += v;
         }
-        m.names.push({ name: a.account_name, last, gmv });
+        for (const [mo, v] of a.allMonth) m.allMonth.set(mo, (m.allMonth.get(mo) ?? 0) + v);
+        for (const nm of a.names.length ? a.names : [a.account_name]) m.names.push({ name: nm, last, gmv });
         merged.set(mk, m);
       }
-      // 近 30 天日 GMV（co_daily；VID 取各月快照里的未归因行）
+      // 近 30 天日 GMV（co_daily；达人全部 GMV，VID → 达人取各月快照）
       let coverage: Record<string, string> = {};
       {
         const { data: dd, error: dErr } = await db.rpc("attr_unmatched_daily", { _start: days[0], _end: days[29] });
@@ -1588,23 +1589,42 @@ Deno.serve(async (req) => {
           for (const [day, v] of Object.entries(r.days ?? {})) m.daily.set(day, (m.daily.get(day) ?? 0) + num(v));
         }
       }
+      // 显示昵称（1206.591，负责人：昵称为主、用户名默认不显示）：键是用户名时，取最近出现过的昵称；
+      // 只在接口月份出现过（名字就是用户名）的，用 co_vid 里的昵称
+      const bare = (x: string) => normalizeName(x).replace(/^@+/, "");
+      const covNick = new Map<string, string>();
+      {
+        const need = [...new Set([...merged.values()].filter((m) => m.names.every((n) => bare(n.name) === m.key)).map((m) => m.key))];
+        for (let i = 0; i < need.length; i += 150) {
+          const part = need.slice(i, i + 150);
+          const { data: cv } = await db.from("co_vid").select("handle, nickname").in("handle", [...part, ...part.map((h) => `@${h}`)]).not("nickname", "is", null);
+          for (const r of (cv ?? []) as Array<{ handle: string; nickname: string | null }>) {
+            const nk = (r.nickname ?? "").trim();
+            if (nk && !covNick.has(bare(r.handle))) covNick.set(bare(r.handle), nk);
+          }
+        }
+      }
       const rowsOut = Array.from(merged.values())
         .map((a) => {
           const byMonth: Record<string, number> = {};
+          const allMonth: Record<string, number> = {}; // 每月全部 GMV（不分是否归因），悬停里非所选月份用
           let total = 0;
           for (const m of months) {
             const v = Math.round((a.byMonth.get(m) ?? 0) * 100) / 100;
             byMonth[m] = v;
+            allMonth[m] = Math.round((a.allMonth.get(m) ?? 0) * 100) / 100;
             total += v;
           }
-          // 显示名：最近有 GMV 的那个名字（11 月起一般是用户名）；其余进 aliases
           const names = [...a.names].sort((x, y) => (y.last.localeCompare(x.last)) || (y.gmv - x.gmv));
+          const nick = names.find((n) => bare(n.name) !== a.key)?.name ?? covNick.get(a.key) ?? names[0].name;
+          const handle = bare(nick) !== a.key ? a.key : null;
+          const aliases = [...new Set(names.map((n) => n.name))].filter((n) => n !== nick && bare(n) !== a.key && bare(n) !== bare(nick));
           const cov = coverage[a.country] ?? "";
           // 站点日报还没开始的日子给 null（不是 0），折线从有数据那天画起
           const daily = days.map((day) => (cov && day >= cov ? Math.round((a.daily.get(day) ?? 0) * 100) / 100 : null));
-          return { country: a.country, account_name: names[0].name, aliases: names.slice(1).map((n) => n.name).filter(Boolean), total, by_month: byMonth, daily };
+          return { country: a.country, account_name: nick, handle, aliases, total, by_month: byMonth, all_month: allMonth, daily };
         })
-        .filter((r) => r.total > 0 && ![r.account_name, ...r.aliases].some((n) => wlHit(r.country, n)))
+        .filter((r) => r.total > 0 && ![r.account_name, r.handle ?? "", ...r.aliases].some((n) => wlHit(r.country, n)))
         .sort((a, b) => b.total - a.total);
       const outTrend = { months, days, rows: rowsOut, missing_snapshots: missingSnapshots };
       await viewCacheSet(db, cacheKey, sig, outTrend);

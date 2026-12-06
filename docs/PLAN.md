@@ -198,3 +198,4 @@
 ## Claude 2026-12-06：未归因达人走势改近 30 天 + 用户名/昵称打通
 - ✅ 1206.589：折线 = 近 30 天日 GMV（co_daily，截至昨天/所选月月末），悬停仍为近 12 个月；列标题「?」；co_vid 用户名↔昵称合并（昵称只对 1 个用户名才合并）。🔧 跑 `20261206170000_attr_unmatched_daily.sql` + Lovable 部署 `attribution-upload`。涉及：`supabase/functions/attribution-upload/index.ts`、`src/routes/gmv-attribution.tsx`、`src/lib/attributionApi.ts`
 - ✅ 1206.590：「未归因达人」列表去掉人工白名单「不归给 · 任何人」（NICKNAME/HANDLE，含通配；现为 win 系 6 条）的达人（负责人 12-06 选「不显示」，只改展示）。同上 SQL + 部署 `attribution-upload`
+- ✅ 1206.592：未归因达人按 VID→co_vid.handle 串月份（Excel 昵称行挂用户名，显示昵称、用户名悬停可见）；所选月份 = 未归因 GMV，悬停其他月份 = 达人全部 GMV，折线 = 达人全部日 GMV（负责人 12-06）。🔧 依次跑 `20261206170000`、`20261206180000` + Lovable 部署 `attribution-upload`

@@ -544,18 +544,23 @@ function GmvAttributionPage() {
               ) : (
               <table className="w-full text-xs tabular-nums">
                 <thead className="bg-muted text-muted-foreground">
-                  <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="未归因达人走势说明" text={["折线 = 近 30 天每日广告 GMV，截至昨天（选往月 = 该月最后 30 天）", "悬停 = 近 12 个月按月 GMV", "日数据 = GMV Max 日报；站点开始同步前不画", "用户名与昵称按同一视频合并成一行；一个昵称对多个用户名不合并"]} /></span></th></tr>
+                  <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="未归因达人走势说明" text={["折线 = 近 30 天每日广告 GMV（达人全部，不分是否归因），截至昨天；选往月 = 该月最后 30 天", "悬停 = 近 12 个月：所选月份（加粗）= 未归因 GMV，其他月份 = 全部 GMV", "日数据 = GMV Max 日报；站点开始同步前不画", "按视频对应的用户名串起各月（昵称改过也算同一人）；悬停名字或折线看用户名"]} /></span></th></tr>
                 </thead>
                 <tbody>
                   {unShow.map((r) => (
-                    <tr key={`${r.country}|${r.account_name}`} className="h-[26px] border-t [&>td]:px-3 [&>td]:py-0">
+                    <tr key={`${r.country}|${r.handle ?? r.account_name}`} className="h-[26px] border-t [&>td]:px-3 [&>td]:py-0">
                       <td>{r.country}</td>
-                      <td className="max-w-[9rem] truncate" title={r.account_name}>{r.account_name}</td>
+                      <td className="max-w-[9rem] truncate" title={r.handle ? `${r.account_name} · @${r.handle}` : r.account_name}>{r.account_name}</td>
                       <td className="text-right">{fmtMoney(r.cur)}</td>
                       <td>
                         <Tooltip>
                           <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 30 天走势，展开近 12 个月`}><Sparkline values={r.spark} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
-                          <TooltipContent className="text-xs tabular-nums">{r.aliases?.length ? <div className="mb-1 max-w-[14rem] truncate text-muted-foreground" title={r.aliases.join(" · ")}>= {r.aliases.join(" · ")}</div> : null}{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
+                          <TooltipContent className="text-xs tabular-nums">{r.handle || r.aliases?.length ? <div className="mb-1 max-w-[14rem] truncate text-muted-foreground" title={[r.handle ? `@${r.handle}` : "", ...(r.aliases ?? [])].filter(Boolean).join(" · ")}>{[r.handle ? `@${r.handle}` : "", ...(r.aliases ?? [])].filter(Boolean).join(" · ")}</div> : null}{trendMonths.map((m) => {
+                            // 所选月份 = 未归因 GMV（与 GMV 列一致）；其他月份 = 达人全部 GMV（负责人 12-06）
+                            const sel = months.includes(m);
+                            const v = sel ? r.by_month[m] ?? 0 : r.all_month?.[m] ?? r.by_month[m] ?? 0;
+                            return <div key={m} className={`flex justify-between gap-4 ${sel ? "font-medium" : ""}`}><span>{m}</span><span>{fmtMoney(v)}</span></div>;
+                          })}</TooltipContent>
                         </Tooltip>
                       </td>
                     </tr>
