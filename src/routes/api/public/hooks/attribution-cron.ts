@@ -49,8 +49,14 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
 
         let lookback = DEFAULT_LOOKBACK_MONTHS;
         let months: string[] | undefined;
+        // 1206.580：每个定时任务只跑一个月（offset = 最近第几个月，0 起）。原来一次请求串行跑 3 个月，
+        // 12-06 07:00 那轮 12 月 2 分钟 + 11 月 4.3 分钟后，pg_net 600 秒超时断开，10 月判到一半进程被回收 → 「后台重算进程已中断」。
+        let offset: number | undefined;
+        let count = 1;
         try {
-          const body = (await request.json()) as { lookback_months?: number; months?: string[] };
+          const body = (await request.json()) as { lookback_months?: number; months?: string[]; offset?: number; count?: number };
+          if (Number.isFinite(body?.offset)) offset = Math.max(0, Math.round(Number(body.offset)));
+          if (Number.isFinite(body?.count)) count = Math.max(1, Math.min(24, Math.round(Number(body.count))));
           if (body?.lookback_months && Number.isFinite(body.lookback_months)) {
             lookback = Math.max(1, Math.min(24, Math.round(body.lookback_months)));
           }
@@ -111,6 +117,7 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
             if (r.month && !monthList.includes(r.month)) monthList.push(r.month);
           }
           monthList = monthList.slice(0, lookback);
+          if (offset !== undefined) monthList = monthList.slice(offset, offset + count);
         }
 
         const payload: RefreshResult = { months: monthList, plans: [] };

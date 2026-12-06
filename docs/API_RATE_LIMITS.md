@@ -154,7 +154,7 @@
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
 | `xinpin-u-10min`（默认停用） | 每 10 分钟 :03/:13/…/:53 | 同（新加坡同） | 飞书（读 8 张建联表 A:D + 回写「其他同事已建联」列） | — |
-| `attribution-snapshot-nightly` | 23:00（1205.569 起；原 15:30 → 18:00 → 22:00） | 新加坡 07:00 | 无外部 | — |
+| `attribution-snapshot-nightly` / `-2` / `-3` | 23:00 / 23:20 / 23:40（1206.580 起每个只跑 1 个月；1205.569 起 23:00；原 15:30 → 18:00 → 22:00） | 新加坡 07:00 / 07:20 / 07:40 | 无外部 | — |
 | `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |

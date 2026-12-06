@@ -48,7 +48,9 @@ const DESC: Record<string, string> = {
   "sea-inventory": "SEA 库存监控同步",
   "balance-alert": "账户余额预警：刷新余额 + 飞书卡片",
   "feishu-sync-nightly": "飞书同步：达人登记 / GMV 目标 / 站点交接 / 发样统计",
-  "attribution-snapshot-nightly": "GMV 归因：每晚快照（最近 3 个月）",
+  "attribution-snapshot-nightly": "GMV 归因：每晚快照（最近第 1 个月）",
+  "attribution-snapshot-nightly-2": "GMV 归因：每晚快照（最近第 2 个月）",
+  "attribution-snapshot-nightly-3": "GMV 归因：每晚快照（最近第 3 个月）",
   "reviews-nightly": "评论：评分同步 + 差评提示",
   "tts-token-refresh": "TikTok Shop token 刷新",
 };
