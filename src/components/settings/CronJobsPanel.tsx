@@ -24,13 +24,46 @@ type Job = {
   http_fails_48h?: number;
 };
 
-/** 接口返回摘要：JSON 里有 error 就显示 error，否则 ok + 耗时 / 进度等少量字段 */
+/** 接口自报的运行时长字段（毫秒） */
+const MS_KEYS = ["elapsed_ms", "ms", "duration_ms", "took_ms"];
+
+/**
+ * 真实运行时长（毫秒）：只认接口返回里自报的时长（1206.591）。
+ * cron 的 start→end 只是 net.http_post 把请求放进队列的耗时（≈0.1s），pg_net 响应表的 created 也不是收到响应的时间，都不能当运行时长。
+ * 识别：顶层 elapsed_ms / ms / duration_ms / took_ms；或文本里的「耗时 41s」「耗时 2m5s」。都没有 → null（页面显示 —）。
+ */
+export function selfReportedMs(content: string | null): number | null {
+  if (!content) return null;
+  try {
+    const j = JSON.parse(content) as Record<string, unknown>;
+    for (const k of MS_KEYS) if (typeof j[k] === "number" && Number.isFinite(j[k])) return j[k] as number;
+  } catch {
+    // 返回内容被截断（库里只取前 800 字）时 JSON 解析失败：按文本找第一个时长字段（顶层字段在前）
+    const m = content.match(/"(?:elapsed_ms|ms|duration_ms|took_ms)"\s*:\s*(\d+(?:\.\d+)?)/);
+    if (m) return Number(m[1]);
+  }
+  const t = content.match(/耗时\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?!s))?\s*(?:(\d+(?:\.\d+)?)\s*s)?/i);
+  if (t && (t[1] || t[2] || t[3])) return ((Number(t[1] ?? 0) * 60 + Number(t[2] ?? 0)) * 60 + Number(t[3] ?? 0)) * 1000;
+  return null;
+}
+
+/** 毫秒 → 35.3秒 / 6分07秒 / 1小时02分 */
+export function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}毫秒`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1).replace(/\.0$/, "")}秒`;
+  const total = Math.round(s);
+  if (total < 3600) return `${Math.floor(total / 60)}分${String(total % 60).padStart(2, "0")}秒`;
+  return `${Math.floor(total / 3600)}小时${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}分`;
+}
+
+/** 接口返回摘要：JSON 里有 error 就显示 error，否则 ok + 进度等少量字段（时长字段单独显示在「用时」，这里不重复） */
 function summarize(content: string | null): { ok: boolean | null; text: string } {
   if (!content) return { ok: null, text: "" };
   try {
     const j = JSON.parse(content) as Record<string, unknown>;
     if (j.error) return { ok: false, text: String(j.error) };
-    const keys = Object.entries(j).filter(([k, v]) => k !== "ok" && v != null && typeof v !== "object").slice(0, 4);
+    const keys = Object.entries(j).filter(([k, v]) => k !== "ok" && !MS_KEYS.includes(k) && v != null && typeof v !== "object").slice(0, 4);
     return { ok: j.ok === false ? false : true, text: keys.map(([k, v]) => `${k}=${v}`).join(" · ") };
   } catch {
     return { ok: null, text: content.slice(0, 200) };
@@ -48,9 +81,10 @@ const DESC: Record<string, string> = {
   "sea-inventory": "SEA 库存监控同步",
   "balance-alert": "账户余额预警：刷新余额 + 飞书卡片",
   "feishu-sync-nightly": "飞书同步：达人登记 / GMV 目标 / 站点交接 / 发样统计",
-  "attribution-snapshot-nightly": "GMV 归因：每晚快照（最近第 1 个月）",
-  "attribution-snapshot-nightly-2": "GMV 归因：每晚快照（最近第 2 个月）",
-  "attribution-snapshot-nightly-3": "GMV 归因：每晚快照（最近第 3 个月）",
+  "attribution-snapshot-nightly": "GMV 归因：每日快照（最近有数据的月份）",
+  // 1206.588 起按日历算上月（calendar_offset=1）、每月 5 号跑一次
+  "attribution-snapshot-nightly-2": "GMV 归因：重算上月快照",
+  "attribution-snapshot-nightly-3": "GMV 归因：每日快照（最近有数据的第 3 个月）",
   "reviews-nightly": "评论：评分同步 + 差评提示",
   "tts-token-refresh": "TikTok Shop token 刷新",
 };
@@ -75,17 +109,35 @@ function field(f: string, lo: number, hi: number): Set<number> {
   }
   return out;
 }
-/** 一天内的触发时刻（新加坡时间，分钟数 0–1439）；日/月/周字段非 * 时另给提示 */
-function fireTimes(schedule: string): { mins: number[]; note: string } {
+const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+/**
+ * 一天内的触发时刻（新加坡时间，分钟数 0–1439）+ 日期前缀。
+ * 日 / 周字段同样换到新加坡时间：如 `20 23 4 * *`（UTC 4 号 23:20）→「每月 5 号」07:20。
+ * 换算不了的（同一任务有的时刻跨日有的不跨、或月份字段非 *）原样给 UTC 字段。
+ */
+function fireTimes(schedule: string): { mins: number[]; prefix: string; note: string } {
   const p = schedule.trim().split(/\s+/);
-  if (p.length < 5) return { mins: [], note: schedule };
+  if (p.length < 5) return { mins: [], prefix: "", note: schedule };
   const ms = field(p[0], 0, 59),
     hs = field(p[1], 0, 23);
   const mins: number[] = [];
   for (const h of hs) for (const m of ms) mins.push((((h + 8) % 24) * 60 + m) % 1440);
   mins.sort((a, b) => a - b);
-  const note = p[2] !== "*" || p[3] !== "*" || p[4] !== "*" ? `日/月/周：${p.slice(2).join(" ")}` : "";
-  return { mins, note };
+  if (p[2] === "*" && p[3] === "*" && p[4] === "*") return { mins, prefix: "", note: "" };
+  const shifts = new Set([...hs].map((h) => (h + 8 >= 24 ? 1 : 0)));
+  const raw = { mins, prefix: "", note: `UTC 日/月/周：${p.slice(2).join(" ")}` };
+  if (shifts.size !== 1 || p[3] !== "*") return raw;
+  const sh = [...shifts][0];
+  if (p[2] !== "*" && p[4] === "*" && /^[\d,]+$/.test(p[2])) {
+    const days = p[2].split(",").map((d) => Number(d) + sh);
+    if (days.some((d) => d > 28)) return raw; // 月底跨月，天数不定
+    return { mins, prefix: `每月 ${days.join("、")} 号 `, note: "" };
+  }
+  if (p[2] === "*" && /^[\d,]+$/.test(p[4])) {
+    const wd = p[4].split(",").map((d) => WEEK[(Number(d) + sh) % 7]);
+    return { mins, prefix: `每周${wd.join("、")} `, note: "" };
+  }
+  return raw;
 }
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 /** 从早 8 点起算的序位（8:00 = 0，次日 7:59 = 1439） */
@@ -131,10 +183,10 @@ export function CronJobsPanel() {
     () =>
       (jobs ?? [])
         .map((j) => {
-          const { mins, note } = fireTimes(j.schedule);
+          const { mins, prefix, note } = fireTimes(j.schedule);
           // 「全天」= 24 个小时都跑；只在某几个小时密集跑的（如 03:15–05:58）按首个时刻排（1203.478 修）
           const full = new Set(mins.map((m) => Math.floor(m / 60))).size === 24;
-          return { j, mins, note, key: full ? -1 : mins.length ? Math.min(...mins.map(from8)) : 9999 };
+          return { j, mins, prefix, note, key: full ? -1 : mins.length ? Math.min(...mins.map(from8)) : 9999 };
         })
         .sort((a, b) => a.key - b.key || a.j.jobname.localeCompare(b.j.jobname)),
     [jobs],
@@ -145,7 +197,7 @@ export function CronJobsPanel() {
       <div className="rounded-lg border">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">定时任务</span>
-          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "log = 接口实际返回：HTTP 状态 + 返回内容摘要（报错时显示报错）", "接口返回只保留约 6 小时，更早的只显示「已发出」", "未启动 = 定时器没能发起调用（多为数据库太忙）；接口失败 = 返回 4xx/5xx、超时或 ok=false", "后台任务（如归因快照）本身跑完与否看对应页面"]} />
+          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "log = 接口实际返回：HTTP 状态 + 返回内容摘要（报错时显示报错）", "接口返回只保留约 6 小时，更早的只显示「已发出」", "未启动 = 定时器没能发起调用（多为数据库太忙）；接口失败 = 返回 4xx/5xx、超时或 ok=false", "后台任务（如归因快照）本身跑完与否看对应页面", "用时 = 接口返回里自报的运行时长；没自报或返回已过期 → —", "定时器自身只记「发出请求」≈0.1 秒，不是运行时长"]} />
           <Button size="sm" variant="outline" className="ml-auto h-7" onClick={load} disabled={loading} aria-label="刷新">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>
@@ -165,13 +217,14 @@ export function CronJobsPanel() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ j, mins, note }, i) => {
+                {rows.map(({ j, mins, prefix, note }, i) => {
                   const ok = j.last_status === "succeeded";
+                  const runMs = j.http && !j.http.expired ? selfReportedMs(j.http.content) : null;
                   return (
                     <tr key={j.jobid} className={`border-t align-top [&>td]:px-3 [&>td]:py-1.5 ${j.active ? "" : "text-muted-foreground"}`}>
                       <td className="tabular-nums">{i + 1}</td>
                       <td className="whitespace-nowrap tabular-nums">
-                        {timeText(mins)}
+                        {prefix}{timeText(mins)}
                         {note && <div className="text-[11px] text-muted-foreground">{note}</div>}
                       </td>
                       <td>
@@ -180,7 +233,7 @@ export function CronJobsPanel() {
                       </td>
                       <td className="whitespace-nowrap tabular-nums">
                         {fmtTime(j.last_start)}
-                        {j.last_start && j.last_end && <div className="text-[11px] text-muted-foreground">用时 {((Date.parse(j.last_end) - Date.parse(j.last_start)) / 1000).toFixed(1)}s</div>}
+                        {j.last_start && <div className="text-[11px] text-muted-foreground">用时 {runMs != null ? fmtDuration(runMs) : "—"}</div>}
                       </td>
                       <td className="max-w-[30rem]">
                         {j.http && !j.http.expired ? (() => {
