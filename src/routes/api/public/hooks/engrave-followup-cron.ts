@@ -5,7 +5,7 @@
 //      engrave_followup_settings.enabled = false 时直接跳过（开关不用改 cron）。
 //   ② 管理员手动：x-admin-passcode / x-admin-name，body 可选 {dry_run?: boolean, shop_ids?: string[]}。
 //      dry_run = 只取数返回候选单，不写库、不写飞书（上线前逐单核对用）。手动不受 enabled 限制。
-// 有问题（接口失败、飞书读写失败、上次检查超过 6 小时没成功）发 FEISHU_BOT_WEBHOOK；正常不发。
+// 有问题（接口失败、飞书读写失败、上次成功检查超过 16 小时）发 FEISHU_BOT_WEBHOOK；正常不发。
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { checkCoPasscode } from "@/lib/creator-orders.server";
 import { loadSettings, runEngraveFollowup } from "@/lib/engrave-followup.server";
@@ -56,7 +56,7 @@ export const Route = createFileRoute("/api/public/hooks/engrave-followup-cron")(
           if (settings.running_until && Date.parse(settings.running_until) > Date.now()) return jsonRes({ skipped: "running" });
           await db.from("engrave_followup_settings").update({ running_until: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", 1);
         }
-        const stale = !manual && settings.last_ok_at && Date.now() - Date.parse(settings.last_ok_at) > 6 * 3600_000
+        const stale = !manual && settings.last_ok_at && Date.now() - Date.parse(settings.last_ok_at) > 16 * 3600_000 // 夜间 16:50→07:50 本来就隔 15 小时
           ? `上次成功检查是 ${new Date(Date.parse(settings.last_ok_at) + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ")}（北京），中间有漏跑或失败`
           : null;
 
