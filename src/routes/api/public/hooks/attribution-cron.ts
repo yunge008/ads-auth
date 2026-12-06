@@ -140,13 +140,23 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
               continue;
             }
             for (let i = 0; i < 500; i++) {
-              const r = (await call({
-                action: "refresh",
-                source: "CRON",
-                stage: "judge",
-                run_id: plan.run_id,
-                months: [month],
-              })) as { done?: boolean; remaining?: number };
+              // 1206.585：单片失败等几秒重试（服务端已改成重复提交安全），连续 3 次失败才放弃该月
+              let r: { done?: boolean; remaining?: number } = {};
+              for (let attempt = 1; ; attempt++) {
+                try {
+                  r = (await call({
+                    action: "refresh",
+                    source: "CRON",
+                    stage: "judge",
+                    run_id: plan.run_id,
+                    months: [month],
+                  })) as { done?: boolean; remaining?: number };
+                  break;
+                } catch (e) {
+                  if (attempt >= 3) throw e;
+                  await new Promise((res) => setTimeout(res, 10000 * attempt));
+                }
+              }
               if (r.done || Number(r.remaining ?? 0) === 0) break;
             }
             await call({

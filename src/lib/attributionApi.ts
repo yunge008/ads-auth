@@ -607,11 +607,21 @@ export const snapshotApi = {
     onTick?.(Math.round((Date.now() - t0) / 1000), { chunks: 0, total, remaining, country: null });
     // 上限只是兜底，正常情况下每片必然会让 remaining 下降
     for (let i = 0; i < 500; i++) {
-      const r = await invokeFn<{ done?: boolean; remaining?: number; country?: string }>(
-        "attribution-upload",
-        { action: "refresh", month, source, stage: "judge", run_id: runId },
-        { timeout: 300000 },
-      );
+      // 1206.585：单片偶发被网关 / 资源上限打断，等几秒重试（服务端已改成重复提交安全），连续 3 次失败才放弃
+      let r: { done?: boolean; remaining?: number; country?: string } = {};
+      for (let attempt = 1; ; attempt++) {
+        try {
+          r = await invokeFn<{ done?: boolean; remaining?: number; country?: string }>(
+            "attribution-upload",
+            { action: "refresh", month, source, stage: "judge", run_id: runId },
+            { timeout: 300000 },
+          );
+          break;
+        } catch (e) {
+          if (attempt >= 3) throw new Error(`判定第 ${chunks + 1} 片连续 ${attempt} 次失败：${(e as Error).message}`);
+          await new Promise((res) => setTimeout(res, 10000 * attempt));
+        }
+      }
       chunks++;
       remaining = Number(r.remaining ?? 0);
       onTick?.(Math.round((Date.now() - t0) / 1000), { chunks, total, remaining, country: r.country ?? null });

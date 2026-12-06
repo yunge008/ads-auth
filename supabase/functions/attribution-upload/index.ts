@@ -559,17 +559,32 @@ async function snapshotJudgeNext(
       ...(parts.length > 1 ? { part, share_from: from, share_to: to } : {}),
     }));
   });
-  if (rows.length) {
-    const { error: wErr } = await db.rpc("attribution_write_run_keys", { _run_id: runId, _rows: rows });
-    if (wErr) throw new Error(`写入判定结果失败：${wErr.message}`);
-  }
-
-  const { data: left, error: dErr } = await db.rpc("attribution_drop_chunk", {
+  // 1206.585：写结果 + 删分片一个事务完成，重复调用安全（原来写完、删之前被打断，重试撞 attribution_run_keys_pkey）。
+  // migration 20261206150000 未执行时退回旧的两步写法。
+  let left: unknown;
+  const { data: committed, error: cErr } = await db.rpc("attribution_commit_chunk", {
     _run_id: runId,
     _country: country,
     _chunk: chunkNo,
+    _rows: rows,
   });
-  if (dErr) throw new Error(`标记分片完成失败：${dErr.message}`);
+  if (!cErr) {
+    left = committed;
+  } else if (cErr.code === "PGRST202" || /Could not find the function/i.test(cErr.message ?? "")) {
+    if (rows.length) {
+      const { error: wErr } = await db.rpc("attribution_write_run_keys", { _run_id: runId, _rows: rows });
+      if (wErr) throw new Error(`写入判定结果失败：${wErr.message}`);
+    }
+    const { data: dropped, error: dErr } = await db.rpc("attribution_drop_chunk", {
+      _run_id: runId,
+      _country: country,
+      _chunk: chunkNo,
+    });
+    if (dErr) throw new Error(`标记分片完成失败：${dErr.message}`);
+    left = dropped;
+  } else {
+    throw new Error(`写入判定结果失败：${cErr.message}`);
+  }
   const remaining = Number(left ?? 0);
   console.log(
     `judge ${runId}: ${country} 第 ${chunkNo + 1} 片 ${rows.length} 个键判完，剩 ${remaining}，耗时 ${Date.now() - t0}ms`,

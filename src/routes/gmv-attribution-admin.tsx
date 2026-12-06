@@ -217,7 +217,7 @@ function MonthlyView() {
     attributionView.getServerSnapshot,
   );
   const view = views["admin-monthly"];
-  const { month, report, run, detail, refreshing, refreshSecs, refreshStartedAt, refreshProgress } = view;
+  const { month, report, run, detail, refreshing, refreshSecs, refreshStartedAt, refreshProgress, refreshError } = view;
 
   // 已等待时间每秒本地走一次。服务端回调是「判完一片」才来一次，间隔可能几十秒，
   // 光靠它刷新会让人以为卡死（之前就一直停在 0:00）。
@@ -252,7 +252,7 @@ function MonthlyView() {
   /** 按当下的飞书登记数据重跑该月全站点全人员归因，生成一条新快照。 */
   const refresh = async () => {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
-    attributionView.patch("admin-monthly", { refreshing: true, refreshStartedAt: Date.now(), refreshSecs: 0, refreshProgress: null });
+    attributionView.patch("admin-monthly", { refreshing: true, refreshStartedAt: Date.now(), refreshSecs: 0, refreshProgress: null, refreshError: null });
     try {
       await snapshotApi.refreshAsync(month, "MANUAL", (s, progress) =>
         attributionView.patch("admin-monthly", { refreshSecs: s, refreshProgress: progress ?? null }),
@@ -261,6 +261,7 @@ function MonthlyView() {
       await load(month);
     } catch (e) {
       toast.error(`重新计算失败：${(e as Error).message}`);
+      attributionView.patch("admin-monthly", { refreshError: `${month} · ${(e as Error).message}` });
     } finally {
       attributionView.patch("admin-monthly", { refreshing: false, refreshProgress: null });
       // 不管前面成没成功都再读一次快照：收尾请求可能被网关掐断，但服务端已经把结果写完了，
@@ -567,6 +568,9 @@ function MonthlyView() {
                         ? `${run.status} · ${run.finished_at ? new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false }) : "—"}（${run.source === "CRON" ? "每晚自动" : run.source === "UPLOAD" ? "上传后" : "手动"}）`
                         : "无"}
                   </div>
+                  {!refreshing && refreshError?.startsWith(`${month} · `) && (
+                    <div className="text-xs text-destructive">重算失败：{refreshError.slice(month.length + 3)}</div>
+                  )}
                 </td>
                 <td className="whitespace-nowrap text-right"><RunHistory month={month} /><Button size="sm" variant="outline" className="h-7" onClick={refresh} disabled={loading || refreshing}>重算</Button></td>
               </tr>

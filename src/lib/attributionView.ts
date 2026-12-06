@@ -22,6 +22,8 @@ export type ReportView = {
   refreshSecs: number;
   /** 分片判定进度：判完一片就更新一次，切 TAB 回来也还在 */
   refreshProgress: RefreshProgress | null;
+  /** 最近一次手动重算的失败原因（弹窗几秒就消失，留在「归因快照」行里，下次重算时清空） */
+  refreshError?: string | null;
 };
 
 const SS_KEY = "tt_attr_view_v1";
@@ -29,7 +31,7 @@ const SS_KEY = "tt_attr_view_v1";
 function emptyView(): ReportView {
   return {
     month: lastMonth(), report: null, run: null, loadedAt: null, detail: null,
-    refreshing: false, refreshStartedAt: null, refreshSecs: 0, refreshProgress: null,
+    refreshing: false, refreshStartedAt: null, refreshSecs: 0, refreshProgress: null, refreshError: null,
   };
 }
 
