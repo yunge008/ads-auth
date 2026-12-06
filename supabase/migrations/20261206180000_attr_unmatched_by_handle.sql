@@ -50,7 +50,7 @@ begin
   on conflict do nothing;
   get diagnostics n = row_count;
   if n = 0 then
-    insert into public.attr_unmatched_month (run_id, month, country, name_norm, account_name, gmv_usd)
+    insert into public.attr_unmatched_month (run_id, month, country, name_norm, account_name, gmv_usd, gmv_all)
     values (_run_id, _month, '', '', null, 0, 0) on conflict do nothing;
   end if;
   delete from public.attr_unmatched_month where month = _month and run_id <> _run_id;
