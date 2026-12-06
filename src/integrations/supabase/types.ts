@@ -366,6 +366,7 @@ export type Database = {
         Row: {
           account_name: string | null
           country: string
+          gmv_all: number
           gmv_usd: number
           month: string
           name_norm: string
@@ -375,6 +376,7 @@ export type Database = {
         Insert: {
           account_name?: string | null
           country: string
+          gmv_all?: number
           gmv_usd: number
           month: string
           name_norm: string
@@ -383,6 +385,7 @@ export type Database = {
         Update: {
           account_name?: string | null
           country?: string
+          gmv_all?: number
           gmv_usd?: number
           month?: string
           name_norm?: string
@@ -4869,8 +4872,21 @@ export type Database = {
         Args: { _names: string[]; _vids: string[] }
         Returns: Json
       }
+      attr_unmatched_aliases: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          country: string
+          handle_norm: string
+          nickname_norm: string
+        }[]
+      }
+      attr_unmatched_daily: {
+        Args: { _end: string; _start: string }
+        Returns: Json
+      }
       attr_unmatched_fill: { Args: { _run_id: string }; Returns: number }
       attr_unmatched_trend: { Args: { _months: string[] }; Returns: Json }
+      attr_vid_bigint: { Args: { _v: string }; Returns: number }
       attribution_agg_move_zero: { Args: { _month: string }; Returns: number }
       attribution_apply_run: {
         Args: { _month: string; _run_id: string }
