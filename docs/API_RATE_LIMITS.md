@@ -93,6 +93,7 @@
 | `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe | 手动 | 每店 ≤10 次 | 低 |
 | `/customer_service/202309/agents/settings` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
+| （任意 raw 白名单 GET） | `tts-p0-probe` ai_get（1206.581，AI 只读排查） | 手动，AI 会话里逐条调用 | 每次排查 ≤约 20 次 | 低；走 ttsCall 限速+退避 |
 | `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558） | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进北京 07:50/12:50/16:50（PH、PH2、TH，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
 | `/order/202309/orders` | `tts-export`、刻字跟进 `engrave-followup` | 同上（刻字跟进：已登记单离开待发货后查最终状态） | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |

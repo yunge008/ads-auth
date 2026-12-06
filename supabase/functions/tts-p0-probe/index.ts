@@ -23,6 +23,8 @@
 //   raw      {shop_id, method, path, query?, body?}  单接口调用（补测用），path 限 /affiliate_seller/ /authorization/
 //            /product/ /analytics/ /order/ /finance/ /promotion/ /return_refund/ /logistics/ /fulfillment/ /customer_service/
 //   cs_probe {regions?=["PH","TH"], shop_ids?, max_pages?=5, conv_limit?=3, msg_limit?=20}
+//   ai_get   {shop_id, path, query?}  AI 只读通道（负责人 2026-12-06）：请求头 x-ai-db-key = 「AI只读」账号口令，
+//            不需管理员口令；只放行 GET、path 限下方 raw 白名单前缀、不返回 token。停用「AI只读」账号即撤销。
 //            只读：买家客服会话 + 来回消息（全部 GET，不发消息、不标已读）。返回店铺客服相关权限、会话分页深度
 //            （最早/最新会话时间）、前 conv_limit 个会话的消息、首个对象的字段名，用于确认能否做客服分析。
 //
@@ -1025,6 +1027,18 @@ async function reconStatement(shop: Shop, b: Record<string, unknown>) {
   };
 }
 
+// AI 只读口令：与数据库 ai_key_ok() 同一校验（「AI只读」账号、启用、非管理员、sha256(口令)=passcode_hash）
+async function aiReaderAuthed(req: Request): Promise<boolean> {
+  const k = req.headers.get("x-ai-db-key") ?? "";
+  if (!k) return false;
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(k));
+  const hex = [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const { data } = await admin().from("app_accounts").select("id").eq("name", "AI只读").eq("active", true)
+    .eq("is_admin", false).eq("passcode_hash", hex).limit(1);
+  return !!data?.length;
+}
+const RAW_PATH_RE = /^\/(affiliate_seller|authorization|product|analytics|order|finance|promotion|return_refund|logistics|fulfillment|customer_service)\//;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -1033,6 +1047,21 @@ Deno.serve(async (req) => {
     const action = String(b.action ?? "");
     if (action === "refresh_due" && await cronAuthed(req)) {
       return json(await refreshDue(Number(b.within_hours) > 0 ? Number(b.within_hours) : 48, "cron"));
+    }
+    if (action === "ai_get") {
+      if (!(await aiReaderAuthed(req))) {
+        const e = new Error("未授权") as Error & { status: number };
+        e.status = 401;
+        throw e;
+      }
+      const path = String(b.path ?? "");
+      if (!RAW_PATH_RE.test(path)) bad("ai_get 的 path 只允许 raw 白名单前缀");
+      const shop = await loadShop(b.shop_id);
+      const r = await ttsCall({
+        method: "GET", path, accessToken: shop.access_token, shopCipher: shop.shop_cipher,
+        query: (b.query as Record<string, string>) ?? {}, write: false,
+      });
+      return json({ shop_id: shop.shop_id, region: shop.region, ...step("ai_get", r) });
     }
     const acc = await requireAdmin(req);
 
@@ -1089,7 +1118,7 @@ Deno.serve(async (req) => {
       const path = String(b.path ?? "");
       const method = String(b.method ?? "GET").toUpperCase() as "GET" | "POST" | "PUT" | "DELETE";
       if (!["GET", "POST", "PUT", "DELETE"].includes(method)) bad("method 只能是 GET/POST/PUT/DELETE");
-      if (!/^\/(affiliate_seller|authorization|product|analytics|order|finance|promotion|return_refund|logistics|fulfillment|customer_service)\//.test(path)) {
+      if (!RAW_PATH_RE.test(path)) {
         bad("raw 只允许 /affiliate_seller/ /authorization/ /product/ /analytics/ /order/ /finance/ /promotion/ /return_refund/ /logistics/ /fulfillment/ /customer_service/ 开头的 path");
       }
       // 读写由 _shared/tts.ts 的只读闸门统一判断：写接口（除定向计划新建/修改）一律拦截
@@ -1104,7 +1133,7 @@ Deno.serve(async (req) => {
       });
       return json(step("raw", r));
     }
-    bad("action 只能是 apps / save_app / refresh_due / auth_url / exchange / shops / refresh / read / write / add_to_tc / name_probe / check2 / recon / cs_probe / raw");
+    bad("action 只能是 apps / save_app / refresh_due / auth_url / exchange / shops / refresh / read / write / add_to_tc / name_probe / check2 / recon / cs_probe / raw / ai_get");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

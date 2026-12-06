@@ -20,6 +20,7 @@
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
+| `tts-p0-probe` | 1206.581 新 action `ai_get`（AI 只读口令、仅 GET） | 云环境 POST `{"action":"ai_get","shop_id":"7496238521581733988","path":"/customer_service/202309/agents/settings"}` 不再报「action 只能是…」 |
 
 2026-12-03 核验：`attribution-feishu` 已按 main 最新提交 `73fc06b`（1203.535）重新部署（1203.536），source_sha256 `7e60df7c9cabe98ff8e571de9f1ccc615ee30becc73f1c7d4b8be1f1f2421a0b`；不带口令 POST 返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.535 的「更新达人归因表」改写到 BD剪辑奖金表测算、空 sheet 自动写表头、归因记录写入范围 A:J→A:H 已上线。⚠️ 同一版本内先发生过一次误部署：第一次部署时沙箱 main 只到 `167118b`（1203.533），源码 SHA `d9a155e7`（与 1203.528 逐字节相同），本环境禁止 `git fetch` 无法自拉；1203.534/1203.535 同步进来后已按 `73fc06b` 重部署覆盖。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
 2026-12-03 核验：`attribution-feishu` 已按 main 提交 `28ee52e`（1203.539）重新部署（1203.540），source_sha256 `b71c4666b4c60efa4d3ac0e5552af27571dc22402d3782cb47e61576d8d1b037`；不带口令 POST（body 带 `action=sync-status`）返回 401「未授权：请输入正确的访问密码」，线上应答正常 → 1203.539 的只读 action `sync-status`（读 `gmv_max_sync_state` 的 `feishu_nightly_sync` 与 `attribution_progress:YYYY-MM`）与 `write-progress` 成功后 upsert `attribution_progress:YYYY-MM` 已上线。未改代码、secrets、pg_cron，未跑 SQL，其他函数未碰，未点 Publish（负责人只要求部署）。
