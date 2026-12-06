@@ -518,7 +518,8 @@ export const exportApi = {
 
 };
 
-export type UnmatchedTrendRow = { country: string; account_name: string; total: number; by_month: Record<string, number> };
+/** daily：近 30 天日 GMV（与响应里 days 对齐；站点日报开始前为 null）；aliases：合并进来的其他名字（用户名↔昵称，1206.589） */
+export type UnmatchedTrendRow = { country: string; account_name: string; aliases?: string[]; total: number; by_month: Record<string, number>; daily?: Array<number | null> };
 
 /** 站点精确匹配后仍未归因、但名字在建联/别名表里登记过（登记在别的站点）的一行。 */
 export type SiteMismatchRow = {
@@ -765,7 +766,7 @@ export function novidCreators(months: string[]) {
 /** 服务端每次最多算 90 秒，没算完返回 pending（已算月份已缓存），这里接着调，最多 14 轮（1202.465；1203.471 改 14：首次要逐月预汇总） */
 export async function unmatchedTrend(month: string) {
   for (let round = 0; round < 14; round++) {
-    const r = await invokeFn<{ months: string[]; rows: UnmatchedTrendRow[]; pending?: string[] }>(
+    const r = await invokeFn<{ months: string[]; days?: string[]; rows: UnmatchedTrendRow[]; pending?: string[] }>(
       "attribution-upload",
       { action: "unmatched_trend", month },
       { timeout: 120000 },

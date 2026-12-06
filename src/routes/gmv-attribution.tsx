@@ -348,10 +348,15 @@ function GmvAttributionPage() {
       })
     : [];
 
-  // 未归因达人：所选月份 GMV + 近 12 个月走势；右栏拉到底，块内滚动
+  // 未归因达人：所选月份 GMV + 近 30 天日走势（悬停近 12 个月）；右栏拉到底，块内滚动
   const unRows = (unmatched?.rows ?? [])
     .filter((r) => !site || r.country === site)
-    .map((r) => ({ ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0) }))
+    .map((r) => {
+      // 折线 = 近 30 天日 GMV（站点日报开始前的 null 不画）；函数未部署新版时退回 12 个月
+      const firstDay = r.daily ? r.daily.findIndex((v) => v != null) : -1;
+      const spark = firstDay >= 0 ? r.daily!.slice(firstDay).map((v) => v ?? 0) : trendMonths.map((m) => r.by_month[m] ?? 0);
+      return { ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0), spark };
+    })
     .filter((r) => r.cur > 0)
     .sort((a, b) => b.cur - a.cur);
   // 右栏分页：每页行数按容器实际高度算（与左栏等高、不出滚动条，1203.472）
@@ -514,7 +519,7 @@ function GmvAttributionPage() {
                 </div>
                 {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
                 <Help label="达人列表说明" text={panel === "unmatched"
-                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计；走势 = 近 12 个月"]
+                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计"]
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
               </div>
               <div ref={listRef} className="relative flex-1">
@@ -539,7 +544,7 @@ function GmvAttributionPage() {
               ) : (
               <table className="w-full text-xs tabular-nums">
                 <thead className="bg-muted text-muted-foreground">
-                  <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left">走势</th></tr>
+                  <tr className="h-7 [&>th]:px-3 [&>th]:py-0 [&>th]:font-medium"><th className="text-left">站点</th><th className="text-left">达人昵称</th><th className="text-right">GMV</th><th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="未归因达人走势说明" text={["折线 = 近 30 天每日广告 GMV，截至昨天（选往月 = 该月最后 30 天）", "悬停 = 近 12 个月按月 GMV", "日数据 = GMV Max 日报；站点开始同步前不画", "用户名与昵称按同一视频合并成一行；一个昵称对多个用户名不合并"]} /></span></th></tr>
                 </thead>
                 <tbody>
                   {unShow.map((r) => (
@@ -549,8 +554,8 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(r.cur)}</td>
                       <td>
                         <Tooltip>
-                          <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 12 个月`}><Sparkline values={r.series} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
-                          <TooltipContent className="text-xs tabular-nums">{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
+                          <TooltipTrigger asChild><button type="button" aria-label={`${r.account_name} 近 30 天走势，展开近 12 个月`}><Sparkline values={r.spark} width={64} height={16} color="#b7791f" /></button></TooltipTrigger>
+                          <TooltipContent className="text-xs tabular-nums">{r.aliases?.length ? <div className="mb-1 max-w-[14rem] truncate text-muted-foreground" title={r.aliases.join(" · ")}>= {r.aliases.join(" · ")}</div> : null}{trendMonths.map((m, i) => <div key={m} className="flex justify-between gap-4"><span>{m}</span><span>{fmtMoney(r.series[i])}</span></div>)}</TooltipContent>
                         </Tooltip>
                       </td>
                     </tr>

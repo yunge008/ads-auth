@@ -20,7 +20,8 @@
 //   site_mismatch { month } → { rows }：现算后仍归 UNMATCHED、但名字在建联/别名表里（登记在别站点）的行
 //   list_exchange_rates {} / save_exchange_rate { currency, usd_rate, enabled? }（usd_rate=1 美元兑多少本币）
 //   export_vid_summary { month } → 按 (国家,VID,商品ID) 聚合的唯一 VID 汇总（14 列口径）
-//   unmatched_trend    { month } → 以 month 为最近一个月往前 12 个月，逐月现算 UNMATCHED 桶并按 (国家,昵称) 聚合
+//   unmatched_trend    { month } → 以 month 为最近一个月往前 12 个月，逐月现算 UNMATCHED 桶并按 (国家,昵称) 聚合；
+//                      1206.589：用户名↔昵称合并（co_vid）+ daily = 近 30 天日 GMV（co_daily）
 //
 // 【两层存储】第一层 = ad_upload_agg（达人昵称/VID 维度的原始数据）；第二层 = attribution_runs +
 //   attribution_run_rows（一次「全站点全人员」归因的结果快照，带历史）。前台默认读最新快照，秒开；
@@ -1476,7 +1477,15 @@ Deno.serve(async (req) => {
       }
       // 结果缓存（1202.462）：按 12 个月各自最新快照 id 作签名，快照没变就直接返回上次算好的结果
       // ——快照只在每晚 23:30 / 手动重算时变，白天打开页面不再现算（原来每次 1 分钟+）
-      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",");
+      // 近 30 天日 GMV 的窗口（1206.589）：截至 min(昨天, 所选月月末)，新加坡日期；今天的 co_daily 还在每小时累加，不画
+      const dayStr = (d: Date) => d.toISOString().slice(0, 10);
+      const sgYesterday = new Date(Date.now() + 8 * 3600_000 - 86400_000);
+      const [ay, am] = anchorMonth.split("-").map(Number);
+      const monthEnd = new Date(Date.UTC(ay, am, 0));
+      const dayEnd = monthEnd < sgYesterday ? monthEnd : new Date(Date.UTC(sgYesterday.getUTCFullYear(), sgYesterday.getUTCMonth(), sgYesterday.getUTCDate()));
+      const days: string[] = [];
+      for (let i = 29; i >= 0; i--) days.push(dayStr(new Date(dayEnd.getTime() - i * 86400_000)));
+      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",") + `|${days[29]}`;
       const cacheKey = `unmatched_trend:${anchorMonth}`;
       const hit = await viewCacheGet(db, cacheKey, sig);
       if (hit) return json(hit);
@@ -1517,20 +1526,70 @@ Deno.serve(async (req) => {
         if (!norm || ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
         aggMap.set(`${r.country}|${norm}`, { country: r.country, account_name: (r.account_name ?? "").trim(), byMonth: new Map(Object.entries(r.by_month ?? {}).map(([k, v]) => [k, num(v)])) });
       }
-      const rowsOut = Array.from(aggMap.values())
+      // 用户名 ↔ 昵称合并（1206.589）：11 月起接口来源存用户名、之前 Excel 存昵称 → 同一达人断成两行。
+      // co_vid 同一 VID 有用户名+昵称 → 一对；昵称只对应 1 个用户名才合并（例：「win family (mookda)」对
+      // winfamily_mookda01 和 _02 两个号 → 不合并，免得 4–10 月历史被算两遍）。一个用户名对多个昵称（改过名）照常合并。
+      const target = new Map<string, string>(); // `${站点}|${昵称}` → `${站点}|${用户名}`
+      {
+        const { data: al, error: alErr } = await db.rpc("attr_unmatched_aliases");
+        if (alErr && !/attr_unmatched_aliases|schema cache|does not exist/i.test(alErr.message)) throw new Error(alErr.message);
+        const nickHandles = new Map<string, Set<string>>();
+        for (const r of (al ?? []) as Array<{ country: string; handle_norm: string; nickname_norm: string }>) {
+          const nk = `${r.country}|${r.nickname_norm}`;
+          const set = nickHandles.get(nk) ?? new Set<string>();
+          set.add(`${r.country}|${r.handle_norm}`);
+          nickHandles.set(nk, set);
+        }
+        for (const [nk, hs] of nickHandles) if (hs.size === 1) target.set(nk, [...hs][0]);
+      }
+      type Merged = { country: string; names: Array<{ name: string; last: string; gmv: number }>; byMonth: Map<string, number>; daily: Map<string, number> };
+      const merged = new Map<string, Merged>();
+      const keyOf = (k: string) => target.get(k) ?? k;
+      for (const [k, a] of aggMap) {
+        const mk = keyOf(k);
+        const m: Merged = merged.get(mk) ?? { country: a.country, names: [], byMonth: new Map(), daily: new Map() };
+        let last = "";
+        let gmv = 0;
+        for (const [mo, v] of a.byMonth) {
+          m.byMonth.set(mo, (m.byMonth.get(mo) ?? 0) + v);
+          if (v > 0 && mo > last) last = mo;
+          gmv += v;
+        }
+        m.names.push({ name: a.account_name, last, gmv });
+        merged.set(mk, m);
+      }
+      // 近 30 天日 GMV（co_daily；VID 取各月快照里的未归因行）
+      let coverage: Record<string, string> = {};
+      {
+        const { data: dd, error: dErr } = await db.rpc("attr_unmatched_daily", { _start: days[0], _end: days[29] });
+        if (dErr && !/attr_unmatched_daily|schema cache|does not exist/i.test(dErr.message)) throw new Error(dErr.message);
+        const d = (dd ?? {}) as { coverage?: Record<string, string>; rows?: Array<{ country: string; name_norm: string; days: Record<string, number> }> };
+        coverage = d.coverage ?? {};
+        for (const r of d.rows ?? []) {
+          const m = merged.get(keyOf(`${r.country}|${r.name_norm}`));
+          if (!m) continue;
+          for (const [day, v] of Object.entries(r.days ?? {})) m.daily.set(day, (m.daily.get(day) ?? 0) + num(v));
+        }
+      }
+      const rowsOut = Array.from(merged.values())
         .map((a) => {
           const byMonth: Record<string, number> = {};
           let total = 0;
           for (const m of months) {
-            const v = a.byMonth.get(m) ?? 0;
+            const v = Math.round((a.byMonth.get(m) ?? 0) * 100) / 100;
             byMonth[m] = v;
             total += v;
           }
-          return { country: a.country, account_name: a.account_name, total, by_month: byMonth };
+          // 显示名：最近有 GMV 的那个名字（11 月起一般是用户名）；其余进 aliases
+          const names = [...a.names].sort((x, y) => (y.last.localeCompare(x.last)) || (y.gmv - x.gmv));
+          const cov = coverage[a.country] ?? "";
+          // 站点日报还没开始的日子给 null（不是 0），折线从有数据那天画起
+          const daily = days.map((day) => (cov && day >= cov ? Math.round((a.daily.get(day) ?? 0) * 100) / 100 : null));
+          return { country: a.country, account_name: names[0].name, aliases: names.slice(1).map((n) => n.name).filter(Boolean), total, by_month: byMonth, daily };
         })
         .filter((r) => r.total > 0)
         .sort((a, b) => b.total - a.total);
-      const outTrend = { months, rows: rowsOut, missing_snapshots: missingSnapshots };
+      const outTrend = { months, days, rows: rowsOut, missing_snapshots: missingSnapshots };
       await viewCacheSet(db, cacheKey, sig, outTrend);
       return json(outTrend);
     }
