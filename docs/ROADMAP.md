@@ -57,7 +57,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G38 | 归因阶段 B ② 接口用户名→昵称对照（1205.563）+ co_vid VID 精度修复（1205.567）：Lovable 部署 `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators` | 🔧 Lovable | ⚠️ 待部署；切来源前对数字零影响 |
 | G39 | 阶段 B 切换接口来源（1205.567–570；负责人 12-05 选 11 月全部 11 站切换）：①Lovable 部署 `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators` + Publish ②SQL Editor：`select public.attribution_set_source(c,'2026-11','api','yunge') from unnest(array['JP','MX-AR','MX-NE','MX-SJ','MY','PH','PH2','SG','TH','US','VN']) c;` ③跑 `20261205230000_attr_snapshot_0700.sql`（快照新加坡 07:00）、`20261205240000_attr_source_default_api.sql`（12 月起默认接口，**变更**）④重算 2026-11、2026-12 | 🔧 Lovable + SQL + 页面操作 | ⚠️ 待执行；11 月对账与切换影响见 AUTO_DATA_PLAN「阶段 B ③」 |
 | G40 | 「同步达人登记」546 资源超限（1205.574 → 1205.576）：归属解析拆三次调用（昵称 / 用户名 / 互冲检查+替换），结果逐键不变 → Lovable 部署 `attribution-sync-creators`；之后归因管理点「同步达人登记」→ 重算 2026-11、2026-12（G39 ④） | 🔧 页面操作 | ✅ Lovable 已部署 1205.576 版（1205.578，main `d59db3f`，source `a37894f0`，不带口令 POST 401 正常；RPC `swap_creator_ownership` 与暂存表 `creator_ownership_next` 已在库，不需新 SQL）；✅ 1205.576 部署后 12-05 17:57 UTC 手动同步成功（50,358 键，审查项落库）；⚠️ 待核今晚 23:00（北京）定时同步 |
-| G42 | AI 只读调 TikTok Shop 接口（1206.581，负责人 12-06 同意，只读）：`tts-p0-probe` 新 action `ai_get` → Lovable 部署 `tts-p0-probe`；之后 AI 自测 JP 客服接口 | 🔧 Lovable | ⚠️ 待部署；JP 客服权限 12-06 已授权（scopes 含 seller.customer_service） |
+| G42 | AI 只读调 TikTok Shop 接口（1206.581，负责人 12-06 同意，只读）：`tts-p0-probe` 新 action `ai_get` → Lovable 部署 `tts-p0-probe`；之后 AI 自测 JP 客服接口 | — | ✅ 12-06 已部署并实测：JP agents/settings、performance（11 月 16 会话 / 转化 40.22% / 引导 ¥153,780）、conversations（每页 20，含 cur_session）、messages（每页 10）全部 code 0；need_plaintext/need_data 在 202309 版不返回；Search Sessions（POST）未测 |
 | G41 | 归因快照每晚改为每个任务只跑 1 个月（1206.580；12-06 10 月快照因一个请求串行 3 个月超 600 秒被回收）：跑 `20261206090000_attr_snapshot_per_month.sql` + Publish；之后手动重算 2026-10、2026-09 | 🔧 SQL + Publish + 页面操作 | ⚠️ 待执行；✅ 12-06 07:00 已生成 12 月（72,020.30）、11 月（310,183.66，接口来源 11 站）快照 |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列；1203.512：商品导出补商品识别码两列，「全部店铺」合并导出前端已生效；1203.518：订单导出退货口径改为全部申请计入，与后台一致；1203.520：折扣活动 ID 改存库，预览与正式页共用；1203.525：导出记录存本浏览器 24 小时（撤回 1203.523 服务器方案，不需 SQL）；1203.524：商品导出按后台表核对后修 SKU 级重量 / 单 SKU 默认变体 / 货到付款留空，去掉起拍价与商品属性列；1203.529：订单导出 7 店 11 月与后台逐列比对后修 取消单退货件数/退款金额、配送方式中文、承运商、US 时间格式；🙋 JP/MX 三店应用缺订单权限 `seller.order.info`，US 缺联盟订单权限） | 🔧 Lovable | ⚠️ 1203.518、1203.520 已部署（1203.522）；1203.524、1203.525 已部署（1203.527，线上源码与 main 一致）；1203.529 已部署（1203.530，source `077038c8`）；之后负责人逐店测试 订单 / 财务结算 / 联盟订单 三个按钮与后台导出比对（页面导出此前未逐列核对，联盟订单从未核对） |
 
@@ -186,7 +186,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 
 ## 6.5 客服（🆕 2026-11-25 负责人启动）
 
-**现状**：⬜ 只有立项。**负责人 2026-11-25：待定，暂不推进。**
+**现状**：12-06 负责人启动申请客服 API：原型 https://claude.ai/artifact/RzLUeTKPyLhfGJNuwMVeXH（客服总览 / 售前转化 / 售后与诉求，示例数据）；JP 店已授权 `seller.customer_service`，只读接口实测通过（见 G42）。⚠️ 官方审核要求：只有分析、无聊天收发的应用不符合，静态原型不算可用产品。
 | 优先 | 待办 | 备注 |
 |---|---|---|
 | P1 🙋 | 出**客服可行性计划**：①先明确范围——买家咨询（TikTok Shop 买家 IM）、售后（退货退款/物流异常）、评价回复，哪几块 ②核对 TikTok Shop 客服相关接口（买家会话列表/消息收发、Webhook 新消息）文档与权限包，**未核验**；联盟达人 IM 已实测可用（§5），买家 IM 是不同接口 ③AI 草稿 + 人工确认发送（同达人建联 S2 思路）④多店铺 × 多登录用户分配 | 负责人先给：目标店铺、要覆盖的场景、现在客服的人工流程/话术、是否已有客服工具 |
