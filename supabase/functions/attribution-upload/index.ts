@@ -46,6 +46,8 @@ import {
   isHeaderLikeSite,
   normalizeCreativeType,
   normalizeName,
+  whitelistKey,
+  whitelistPrefix,
   splitIdentityKey,
 } from "../_shared/attribution.ts";
 import {
@@ -1485,7 +1487,22 @@ Deno.serve(async (req) => {
       const dayEnd = monthEnd < sgYesterday ? monthEnd : new Date(Date.UTC(sgYesterday.getUTCFullYear(), sgYesterday.getUTCMonth(), sgYesterday.getUTCDate()));
       const days: string[] = [];
       for (let i = 29; i >= 0; i--) days.push(dayStr(new Date(dayEnd.getTime() - i * 86400_000)));
-      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",") + `|${days[29]}`;
+      // 人工白名单「不归给 · 任何人」的达人（如 win 系 TAP 号）不进这个列表（负责人 2026-12-06 定，只改展示，归因不变）
+      const { data: wlData } = await db
+        .from("attribution_whitelist")
+        .select("dim, match_key, country, month_from, month_to")
+        .eq("enabled", true)
+        .eq("action", "EXCLUDE")
+        .eq("staff_name", "任何人")
+        .in("dim", ["NICKNAME", "HANDLE"]);
+      const wlRules = ((wlData ?? []) as Array<{ dim: "NICKNAME" | "HANDLE"; match_key: string; country: string | null; month_from: string | null; month_to: string | null }>)
+        .filter((r) => (!r.month_from || anchorMonth >= r.month_from) && (!r.month_to || anchorMonth <= r.month_to))
+        .map((r) => { const key = whitelistKey(r.dim, r.match_key); return { country: r.country ?? "", key, prefix: whitelistPrefix(r.dim, key) }; });
+      const wlHit = (country: string, name: string) => {
+        const n = whitelistKey("HANDLE", name);
+        return !!n && wlRules.some((r) => (!r.country || r.country === country) && (r.prefix != null ? n.startsWith(r.prefix) : n === r.key));
+      };
+      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",") + `|${days[29]}|` + JSON.stringify(wlRules);
       const cacheKey = `unmatched_trend:${anchorMonth}`;
       const hit = await viewCacheGet(db, cacheKey, sig);
       if (hit) return json(hit);
@@ -1587,7 +1604,7 @@ Deno.serve(async (req) => {
           const daily = days.map((day) => (cov && day >= cov ? Math.round((a.daily.get(day) ?? 0) * 100) / 100 : null));
           return { country: a.country, account_name: names[0].name, aliases: names.slice(1).map((n) => n.name).filter(Boolean), total, by_month: byMonth, daily };
         })
-        .filter((r) => r.total > 0)
+        .filter((r) => r.total > 0 && ![r.account_name, ...r.aliases].some((n) => wlHit(r.country, n)))
         .sort((a, b) => b.total - a.total);
       const outTrend = { months, days, rows: rowsOut, missing_snapshots: missingSnapshots };
       await viewCacheSet(db, cacheKey, sig, outTrend);

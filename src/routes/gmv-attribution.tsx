@@ -519,7 +519,7 @@ function GmvAttributionPage() {
                 </div>
                 {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
                 <Help label="达人列表说明" text={panel === "unmatched"
-                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计"]
+                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号、白名单「不归给 · 任何人」（如 win 系）", "GMV = 所选月份合计"]
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
               </div>
               <div ref={listRef} className="relative flex-1">
