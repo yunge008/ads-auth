@@ -53,8 +53,12 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
         // 12-06 07:00 那轮 12 月 2 分钟 + 11 月 4.3 分钟后，pg_net 600 秒超时断开，10 月判到一半进程被回收 → 「后台重算进程已中断」。
         let offset: number | undefined;
         let count = 1;
+        // 1206.588：按日历选月（新加坡时间当月往前数 N 个月），不依赖「最近有就绪上传的月份」。
+        // job 25 每月 5 号用 {"calendar_offset":1} 重算上月，保证算的就是上月。
+        let calendarOffset: number | undefined;
         try {
-          const body = (await request.json()) as { lookback_months?: number; months?: string[]; offset?: number; count?: number };
+          const body = (await request.json()) as { lookback_months?: number; months?: string[]; offset?: number; count?: number; calendar_offset?: number };
+          if (Number.isFinite(body?.calendar_offset)) calendarOffset = Math.max(0, Math.min(24, Math.round(Number(body.calendar_offset))));
           if (Number.isFinite(body?.offset)) offset = Math.max(0, Math.round(Number(body.offset)));
           if (Number.isFinite(body?.count)) count = Math.max(1, Math.min(24, Math.round(Number(body.count))));
           if (body?.lookback_months && Number.isFinite(body.lookback_months)) {
@@ -99,6 +103,11 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
         // 2026-11-26：改为逐月「建分片 → 判 → 收尾」。原来第一步一次请求同时给近 3 个月建分片，
         // 11-25 晚 08/09/10 三个月数据量变大后这一步超过 Edge Function 单次请求时限，响应没回来，
         // 三条快照停在 RUNNING、判定与收尾都没被调用（11-24 的 06/07/08 恰好没超）。
+        if (!months?.length && calendarOffset !== undefined) {
+          const sg = new Date(Date.now() + 8 * 3600 * 1000); // 新加坡 UTC+8
+          const d = new Date(Date.UTC(sg.getUTCFullYear(), sg.getUTCMonth() - calendarOffset, 1));
+          months = [`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`];
+        }
         let monthList: string[] = months ?? [];
         if (!monthList.length) {
           const { data: ups, error: upErr } = await admin
