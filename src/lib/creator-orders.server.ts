@@ -268,11 +268,11 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
       }
     }
   }
-  return {
-    rows: [...out.values()].filter((x) => x.cost || x.gmv || x.orders),
-    currency,
-    status,
-  };
+  const rowsNz = [...out.values()].filter((x) => x.cost || x.gmv || x.orders);
+  // 只留当天有花费 / 订单的 VID 的状态（约 4,500 个/天），0 值素材不落库
+  const nz = new Set(rowsNz.map((x) => x.vid));
+  for (const v of [...status.keys()]) if (!nz.has(v)) status.delete(v);
+  return { rows: rowsNz, currency, status };
 }
 
 /** 按 advertiser_id 顺序逐户同步；到 deadline 返回 next（下一户的序号），调用方从 next 续跑；全部完成 next=null。 */
@@ -452,7 +452,7 @@ export async function syncAll(
         if (ie) throw new Error(ie.message);
       }
       // 素材投放状态（1209.597）：当前状态，后同步的覆盖先同步的；表未建（migration 20261209210000）时跳过
-      if (!opts.backfill && status.size) {
+      if (!opts.backfill && status.size && day === [...days].sort()[days.length - 1]) {
         const now = new Date().toISOString();
         for (const part of chunk([...status.entries()], 1000)) {
           const { error: se } = await db.from("co_vid_status").upsert(
@@ -610,8 +610,7 @@ export async function enrichNames(db: SupabaseClient, deadline: number, start = 
   }
   const shops = await shopsByCountry(db);
   const report: Record<string, string> = {};
-  const yday = sgDate(-1),
-    today = sgDate(0);
+  const today = sgDate(0);
   const list = [...need.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   for (let ci = start; ci < list.length; ci++) {
     const [country, vidSet] = list[ci];
@@ -651,7 +650,8 @@ export async function enrichNames(db: SupabaseClient, deadline: number, start = 
           shop,
           "/analytics/202605/shop_videos/performance",
           {
-            start_date_ge: yday,
+            // 1209.599：近 30 天（原只看昨天）→ 首轮就能补到近一个月出单达人的 open_id（头像用），调用次数不变
+            start_date_ge: sgDate(-30),
             end_date_lt: today,
             page_size: "100",
             sort_field: "gmv",

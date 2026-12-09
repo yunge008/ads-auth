@@ -538,13 +538,13 @@ const playerUrl = (vid: string) =>
 const DELIVERY: Record<string, [string, string]> = {
   DELIVERING: ["投放中", "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"],
   LEARNING: ["学习中", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
-  IN_QUEUE: ["排队中", "bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-300"],
+  IN_QUEUE: ["排队中", "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300"],
   AUTHORIZATION_NEEDED: [
     "需授权",
     "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
   ],
   NOT_DELIVERING: ["未投放", "bg-muted text-muted-foreground"],
-  NOT_ACTIVE: ["未启用", "bg-muted text-muted-foreground"],
+  NOT_ACTIVE: ["不活跃", "bg-muted text-muted-foreground"],
   EXCLUDED: ["已排除", "bg-muted text-muted-foreground"],
   UNAVAILABLE: ["不可用", "bg-muted text-muted-foreground"],
   REJECTED: ["已拒绝", "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"],
@@ -555,7 +555,7 @@ const DeliveryTag = ({ s }: { s?: string }) => {
   return (
     <small
       aria-label={`投放状态：${t}`}
-      className={`w-fit rounded px-1 text-[11px] leading-[17px] ${c}`}
+      className={`w-fit shrink-0 rounded px-1 text-[11px] leading-[17px] ${c}`}
     >
       {t}
     </small>
@@ -923,12 +923,18 @@ function CreatorOrdersPage() {
         {withCover && cover(r)}
         <span className="inline-flex min-w-0 flex-col leading-tight select-text">
           <span className="truncate font-mono text-[12.5px]">{r.vid}</span>
-          {withTitle && (
+          {/* 下行：投放状态（1209.599）+ 商品名 */}
+          {(withTitle || media.s[r.vid]) && (
             <small
-              className="truncate text-[11.5px] text-muted-foreground"
+              className="flex min-w-0 items-center gap-1 text-[11.5px] text-muted-foreground"
               title={r.pname ?? undefined}
             >
-              <ListingTitle title={r.pname} />
+              {media.s[r.vid] && <DeliveryTag s={media.s[r.vid]} />}
+              {withTitle && (
+                <span className="truncate">
+                  <ListingTitle title={r.pname} />
+                </span>
+              )}
             </small>
           )}
         </span>
@@ -1347,7 +1353,7 @@ function CreatorOrdersPage() {
 
   return (
     <TooltipProvider delayDuration={150}>
-      <div className="mx-auto grid max-w-[1760px] gap-3 p-4">
+      <div className="grid w-full gap-3 p-4">
         <div className="flex items-end gap-5 border-b">
           {(["data", "set", "help"] as const).map((t) => (
             <button
