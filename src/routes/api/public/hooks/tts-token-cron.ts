@@ -48,6 +48,7 @@ export const Route = createFileRoute("/api/public/hooks/tts-token-cron")({
             500,
           );
 
+        const started = Date.now();
         try {
           const r = await fetch(`${supabaseUrl}/functions/v1/tts-p0-probe`, {
             method: "POST",
@@ -78,7 +79,7 @@ export const Route = createFileRoute("/api/public/hooks/tts-token-cron")({
               ].join("\n"),
             );
           }
-          return jsonRes({ ok: true, groups: j.groups ?? 0, failed: failed.length });
+          return jsonRes({ ok: true, elapsed_ms: Date.now() - started, groups: j.groups ?? 0, failed: failed.length });
         } catch (e) {
           await notify(`❌ TikTok Shop token 自动刷新任务失败：${(e as Error).message}`);
           return jsonRes({ ok: false, error: (e as Error).message }, 500);

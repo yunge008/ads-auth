@@ -130,7 +130,7 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
             ...(problems.length > 30 ? [`……共 ${problems.length} 条`] : []),
           ]);
         }
-        return jsonRes({ ok: problems.length === 0, report, problems, db_usage: dbUsage });
+        return jsonRes({ ok: problems.length === 0, elapsed_ms: Date.now() - started, report, problems, db_usage: dbUsage });
       },
     },
   },

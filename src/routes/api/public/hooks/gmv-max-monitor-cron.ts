@@ -24,7 +24,7 @@ export const Route = createFileRoute("/api/public/hooks/gmv-max-monitor-cron")({
             cursor = 0; // 新一轮（上一轮没跑完的直接放弃，快照以本轮时刻为准）
             tries = 0;
           }
-          if (cursor == null) return jsonRes({ ok: true, slot, step: "本轮已完成" });
+          if (cursor == null) return jsonRes({ ok: true, ms: Date.now() - started, slot, step: "本轮已完成" });
           // 先记一次尝试：同一步连续 2 次没跑完就跳过
           if (tries >= 2) cursor += 1;
           await db.from("gmm_settings").update({ run_slot: slot, run_cursor: cursor, run_tries: tries + 1 }).eq("id", 1);

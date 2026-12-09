@@ -166,7 +166,7 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
               errors: [],
               note: "no active staff",
             });
-            return Response.json({ ok: true, skipped: "no_staff" });
+            return Response.json({ ok: true, skipped: "no_staff", elapsed_ms: Date.now() - startedAt });
           }
 
           // 4. feishu-read
@@ -214,7 +214,7 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
               errors: [],
               note: noActionNote,
             });
-            return Response.json({ ok: true, skipped: "no_actionable", read: materials.length });
+            return Response.json({ ok: true, skipped: "no_actionable", read: materials.length, elapsed_ms: Date.now() - startedAt });
           }
 
           // 6. Authorize loop (max 4 rounds / 10 min)

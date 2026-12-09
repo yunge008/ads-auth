@@ -13,8 +13,10 @@ export const Route = createFileRoute("/api/public/hooks/gmv-api-daily-cron")({
     handlers: {
       POST: async ({ request }) => {
         if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
+        const started = Date.now();
         try {
-          return jsonRes({ ok: true, ...(await runDaily(adminDb())) });
+          const r = await runDaily(adminDb());
+          return jsonRes({ ok: true, elapsed_ms: Date.now() - started, ...r });
         } catch (e) {
           return jsonRes({ ok: false, error: (e as Error).message }, 500);
         }

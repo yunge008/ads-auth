@@ -197,7 +197,7 @@ export function CronJobsPanel() {
       <div className="rounded-lg border">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">定时任务</span>
-          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "log = 接口实际返回：HTTP 状态 + 返回内容摘要（报错时显示报错）", "接口返回只保留约 6 小时，更早的只显示「已发出」", "未启动 = 定时器没能发起调用（多为数据库太忙）；接口失败 = 返回 4xx/5xx、超时或 ok=false", "后台任务（如归因快照）本身跑完与否看对应页面", "用时 = 接口返回里自报的运行时长；没自报或返回已过期 → —", "定时器自身只记「发出请求」≈0.1 秒，不是运行时长"]} />
+          <Help label="定时任务说明" text={["时间 = 新加坡时间，从早 8 点排到次日 7:59；全天多次的排最前", "log = 接口实际返回：HTTP 状态 + 返回内容摘要（报错时显示报错）", "接口返回库内另存 7 天；另存前的旧记录只显示「已发出」", "未启动 = 定时器没能发起调用（多为数据库太忙）；接口失败 = 返回 4xx/5xx、超时或 ok=false", "后台任务（如归因快照）本身跑完与否看对应页面", "用时 = 接口返回里自报的运行时长；没自报 / 没存到返回 → —", "定时器自身只记「发出请求」≈0.1 秒，不是运行时长"]} />
           <Button size="sm" variant="outline" className="ml-auto h-7" onClick={load} disabled={loading} aria-label="刷新">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>

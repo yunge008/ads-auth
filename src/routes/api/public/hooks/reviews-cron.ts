@@ -80,7 +80,7 @@ export const Route = createFileRoute("/api/public/hooks/reviews-cron")({
           }
         }
         if (problems.length) await postFeishu("评论查看：每晚同步需处理", problems.slice(0, 30));
-        return jsonRes({ ok: problems.length === 0, rounds, finished: !!last.finished, pending: last.pending ?? [], backfill_pending: last.backfill_pending ?? [], alerts: alerts.length, problems });
+        return jsonRes({ ok: problems.length === 0, elapsed_ms: Date.now() - started, rounds, finished: !!last.finished, pending: last.pending ?? [], backfill_pending: last.backfill_pending ?? [], alerts: alerts.length, problems });
       },
     },
   },
