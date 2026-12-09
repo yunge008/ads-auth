@@ -518,7 +518,7 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
   ],
   vid: [
     ["封面", null, false, "52px", undefined, true],
-    ["素材 VID", null, false, "11.5%"],
+    ["素材 VID", null, false, "11.5%", "下行 = GMV Max 素材投放状态 · 每小时同步"],
     ["站点", null, false, "4.5%"],
     ["达人", "handle", false, "15%"],
     ["SKU/PID", null, false, "12%", SKU_TIP],
@@ -534,6 +534,33 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
 /** TikTok 官方嵌入播放器（视频直链过期或打不开时用） */
 const playerUrl = (vid: string) =>
   `https://www.tiktok.com/player/v1/${vid}?autoplay=1&music_info=0&description=1`;
+/** GMV Max 素材投放状态 creative_delivery_status（1209.597） */
+const DELIVERY: Record<string, [string, string]> = {
+  DELIVERING: ["投放中", "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"],
+  LEARNING: ["学习中", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
+  IN_QUEUE: ["排队中", "bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-300"],
+  AUTHORIZATION_NEEDED: [
+    "需授权",
+    "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
+  ],
+  NOT_DELIVERING: ["未投放", "bg-muted text-muted-foreground"],
+  NOT_ACTIVE: ["未启用", "bg-muted text-muted-foreground"],
+  EXCLUDED: ["已排除", "bg-muted text-muted-foreground"],
+  UNAVAILABLE: ["不可用", "bg-muted text-muted-foreground"],
+  REJECTED: ["已拒绝", "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"],
+};
+const DeliveryTag = ({ s }: { s?: string }) => {
+  if (!s) return <small className="h-[17px]" />;
+  const [t, c] = DELIVERY[s.toUpperCase()] ?? [s, "bg-muted text-muted-foreground"];
+  return (
+    <small
+      aria-label={`投放状态：${t}`}
+      className={`w-fit rounded px-1 text-[11px] leading-[17px] ${c}`}
+    >
+      {t}
+    </small>
+  );
+};
 /** 封面 / 视频直链约 6 小时过期：页面内缓存 5 小时 */
 const MEDIA_TTL = 5 * 3600_000;
 
@@ -545,7 +572,8 @@ function CreatorOrdersPage() {
   const [media, setMedia] = React.useState<{
     v: Record<string, [string | null, string | null, number]>;
     a: Record<string, string | null>;
-  }>({ v: {}, a: {} });
+    s: Record<string, string>;
+  }>({ v: {}, a: {}, s: {} });
   const [broken, setBroken] = React.useState<Set<string>>(new Set());
   const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
   const [playFailed, setPlayFailed] = React.useState(false);
@@ -1101,7 +1129,16 @@ function CreatorOrdersPage() {
         tr(
           [
             cover(r),
-            vidCell(r, false, false),
+            <span className="inline-flex min-w-0 flex-col leading-tight select-text">
+              <span className="truncate font-mono text-[12.5px]">
+                {r.vid === "-1" ? "" : r.vid}
+              </span>
+              {r.vid === "-1" ? (
+                <span className="text-muted-foreground">商品卡</span>
+              ) : (
+                <DeliveryTag s={media.s[r.vid]} />
+              )}
+            </span>,
             r.site,
             who(r, true),
             skuCell(r),
@@ -1232,7 +1269,11 @@ function CreatorOrdersPage() {
     if (!vids.length && !cre.length) return;
     vids.forEach(([, v]) => pend.add(`v:${v}`));
     cre.forEach(([c, h]) => pend.add(`a:${c}|${h}`));
-    api<{ v: Record<string, [string | null, string | null]>; a: Record<string, string | null> }>({
+    api<{
+      v: Record<string, [string | null, string | null]>;
+      a: Record<string, string | null>;
+      s?: Record<string, string>;
+    }>({
       action: "media",
       vids,
       creators: cre,
@@ -1247,6 +1288,7 @@ function CreatorOrdersPage() {
             ),
           },
           a: { ...m.a, ...r.a },
+          s: { ...m.s, ...(r.s ?? {}) },
         }));
       })
       .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
@@ -1762,6 +1804,12 @@ function CreatorOrdersPage() {
                   </td>
                   <td>每晚</td>
                   <td>用户名优先，无用户名才比昵称；接口标官号的也算官号</td>
+                </tr>
+                <tr>
+                  <td>素材投放状态</td>
+                  <td>GMV Max 报表 creative_delivery_status（同一 VID 多组时取花费最大的组）</td>
+                  <td>每小时</td>
+                  <td>后台的 Performing / Outstanding 档位接口没有</td>
                 </tr>
                 <tr>
                   <td>SKU</td>

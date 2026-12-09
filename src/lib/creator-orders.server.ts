@@ -203,6 +203,7 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
     }
   >();
   let currency = "";
+  const status = new Map<string, [string, number]>();
   const bySpu = new Map<string, Set<string>>();
   for (const p of pairs) (bySpu.get(p.spu) ?? bySpu.set(p.spu, new Set()).get(p.spu)!).add(p.cid);
   for (const spus of chunk([...bySpu.keys()], 20)) {
@@ -220,7 +221,8 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
               day,
               ["campaign_id", "item_group_id", "item_id"],
               { campaign_ids: cb, item_group_ids: part },
-              MONEY,
+              // 素材投放状态（1209.597）：接口判无效时 fetchReport 自动去掉该指标重试，不影响金额
+              [...MONEY, "creative_delivery_status"],
               ttGet,
             )),
           );
@@ -233,6 +235,12 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
         const vid = String(d.item_id ?? "");
         const spu = String(d.item_group_id ?? "");
         if (!vid || !spu) continue;
+        // 投放状态按 VID 记花费最大那行的（同一 VID 在多个组 / 商品时）
+        if (m.creative_delivery_status && /^\d+$/.test(vid)) {
+          const st = status.get(vid);
+          if (!st || cents(m.cost) > st[1])
+            status.set(vid, [String(m.creative_delivery_status), cents(m.cost)]);
+        }
         const k = `${vid}|${spu}`;
         const x = out.get(k) ?? {
           vid,
@@ -260,7 +268,11 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
       }
     }
   }
-  return { rows: [...out.values()].filter((x) => x.cost || x.gmv || x.orders), currency };
+  return {
+    rows: [...out.values()].filter((x) => x.cost || x.gmv || x.orders),
+    currency,
+    status,
+  };
 }
 
 /** 按 advertiser_id 顺序逐户同步；到 deadline 返回 next（下一户的序号），调用方从 next 续跑；全部完成 next=null。 */
@@ -407,9 +419,9 @@ export async function syncAll(
         if (!ctx) throw new Error(lastErr || "全部授权连接均无权限");
         campCache.set(adv.advertiser_id, ctx);
       }
-      const { rows, currency } = ctx.campaigns.length
+      const { rows, currency, status } = ctx.campaigns.length
         ? await fetchAdvDay(ctx.token, adv, day, ctx.campaigns)
-        : { rows: [], currency: "" };
+        : { rows: [], currency: "", status: new Map<string, [string, number]>() };
       if (currency) state.currency = currency;
       const { error: de } = await db
         .from("co_daily")
@@ -438,6 +450,22 @@ export async function syncAll(
             .from("co_daily")
             .insert(recs.map(({ campaign_id: _c, ...r }) => r)));
         if (ie) throw new Error(ie.message);
+      }
+      // 素材投放状态（1209.597）：当前状态，后同步的覆盖先同步的；表未建（migration 20261209210000）时跳过
+      if (!opts.backfill && status.size) {
+        const now = new Date().toISOString();
+        for (const part of chunk([...status.entries()], 1000)) {
+          const { error: se } = await db.from("co_vid_status").upsert(
+            part.map(([vid, [st]]) => ({
+              advertiser_id: adv.advertiser_id,
+              vid,
+              status: st,
+              updated_at: now,
+            })),
+            { onConflict: "advertiser_id,vid" },
+          );
+          if (se) break;
+        }
       }
       state.last_ok_at = new Date().toISOString();
       state.last_rows = rows.length;
@@ -1309,6 +1337,7 @@ export async function fetchMedia(
 ) {
   const shops = await shopsByCountry(db);
   const v: Record<string, [string | null, string | null]> = {};
+  const st: Record<string, string> = {};
   const a: Record<string, string | null> = {};
   const byC = new Map<string, string[]>();
   for (const [c, id] of vids)
@@ -1340,6 +1369,18 @@ export async function fetchMedia(
       }
     }),
   );
+
+  // 投放状态：同一 VID 多个户时取最近更新的
+  const allVids = [...new Set(vids.map(([, id]) => id).filter((id) => /^\d{6,25}$/.test(id)))];
+  for (const part of chunk(allVids, 300)) {
+    const { data, error } = await db
+      .from("co_vid_status")
+      .select("vid::text,status,updated_at")
+      .in("vid", part)
+      .order("updated_at", { ascending: true });
+    if (error) break;
+    for (const r of (data ?? []) as { vid: string; status: string }[]) st[String(r.vid)] = r.status;
+  }
 
   // 头像：先找 open_id
   const want = new Map<string, { c: string; h: string }>();
@@ -1432,5 +1473,5 @@ export async function fetchMedia(
       // 有 open_id 但到时限没查完：不返回，页面下次再要
     }
   }
-  return { v, a };
+  return { v, a, s: st };
 }
