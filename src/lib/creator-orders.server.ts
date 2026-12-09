@@ -234,7 +234,17 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
         const spu = String(d.item_group_id ?? "");
         if (!vid || !spu) continue;
         const k = `${vid}|${spu}`;
-        const x = out.get(k) ?? { vid, spu, cost: 0, gmv: 0, orders: 0, imps: 0, clicks: 0, cid: "", cidCost: -1 };
+        const x = out.get(k) ?? {
+          vid,
+          spu,
+          cost: 0,
+          gmv: 0,
+          orders: 0,
+          imps: 0,
+          clicks: 0,
+          cid: "",
+          cidCost: -1,
+        };
         // 同一 素材×商品 落在多个组时，记花费最大的那个组（1203.474）
         const c0 = cents(m.cost);
         if (c0 > x.cidCost) {
@@ -256,7 +266,14 @@ async function fetchAdvDay(token: string, adv: Adv, day: string, campaignIds: st
 /** 按 advertiser_id 顺序逐户同步；到 deadline 返回 next（下一户的序号），调用方从 next 续跑；全部完成 next=null。 */
 export async function syncAll(
   db: SupabaseClient,
-  opts: { days?: string[]; deadline: number; only?: string[]; start?: number; skipAt?: number; backfill?: boolean },
+  opts: {
+    days?: string[];
+    deadline: number;
+    only?: string[];
+    start?: number;
+    skipAt?: number;
+    backfill?: boolean;
+  },
 ) {
   // 最小步 = 广告户 × 天（大户单日数据量大，整户跑可能超过单次请求时长）；cursor = 步序号
   // 只查「当天启用」的广告户（负责人 2026-11-27）：co_adv_active 记 广告户 × 新加坡日期。
@@ -301,21 +318,41 @@ export async function syncAll(
   // 监控规则改读 co_daily（1203.479）：监控站点的户按「广告户时区的今天」每小时也要刷
   // （如 MX 比新加坡晚 14 小时，新加坡上午时 MX 的今天 = 新加坡昨天，原本只每 6 小时刷一次）
   if (!opts.backfill && !opts.only) {
-    const { data: gs } = await db.from("gmm_settings").select("countries").eq("id", 1).maybeSingle();
+    const { data: gs } = await db
+      .from("gmm_settings")
+      .select("countries")
+      .eq("id", 1)
+      .maybeSingle();
     const mc = new Set(((gs?.countries as string[] | null) ?? []).map(String));
     if (mc.size) {
       const { data: tzs } = await db.from("gmm_adv").select("advertiser_id::text,timezone");
-      const tzOf = new Map(((tzs ?? []) as { advertiser_id: string; timezone: string | null }[]).map((r) => [r.advertiser_id, r.timezone]));
+      const tzOf = new Map(
+        ((tzs ?? []) as { advertiser_id: string; timezone: string | null }[]).map((r) => [
+          r.advertiser_id,
+          r.timezone,
+        ]),
+      );
       for (const adv of advs) {
         const tz = tzOf.get(adv.advertiser_id);
-        if (!mc.has(adv.country) || !tz || !all.find((a) => a.advertiser_id === adv.advertiser_id)?.active) continue;
+        if (
+          !mc.has(adv.country) ||
+          !tz ||
+          !all.find((a) => a.advertiser_id === adv.advertiser_id)?.active
+        )
+          continue;
         let local = "";
         try {
-          local = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+          local = new Intl.DateTimeFormat("en-CA", {
+            timeZone: tz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(new Date());
         } catch {
           continue;
         }
-        if (!units.some((u) => u.adv.advertiser_id === adv.advertiser_id && u.day === local)) units.push({ adv, day: local });
+        if (!units.some((u) => u.adv.advertiser_id === adv.advertiser_id && u.day === local))
+          units.push({ adv, day: local });
       }
     }
   }
@@ -397,7 +434,9 @@ export async function syncAll(
         let { error: ie } = await db.from("co_daily").insert(recs);
         // migration 20261203140000 未执行（无 campaign_id 列）→ 不带组 id 再写一次
         if (ie && /campaign_id/i.test(ie.message))
-          ({ error: ie } = await db.from("co_daily").insert(recs.map(({ campaign_id: _c, ...r }) => r)));
+          ({ error: ie } = await db
+            .from("co_daily")
+            .insert(recs.map(({ campaign_id: _c, ...r }) => r)));
         if (ie) throw new Error(ie.message);
       }
       state.last_ok_at = new Date().toISOString();
@@ -514,6 +553,16 @@ export async function shopsByCountry(db: SupabaseClient): Promise<Map<string, Sh
   return out;
 }
 
+/** co_vid 写入：open_id 列（migration 20261209200000）未建时去掉该字段重试，不影响补名 */
+async function upsertVids(db: SupabaseClient, up: Record<string, unknown>[]) {
+  const { error } = await db.from("co_vid").upsert(up, { onConflict: "vid" });
+  if (error && /open_id/.test(error.message))
+    await db.from("co_vid").upsert(
+      up.map(({ open_id: _o, ...x }) => x),
+      { onConflict: "vid" },
+    );
+}
+
 /** 补达人名：①视频列表（昨天，按 GMV 倒序到 0 为止，最多 5 页）给用户名 + 昵称 + 账号类型；②仍缺用户名的 VID 用 batch_performance 补用户名。 */
 /** 按站点顺序补名；到 deadline 返回 next（下一个站点序号），全部完成 next=null。 */
 export async function enrichNames(db: SupabaseClient, deadline: number, start = 0) {
@@ -598,10 +647,11 @@ export async function enrichNames(db: SupabaseClient, deadline: number, start = 
             nickname: (c.nick_name ?? null) as string | null,
             author_type: (c.author_type ?? null) as string | null,
             posted_local: (v.video_post_time ?? null) as string | null,
+            open_id: (c.open_id ?? c.creator_id ?? null) as string | null,
             checked_at: new Date().toISOString(),
           };
         });
-        if (up.length) await db.from("co_vid").upsert(up, { onConflict: "vid" });
+        if (up.length) await upsertVids(db, up);
         filled += up.filter((x) => vidSet.has(x.vid)).length;
         token = r.data?.next_page_token ?? "";
         if (
@@ -749,7 +799,9 @@ function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
 /** 页面「各广告户同步」：co_state + 今天（新加坡）是否启用（co_adv_active），投放中的户排前、行数取最近有数据日 */
 async function loadStates(db: SupabaseClient) {
   const [{ data, error }, { data: act }, { data: staff }] = await Promise.all([
-    db.from("co_state").select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
+    db
+      .from("co_state")
+      .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
     db.from("co_adv_active").select("advertiser_id::text").eq("d", sgDate(0)),
     db.from("staff_sheets").select("name,role"),
   ]);
@@ -1234,4 +1286,151 @@ async function queryRangeLegacy(
     states: states ?? [],
     roles,
   };
+}
+
+// ───────────────────────── 封面 / 视频 / 头像（1209.595） ─────────────────────────
+/** 签名地址的过期时间：x-expires=秒 */
+function urlExpiry(u: string): string | null {
+  const m = /[?&]x-expires=(\d{9,11})/.exec(u);
+  return m ? new Date(Number(m[1]) * 1000).toISOString() : null;
+}
+
+/**
+ * 页面当前显示的素材封面 / 视频直链 + 达人头像。
+ * - 封面、视频：Shop `batch_performance`（每站点每 100 个 VID 1 次）；地址约 6 小时过期，不落库，页面内存缓存。
+ * - 头像：co_vid.open_id（视频列表补名时写入）→ co_avatar 缓存 → 缺的查达人资料 `marketplace_creators/{open_id}`（并发 4，到 deadline 停）。
+ *   没有 open_id 的达人返回 null（页面显示首字母）。
+ */
+export async function fetchMedia(
+  db: SupabaseClient,
+  vids: [string, string][],
+  creators: [string, string][],
+  deadline: number,
+) {
+  const shops = await shopsByCountry(db);
+  const v: Record<string, [string | null, string | null]> = {};
+  const a: Record<string, string | null> = {};
+  const byC = new Map<string, string[]>();
+  for (const [c, id] of vids)
+    if (/^\d{6,25}$/.test(id)) (byC.get(c) ?? byC.set(c, []).get(c)!).push(id);
+  const today = sgDate(0);
+  await Promise.all(
+    [...byC.entries()].map(async ([c, ids]) => {
+      const shop = shops.get(c);
+      if (!shop) return;
+      for (const part of chunk([...new Set(ids)], 100)) {
+        if (Date.now() > deadline) return;
+        const r = await ttsGet<{
+          videos?: { video_id?: string; video?: Record<string, unknown> }[];
+        }>(shop, "/analytics/202609/shop_videos/batch_performance", {
+          video_ids: part.join(","),
+          start_date_ge: sgDate(-59),
+          end_date_lt: today,
+          currency: "LOCAL",
+        });
+        for (const x of r.data?.videos ?? []) {
+          const vv = x.video ?? {};
+          const id = String(x.video_id ?? vv.id ?? "");
+          if (id)
+            v[id] = [
+              (vv.thumbnail_url as string | undefined) ?? null,
+              (vv.play_url as string | undefined) ?? null,
+            ];
+        }
+      }
+    }),
+  );
+
+  // 头像：先找 open_id
+  const want = new Map<string, { c: string; h: string }>();
+  for (const [c, h] of creators) if (h) want.set(`${c}|${h}`, { c, h });
+  if (want.size) {
+    const openOf = new Map<string, string>(); // c|h → open_id
+    const handles = [...new Set([...want.values()].map((x) => x.h))];
+    for (const part of chunk(handles, 200)) {
+      const { data, error } = await db
+        .from("co_vid")
+        .select("country,handle,open_id")
+        .in("handle", part)
+        .not("open_id", "is", null);
+      if (error) break; // open_id 列未建：不给头像
+      for (const r of (data ?? []) as { country: string; handle: string; open_id: string }[])
+        openOf.set(`${r.country}|${r.handle}`, r.open_id);
+    }
+    const cache = new Map<string, string | null>(); // c|open_id → url
+    const pairs = [...want.keys()].filter((k) => openOf.has(k));
+    const ids = [...new Set(pairs.map((k) => openOf.get(k)!))];
+    for (const part of chunk(ids, 200)) {
+      const { data, error } = await db
+        .from("co_avatar")
+        .select("country,open_id,url,expires_at")
+        .in("open_id", part)
+        .gt("expires_at", new Date(Date.now() + 3600_000).toISOString());
+      if (error) break;
+      for (const r of (data ?? []) as { country: string; open_id: string; url: string | null }[])
+        cache.set(`${r.country}|${r.open_id}`, r.url);
+    }
+    const todo = [
+      ...new Set(
+        pairs.map((k) => `${want.get(k)!.c}|${openOf.get(k)!}`).filter((ck) => !cache.has(ck)),
+      ),
+    ];
+    const save: {
+      country: string;
+      open_id: string;
+      url: string | null;
+      expires_at: string;
+      checked_at: string;
+    }[] = [];
+    let i = 0;
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        while (i < todo.length && Date.now() < deadline) {
+          const ck = todo[i++];
+          const [c, oid] = [ck.slice(0, ck.indexOf("|")), ck.slice(ck.indexOf("|") + 1)];
+          const shop = shops.get(c);
+          if (!shop) {
+            cache.set(ck, null);
+            continue;
+          }
+          const r = await ttsGet<{ creator?: { avatar?: { url?: string } } }>(
+            shop,
+            `/affiliate_seller/202608/marketplace_creators/${encodeURIComponent(oid)}`,
+            {},
+          );
+          const url = r.data?.creator?.avatar?.url ?? null;
+          if (r.code !== 0 && r.code !== null && !url) {
+            // 查不到（达人注销 / open_id 失效）：记 1 天空值，避免每次打开页面重查
+            save.push({
+              country: c,
+              open_id: oid,
+              url: null,
+              expires_at: new Date(Date.now() + 86400_000).toISOString(),
+              checked_at: new Date().toISOString(),
+            });
+            cache.set(ck, null);
+            continue;
+          }
+          if (!url) continue;
+          cache.set(ck, url);
+          save.push({
+            country: c,
+            open_id: oid,
+            url,
+            expires_at: urlExpiry(url) ?? new Date(Date.now() + 86400_000).toISOString(),
+            checked_at: new Date().toISOString(),
+          });
+        }
+      }),
+    );
+    if (save.length) await db.from("co_avatar").upsert(save, { onConflict: "country,open_id" });
+    for (const k of want.keys()) {
+      const oid = openOf.get(k);
+      if (!oid)
+        a[k] = null; // 没有 open_id：页面显示首字母
+      else if (cache.has(`${want.get(k)!.c}|${oid}`)) a[k] = cache.get(`${want.get(k)!.c}|${oid}`)!;
+      // 有 open_id 但到时限没查完：不返回，页面下次再要
+    }
+  }
+  return { v, a };
 }

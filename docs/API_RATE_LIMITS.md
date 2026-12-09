@@ -86,7 +86,7 @@
 | `/analytics/202509/shop_products/{x}/performance` | 评论查看 `reviews` | 每晚北京 00:35/01:35/02:35 + 手动「同步」 | 每商品 1 次（+180 天回补分段）；✅ 2026-11-27 实测 PH 734 次、TH 635 次无报错 | ≈2.8 次/秒（高于 Analytics 参考 0.2–1）⚠️ 目前未触发限流 |
 | `/analytics/202605/shop_products/performance` | `reviews` | 同上 | 每店数页 | 低 |
 | `/analytics/202605/shop_videos/performance` | 达人出单补名、`gmv-max-material` | 每 5 分钟（仅缺名时） | 每站点 ≤5 页 | **无间隔**，单店 ≤约 1–2 次/秒 ⚠️ |
-| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
+| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名 + 页面封面/视频（`media`，打开/翻页时每站点每 100 个 VID 1 次，封面 6 小时过期、页面缓存 5 小时，1209.595）、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
 | `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低 |
 | `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版） |
 | `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测） | 手动 | 每店 ≤20 页×20 | 低 |
@@ -102,7 +102,7 @@
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
 | `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
 | `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动 | 每页 | 低 |
-| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export` | 手动 | 每达人 1 次 | ≈2.8/s |
+| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒 | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing` | 手动/定时 | 每页 | ≈2.8/s |
 | `/product/202309/products/{x}` | `tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |

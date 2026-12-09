@@ -2,7 +2,8 @@ import * as React from "react";
 import { bySiteOrder } from "@/lib/sites";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
@@ -491,11 +492,10 @@ function Spark({ daily, hot }: { daily: { o: number }[]; hot: boolean }) {
   );
 }
 
-const COLS: [string, string | null, boolean, string, string?][] = [
-  ["达人", "handle", false, "15%"],
-  ["站点", null, false, "4.5%"],
-  ["素材 VID", null, false, "13%"],
-  ["SKU/PID", null, false, "12%", "主 SKU：商品对应货号 AR / NE + 3–4 位数字；下行为 PID"],
+/** 列：名称、排序键、是否数字列、宽度、「?」说明、只给读屏（头像 / 封面列不显示表头文字） */
+type Col = [string, string | null, boolean, string, string?, boolean?];
+const SKU_TIP = "主 SKU：商品对应货号 AR / NE + 3–4 位数字；下行为 PID";
+const MET_COLS: Col[] = [
   ["归属", null, false, "6.5%"],
   ["订单", "o", true, "5%"],
   ["GMV (USD)", "g", true, "7%"],
@@ -507,10 +507,49 @@ const COLS: [string, string | null, boolean, string, string?][] = [
   ["CPA", "cpa", true, "4.5%", "花费 ÷ 订单"],
   ["走势", null, true, "6%"],
 ];
+// 各维度左侧列（1209.595 负责人：达人表加头像列；素材表 = 封面 / VID / 站点 / 达人 / SKU；SKU 表 = SKU→PID→达人→VID）
+const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
+  creator: [
+    ["头像", null, false, "44px", undefined, true],
+    ["达人", "handle", false, "14%"],
+    ["站点", null, false, "4.5%"],
+    ["素材 VID", null, false, "14%"],
+    ["SKU/PID", null, false, "12%", SKU_TIP],
+  ],
+  vid: [
+    ["封面", null, false, "52px", undefined, true],
+    ["素材 VID", null, false, "11.5%"],
+    ["站点", null, false, "4.5%"],
+    ["达人", "handle", false, "15%"],
+    ["SKU/PID", null, false, "12%", SKU_TIP],
+  ],
+  sku: [
+    ["SKU/PID", "sku", false, "16%", SKU_TIP],
+    ["站点", null, false, "4.5%"],
+    ["达人", null, false, "15%"],
+    ["素材 VID", null, false, "14%"],
+  ],
+};
+
+/** TikTok 官方嵌入播放器（视频直链过期或打不开时用） */
+const playerUrl = (vid: string) =>
+  `https://www.tiktok.com/player/v1/${vid}?autoplay=1&music_info=0&description=1`;
+/** 封面 / 视频直链约 6 小时过期：页面内缓存 5 小时 */
+const MEDIA_TTL = 5 * 3600_000;
 
 function CreatorOrdersPage() {
   const [tab, setTab] = React.useState<"data" | "set" | "help">("data");
   const [dim, setDim] = React.useState<"creator" | "vid" | "sku">("creator");
+  const COLS = [...LEAD[dim], ...MET_COLS];
+  // 封面 / 视频直链（[封面, 直链, 取到时间]）与头像（站点|用户名 → 地址；null = 取不到，显示首字母）
+  const [media, setMedia] = React.useState<{
+    v: Record<string, [string | null, string | null, number]>;
+    a: Record<string, string | null>;
+  }>({ v: {}, a: {} });
+  const [broken, setBroken] = React.useState<Set<string>>(new Set());
+  const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
+  const [playFailed, setPlayFailed] = React.useState(false);
+  const mediaPending = React.useRef<Set<string>>(new Set());
   const [span, setSpan] = React.useState("7");
   const [sites, setSites] = React.useState<Set<string> | null>(null);
   // 账号类型 / 归属同事：多选（负责人 2026-12-03），空 = 全部；账号存显示名，过滤时换成代码
@@ -674,12 +713,14 @@ function CreatorOrdersPage() {
         ? crG
         : dim === "vid"
           ? vidSkuG
-          : by(rows, (r) => `${r.site}|${r.spu}`, days);
+          : by(rows, (r) => `${r.site}|${r.sku || `pid:${r.spu}`}`, days);
     const k = sort.k;
     const val = (g: Group): string | number =>
       k === "handle"
-        ? (g.rows[0].handle ?? "")
-        : ((g as unknown as Record<string, number | null>)[k] ?? -1);
+        ? (g.rows[0].nick || g.rows[0].handle || "").toLowerCase()
+        : k === "sku"
+          ? g.rows[0].sku || g.rows[0].spu
+          : ((g as unknown as Record<string, number | null>)[k] ?? -1);
     return [...gs].sort((a, b) => {
       const va = val(a),
         vb = val(b);
@@ -760,34 +801,116 @@ function CreatorOrdersPage() {
       <span className="text-amber-600">未归属</span>
     );
   };
-  const who = (r: Row) =>
-    r.acct === "card" ? (
-      <span className="text-muted-foreground">商品卡</span>
+  // 页面显示到的 VID / 达人，渲染后统一去取封面与头像
+  const needV: [string, string][] = [];
+  const needA: [string, string][] = [];
+  const avatar = (r: Row) => {
+    const name = r.nick || r.handle || "";
+    if (r.acct === "card" || !r.handle)
+      return <span aria-hidden className="h-7 w-7 shrink-0 rounded-full bg-muted" />;
+    const k = `${r.site}|${r.handle}`;
+    const url = media.a[k];
+    if (url === undefined) needA.push([r.site, r.handle]);
+    return url && !broken.has(url) ? (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken((b) => new Set(b).add(url))}
+        className="h-7 w-7 shrink-0 rounded-full bg-muted object-cover"
+      />
     ) : (
-      <span className="inline-flex min-w-0 flex-col leading-tight select-text">
-        <span className="truncate">
-          {r.handle ?? <span className="text-amber-600">未识别</span>}
-          <Tag a={r.acct} />
-        </span>
-        <small className="truncate text-[11.5px] text-muted-foreground">{r.nick ?? ""}</small>
+      <span
+        aria-hidden
+        className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-muted text-xs text-muted-foreground"
+      >
+        {[...name][0]?.toUpperCase() ?? ""}
       </span>
     );
-  const vidCell = (r: Row) =>
-    r.vid === "-1" ? (
-      <span className="text-muted-foreground">商品卡</span>
+  };
+  const cover = (r: Row) => {
+    if (r.vid === "-1")
+      return <span aria-hidden className="block h-9 w-[27px] shrink-0 rounded bg-muted" />;
+    const m = media.v[r.vid];
+    if (!m || Date.now() - m[2] > MEDIA_TTL) needV.push([r.site, r.vid]);
+    const thumb = m?.[0];
+    return (
+      <button
+        type="button"
+        aria-label={`预览视频 ${r.vid}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setPreview({ vid: r.vid, play: m && Date.now() - m[2] < MEDIA_TTL ? m[1] : null });
+          setPlayFailed(false);
+        }}
+        className="group relative block h-9 w-[27px] shrink-0 overflow-hidden rounded bg-muted ring-primary hover:ring-2 focus-visible:ring-2"
+      >
+        {thumb && !broken.has(thumb) ? (
+          <img
+            src={thumb}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setBroken((b) => new Set(b).add(thumb))}
+            className="h-full w-full object-cover"
+          />
+        ) : null}
+        <Play
+          aria-hidden
+          className="absolute inset-0 m-auto h-3 w-3 fill-white text-white opacity-80 drop-shadow"
+        />
+      </button>
+    );
+  };
+  // 达人：主行昵称、副行用户名（1209.595 负责人，**变更**：原主行用户名）；无昵称时主行用户名
+  const who = (r: Row, withAvatar = false) =>
+    r.acct === "card" ? (
+      <span className="inline-flex min-w-0 items-center gap-2">
+        {withAvatar && avatar(r)}
+        <span className="text-muted-foreground">商品卡</span>
+      </span>
     ) : (
-      <span className="inline-flex min-w-0 flex-col leading-tight select-text">
-        <span className="truncate font-mono text-[12.5px]">{r.vid}</span>
-        <small
-          className="truncate text-[11.5px] text-muted-foreground"
-          title={r.pname ?? undefined}
-        >
-          <ListingTitle title={r.pname} />
-        </small>
+      <span className="inline-flex min-w-0 items-center gap-2">
+        {withAvatar && avatar(r)}
+        <span className="inline-flex min-w-0 flex-col leading-tight select-text">
+          <span className="truncate">
+            {r.nick || r.handle || <span className="text-amber-600">未识别</span>}
+            <Tag a={r.acct} />
+          </span>
+          <small className="truncate text-[11.5px] text-muted-foreground">
+            {r.nick ? (r.handle ?? "") : ""}
+          </small>
+        </span>
+      </span>
+    );
+  const vidCell = (r: Row, withCover = true, withTitle = true) =>
+    r.vid === "-1" ? (
+      <span className="inline-flex min-w-0 items-center gap-2">
+        {withCover && cover(r)}
+        <span className="text-muted-foreground">商品卡</span>
+      </span>
+    ) : (
+      <span className="inline-flex min-w-0 items-center gap-2">
+        {withCover && cover(r)}
+        <span className="inline-flex min-w-0 flex-col leading-tight select-text">
+          <span className="truncate font-mono text-[12.5px]">{r.vid}</span>
+          {withTitle && (
+            <small
+              className="truncate text-[11.5px] text-muted-foreground"
+              title={r.pname ?? undefined}
+            >
+              <ListingTitle title={r.pname} />
+            </small>
+          )}
+        </span>
       </span>
     );
   const skuCell = (r: Row) => (
-    <span className="inline-flex min-w-0 flex-col leading-tight select-text">
+    <span
+      className="inline-flex min-w-0 flex-col leading-tight select-text"
+      title={r.pname ?? undefined}
+    >
       <span className="truncate">{r.sku || <span className="text-muted-foreground">—</span>}</span>
       <small className="truncate font-mono text-[11.5px] text-muted-foreground">{r.spu}</small>
     </span>
@@ -880,23 +1003,30 @@ function CreatorOrdersPage() {
   const CHILD = "co-child bg-muted/50 text-[13px] shadow-[inset_3px_0_0_hsl(var(--primary))]";
 
   const body: React.ReactNode[] = [];
+  const CHILD2 = "co-child bg-muted/70 text-[13px] shadow-[inset_6px_0_0_hsl(var(--primary))]";
+  const CHILD3 = "co-child bg-muted text-[13px] shadow-[inset_9px_0_0_hsl(var(--primary))]";
+  const nCre = (rs: Row[]) => (
+    <span className="text-muted-foreground">{new Set(rs.map(creatorKey)).size} 位</span>
+  );
+  const nVid = (rs: Row[]) => (
+    <span className="text-muted-foreground">{new Set(rs.map((y) => y.vid)).size} 个</span>
+  );
   for (const g of groups.slice(cur * pageSize, (cur + 1) * pageSize)) {
     const r = g.rows[0];
     const isHot =
       dim === "creator" ? hotC.has(g.k) : dim === "vid" ? hotV.has(vidKey(g.rows[0])) : false;
-    const nV = new Set(g.rows.map((x) => x.vid)).size,
-      nC = new Set(g.rows.map(creatorKey)).size;
     const hotCls = isHot ? "shadow-[inset_3px_0_0_#d9480f]" : "";
     if (dim === "creator") {
       body.push(
         tr(
           [
+            avatar(r),
             <span className="flex items-center">
               <Tog k={g.k} />
               {who(r)}
             </span>,
             r.site,
-            <span className="text-muted-foreground">{nV} 个</span>,
+            nVid(g.rows),
             r.acct === "card" ? "" : r.sku || "—",
             ownerCell(g.rows),
             ...metrics(g, isHot),
@@ -918,7 +1048,7 @@ function CreatorOrdersPage() {
         for (const x of ps.slice(0, 10))
           body.push(
             tr(
-              ["", "", "", skuCell(x.rows[0]), ownerCell(x.rows), ...metrics(x, false)],
+              ["", "", "", "", skuCell(x.rows[0]), ownerCell(x.rows), ...metrics(x, false)],
               CHILD,
               `${g.k}/${x.k}`,
             ),
@@ -930,6 +1060,7 @@ function CreatorOrdersPage() {
           body.push(
             tr(
               [
+                "",
                 "",
                 "",
                 "",
@@ -953,6 +1084,7 @@ function CreatorOrdersPage() {
               [
                 "",
                 "",
+                "",
                 vidCell(x.rows[0]),
                 skuCell(x.rows[0]),
                 ownerCell(x.rows),
@@ -967,22 +1099,39 @@ function CreatorOrdersPage() {
     } else if (dim === "vid") {
       body.push(
         tr(
-          [who(r), r.site, vidCell(r), skuCell(r), ownerCell(g.rows), ...metrics(g, isHot)],
+          [
+            cover(r),
+            vidCell(r, false, false),
+            r.site,
+            who(r, true),
+            skuCell(r),
+            ownerCell(g.rows),
+            ...metrics(g, isHot),
+          ],
           hotCls,
           g.k,
         ),
       );
     } else {
+      // SKU → PID（链接）→ 达人 → VID（1209.595 负责人）：同站点同主 SKU 的链接合并一行
+      const nP = new Set(g.rows.map((y) => y.spu)).size;
       body.push(
         tr(
           [
             <span className="flex items-center">
               <Tog k={g.k} />
-              <span className="text-muted-foreground">{nC} 位</span>
+              <span className="inline-flex min-w-0 flex-col leading-tight select-text">
+                <span className="truncate">
+                  {r.sku || <span className="text-muted-foreground">—</span>}
+                </span>
+                <small className="truncate font-mono text-[11.5px] text-muted-foreground">
+                  {nP > 1 ? `${nP} 个 PID` : r.spu}
+                </small>
+              </span>
             </span>,
             r.site,
-            <span className="text-muted-foreground">{nV} 个</span>,
-            skuCell(r),
+            nCre(g.rows),
+            nVid(g.rows),
             ownerCell(g.rows),
             ...metrics(g, false),
           ],
@@ -990,33 +1139,122 @@ function CreatorOrdersPage() {
           g.k,
         ),
       );
-      if (open.has(g.k)) {
-        const { list, p, n } = subSlice(
-          g.k,
-          by(g.rows, creatorKey, days).sort((a, b) => b.o - a.o),
+      if (!open.has(g.k)) continue;
+      const pl = subSlice(
+        g.k,
+        by(g.rows, (y) => y.spu, days).sort((a, b) => b.o - a.o),
+      );
+      for (const pg of pl.list) {
+        const pk = `${g.k}/${pg.k}`;
+        const pr = pg.rows[0];
+        body.push(
+          tr(
+            [
+              <span className="flex items-center pl-6">
+                <Tog k={pk} />
+                <span
+                  className="inline-flex min-w-0 flex-col leading-tight select-text"
+                  title={pr.pname ?? undefined}
+                >
+                  <span className="truncate font-mono text-[12.5px]">{pr.spu}</span>
+                  <small className="truncate text-[11.5px] text-muted-foreground">
+                    <ListingTitle title={pr.pname} />
+                  </small>
+                </span>
+              </span>,
+              "",
+              nCre(pg.rows),
+              nVid(pg.rows),
+              ownerCell(pg.rows),
+              ...metrics(pg, false),
+            ],
+            CHILD,
+            pk,
+          ),
         );
-        for (const x of list)
+        if (!open.has(pk)) continue;
+        const cl = subSlice(
+          pk,
+          by(pg.rows, creatorKey, days).sort((a, b) => b.o - a.o),
+        );
+        for (const cg of cl.list) {
+          const ck = `${pk}/${cg.k}`;
           body.push(
             tr(
               [
-                <span className="pl-8">{who(x.rows[0])}</span>,
                 "",
-                <span className="text-muted-foreground">
-                  {new Set(x.rows.map((y) => y.vid)).size} 个
+                "",
+                <span className="flex items-center">
+                  <Tog k={ck} />
+                  {who(cg.rows[0], true)}
                 </span>,
-                "",
-                ownerCell(x.rows),
-                ...metrics(x, false),
+                nVid(cg.rows),
+                ownerCell(cg.rows),
+                ...metrics(cg, false),
               ],
-              "co-child bg-muted/50 text-[13px]",
-              `${g.k}/${x.k}`,
+              CHILD2,
+              ck,
             ),
           );
-        body.push(subPager(g.k, p, n));
+          if (!open.has(ck)) continue;
+          const vl = subSlice(
+            ck,
+            by(cg.rows, (y) => y.vid, days).sort((a, b) => b.o - a.o),
+          );
+          for (const vg of vl.list)
+            body.push(
+              tr(
+                [
+                  "",
+                  "",
+                  "",
+                  vidCell(vg.rows[0], true, false),
+                  ownerCell(vg.rows),
+                  ...metrics(vg, false),
+                ],
+                CHILD3,
+                `${ck}/${vg.k}`,
+              ),
+            );
+          body.push(subPager(ck, vl.p, vl.n));
+        }
+        body.push(subPager(pk, cl.p, cl.n));
       }
+      body.push(subPager(g.k, pl.p, pl.n));
     }
   }
-
+  const needKey = JSON.stringify([needV, needA]);
+  React.useEffect(() => {
+    const [nv, na] = JSON.parse(needKey) as [[string, string][], [string, string][]];
+    const pend = mediaPending.current;
+    const vids = nv.filter(([, v]) => !pend.has(`v:${v}`)).slice(0, 300);
+    const cre = na.filter(([c, h]) => !pend.has(`a:${c}|${h}`)).slice(0, 100);
+    if (!vids.length && !cre.length) return;
+    vids.forEach(([, v]) => pend.add(`v:${v}`));
+    cre.forEach(([c, h]) => pend.add(`a:${c}|${h}`));
+    api<{ v: Record<string, [string | null, string | null]>; a: Record<string, string | null> }>({
+      action: "media",
+      vids,
+      creators: cre,
+    })
+      .then((r) => {
+        const now = Date.now();
+        setMedia((m) => ({
+          v: {
+            ...m.v,
+            ...Object.fromEntries(
+              vids.map(([, id]) => [id, [r.v[id]?.[0] ?? null, r.v[id]?.[1] ?? null, now]]),
+            ),
+          },
+          a: { ...m.a, ...r.a },
+        }));
+      })
+      .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
+      .finally(() => {
+        vids.forEach(([, v]) => pend.delete(`v:${v}`));
+        cre.forEach(([c, h]) => pend.delete(`a:${c}|${h}`));
+      });
+  }, [needKey]);
   const kpi = (k: MetKey, val: string) => {
     const sel = multi && pick.includes(k),
       color = pick[0] === k ? C1 : C2;
@@ -1238,9 +1476,10 @@ function CreatorOrdersPage() {
                     </colgroup>
                     <thead ref={theadRef}>
                       <tr>
-                        {COLS.map(([n, k, num, , tip]) => (
+                        {COLS.map(([n, k, num, , tip, sr]) => (
                           <th
                             key={n}
+                            aria-label={sr ? n : undefined}
                             className={`border-b px-2.5 py-2 text-xs font-medium text-muted-foreground ${num ? "text-right" : "text-left"} ${k ? "cursor-pointer hover:text-foreground" : ""}`}
                             onClick={
                               k
@@ -1248,7 +1487,7 @@ function CreatorOrdersPage() {
                                 : undefined
                             }
                           >
-                            {n}
+                            {sr ? <span className="sr-only">{n}</span> : n}
                             {tip && <Help text={tip} />}
                             {sort.k === k ? (sort.dir < 0 ? " ↓" : " ↑") : ""}
                           </th>
@@ -1566,6 +1805,44 @@ function CreatorOrdersPage() {
           </div>
         )}
       </div>
+      <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
+        <DialogContent className="w-auto max-w-[min(92vw,420px)] gap-2 p-3">
+          <DialogTitle className="flex items-center gap-2 pr-6 font-mono text-sm font-normal">
+            {preview?.vid}
+            <a
+              href={preview ? `https://www.tiktok.com/@_/video/${preview.vid}` : undefined}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="在 TikTok 打开"
+              title="在 TikTok 打开"
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </DialogTitle>
+          {preview &&
+            (preview.play && !playFailed ? (
+              <video
+                key={preview.play}
+                src={preview.play}
+                controls
+                autoPlay
+                playsInline
+                onError={() => setPlayFailed(true)}
+                className="max-h-[80vh] w-full rounded bg-black"
+              />
+            ) : (
+              <iframe
+                key={preview.vid}
+                src={playerUrl(preview.vid)}
+                title={`视频 ${preview.vid}`}
+                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                allowFullScreen
+                className="h-[min(80vh,700px)] w-[min(88vw,394px)] rounded"
+              />
+            ))}
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }
