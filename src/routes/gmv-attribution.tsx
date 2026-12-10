@@ -351,11 +351,12 @@ function GmvAttributionPage() {
     const main = mainSites[`${pickedRow.s.staff_name}|${pickedRow.s.role}`] ?? (pickedRow.s.role === "EDITOR" ? "ALL" : []);
     const isMain = (c: string) => main === "ALL" || main.includes(c);
     const ent = pickedRow.s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
-    const extra = [...new Set(pickedTrend.flatMap((t) => t.by.filter((x) => x.gmv > 0).map((x) => x.country)))];
+    // 只有消耗没有 GMV 的站点也进浮层（柱子不画），颜色同样接在后面
+    const extra = [...new Set(pickedTrend.flatMap((t) => t.by.filter((x) => x.gmv > 0 || x.cost > 0).map((x) => x.country)))];
     const { order, color } = siteShades(ent, isMain, extra);
     return pickedTrend.map((t) => order
       .map((k) => t.by.find((x) => x.country === k))
-      .filter((x): x is NonNullable<typeof x> => !!x && x.gmv > 0)
+      .filter((x): x is NonNullable<typeof x> => !!x && (x.gmv > 0 || x.cost > 0))
       .map((x) => ({ key: x.country, gmv: x.gmv, cost: x.cost, color: color[x.country] })));
   })();
 
@@ -492,7 +493,7 @@ function GmvAttributionPage() {
             <div className="rounded-lg border px-4 py-2">
               <div className="flex items-center gap-1 text-sm font-medium">
                 {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
-                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "GMV 柱按站点堆叠，颜色 = 上表站点分布（负责站点绿、其他灰）", "悬停色块看该站点 GMV / 消耗 / ROI", "只画有快照的月份"]} />
+                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "GMV 柱按站点堆叠，颜色 = 上表站点分布（负责站点绿、其他灰）", "悬停 / 点按柱子看各站点 GMV、消耗、ROI（按 GMV 降序）", "只画有快照的月份"]} />
                 <div className="ml-auto inline-flex overflow-hidden rounded-md border text-xs font-normal" role="group" aria-label="图表时间范围">
                   {([6, 12, 24] as const).map((n) => (
                     <button key={n} type="button" aria-pressed={chartSpan === n} className={`px-2 py-0.5 ${chartSpan === n ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setChartSpan(n)}>近 {n} 个月</button>

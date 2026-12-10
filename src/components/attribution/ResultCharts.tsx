@@ -85,7 +85,11 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
   const st = (R - L) / Math.max(1, months.length);
   const bw = Math.min(34, st * 0.2);
   const pts: Array<[number, number, number]> = [];
+  const [hov, setHov] = React.useState<number | null>(null);
+  // 悬停浮层：按站点分行，GMV 降序；消耗列跟同一行站点（GMV 与消耗柱共用）
+  const hovRows = hov != null && stacks?.[hov]?.length ? [...stacks[hov]].sort((a, b) => b.gmv - a.gmv || b.cost - a.cost) : null;
   return (
+    <div className="relative">
     <svg viewBox={`0 0 ${W} ${height}`} width="100%" height={height + 4} preserveAspectRatio="xMidYMid meet" role="img" aria-label="月度 GMV、消耗与 ROI">
       <text x={L} y={12} fontSize={11 * fs} className="fill-muted-foreground">
         <tspan fill="#16675a">■</tspan> GMV　<tspan fill="#5b7fd6">■</tspan> 消耗（左轴）　<tspan fill="#c2560f">●</tspan> ROI（右轴 {rlo.toFixed(1)}–{rhi.toFixed(1)}）
@@ -108,21 +112,27 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
         if (rois[i] != null) pts.push([x, ry(rois[i] as number), rois[i] as number]);
         return (
           <g key={m}>
-            {stacks?.[i]?.length ? (() => {
+            {stacks?.[i]?.some((sg) => sg.gmv > 0) ? (() => {
               // 站点段自下而上；段间 1px 背景色描边，相邻同色段也能分开
               let y0 = base;
               return stacks[i].filter((sg) => sg.gmv > 0).map((sg) => {
                 const h = (sg.gmv / gmx) * (base - top);
                 y0 -= h;
-                return <rect key={sg.key} x={x - bw - 2} y={y0} width={bw} height={h} fill={sg.color} stroke="hsl(var(--background))" strokeWidth={0.8}><title>{`${m} · ${sg.key}\nGMV ${fmtMoney(sg.gmv)}　消耗 ${fmtMoney(sg.cost)}${sg.cost > 0 ? `　ROI ${(sg.gmv / sg.cost).toFixed(2)}` : ""}\n占当月 ${gmv[i] > 0 ? ((sg.gmv / gmv[i]) * 100).toFixed(1) : "0"}%`}</title></rect>;
+                return <rect key={sg.key} x={x - bw - 2} y={y0} width={bw} height={h} fill={sg.color} stroke="hsl(var(--background))" strokeWidth={0.8} />;
               });
             })() : (
-              <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a"><title>{`GMV ${fmtMoney(gmv[i])}`}</title></rect>
+              <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a">{!stacks && <title>{`GMV ${fmtMoney(gmv[i])}`}</title>}</rect>
             )}
-            <rect x={x + 2} y={base - hc} width={bw} height={hc} rx={2} fill="#5b7fd6" opacity={0.7}><title>{`消耗 ${fmtMoney(cost[i])}`}</title></rect>
+            <rect x={x + 2} y={base - hc} width={bw} height={hc} rx={2} fill="#5b7fd6" opacity={0.7}>{!stacks && <title>{`消耗 ${fmtMoney(cost[i])}`}</title>}</rect>
             <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>
             <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>
             <text x={x} y={base + 15 * fs} fontSize={10.5 * fs} textAnchor="middle" className="fill-muted-foreground">{m}</text>
+            {stacks && (
+              // 透明热区盖住两根柱（含柱顶标签）：悬停 / 键盘聚焦 / 点按都弹站点浮层
+              <rect x={x - bw - 4} y={Math.min(base - hg, base - hc) - 16} width={bw * 2 + 8} height={Math.max(hg, hc) + 16} fill="transparent" tabIndex={0} role="button"
+                aria-label={`${m} 各站点 GMV 与消耗`} className="cursor-pointer outline-none focus-visible:stroke-ring"
+                onMouseEnter={() => setHov(i)} onFocus={() => setHov(i)} onBlur={() => setHov(null)} onMouseLeave={() => setHov(null)} onClick={() => setHov(i)} />
+            )}
           </g>
         );
       })}
@@ -134,6 +144,28 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
         </g>
       ))}
     </svg>
+    {hovRows && hov != null && (
+      <div role="tooltip" className="pointer-events-none absolute z-10 w-max whitespace-nowrap rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+        style={{ left: `${((L + hov * st + st / 2) / W) * 100}%`, top: 8, transform: (L + hov * st + st / 2) / W > 0.6 ? "translateX(calc(-100% - 24px))" : "translateX(24px)" }}>
+        <div className="mb-1 font-medium">{months[hov]}</div>
+        <div className="grid grid-cols-[auto_auto_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
+          <span className="text-muted-foreground">站点</span><span className="text-right text-muted-foreground">GMV</span><span className="text-right text-muted-foreground">消耗</span><span className="text-right text-muted-foreground">ROI</span>
+          {hovRows.map((r) => (
+            <React.Fragment key={r.key}>
+              <span><span style={{ color: r.color }}>■</span> {r.key}</span>
+              <span className="text-right">{fmtMoney(r.gmv)}</span>
+              <span className="text-right">{fmtMoney(r.cost)}</span>
+              <span className="text-right text-muted-foreground">{r.cost > 0 ? (r.gmv / r.cost).toFixed(2) : "—"}</span>
+            </React.Fragment>
+          ))}
+          <span className="border-t pt-0.5 font-medium">合计</span>
+          <span className="border-t pt-0.5 text-right font-medium">{fmtMoney(gmv[hov])}</span>
+          <span className="border-t pt-0.5 text-right font-medium">{fmtMoney(cost[hov])}</span>
+          <span className="border-t pt-0.5 text-right text-muted-foreground">{cost[hov] > 0 ? (gmv[hov] / cost[hov]).toFixed(2) : "—"}</span>
+        </div>
+      </div>
+    )}
+    </div>
   );
 }
 
