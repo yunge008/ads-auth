@@ -9,6 +9,23 @@ export const SITE_COLOR: Record<string, string> = {
 };
 export const GREYS = ["#8d9692", "#a9b0ad", "#c3c8c6", "#7a8380", "#b6bcba"];
 
+/**
+ * 同事「站点分布」条与月度图共用的站点配色（1202.462 负责人定）：负责站点深浅绿交替、其他站点深浅灰交替。
+ * 顺序 = 负责站点在前，各自按 GMV 降序；extra 是只在其他月份出现的站点，接在后面继续交替，不影响已有站点的颜色。
+ */
+export const MAIN_GREENS = ["#16675a", "#6fbfa8"];
+export const OTHER_GREYS = ["#7a8380", "#c3c8c6"];
+export function siteShades(ent: Array<{ country: string; gmv: number }>, isMain: (c: string) => boolean, extra: string[] = []) {
+  const ord = [...ent].sort((a, b) => Number(isMain(b.country)) - Number(isMain(a.country)) || b.gmv - a.gmv).map((c) => c.country);
+  const rest = extra.filter((c) => !ord.includes(c)).sort((a, b) => Number(isMain(b)) - Number(isMain(a)));
+  const order = [...ord, ...rest];
+  const color: Record<string, string> = {};
+  let gi = 0, mi = 0;
+  for (const c of order) color[c] = isMain(c) ? MAIN_GREENS[mi++ % 2] : OTHER_GREYS[gi++ % 2];
+  return { order, color };
+}
+export type StackSeg = { key: string; gmv: number; cost: number; color: string };
+
 export type Slice = { label: string; value: number; color: string };
 
 export function Donut({ slices, size = 112, centerLabel, centerValue }: { slices: Slice[]; size?: number; centerLabel: string; centerValue: string }) {
@@ -50,7 +67,7 @@ export function Sparkline({ values, width = 72, height = 18, color = "currentCol
  * 同事月度图：左轴 GMV / 消耗柱，右轴 ROI 线。
  * 柱子只占下方约 62%，ROI 画在上方 34% 的带里 → 数据标签互不遮挡；ROI 轴按数据范围取，不从 0 起。
  */
-export function TrendChart({ months, gmv, cost, width = 1240, height = 196, fontScale = 1 }: { months: string[]; gmv: number[]; cost: number[]; width?: number; height?: number; fontScale?: number }) {
+export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 196, fontScale = 1 }: { months: string[]; gmv: number[]; cost: number[]; /** 每月 GMV 柱按站点堆叠（自下而上，颜色同站点分布条） */ stacks?: StackSeg[][]; width?: number; height?: number; fontScale?: number }) {
   const W = width, L = 70, R = width - 55, top = 26, base = height - 28, fs = fontScale;
   const bmax = Math.max(...gmv, ...cost, 1);
   // 轴顶取「好看的整数」（1/2/2.5/5 × 10^n），不再按 10^n 取整导致柱子只占一半高
@@ -91,7 +108,17 @@ export function TrendChart({ months, gmv, cost, width = 1240, height = 196, font
         if (rois[i] != null) pts.push([x, ry(rois[i] as number), rois[i] as number]);
         return (
           <g key={m}>
-            <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a"><title>{`GMV ${fmtMoney(gmv[i])}`}</title></rect>
+            {stacks?.[i]?.length ? (() => {
+              // 站点段自下而上；段间 1px 背景色描边，相邻同色段也能分开
+              let y0 = base;
+              return stacks[i].filter((sg) => sg.gmv > 0).map((sg) => {
+                const h = (sg.gmv / gmx) * (base - top);
+                y0 -= h;
+                return <rect key={sg.key} x={x - bw - 2} y={y0} width={bw} height={h} fill={sg.color} stroke="hsl(var(--background))" strokeWidth={0.8}><title>{`${m} · ${sg.key}\nGMV ${fmtMoney(sg.gmv)}　消耗 ${fmtMoney(sg.cost)}${sg.cost > 0 ? `　ROI ${(sg.gmv / sg.cost).toFixed(2)}` : ""}\n占当月 ${gmv[i] > 0 ? ((sg.gmv / gmv[i]) * 100).toFixed(1) : "0"}%`}</title></rect>;
+              });
+            })() : (
+              <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a"><title>{`GMV ${fmtMoney(gmv[i])}`}</title></rect>
+            )}
             <rect x={x + 2} y={base - hc} width={bw} height={hc} rx={2} fill="#5b7fd6" opacity={0.7}><title>{`消耗 ${fmtMoney(cost[i])}`}</title></rect>
             <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>
             <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>

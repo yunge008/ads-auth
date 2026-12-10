@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
-import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, type Slice } from "@/components/attribution/ResultCharts";
+import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, siteShades, type Slice, type StackSeg } from "@/components/attribution/ResultCharts";
 import { type AttributionReport, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, novidCreators, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
 import { invokeFn } from "@/lib/api";
@@ -137,27 +137,25 @@ function Kpi({ label, value, help }: { label: string; value: string; help?: stri
   );
 }
 
-const MAIN_GREENS = ["#16675a", "#6fbfa8"];
-const OTHER_GREYS = ["#7a8380", "#c3c8c6"];
 function SiteBar({ s, site, main }: { s: StaffAgg; site: string; main: string[] | "ALL" }) {
   const isMain = (c: string) => main === "ALL" || main.includes(c);
   const ent = s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
   const total = ent.reduce((a, c) => a + c.gmv, 0) || 1;
-  const ord = [...ent].sort((a, b) => Number(isMain(b.country)) - Number(isMain(a.country)) || b.gmv - a.gmv);
-  let gi = 0, mi = 0;
+  // 配色与下方月度图共用 siteShades（负责站点深浅绿、其他深浅灰）
+  const { order, color } = siteShades(ent, isMain);
+  const ord = order.map((k) => ent.find((c) => c.country === k)!);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button type="button" aria-label={`${s.staff_name} 站点分布`} className="flex h-2.5 w-32 overflow-hidden rounded bg-muted">
-          {/* 负责站点 = 深浅绿交替，非负责 = 深浅灰交替（1202.462 负责人定） */}
-          {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: isMain(c.country) ? MAIN_GREENS[mi++ % 2] : OTHER_GREYS[gi++ % 2] }} />)}
+          {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: color[c.country] }} />)}
         </button>
       </TooltipTrigger>
       <TooltipContent className="text-xs">
         <div className="grid grid-cols-[auto_auto_auto] gap-x-3 tabular-nums">
           {ord.map((c) => (
             <React.Fragment key={c.country}>
-              <span className={isMain(c.country) ? "font-semibold" : "text-muted-foreground"}>{isMain(c.country) ? "●" : "○"} {c.country}</span>
+              <span className={isMain(c.country) ? "font-semibold" : "text-muted-foreground"}><span style={{ color: color[c.country] }}>■</span> {c.country}</span>
               <span className="text-right">{fmtMoney(c.gmv)}</span>
               <span className="text-right text-muted-foreground">{((c.gmv / total) * 100).toFixed(1)}%</span>
             </React.Fragment>
@@ -344,9 +342,22 @@ function GmvAttributionPage() {
     ? chartMonths.map((m) => {
         const st = chartReps[m]?.staff.find((x) => x.staff_name === pickedRow.s.staff_name && x.role === pickedRow.s.role);
         const c = site ? st?.by_country.find((x) => x.country === site) : null;
-        return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0 };
+        return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0, by: (st?.by_country ?? []).filter((x) => !site || x.country === site) };
       })
     : [];
+  // 月度柱按站点堆叠：颜色取自同事表该行「站点分布」条（同一 siteShades），只在图里出现的站点接在后面
+  const pickedStacks: StackSeg[][] = (() => {
+    if (!pickedRow) return [];
+    const main = mainSites[`${pickedRow.s.staff_name}|${pickedRow.s.role}`] ?? (pickedRow.s.role === "EDITOR" ? "ALL" : []);
+    const isMain = (c: string) => main === "ALL" || main.includes(c);
+    const ent = pickedRow.s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
+    const extra = [...new Set(pickedTrend.flatMap((t) => t.by.filter((x) => x.gmv > 0).map((x) => x.country)))];
+    const { order, color } = siteShades(ent, isMain, extra);
+    return pickedTrend.map((t) => order
+      .map((k) => t.by.find((x) => x.country === k))
+      .filter((x): x is NonNullable<typeof x> => !!x && x.gmv > 0)
+      .map((x) => ({ key: x.country, gmv: x.gmv, cost: x.cost, color: color[x.country] })));
+  })();
 
   // 未归因达人：所选月份 GMV + 近 30 天日走势（悬停近 12 个月）；右栏拉到底，块内滚动
   const unRows = (unmatched?.rows ?? [])
@@ -481,7 +492,7 @@ function GmvAttributionPage() {
             <div className="rounded-lg border px-4 py-2">
               <div className="flex items-center gap-1 text-sm font-medium">
                 {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
-                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "只画有快照的月份"]} />
+                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "GMV 柱按站点堆叠，颜色 = 上表站点分布（负责站点绿、其他灰）", "悬停色块看该站点 GMV / 消耗 / ROI", "只画有快照的月份"]} />
                 <div className="ml-auto inline-flex overflow-hidden rounded-md border text-xs font-normal" role="group" aria-label="图表时间范围">
                   {([6, 12, 24] as const).map((n) => (
                     <button key={n} type="button" aria-pressed={chartSpan === n} className={`px-2 py-0.5 ${chartSpan === n ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setChartSpan(n)}>近 {n} 个月</button>
@@ -490,7 +501,7 @@ function GmvAttributionPage() {
               </div>
               <div ref={chartRef}>
                 {chartMonths.length ? (
-                  <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} width={Math.max(480, chartW)} height={280} fontScale={1.25} />
+                  <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} stacks={pickedStacks} width={Math.max(480, chartW)} height={280} fontScale={1.25} />
                 ) : (
                   <div className="py-16 text-center text-sm text-muted-foreground">读取中…</div>
                 )}
