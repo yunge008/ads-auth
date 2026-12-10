@@ -24,7 +24,7 @@
 //            /product/ /analytics/ /order/ /finance/ /promotion/ /return_refund/ /logistics/ /fulfillment/ /customer_service/
 //   cs_probe {regions?=["PH","TH"], shop_ids?, max_pages?=5, conv_limit?=3, msg_limit?=20}
 //   ai_get   {shop_id, path, query?}  AI 只读通道（负责人 2026-12-06）：请求头 x-ai-db-key = 「AI只读」账号口令，
-//            不需管理员口令；只放行 GET（POST 仅 Search Sessions，1206 负责人同意）、path 限下方 raw 白名单前缀、不返回 token。停用「AI只读」账号即撤销。
+//            不需管理员口令；只放行 GET（POST 仅 Search Sessions（1206）与 Create Conversation（1210，不发消息）负责人同意）、path 限下方 raw 白名单前缀、不返回 token。停用「AI只读」账号即撤销。
 //            只读：买家客服会话 + 来回消息（全部 GET，不发消息、不标已读）。返回店铺客服相关权限、会话分页深度
 //            （最早/最新会话时间）、前 conv_limit 个会话的消息、首个对象的字段名，用于确认能否做客服分析。
 //
@@ -1038,6 +1038,9 @@ async function aiReaderAuthed(req: Request): Promise<boolean> {
   return !!data?.length;
 }
 const AI_POST_READ = /^\/customer_service\/\d{6}\/sessions\/search$/;
+// Create Conversation：已聊过的买家返回原对话 ID（会重开对话）。负责人 2026-12-10 接受重开，仍禁止发送任何消息：
+// 只认精确路径 + body 只含 buyer_user_id，发消息 /conversations/{id}/messages 不匹配。
+const AI_POST_CREATE_CONV = /^\/customer_service\/\d{6}\/conversations$/;
 const RAW_PATH_RE = /^\/(affiliate_seller|authorization|product|analytics|order|finance|promotion|return_refund|logistics|fulfillment|customer_service)\//;
 
 Deno.serve(async (req) => {
@@ -1059,7 +1062,12 @@ Deno.serve(async (req) => {
       if (!RAW_PATH_RE.test(path)) bad("ai_get 的 path 只允许 raw 白名单前缀");
       // POST 只放行逐条列出的查询接口（负责人 2026-12-06 同意 Search Sessions）
       const post = String(b.method ?? "GET").toUpperCase() === "POST";
-      if (post && !AI_POST_READ.test(path)) bad("ai_get 只允许 GET；POST 仅限 /customer_service/{版本}/sessions/search");
+      if (post && AI_POST_CREATE_CONV.test(path)) {
+        const keys = Object.keys((b.body ?? {}) as Record<string, unknown>);
+        if (keys.length !== 1 || keys[0] !== "buyer_user_id") bad("建对话 body 只允许 buyer_user_id");
+      } else if (post && !AI_POST_READ.test(path)) {
+        bad("ai_get 只允许 GET；POST 仅限 sessions/search 与建对话（不可发消息）");
+      }
       const shop = await loadShop(b.shop_id);
       const r = await ttsCall({
         method: post ? "POST" : "GET", path, accessToken: shop.access_token, shopCipher: shop.shop_cipher,
