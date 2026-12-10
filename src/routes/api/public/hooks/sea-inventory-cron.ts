@@ -145,7 +145,7 @@ export const Route = createFileRoute("/api/public/hooks/sea-inventory-cron")({
             msg.lines = [...((msg.lines as string[]) ?? []).slice(0, 1), ...errors, ...((msg.lines as string[]) ?? []).slice(1)];
           }
           const via = await sendPlan(msg);
-          const out = { ok: true, night, plan_id: plan.plan_id, summary: plan.summary, steps, errors, via, elapsed_ms: Date.now() - started };
+          const out = { ok: true, elapsed_ms: Date.now() - started, night, plan_id: plan.plan_id, summary: plan.summary, steps, errors, via }; // elapsed_ms 放最前：定时任务页只存返回前 800 字
           console.log("[sea-inventory-cron]", JSON.stringify(out));
           return jsonRes(out);
         } catch (e) {
