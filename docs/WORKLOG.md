@@ -694,3 +694,4 @@
 2026-12-10 | claude | [1210.601] 归因结果月度图 GMV 柱按站点堆叠（负责人 12-10）：颜色与同事表「站点分布」条共用 `siteShades`（ResultCharts.tsx，负责站点深浅绿交替、其他深浅灰交替，顺序 = 负责站点在前按所选月份 GMV 降序；只在图中月份出现的站点接在后面继续交替）；段间 1px 描边，悬停看站点 GMV/消耗/ROI/占比；消耗柱仍为单根蓝柱；站点分布悬停改用色块标注。纯前端，vite build 通过。
 - 2026-12-10 1210.602 [claude] tts-p0-probe ai_get 放行 POST Create Conversation（body 只含 buyer_user_id；负责人接受重开对话，禁止发消息），用于按买家找回历史对话。需 Lovable 部署 tts-p0-probe。
 2026-12-10 | claude | [1210.603] 归因结果月度图悬停（负责人 12-10）：GMV / 消耗两根柱共用一个热区，悬停 / 键盘聚焦 / 点按弹浮层，按站点分行（色块同站点分布条）列 GMV、消耗、ROI，按 GMV 降序、消耗跟同一行站点，末行合计；只有消耗无 GMV 的站点也列出（GMV $0）；去掉逐色块的原生 title。纯前端，vite build 通过。
+2026-12-11 | claude | [1211.604] 评价自动采集（tools/review-crawler）两处修复：① crawl.mjs 补回 1203 313155b 误删的 MAX_RETRY/CRAWL_RETRY（站点第一次失败进重试即 ReferenceError 整批退出，12-10 PH 后 TH/VN/MY/SG 全没跑），站点重试循环外加兜底：意外错误只记该站「脚本内部错误」继续下一站；② lib/crawl.js 取模板改为倒序挑响应能解析出评论列表（或明确 0 条）的请求，跳过评价页多语言翻译包 /obj/oec-atlas-i18n-*（12-12 TH 被当成评论接口 → Failed to fetch）。桩模块模拟 + node 单测通过，真实页面待负责人 git pull 后实测。
