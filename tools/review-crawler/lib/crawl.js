@@ -248,11 +248,16 @@ export async function pageDay(page, offsetDays) {
   }, offsetDays);
 }
 
+// 翻页节奏（1211，负责人选「少触发滑动验证」）：每页等 delayMs × 随机 1～(1+jitter) 倍；每翻 restEvery 页再随机歇 restSec 秒。
+// 只放慢、加随机，不做任何绕过验证的处理；遇到验证仍按原逻辑判失败并发飞书。
+const jittered = (ms, jitter) => Math.round(ms * (1 + Math.random() * Math.max(0, jitter)));
+const between = ([a, b]) => Math.round((a + Math.random() * Math.max(0, b - a)) * 1000);
+
 /**
  * 采集 [from, to]（页面时区的 YYYY-MM-DD，含两端）内的全部评价。
  * 返回 { rows, complete, info }；complete=false 时不要入库（入库会整段替换该日期段）。
  */
-export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs = 800, reloadEvery = 50, learned = {}, log = console.log }) {
+export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs = 800, jitter = 1, restEvery = 25, restSec = [8, 20], reloadEvery = 50, learned = {}, log = console.log }) {
   await nav(page, url, log);
   await inject(page);
   let template = await waitTemplate(page, log);
@@ -293,7 +298,12 @@ export async function crawlRange(page, { url, from, to, pageSize = 100, delayMs 
         if (!r.error) {
           if (!variant) { variant = v; log(`接口直连可用（${v.stripSign ? "去除签名参数" : "保留签名参数"}，每页 ${v.pageSize || r.sizeKnown || "页面默认"} 条）`); }
           pages++;
-          await sleep(delayMs);
+          await sleep(jittered(delayMs, jitter));
+          if (restEvery && pages % restEvery === 0) {
+            const ms = between(restSec);
+            log(`已翻 ${pages} 页，歇 ${Math.round(ms / 1000)} 秒（放慢节奏，减少触发滑动验证）`);
+            await sleep(ms);
+          }
           await reloadIfNeeded();
           return r;
         }

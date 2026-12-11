@@ -23,6 +23,10 @@
   "max_catch_up_days": 120,
   "page_size": 100,
   "delay_ms": 800,
+  "delay_jitter": 1,
+  "rest_every": 25,
+  "rest_sec": [8, 20],
+  "site_gap_sec": [20, 60],
   "reload_every": 50,
   "stores": [
     { "site": "PH", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller-ph.tiktok.com/product/rating?shop_region=PH" },

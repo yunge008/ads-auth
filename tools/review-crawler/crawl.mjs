@@ -6,6 +6,7 @@
 //   node crawl.mjs --site PH --dry-run      只采不入库，结果存 logs/
 //   node crawl.mjs                          全部店铺：采集并入库（计划任务每天跑这个）
 //   node crawl.mjs --site PH --from 2026-10-01 --to 2026-11-29   指定日期段（补历史）
+//   node crawl.mjs --retry-failed           只补跑上一次定时全量运行失败的站点（补跑计划任务用；没有待补跑就直接退出，不动紫鸟）
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,12 +32,50 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const yymmdd = (s) => s.slice(2).replace(/-/g, "");
 
+// 失败站点自动补跑（1211，负责人选）：定时全量运行结束后，把没成功的站点记到 logs/retry-pending.json；
+// 补跑任务（install-task.ps1 建，默认主任务 3 小时后）运行 --retry-failed，只跑这些站点、只补一次。入库按日期段整段替换，补跑不会重复。
+const retryFile = path.join(logDir, "retry-pending.json");
+const retryMode = flag("--retry-failed");
+const RETRY_MAX_AGE_H = 20; // 超过这个时间的待补跑记录作废（避免隔天补跑和当天主任务撞上）
+let retrySites = null, retryInfo = "";
+if (retryMode) {
+  let pend = null;
+  try { pend = JSON.parse(fs.readFileSync(retryFile, "utf8")); } catch { /* 没有待补跑 */ }
+  const ageH = pend ? (Date.now() - Date.parse(pend.at)) / 3600_000 : NaN;
+  try { fs.unlinkSync(retryFile); } catch { /* 无 */ } // 只补一次：读到就删
+  if (pend?.sites?.length && ageH >= 0 && ageH <= RETRY_MAX_AGE_H) { retrySites = pend.sites; retryInfo = `补跑 ${pend.at} 那次失败的站点：${pend.sites.join("、")}`; }
+  else console.log(pend ? `待补跑记录已超过 ${RETRY_MAX_AGE_H} 小时（${pend.at}），不补跑` : "没有待补跑的站点，直接退出");
+}
+// 本次是否「定时全量运行」：只有它会记待补跑（手动 --site / --from / --to、试跑、学字段、补跑本身都不记）
+const fullRun = !retryMode && !opt("--site") && !opt("--from") && !opt("--to") && !flag("--dry-run") && !flag("--learn-time") && !flag("--list-stores") && !flag("--close-ziniao") && !flag("--open-ziniao");
+const results = [];
+const queueRetry = () => {
+  const okSites = new Set(results.filter((r) => r.ok).map((r) => r.site));
+  if (!fullRun) {
+    // 手动补跑（如过完滑动验证后照飞书里的命令跑）成功的站点，从待补跑里划掉，免得定时补跑再关一次紫鸟重跑
+    if (retryMode || !fs.existsSync(retryFile) || !okSites.size) return;
+    try {
+      const pend = JSON.parse(fs.readFileSync(retryFile, "utf8"));
+      const left = (pend.sites || []).filter((s) => !okSites.has(s));
+      if (left.length) fs.writeFileSync(retryFile, JSON.stringify({ ...pend, sites: left }, null, 1)); else fs.unlinkSync(retryFile);
+      log("汇总", left.length ? `待补跑站点剩：${left.join("、")}` : "待补跑站点已全部跑成功，清掉补跑记录");
+    } catch { /* 记录坏了就不动 */ }
+    return;
+  }
+  const sites = (cfg.stores || []).filter((s) => s.enabled !== false).map((s) => String(s.site).toUpperCase()).filter((s) => !okSites.has(s));
+  try {
+    if (sites.length) { fs.writeFileSync(retryFile, JSON.stringify({ at: new Date().toISOString(), sites, log: logFile }, null, 1)); log("汇总", `已记下待补跑站点：${sites.join("、")}`); }
+    else if (fs.existsSync(retryFile)) fs.unlinkSync(retryFile);
+  } catch (e) { log("汇总", `记待补跑站点失败：${e.message}`); }
+};
+
 // 结束：设退出码让 Node 自然退出（Windows 上直接 process.exit 偶发 UV_HANDLE_CLOSING 断言）；10 秒后仍未退出再强制退出
 const finish = (code) => { process.exitCode = code; setTimeout(() => process.exit(code), 10000).unref(); };
 // 整次运行硬上限（1203：负责人发现 cmd 窗口卡住无反应）：超过就重开紫鸟并强制退出，nightly.bat 随之关窗口
 const totalLimitMin = Math.max(10, Number(cfg.total_timeout_min || 90));
 setTimeout(async () => {
   log("汇总", `超过 ${totalLimitMin} 分钟仍未结束，强制退出`);
+  queueRetry();
   await Promise.race([restore().catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]);
   process.exit(1);
 }, totalLimitMin * 60_000).unref();
@@ -54,7 +93,9 @@ const restore = async () => {
   zn.openNormal(zlog);
 };
 
-if (flag("--close-ziniao")) {
+if (retryMode && !retrySites) {
+  finish(0); // 没有待补跑：不关、不开紫鸟
+} else if (flag("--close-ziniao")) {
   // 单独关紫鸟（任务计划程序「X 点关」）：普通模式或自动化模式都关
   if (!(await zn.running())) zlog("紫鸟没有在运行");
   else if (!(await zn.closeNormal(zlog))) await zn.exitWebdriver(zlog);
@@ -76,7 +117,8 @@ if (flag("--close-ziniao")) {
     } else await main();
   } catch (e) {
     log("汇总", `失败：${e.message}`);
-    await feishu(cfg.feishu_webhook, `【评价自动采集】启动失败：${e.message}\n日志：${logFile}`);
+    queueRetry();
+    await feishu(cfg.feishu_webhook, `【评价自动采集】${retryMode ? "补跑" : ""}启动失败：${e.message}${fullRun ? "\n全部站点已记下，补跑任务会再试一次" : ""}\n日志：${logFile}`);
     await restore();
     finish(1);
   }
@@ -84,7 +126,8 @@ if (flag("--close-ziniao")) {
 
 async function main() {
 
-const sites = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+if (retrySites) log("补跑", retryInfo);
+const sites = (retrySites ? retrySites.join(",") : opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 // 不带 --site：跑全部 "enabled" 不为 false 的店铺（计划任务用）；带 --site：只跑点名的站点，不管 enabled
 const stores = (cfg.stores || []).filter((s) => (sites.length ? sites.includes(String(s.site).toUpperCase()) : s.enabled !== false));
 if (!stores.length) { await restore(); console.error(sites.length ? `config.stores 里没有站点 ${sites.join("、")}（看 "site" 是否写对）` : "config.stores 里没有启用的店铺（都写了 \"enabled\": false）"); return finish(2); }
@@ -103,7 +146,6 @@ const CRAWL_RETRY = Math.max(0, Number(cfg.crawl_retries ?? 1)); // 采集失败
 // 最近两天评价页还没出全的问题改由服务端处理：星级只认到「北京今天 − 2 天」，之后用接口快照补（reviews upload_end）。
 const lagDays = Math.max(0, Number(opt("--lag") ?? cfg.lag_days ?? 0));
 
-const results = [];
 // 正式运行（非试跑、非学习）时，每个站点的结果写入系统「紫鸟爬取记录」
 const record = (site, ok, extra) => (api ? api.log({ shop_key: site, ok, ...extra }) : null);
 // 同一个紫鸟店铺（环境）下的多个站点：只打开一次紫鸟，同一个标签页依次打开各站点评价页，全部跑完再关（负责人 2026-12-01）
@@ -146,8 +188,15 @@ for (const g of groups) {
     if (browser) await browser.close().catch(() => {});
     continue;
   }
-  for (const st of g.stores) {
+  for (const [si, st] of g.stores.entries()) {
     const site = String(st.site).toUpperCase();
+    // 同一店铺换下一个站点前随机歇一会儿（1211，少触发滑动验证；config.site_gap_sec，默认 20～60 秒）
+    if (si > 0 && context) {
+      const [a, b] = Array.isArray(cfg.site_gap_sec) ? cfg.site_gap_sec : [20, 60];
+      const ms = Math.round((Number(a) + Math.random() * Math.max(0, Number(b) - Number(a))) * 1000);
+      log(site, `等 ${Math.round(ms / 1000)} 秒再开始（放慢节奏）`);
+      await new Promise((res) => setTimeout(res, ms));
+    }
     // 重试分两种（负责人 2026-12-03）：已采到数据、只是入库（回传）失败 → 只重试入库，最多 MAX_RETRY 次，不重新翻页（翻页多了会触发风控验证码）；
     // 采集本身失败 → 重新采集最多 CRAWL_RETRY 次
     if (!context) { // 前一个站点重开店铺窗口失败
@@ -217,7 +266,7 @@ for (const g of groups) {
             const stallMs = Math.max(1, Number(cfg.stall_min || 3)) * 60_000;
             const t0 = Date.now(); last = t0;
             let timer;
-            r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => { if (aborted) return; last = Date.now(); log(site, m); } })),
+            r = await Promise.race([withPage((pg) => crawlRange(pg, { url: st.url, from, to, pageSize: cfg.page_size || 100, delayMs: cfg.delay_ms ?? 800, jitter: cfg.delay_jitter ?? 1, restEvery: cfg.rest_every ?? 25, restSec: cfg.rest_sec ?? [8, 20], reloadEvery: cfg.reload_every ?? 50, learned, log: (m) => { if (aborted) return; last = Date.now(); log(site, m); } })),
               new Promise((_, rej) => {
                 timer = setInterval(() => {
                   if (Date.now() - last > stallMs) { aborted = true; rej(new CrawlError(`连续 ${stallMs / 60_000} 分钟没有采集进度（页面或接口无响应）`)); }
@@ -249,8 +298,8 @@ for (const g of groups) {
           break;
         } catch (e) {
           let msg = e.message;
-          // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
-          if (aborted) {
+          // 采集失败（不论是否超时）都看一眼有没有滑动验证（1211：飞书里要给出「过完验证后重跑」的命令，得分清是不是验证导致）
+          if (!cached && !learnMode && context) {
             // 超时先看是不是滑动验证码（负责人 2026-12-02：12-02 MX-AR 卡在滑动验证码）：检查本店铺所有标签页
             // 只认「看得见」的验证码弹层：TikTok 页面常驻的安全脚本元素（secsdk）不算（12-04 MX-NE/MX-SJ 误判为验证码，重来即成功）
             const hasCaptcha = async (pg) => Promise.race([new Promise((r) => setTimeout(() => r(false), 5000)), pg.evaluate(() => {
@@ -260,12 +309,11 @@ for (const g of groups) {
               return els.some(vis) || /drag the (slider|puzzle)|slide to (verify|complete)|desliza para|arrastra la|拖动滑块|滑动验证/i.test(t);
             }).catch(() => false)]);
             let captcha = false;
-            for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg)) { captcha = true; break; }
-            if (captcha) {
-              msg = `遇到滑动验证码，跳过本站点（白天在紫鸟里打开该店铺评价页手动过一次验证，或下次手动运行 run.bat --site ${site}）`;
-            }
-            if (page) { await page.close().catch(() => {}); page = null; }
+            for (const pg of context.pages()) if (!pg.isClosed() && await hasCaptcha(pg).catch(() => false)) { captcha = true; break; }
+            if (captcha) msg = `遇到滑动验证码，跳过本站点（原错误：${String(e.message).slice(0, 80)}）`;
           }
+          // 超时后原页面可能还卡在页面内请求：关掉，同组下一个站点重新开标签
+          if (aborted && page) { await page.close().catch(() => {}); page = null; }
           // 每个站点失败后重试 3 次（负责人 2026-12-03）；滑动验证码、日期段无效、学字段模式不重试
           const upFail = !!cached; // 采集已完成 → 失败在入库
           if (upFail) uploadFails++; else crawlFails++;
@@ -310,7 +358,12 @@ log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length
   log("汇总", "\n" + [line(head), line(widths.map((n) => "-".repeat(n))), ...rows.map(line)].join("\n"));
   for (const f of failed) log("汇总", `失败 ${f.site}：${f.msg}`);
 }
-if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}\n日志：${logFile}`);
+queueRetry();
+// 因滑动验证失败的站点：飞书里附一条命令，你在紫鸟里手动过完验证后复制到 PowerShell 运行，只重跑这几个站点（1211 负责人要求；脚本本身不处理验证）
+const capSites = failed.filter((f) => /滑动验证码/.test(f.msg)).map((f) => f.site);
+const capTip = capSites.length ? `\n\n${capSites.join("、")} 是滑动验证导致：在紫鸟里打开该店铺评价页手动过验证，再在 PowerShell 运行（会自动关掉普通紫鸟，跑完再打开）：\ncd "${here}"; node crawl.mjs --reopen --site ${capSites.join(",")}` : "";
+if (retrySites) await feishu(cfg.feishu_webhook, `【评价自动采集】补跑：成功 ${results.length - failed.length}，失败 ${failed.length}${failed.length ? "\n" + failed.map((f) => `${f.site}：${f.msg}`).join("\n") : ""}\n日志：${logFile}${capTip}`);
+else if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}${fullRun ? "\n这些站点已记下，补跑任务会再试一次" : ""}\n日志：${logFile}${capTip}`);
 await restore();
 finish(failed.length ? 1 : 0);
 }
