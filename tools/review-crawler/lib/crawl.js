@@ -73,6 +73,25 @@ async function inject(page) {
   await page.evaluate(CORE);
 }
 
+/**
+ * 页面内：从监听到的请求里挑「真正的评论列表」当模板（1211）。
+ * 原来直接取最新一条记录；监听按响应文字含 review_list 等字样就收，TikTok 评价页的多语言翻译包
+ * （路径 /obj/oec-atlas-i18n-sg/… 的 json，GET 静态文件）也含这些字样，且加载得比评论请求晚 → 被当成模板，
+ * 之后改页码重放这个静态文件 → Failed to fetch（12-12 TH 已见；12-10 PH 很可能同因）。现在要求响应里解析得出评论列表（或明确 0 条），否则跳过。
+ */
+export const PICK_TEMPLATE = `(() => {
+  const R = window.__TKR__, C = window.TKCore;
+  if (!R) return null;
+  const recs = R.recordsAfter(0, false);
+  for (let i = recs.length - 1; i >= 0; i--) {
+    const r = recs[i];
+    if (!C) return r;
+    const j = C.parseJson(r.responseText || "");
+    if (j && C.findReviewPayload(j)) return r;
+  }
+  return null;
+})()`;
+
 /** 等页面自己发出第一条评论请求，作为模板 */
 async function waitTemplate(page, log, timeoutMs = 45000) {
   const t0 = Date.now();
@@ -80,7 +99,7 @@ async function waitTemplate(page, log, timeoutMs = 45000) {
   while (Date.now() - t0 < timeoutMs) {
     const href = page.url();
     if (/login|account\/register|passport/i.test(href)) throw new CrawlError(`评价页跳到了登录页（${href.split("?")[0]}）：请在紫鸟里手动登录一次该店铺 Seller Center`);
-    const rec = await page.evaluate(() => (window.__TKR__ ? window.__TKR__.latest(false) : null)).catch(() => null);
+    const rec = await page.evaluate(PICK_TEMPLATE).catch(() => null);
     if (rec) return rec;
     if (!resubmitted && Date.now() - t0 > 15000) {
       resubmitted = true;
