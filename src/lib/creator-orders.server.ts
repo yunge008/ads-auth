@@ -62,25 +62,12 @@ export function sgDate(offset = 0, base = Date.now()): string {
   return new Date(base + 8 * 3600_000 + offset * 86400_000).toISOString().slice(0, 10);
 }
 
-/**
- * 定时一轮要刷哪几天（负责人 2026-11-27，时间均按新加坡时间，按本轮开始时刻算，跨零点不变）：
- * 今天每小时；昨天在 0/6/12/18 点那一轮；前天在 6/18 点那一轮（花费最多晚到约 11 小时）。
- */
 /** 回补日期：bf_to 往前到 bf_from（新→旧） */
 export function backfillDays(from: string, to: string): string[] {
   const out: string[] = [];
   for (let t = Date.parse(`${to}T00:00:00Z`); t >= Date.parse(`${from}T00:00:00Z`); t -= 86400_000)
     out.push(new Date(t).toISOString().slice(0, 10));
   return out;
-}
-
-export function cycleDays(cycleIso: string): string[] {
-  const t = Date.parse(cycleIso);
-  const h = new Date(t + 8 * 3600_000).getUTCHours();
-  const days = [sgDate(0, t)];
-  if (h % 6 === 0) days.unshift(sgDate(-1, t));
-  if (h === 6 || h === 18) days.unshift(sgDate(-2, t));
-  return days;
 }
 
 /** 与 attribution.ts normalizeName 相同：NFKC + trim + 空白折叠 + 小写 */
@@ -327,9 +314,8 @@ export async function syncAll(
       .filter((day) => opts.backfill || activeOn.has(`${adv.advertiser_id}|${day}`))
       .map((day) => ({ adv, day })),
   );
-  // 监控规则改读 co_daily（1203.479）：监控站点的户按「广告户时区的今天」每小时也要刷
-  // （如 MX 比新加坡晚 14 小时，新加坡上午时 MX 的今天 = 新加坡昨天，原本只每 6 小时刷一次）
-  if (!opts.backfill && !opts.only) {
+  // 日常任务默认抓前天、昨天和今天，不额外读取已停用的监控配置。手动指定日期时保留原有时区补齐。
+  if (opts.days && !opts.backfill && !opts.only) {
     const { data: gs } = await db
       .from("gmm_settings")
       .select("countries")

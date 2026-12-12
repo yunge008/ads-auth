@@ -72,10 +72,10 @@ function summarize(content: string | null): { ok: boolean | null; text: string }
 
 /** 任务说明（未列出的按调用地址显示） */
 const DESC: Record<string, string> = {
-  "creator-orders-step": "达人出单：同步 GMV Max 素材 × 商品（今天每小时 / 昨天每 6 小时 / 前天 2 次）",
-  "xinpin-u-10min": "飞书建联登记表：新品 / 产品推广 U 列回写",
-  "gmv-max-monitor": "GMV MAX 监控规则：当天累计快照（每 30 分钟一轮，分步续跑）",
-  "gmv-api-daily": "GMV 归因：接口取前一天素材数据 → 虚拟上传",
+  "creator-orders-step": "达人出单 · 每天一轮，分批刷新近三天并补名，完成即停",
+  "xinpin-u-10min": "飞书建联登记表 · U 列「其他同事已建联」回写",
+  "gmv-max-monitor": "GMV MAX 监控规则 · 当天累计快照",
+  "gmv-api-daily": "GMV 归因 · 接口取数和对账完成、告警处理后停止请求",
   "tts-daily-sync": "TikTok Shop 订单 / 财务入库",
   "authorize-daily": "素材授权：每日自动授权",
   "sea-inventory": "SEA 库存监控同步",
@@ -224,7 +224,11 @@ export function CronJobsPanel() {
                     <tr key={j.jobid} className={`border-t align-top [&>td]:px-3 [&>td]:py-1.5 ${j.active ? "" : "text-muted-foreground"}`}>
                       <td className="tabular-nums">{i + 1}</td>
                       <td className="whitespace-nowrap tabular-nums">
-                        {prefix}{timeText(mins)}
+                        {j.jobname === "creator-orders-step" && j.schedule === "*/5 0,22-23 * * *"
+                          ? "06:00 开始，最晚 08:55 续跑"
+                          : j.jobname === "gmv-api-daily" && j.schedule === "15-28,45-58 19-21 * * *"
+                            ? "03:15–05:58 按需续跑"
+                            : prefix + timeText(mins)}
                         {note && <div className="text-[11px] text-muted-foreground">{note}</div>}
                       </td>
                       <td>
@@ -232,7 +236,7 @@ export function CronJobsPanel() {
                         <div className="font-mono text-[11px] text-muted-foreground">{j.jobname}</div>
                       </td>
                       <td className="whitespace-nowrap tabular-nums">
-                        {fmtTime(j.last_start)}
+                        {fmtTime(j.http?.at ?? j.last_start)}
                         {j.last_start && <div className="text-[11px] text-muted-foreground">用时 {runMs != null ? fmtDuration(runMs) : "—"}</div>}
                       </td>
                       <td className="max-w-[30rem]">
@@ -244,7 +248,7 @@ export function CronJobsPanel() {
                               <span className={bad ? "text-destructive" : "text-emerald-700 dark:text-emerald-400"}>
                                 {j.http.timed_out ? "超时" : j.http.error ? "请求失败" : `HTTP ${j.http.status}`}{sm.ok === false ? " · 报错" : ""}
                               </span>
-                              <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">48h {j.runs_48h} 次{j.fails_48h ? ` · 未启动 ${j.fails_48h}` : ""}{j.http_fails_48h ? ` · 接口失败 ${j.http_fails_48h}` : ""}</span>
+                              <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">48h 调度检查 {j.runs_48h} 次{j.fails_48h ? ` · 未启动 ${j.fails_48h}` : ""}{j.http_fails_48h ? ` · 接口失败 ${j.http_fails_48h}` : ""}</span>
                               <div className={`truncate font-mono text-[11px] ${bad ? "text-destructive" : "text-muted-foreground"}`} title={j.http.error ?? j.http.content ?? ""}>
                                 {j.http.error ?? sm.text ?? ""}
                               </div>

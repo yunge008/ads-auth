@@ -1,7 +1,7 @@
 // Cron entrypoint：飞书「达人建联登记表」脚本回写（Edge Function `xinpin-tuiguang-calc` mode=write）。
 //
 // body.tables 决定写哪部分（pg_cron 传入）：
-//   ["u"]                  建联表「其他同事已建联」列，每 10 分钟（job `xinpin-u-10min`，负责人 2026-11-28 定）
+//   ["u"]                  建联表「其他同事已建联」列，新加坡 08:00–21:00 每小时（沿用 job 名 xinpin-u-10min）
 //   ["xinpin","chanpin"]   新品推广 / 产品推广计划 统计（负责人已改回公式，job `xinpin-calc-hourly` 不再使用）
 // 目标表 / 数据表只从 Edge Function 环境变量取（XINPIN_DATA_SPREADSHEET / XINPIN_TARGET_SPREADSHEET），
 // cron 身份不接受请求体里的表链接，避免被改成写源表。

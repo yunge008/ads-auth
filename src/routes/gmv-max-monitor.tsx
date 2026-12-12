@@ -484,7 +484,7 @@ function MonitorPage() {
               <summary className="cursor-pointer font-medium">口径</summary>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
                 <li>只出预警 / 建议，不改 TikTok 广告</li>
-                <li>每 30 分钟抓一次当天累计（新加坡 :17 / :47），快照保留约 50 小时</li>
+                <li>自动监控已停，历史快照只反映抓取时的情况</li>
                 <li>日期、时刻 = 广告户时区；金额 = 广告户币种</li>
                 <li>ROI = GMV ÷ 花费；GMV、订单含自然流量（GMV Max 报表口径）</li>
                 <li>完整日数据 = 达人出单日表（站点内全部广告户合计）</li>

@@ -14,7 +14,7 @@ export const Route = createFileRoute("/creator-orders")({
   component: CreatorOrdersPage,
 });
 
-// 达人出单日报（docs/CREATOR_ORDERS_PLAN.md）。数据：GMV Max 素材 × 商品 × 天（广告户时区），每小时刷新。
+// 达人出单日报（docs/CREATOR_ORDERS_PLAN.md）。数据：GMV Max 素材 × 商品 × 天（广告户时区），每天早晨刷新。
 type Row = {
   site: string;
   vid: string;
@@ -518,7 +518,7 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
   ],
   vid: [
     ["封面", null, false, "52px", undefined, true],
-    ["素材 VID", null, false, "11.5%", "下行 = GMV Max 素材投放状态 · 每小时同步"],
+    ["素材 VID", null, false, "11.5%", "下行 = GMV Max 素材投放状态 · 新加坡时间每天 06:00 开始同步"],
     ["站点", null, false, "4.5%"],
     ["达人", "handle", false, "15%"],
     ["SKU/PID", null, false, "12%", SKU_TIP],
@@ -627,7 +627,7 @@ function CreatorOrdersPage() {
         setLoading(false); // 第一屏出来即停转圈；全量在后台继续
         // 旧缓存秒开（stale）或第一屏（partial）后，后台再取最新全量；两者都没有 = 已是最新全量
         if (!r.partial && !r.stale) return;
-        // 1202.454：缓存 5 分钟内就不再取全量（同步每 5 分钟一次，再取也差不多）
+        // 1202.454：缓存 5 分钟内就不再取全量
         if (!r.partial && r.stale && Date.now() - Date.parse(r.stale) < 5 * 60_000) return;
         const full = await api<QR>({ action: "query", start, end });
         apply(full);
@@ -1787,8 +1787,8 @@ function CreatorOrdersPage() {
                 <tr>
                   <td>订单、GMV、花费、ROI、CTR、CVR</td>
                   <td>GMV Max 报表（素材 × 商品 × 天）</td>
-                  <td>每小时</td>
-                  <td>订单与 GMV 含自然流量</td>
+                  <td>新加坡时间每天 06:00 开始</td>
+                  <td>含自然流量，今天的数据截至最近一次同步</td>
                 </tr>
                 <tr>
                   <td>CPM、CPA</td>
@@ -1799,7 +1799,7 @@ function CreatorOrdersPage() {
                 <tr>
                   <td>达人用户名、昵称、账号类型</td>
                   <td>TikTok Shop 视频分析（按 VID）</td>
-                  <td>每小时补新 VID</td>
+                  <td>每天取数后补新 VID</td>
                   <td>昵称只有出单视频才有</td>
                 </tr>
                 <tr>
@@ -1814,7 +1814,7 @@ function CreatorOrdersPage() {
                 <tr>
                   <td>素材投放状态</td>
                   <td>GMV Max 报表 creative_delivery_status（同一 VID 多组时取花费最大的组）</td>
-                  <td>每小时</td>
+                  <td>新加坡时间每天 06:00 开始</td>
                   <td>后台的 Performing / Outstanding 档位接口没有</td>
                 </tr>
                 <tr>

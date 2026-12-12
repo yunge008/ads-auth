@@ -1,5 +1,5 @@
 // GMV MAX 素材数据自动抓取 阶段 B ①：每日定时（docs/AUTO_DATA_PLAN.md 第二节「阶段 B」）。
-// 每天新加坡凌晨，对每个有启用广告户的站点 × 本月（每月 1–5 号另加上月）：
+// 新加坡凌晨，每月 1 号跳过本月，5 号额外抓上月。pg_cron 依赖 notified_date 判断收尾完成。
 //   fetch     复用对账同一套抓取（startBatch / stepBatch）取本月至今素材明细 + 户×天消耗
 //   ident     VID 缺 handle / 发布时间的，用 TikTok Shop batch_performance 补进 co_vid（与达人出单共用）
 //   build     gmv_api_upload_build → 一份 source='api' 的上传（来源开关未切到接口前是 STANDBY，不进归因）
@@ -285,6 +285,11 @@ export async function runDaily(db: SupabaseClient) {
       }
     }
 
+    // save 同步更新本轮 rows。仍有未完成的分片时，不重复查广告户、插入任务、读全表。
+    // 全部终态才再核对一次，覆盖抓取期间新启用的站点，避免提前标记完成。
+    if (rows.some((r) => r.phase !== "done" && r.phase !== "failed")) {
+      return { run_date: runDate, ms: Date.now() - started, log, finished: false, notified: false };
+    }
     const all = await ensureRows(db, runDate);
     const finished = all.every((r) => r.phase === "done" || r.phase === "failed");
     let notified = false;
@@ -297,7 +302,8 @@ export async function runDaily(db: SupabaseClient) {
       }
       if ("auth_missing" in got[0]) // 列未建时不写（下次仍按「新缺口」提醒）
         await db.from("gmv_api_daily_state").update({ auth_missing: auth.missing }).eq("id", 1);
-      await db.from("gmv_api_daily_state").update({ notified_date: runDate }).eq("id", 1);
+      const { error } = await db.from("gmv_api_daily_state").update({ notified_date: runDate }).eq("id", 1);
+      if (error) throw new Error(`保存每日抓取完成日期失败：${error.message}`);
     }
     return { run_date: runDate, ms: Date.now() - started, log, finished, notified };
   } finally {

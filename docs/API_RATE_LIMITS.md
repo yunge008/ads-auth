@@ -55,10 +55,10 @@
 
 | 路径 | 调用方 | 触发 | 每次调用量（估） | 峰值 |
 |---|---|---|---|---|
-| `/gmv_max/report/get/` | 达人出单 `creator-orders`（同步） | pg_cron `creator-orders-step` 每 5 分钟，每次 ≤25s；页面「立即刷新」（今天+昨天） | 1127.351 起只查当天启用户（现 11 户）；今天每小时、昨天每 6 小时、前天每天 2 次（新加坡时间）→ 每户每天 30 个「户×天」单元（原 72）；每单元 1+⌈活动数/50⌉+⌈SPU/20⌉ 次，大户切半重试；⚠️ 估每天约 2,900 次（原约 8,200；上轮误估 1,700） | 串行，单进程实测约 1–3 次/秒 → **≤约 180 QPM** ⚠️ |
+| `/gmv_max/report/get/` | 达人出单 `creator-orders` | 新加坡 06:00 每日一轮，最晚 08:55 续跑，页面可手动刷新 | 前天、昨天、今天各取当日启用户，每户最多 3 个户×天单元 | 串行分步，完成即停 |
 | `/gmv_max/report/get/` | 素材成效 / 对账 `gmv-max-material` | 手动 | 每户×每天数次～数十次 | 串行 ≤约 180 QPM ⚠️ |
-| `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–05:58，每小时 :15–:28、:45–:58 每分钟一次（自防重入，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1206.588 起：1 号不抓；5 号另加上月重抓一次，原 1–3 号）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（每月 5 号翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM；与 GMV MAX监控规则同分钟槽（MX-AR 每轮 4–5 次），合计远低于 240 |
-| `/gmv_max/report/get/` | GMV MAX监控规则 `gmv-max-monitor`（当天累计快照） | pg_cron `gmv-max-monitor` 新加坡 :17/:47 开一轮（:22/:27/:52/:57 续跑）+ 页面「立即抓取」 | 现只开 MX-AR 1 户：每轮约 1+⌈商品数/20⌉ ≈ 4–5 次 → 每天约 250 次 ⚠️ 估算；`/gmv_max/campaign/get/` 每轮 2 次（含 token 探测）、`/campaign/gmv_max/info/` 每启用组每 6 小时 1 次（MX-AR 约 22 组 → 每天约 90 次）、`/advertiser/info/` 每户每天 1 次 | 串行，与达人出单错开分钟槽 |
+| `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–05:58，每小时 :15–:28、:45–:58 每分钟检查一次（有租约或已完成收尾则不发请求，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1206.588 起：1 号不抓；5 号另加上月重抓一次，原 1–3 号）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（每月 5 号翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM |
+| `/gmv_max/report/get/` | GMV MAX 监控 | 自动任务停用 | 保留手动抓取 | 无定时调用 |
 | `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
 | `/gmv_max/campaign/get/` | 同上各处 + 达人出单 | 同上 | 每户每天 1～数页 | 低 |
 | `/gmv_max/video/get/` | `gmv-max-material` | 手动 | 少量 | 低 |
@@ -85,8 +85,8 @@
 |---|---|---|---|---|
 | `/analytics/202509/shop_products/{x}/performance` | 评论查看 `reviews` | 每晚北京 00:35/01:35/02:35 + 手动「同步」 | 每商品 1 次（+180 天回补分段）；✅ 2026-11-27 实测 PH 734 次、TH 635 次无报错 | ≈2.8 次/秒（高于 Analytics 参考 0.2–1）⚠️ 目前未触发限流 |
 | `/analytics/202605/shop_products/performance` | `reviews` | 同上 | 每店数页 | 低 |
-| `/analytics/202605/shop_videos/performance` | 达人出单补名、`gmv-max-material` | 每 5 分钟（仅缺名时） | 每站点 ≤5 页 | **无间隔**，单店 ≤约 1–2 次/秒 ⚠️ |
-| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名 + 页面封面/视频（`media`，打开/翻页时每站点每 100 个 VID 1 次，封面 6 小时过期、页面缓存 5 小时，1209.595）、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
+| `/analytics/202605/shop_videos/performance` | 达人出单补名、`gmv-max-material` | 清晨取数后按需续跑 | 每站点 ≤5 页 | **无间隔**，单店 ≤约 1–2 次/秒 ⚠️ |
+| `/analytics/202609/shop_videos/batch_performance` | 达人出单补名 + 页面封面/视频（`media`，打开/翻页时每站点每 100 个 VID 1 次，封面 6 小时过期、页面缓存 5 小时，1209.595）、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58，租约内或收尾后跳过 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
 | `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低 |
 | `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版） |
 | `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测） | 手动 | 每店 ≤20 页×20 | 低 |
@@ -137,7 +137,7 @@
 
 | 服务 | 调用方 | 触发 | 备注 |
 |---|---|---|---|
-| 飞书开放平台 `open.feishu.cn` | `feishu-read*`、`feishu-writeback`、`attribution-feishu`、`xinpin-tuiguang-calc`、各 cron 机器人通知 | 每晚 23:00 同步、19:00 授权回写、手动；`xinpin-u-10min` 每 10 分钟（:03/:13/…，**默认停用**；每次约 57 次读 + 8 次 D 列复核 + 约 15 次写，8 张建联表并发读） | 读表按人拆请求并发 3；单函数 150s 墙钟 |
+| 飞书开放平台 `open.feishu.cn` | `feishu-read*`、`feishu-writeback`、`attribution-feishu`、`xinpin-tuiguang-calc`、各 cron 机器人通知 | 每晚 23:00 同步、19:00 授权回写、手动；`xinpin-u-10min` 新加坡 08:00–21:00 每小时（每次约 57 次读 + 8 次 D 列复核 + 约 15 次写，8 张建联表并发读） | 读表按人拆请求并发 3；单函数 150s 墙钟 |
 | 千易 `open.qianyierp.com`、顶妙 `gogo.topwms.com` | `sea-inventory` | 每日 2 次 | 未见限额文档 |
 | ECO 后台 | `src/routes/api/public/hooks/eco.ts` | 余额预警每日 10:00 | — |
 | Seller Center 评价页内部接口（非 Open API，走店铺登录态） | `tools/review-crawler`（负责人 Windows 电脑 + 紫鸟，非服务器） | 建议每天新加坡 03:20（Windows 任务计划，负责人设置）；每店近 14 天约 1–5 页，页间 0.8 秒 | 不占 Open API 桶；限额未知 ⚠️；失败发飞书（config.feishu_webhook）、不完整不入库 |
@@ -148,16 +148,16 @@
 
 | 任务 | 时间（UTC） | 北京时间 | 外部接口 | 共用桶 |
 |---|---|---|---|---|
-| `creator-orders-step` | 每 5 分钟（每次 ≤25s） | — | BC report / campaign；Shop analytics 视频 | BC 应用桶；Shop 各店 |
-| `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在本小时日常同步做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
-| `gmv-max-monitor` | 每小时 :47 开一轮，:52/:57 续跑（每次 ≤25s；1203.479 起每小时 1 份，快照数据读 co_daily，不再调报表，只剩组列表 / 组 info / 时区 / 商品详情） | 同（分钟与 UTC 相同） | BC report / campaign / campaign info / advertiser info；Shop 商品详情 | BC 应用桶（报表与达人出单错开分钟槽）；Shop MX-AR |
+| `creator-orders-step` | 22:00–次日 00:55 每 5 分钟检查 | 06:00 每天一轮，最晚 08:55 续跑 | BC report / campaign，随后 Shop Analytics 补名 | BC 应用桶和 Shop 各店 |
+| `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在当日同步和补名做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
+| `gmv-max-monitor` | 已停用 | — | 保留手动抓取 | — |
 | `tts-daily-sync` | 22:40/22:52（每次 ≤8 分钟；1203.478 起每天 1 轮） | 新加坡 06:40–07:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
 | `engrave-followup`（1205.558，`enabled=false` 时跳过） | 23:50 / 04:50 / 08:50（每轮约 1–3 分钟） | 07:50 / 12:50 / 16:50 | Shop 订单（PH、PH2、TH）+ 飞书表读写 | Shop 各店（与 06:40 订单入库、09:10 SEA 库存不重叠）；不占 BC 桶 |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
-| `xinpin-u-10min`（默认停用） | 每 10 分钟 :03/:13/…/:53 | 同（新加坡同） | 飞书（读 8 张建联表 A:D + 回写「其他同事已建联」列） | — |
+| `xinpin-u-10min`（旧名） | 00:00–13:00 每小时 | 08:00–21:00 每小时 | 飞书建联 U 列 | — |
 | `attribution-snapshot-nightly`（job 7） | 23:00（offset=0/count=1；1206.587 起 `-2`/`-3` 停用） | 新加坡 07:00；07:20/07:40 历史月任务不再运行 | 无外部 | — |
-| `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
+| `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58，租约内或收尾后跳过 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | `sea-inventory-day`（`-night` 1203.478 停用） | 01:10 | 新加坡 09:10 | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
@@ -166,9 +166,9 @@
 | `gmv-max-sync` | 已暂停（`GMV_MAX_SYNC_PAUSED`） | — | — | — |
 
 **重叠点**：
-- 新加坡 06:40、13:40、19:40 起各约 20 分钟：`tts-daily-sync`（Shop PH/TH）与 `creator-orders-step`（BC）同时跑，**不同桶，互不影响**。
+- 达人出单同步与清晨 Shop 订单任务可能同时执行，订单接口与报表、视频分析接口各自限速。
 - 00:35–03:00 北京：`reviews`（Shop analytics，约 2.8/s/店）与 `creator-orders` 补名（Shop analytics 视频，无间隔）**同店同类接口叠加** ⚠️。补名只在有新 VID 时调用，量小。
-- 19:00 北京：自动授权（BC）与 `creator-orders-step`（BC）同桶，但不是同一个接口（授权 vs 报表），按接口分别计数，不叠加。
+- 19:00 自动授权与达人出单定时同步已错开。
 - 白天手动：「达人出单 立即刷新」+ 定时同步 + 素材成效对账同时跑时，**`/gmv_max/report/get/` 三路串行叠加可能超过 240 QPM** 🔴。
 
 ---
@@ -177,7 +177,7 @@
 
 | # | 场景 | 现在的表现 | 是否静默 | 建议 |
 |---|---|---|---|---|
-| R1 | BC 报表触发 240 QPM → 等 5 分钟 | `ttGet` 退避约 45s 后报错；达人出单该「户×天」记到 `co_state.last_error`，**连续 2 次失败后跳过该单元**，当小时这户这天不更新 | 🔴 半静默：页面「同步状态」表能看到，但没有飞书提醒；下一小时会重新抓（今天和前两天都会重抓，所以 3 天内补齐） | ①（已做）每小时重抓近 3 天兜底 ②建议：`co_state` 有错误超过 3 小时发飞书 ③手动刷新时页面提示「定时同步正在进行」 |
+| R1 | BC 报表触发 240 QPM → 等 5 分钟 | `ttGet` 退避约 45s 后报错；达人出单该「户×天」记到 `co_state.last_error`，**连续 2 次失败后跳过该单元**，当小时这户这天不更新 | 🔴 半静默：页面「同步状态」表能看到，但没有飞书提醒；下一天会重新抓（今天和前两天都会重抓，所以 3 天内补齐） | ①每天重抓近 3 天兜底 ②建议：`co_state` 有错误超过 3 小时发飞书 ③手动刷新时页面提示「定时同步正在进行」 |
 | R2 | `ttGet` 无全局限速，多路并发 | 每路串行，路数 = 同时在跑的功能数 | ⚠️ | 新增批量 BC 功能必须串行，并登记到本表；如三路叠加常态化，改成 DB 记录每分钟调用数的全局令牌桶 |
 | R3 | 不读 `Retry-After` | 退避时间固定 | 否（报错可见） | Shop 侧可在 `ttsCall` 读 `Retry-After`，改动小，下次动 tts.ts 时顺带做 |
 | R4 | 达人出单补名 `ttsGet` 无间隔 | 被限流时该站点本轮停止补名，记到返回报告；未查到的 VID **不写 checked_at**，下轮重查 | 否（只是延后） | 量大时加 350ms 间隔 |
@@ -213,10 +213,10 @@
 
 | 分钟 | BC `/gmv_max/report/get/` | Shop 订单/财务 | Shop Analytics |
 |---|---|---|---|
-| :00–:14 | 达人出单同步（定时） | — | — |
-| :17–:29 | GMV MAX监控规则（:17 开一轮，:22/:27 续跑；手动「立即抓取」随时）；新加坡 03–05 点另有 `gmv-api-daily`（:15–:28）  | —（1127.351 起 `tts-daily-sync` 改为每天 3 次，见 §4） | — |
+| :00–:14 | 新加坡 06–08 点达人出单，完成后才允许历史回补 | — | 取完后补名 |
+| :15–:29 | 新加坡 03–05 点 GMV API（至 :28），06–08 点达人出单续跑 | — | 取完后补名 |
 | :30–:44 | 达人出单同步续跑 | — | 北京 00:35/01:35/02:35 `reviews`（现状不变） |
-| :45–:59 | GMV MAX监控规则（:47 开一轮，:52/:57 续跑）；新加坡 03–05 点另有 `gmv-api-daily`（:45–:58） | — | 达人出单补名（✅ 1127.357 已改：只在 :45 后跑）；监控规则的 Shop 调用是商品详情（非 Analytics），不叠加 |
+| :45–:59 | 新加坡 03–05 点 GMV API（至 :58），06–08 点达人出单续跑 | — | 取完后补名 |
 
 每日任务（现状，不建议改，均与上表不同桶或已错开）：19:00 北京授权（BC 授权接口）、10:00 余额（BC 余额/综合报表）、23:00 飞书、23:30 归因快照（无外部接口）、05:17 token 刷新。
 
@@ -239,11 +239,11 @@
 | D4 | 首页素材授权并发 3 路 × 8 户 → 2 路 × 5 户（最多 10 并发 ≈ 默认 10 QPS） | 手动授权变慢约 2 倍 |
 | D5 | `reviews` 是否把 Analytics 降到 1 次/秒 | ❌ 不建议：PH 734 + TH 635 + VN 437 等约 2,600 次 ≈ 43 分钟，超出三个 8 分钟窗口；实测 2.8/s 未限流，用 O4 自适应即可 |
 
-### 7.4 已定并实施（1127.351，负责人 2026-11-27；时间均按新加坡时间）
+### 7.4 历史策略，现行调度见 §4（1127.351，负责人 2026-11-27；时间均按新加坡时间）
 - 达人出单：只查**当天启用**的广告户（`co_adv_active`：每轮把此刻启用户记到今天，设置里停用时触发器记停用当天）；今天每小时、昨天 0/6/12/18 点、前天 6/18 点那一轮。估算 BC 报表调用每天约 8,200 → 约 2,900（有数据的 9 户 × 30 单元 × 约 10 次 + 无数据 2 户）⚠️ 未实测。**上轮错误**：曾按每单元 5 次估成 1,700。
 - 订单/财务入库：每小时 → 每天 3 次，07:00、14:00、20:00 前完成（每时段两次，第二次续跑）。Shop PH/TH 每天约 300 → 约 60–100 次 ⚠️。
 
-## 8. 当前调用量总表（1127.354，估算 ⚠️；评论为 11-27 实测量级）
+## 8. 历史调用量总表（1127.354 估算，1213.606 降频前，不作当前预算）
 
 | 额度 | 任务 | 时间（新加坡） | 每天调用 | 占全部 | 占本额度 |
 |---|---|---|---|---|---|
