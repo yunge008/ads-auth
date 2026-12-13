@@ -160,10 +160,10 @@
 | GitHub Actions `xinpin-u-monitor` + Worker 反向检查 | 02:20 / 02:40 | 10:20 / 10:40 | 飞书读 9 次 / GitHub API 1 次 | — |
 | `attribution-snapshot-nightly`（job 7） | 23:00（offset=0/count=1；1206.587 起 `-2`/`-3` 停用） | 新加坡 07:00；07:20/07:40 历史月任务不再运行 | 无外部 | — |
 | `gmv-api-daily`（1130.391；1213.609 改） | 主 19:15–19:59 每分钟；补跑 `gmv-api-daily-overflow` 22:15–22:29、22:45–22:59、23:15–23:29、23:45–23:59 每分钟 | 新加坡 主 03:15–03:59，补跑 06:15–07:59 的 :15–:29/:45–:59 槽（与达人出单同窗口错峰；补跑时与 06:40 订单入库同时段但不同接口），租约内或收尾后跳过 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
-| `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
-| `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
+| `authorize-daily-1900-bjt`（1213.612 改） | 00:30 | 08:30 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
+| `balance-alert-daily`（1213.612 改） | 00:50 | 08:50 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | `sea-inventory-day`（1213.608 起停用定时；`-night` 1203.478 停用） | 01:10 | 新加坡 09:10 | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
-| `tts-token-refresh` | 21:17 | 05:17 | Shop 授权 | — |
+| `tts-token-refresh`（1213.612 改） | 19:10 | 03:10 | Shop 授权 | — |
 | 评价自动采集（Windows 任务计划，非 pg_cron） | 19:20（建议） | 03:20 | Seller Center 评价页内部接口 + `reviews` upload_* | 不共用 Open API 桶 |
 | `gmv-max-sync` | 已暂停（`GMV_MAX_SYNC_PAUSED`） | — | — | — |
 
