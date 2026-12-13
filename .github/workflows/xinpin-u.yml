@@ -1,4 +1,4 @@
-# 飞书建联表 U 列（其他同事已建联）刷新。由 Cloudflare Worker xinpin-u-cron 准点调用 workflow_dispatch（新加坡 08:30–21:30 每小时），
+# 飞书建联表 U 列（其他同事已建联）刷新。由 Cloudflare Worker xinpin-u-cron 准点调用 workflow_dispatch（新加坡 08:05–21:05 每小时；并行期 dryrun 只比对不写），
 # 不用 GitHub schedule（高峰期会延迟）。1213.610，负责人 2026-12-13 定迁出 Lovable。
 name: xinpin-u
 on:

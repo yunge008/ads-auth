@@ -22,7 +22,12 @@ try {
   const u = (r.report as any).u ?? {};
   const skipped = Object.entries(u).filter(([, v]: any) => v?.skipped).map(([k]) => k);
   if (mode === "dryrun") {
-    for (const [k, v] of Object.entries(u) as any) console.log(k, `rows=${v.rows} same=${v.same} diff=${v.diff_count}`, JSON.stringify(v.diffs?.slice(0, 5)));
+    for (const [k, v] of Object.entries(u) as any) {
+      console.log(k, `rows=${v.rows} same=${v.same} diff=${v.diff_count}`);
+      for (const d of v.diffs ?? []) console.log(`  ${k}!${d[0]} 表里=${JSON.stringify(d[1])} 脚本=${JSON.stringify(d[2])}`);
+    }
+    const total = Object.values(u).reduce((a: number, v: any) => a + (v.diff_count ?? 0), 0);
+    console.log(`DRYRUN_SUMMARY rows=${Object.values(u).reduce((a: number, v: any) => a + (v.rows ?? 0), 0)} diff=${total}`);
   } else {
     for (const [k, v] of Object.entries(u) as any) console.log(k, JSON.stringify(v));
   }
