@@ -1,0 +1,25 @@
+# U 列刷新监控：每天新加坡 10:20 看各建联表 U1「上次刷新」，超过 24 小时发飞书（1213.610）。
+# 与 Cloudflare Worker 的反向检查（GitHub 最近一次成功运行超过 24 小时发飞书）互为兜底。
+name: xinpin-u-monitor
+on:
+  schedule:
+    - cron: "20 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/xinpin-u/monitor.mts
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_BOT_WEBHOOK: ${{ secrets.FEISHU_BOT_WEBHOOK }}
+          XINPIN_DATA_SPREADSHEET: ZWA7s1iqTh63j1t6PJfcuPnunBe
+          MAX_AGE_HOURS: "24"

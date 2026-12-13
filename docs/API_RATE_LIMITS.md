@@ -155,7 +155,9 @@
 | `engrave-followup`（1205.558；1213.608 起停用定时） | 23:50 / 04:50 / 08:50（每轮约 1–3 分钟） | 07:50 / 12:50 / 16:50 | Shop 订单（PH、PH2、TH）+ 飞书表读写 | Shop 各店（与 06:40 订单入库、09:10 SEA 库存不重叠）；不占 BC 桶 |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
-| `xinpin-u-10min`（旧名） | 00:00–13:00 每小时 | 08:00–21:00 每小时 | 飞书建联 U 列 | — |
+| `xinpin-u-10min`（旧名；1213.610 起与 GitHub 并行一周后停用） | 00:00–13:00 每小时 | 08:00–21:00 每小时 | 飞书建联 U 列 | — |
+| GitHub Actions `xinpin-u`（1213.610，非 pg_cron；Cloudflare Worker `xinpin-u-cron` 准点 dispatch） | 00:30–13:30 每小时 | 08:30–21:30 每小时 | 飞书建联 U 列（每轮约 73 次飞书调用） | 与 Lovable 那一路错开半小时 |
+| GitHub Actions `xinpin-u-monitor` + Worker 反向检查 | 02:20 / 02:40 | 10:20 / 10:40 | 飞书读 9 次 / GitHub API 1 次 | — |
 | `attribution-snapshot-nightly`（job 7） | 23:00（offset=0/count=1；1206.587 起 `-2`/`-3` 停用） | 新加坡 07:00；07:20/07:40 历史月任务不再运行 | 无外部 | — |
 | `gmv-api-daily`（1130.391；1213.609 改） | 主 19:15–19:59 每分钟；补跑 `gmv-api-daily-overflow` 22:15–22:29、22:45–22:59、23:15–23:29、23:45–23:59 每分钟 | 新加坡 主 03:15–03:59，补跑 06:15–07:59 的 :15–:29/:45–:59 槽（与达人出单同窗口错峰；补跑时与 06:40 订单入库同时段但不同接口），租约内或收尾后跳过 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |

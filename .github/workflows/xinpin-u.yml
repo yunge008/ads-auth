@@ -1,0 +1,31 @@
+# 飞书建联表 U 列（其他同事已建联）刷新。由 Cloudflare Worker xinpin-u-cron 准点调用 workflow_dispatch（新加坡 08:30–21:30 每小时），
+# 不用 GitHub schedule（高峰期会延迟）。1213.610，负责人 2026-12-13 定迁出 Lovable。
+name: xinpin-u
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: write / dryrun / compute
+        default: write
+concurrency:
+  group: xinpin-u
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/xinpin-u/run.mts "${{ inputs.mode || 'write' }}"
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_BOT_WEBHOOK: ${{ secrets.FEISHU_BOT_WEBHOOK }}
+          # 源表 token 已在 _shared/xinpin-run.ts 公开，不是密钥；写源表 U 列需要这一项等于源表 token
+          XINPIN_DATA_SPREADSHEET: ZWA7s1iqTh63j1t6PJfcuPnunBe
+          XINPIN_ALLOW_SOURCE_WRITE: ZWA7s1iqTh63j1t6PJfcuPnunBe
