@@ -57,7 +57,7 @@
 |---|---|---|---|---|
 | `/gmv_max/report/get/` | 达人出单 `creator-orders` | 新加坡 06:00 每日一轮，最晚 08:55 续跑，页面可手动刷新 | 前天、昨天、今天各取当日启用户，每户最多 3 个户×天单元 | 串行分步，完成即停 |
 | `/gmv_max/report/get/` | 素材成效 / 对账 `gmv-max-material` | 手动 | 每户×每天数次～数十次 | 串行 ≤约 180 QPM ⚠️ |
-| `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–05:58，每小时 :15–:28、:45–:58 每分钟检查一次（有租约或已完成收尾则不发请求，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1206.588 起：1 号不抓；5 号另加上月重抓一次，原 1–3 号）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（每月 5 号翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM |
+| `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–03:59 每分钟 + `gmv-api-daily-overflow` 06:15–07:59 的 :15–:29/:45–:59 每分钟（1213.609）检查一次（有租约或已完成收尾则不发请求，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1206.588 起：1 号不抓；5 号另加上月重抓一次，原 1–3 号）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（每月 5 号翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM |
 | `/gmv_max/report/get/` | GMV MAX 监控 | 自动任务停用 | 保留手动抓取 | 无定时调用 |
 | `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
 | `/gmv_max/campaign/get/` | 同上各处 + 达人出单 | 同上 | 每户每天 1～数页 | 低 |
@@ -152,15 +152,15 @@
 | `creator-orders-step` 内的历史回补（1203.476，临时，补完自停） | 同 `creator-orders-step`，只在当日同步和补名做完后、:00–:14 / :30–:44 槽内 | 同 | BC report / campaign（全部有店铺的户，含停用旧户；无授权户本次跳过） | BC 应用桶；与日常同步同一路串行，不新增并发 |
 | `gmv-max-monitor` | 已停用 | — | 保留手动抓取 | — |
 | `tts-daily-sync` | 22:40/22:52（每次 ≤8 分钟；1203.478 起每天 1 轮） | 新加坡 06:40–07:00 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
-| `engrave-followup`（1205.558，`enabled=false` 时跳过） | 23:50 / 04:50 / 08:50（每轮约 1–3 分钟） | 07:50 / 12:50 / 16:50 | Shop 订单（PH、PH2、TH）+ 飞书表读写 | Shop 各店（与 06:40 订单入库、09:10 SEA 库存不重叠）；不占 BC 桶 |
+| `engrave-followup`（1205.558；1213.608 起停用定时） | 23:50 / 04:50 / 08:50（每轮约 1–3 分钟） | 07:50 / 12:50 / 16:50 | Shop 订单（PH、PH2、TH）+ 飞书表读写 | Shop 各店（与 06:40 订单入库、09:10 SEA 库存不重叠）；不占 BC 桶 |
 | `reviews-nightly` | 16:35 / 17:35 / 18:35 | 00:35 / 01:35 / 02:35 | Shop analytics 商品 | Shop 全部店 |
 | `feishu-sync-nightly` | 15:00 | 23:00 | 飞书 | — |
 | `xinpin-u-10min`（旧名） | 00:00–13:00 每小时 | 08:00–21:00 每小时 | 飞书建联 U 列 | — |
 | `attribution-snapshot-nightly`（job 7） | 23:00（offset=0/count=1；1206.587 起 `-2`/`-3` 停用） | 新加坡 07:00；07:20/07:40 历史月任务不再运行 | 无外部 | — |
-| `gmv-api-daily`（1130.391） | 19:15–21:58，每小时 :15–:28、:45–:58 每分钟 | 新加坡 03:15–05:58，租约内或收尾后跳过 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
+| `gmv-api-daily`（1130.391；1213.609 改） | 主 19:15–19:59 每分钟；补跑 `gmv-api-daily-overflow` 22:15–22:29、22:45–22:59、23:15–23:29、23:45–23:59 每分钟 | 新加坡 主 03:15–03:59，补跑 06:15–07:59 的 :15–:29/:45–:59 槽（与达人出单同窗口错峰；补跑时与 06:40 订单入库同时段但不同接口），租约内或收尾后跳过 | BC 报表 / campaign；Shop analytics `batch_performance` | BC 应用桶（避开达人出单 :00–:14、:30–:44）；Shop 各店（避开评论 00:35–02:35） |
 | `authorize-daily-1900-bjt` | 11:00 | 19:00 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | `balance-alert-daily` | 02:00 | 10:00 | BC 余额 / 报表 + ECO | BC 应用桶 |
-| `sea-inventory-day`（`-night` 1203.478 停用） | 01:10 | 新加坡 09:10 | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
+| `sea-inventory-day`（1213.608 起停用定时；`-night` 1203.478 停用） | 01:10 | 新加坡 09:10 | Shop 订单/库存 + 千易/顶妙 | Shop SEA 店 |
 | `tts-token-refresh` | 21:17 | 05:17 | Shop 授权 | — |
 | 评价自动采集（Windows 任务计划，非 pg_cron） | 19:20（建议） | 03:20 | Seller Center 评价页内部接口 + `reviews` upload_* | 不共用 Open API 桶 |
 | `gmv-max-sync` | 已暂停（`GMV_MAX_SYNC_PAUSED`） | — | — | — |
