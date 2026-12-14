@@ -1301,6 +1301,31 @@ export type Database = {
         }
         Relationships: []
       }
+      co_avatar: {
+        Row: {
+          checked_at: string
+          country: string
+          expires_at: string | null
+          open_id: string
+          url: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string
+          country: string
+          expires_at?: string | null
+          open_id: string
+          url?: string | null
+        }
+        Update: {
+          checked_at?: string
+          country?: string
+          expires_at?: string | null
+          open_id?: string
+          url?: string | null
+        }
+        Relationships: []
+      }
       co_daily: {
         Row: {
           advertiser_id: number
@@ -1428,6 +1453,34 @@ export type Database = {
         }
         Relationships: []
       }
+      co_pid_img: {
+        Row: {
+          checked_at: string
+          country: string
+          error: string | null
+          pid: string
+          thumb: string | null
+          url: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string
+          country: string
+          error?: string | null
+          pid: string
+          thumb?: string | null
+          url?: string | null
+        }
+        Update: {
+          checked_at?: string
+          country?: string
+          error?: string | null
+          pid?: string
+          thumb?: string | null
+          url?: string | null
+        }
+        Relationships: []
+      }
       co_query_cache: {
         Row: {
           built_at: string
@@ -1552,6 +1605,7 @@ export type Database = {
           country: string | null
           handle: string | null
           nickname: string | null
+          open_id: string | null
           posted_local: string | null
           vid: number
         }
@@ -1562,6 +1616,7 @@ export type Database = {
           country?: string | null
           handle?: string | null
           nickname?: string | null
+          open_id?: string | null
           posted_local?: string | null
           vid: number
         }
@@ -1571,7 +1626,30 @@ export type Database = {
           country?: string | null
           handle?: string | null
           nickname?: string | null
+          open_id?: string | null
           posted_local?: string | null
+          vid?: number
+        }
+        Relationships: []
+      }
+      co_vid_status: {
+        Row: {
+          advertiser_id: number
+          status: string
+          updated_at: string
+          vid: number
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          status: string
+          updated_at?: string
+          vid: number
+        }
+        Update: {
+          advertiser_id?: number
+          status?: string
+          updated_at?: string
           vid?: number
         }
         Relationships: []
@@ -1637,6 +1715,37 @@ export type Database = {
           staff_name?: string
           synced_at?: string
           vid?: string
+        }
+        Relationships: []
+      }
+      creator_360: {
+        Row: {
+          handle: string
+          imported_at: string
+          owner: string | null
+          shop: string | null
+          site: string
+          tag: string | null
+          updated_on: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          handle: string
+          imported_at?: string
+          owner?: string | null
+          shop?: string | null
+          site: string
+          tag?: string | null
+          updated_on?: string | null
+        }
+        Update: {
+          handle?: string
+          imported_at?: string
+          owner?: string | null
+          shop?: string | null
+          site?: string
+          tag?: string | null
+          updated_on?: string | null
         }
         Relationships: []
       }
@@ -2050,12 +2159,42 @@ export type Database = {
         }
         Relationships: []
       }
+      creator_tags: {
+        Row: {
+          created_at: string
+          created_by: string
+          handle: string
+          site: string
+          tag: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by: string
+          handle: string
+          site: string
+          tag: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          handle?: string
+          site?: string
+          tag?: string
+        }
+        Relationships: []
+      }
       cron_req_log: {
         Row: {
           created_at: string
           id: number
           jobname: string
           request_id: number | null
+          resp_at: string | null
+          resp_content: string | null
+          resp_error: string | null
+          resp_status: number | null
+          resp_timed_out: boolean | null
         }
         ComputedFields: never
         Insert: {
@@ -2063,12 +2202,22 @@ export type Database = {
           id?: number
           jobname: string
           request_id?: number | null
+          resp_at?: string | null
+          resp_content?: string | null
+          resp_error?: string | null
+          resp_status?: number | null
+          resp_timed_out?: boolean | null
         }
         Update: {
           created_at?: string
           id?: number
           jobname?: string
           request_id?: number | null
+          resp_at?: string | null
+          resp_content?: string | null
+          resp_error?: string | null
+          resp_status?: number | null
+          resp_timed_out?: boolean | null
         }
         Relationships: []
       }
@@ -4211,6 +4360,73 @@ export type Database = {
         }
         Relationships: []
       }
+      sku_catalog: {
+        Row: {
+          api_seen_at: string | null
+          country: string
+          decision: string | null
+          detail_at: string | null
+          f_row: number | null
+          f_seen_at: string | null
+          first_seen: string | null
+          product_id: string
+          product_name: string | null
+          product_status: string | null
+          product_update_time: number | null
+          seller_sku: string
+          shop_id: string | null
+          sku_id: string
+          sku_order: number | null
+          sku_override: string | null
+          updated_at: string
+          variant: string | null
+          verdict: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          api_seen_at?: string | null
+          country: string
+          decision?: string | null
+          detail_at?: string | null
+          f_row?: number | null
+          f_seen_at?: string | null
+          first_seen?: string | null
+          product_id: string
+          product_name?: string | null
+          product_status?: string | null
+          product_update_time?: number | null
+          seller_sku?: string
+          shop_id?: string | null
+          sku_id: string
+          sku_order?: number | null
+          sku_override?: string | null
+          updated_at?: string
+          variant?: string | null
+          verdict?: string | null
+        }
+        Update: {
+          api_seen_at?: string | null
+          country?: string
+          decision?: string | null
+          detail_at?: string | null
+          f_row?: number | null
+          f_seen_at?: string | null
+          first_seen?: string | null
+          product_id?: string
+          product_name?: string | null
+          product_status?: string | null
+          product_update_time?: number | null
+          seller_sku?: string
+          shop_id?: string | null
+          sku_id?: string
+          sku_order?: number | null
+          sku_override?: string | null
+          updated_at?: string
+          variant?: string | null
+          verdict?: string | null
+        }
+        Relationships: []
+      }
       sku_product_map: {
         Row: {
           country: string
@@ -4244,6 +4460,25 @@ export type Database = {
           product_name?: string | null
           row_no?: number | null
           sku_id?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      sku_sync_state: {
+        Row: {
+          id: string
+          state: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id: string
+          state?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          state?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: []
@@ -5240,6 +5475,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      creator_tag_snapshot: { Args: { p_site: string }; Returns: Json }
       cron_log_req: { Args: { _job: string; _req: number }; Returns: number }
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
