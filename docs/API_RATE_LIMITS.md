@@ -176,7 +176,7 @@
 | 飞书开放平台 `open.feishu.cn` | `feishu-read*`、`feishu-writeback`、`attribution-feishu`、`xinpin-tuiguang-calc`、各 cron 机器人通知 | 每晚 23:00 同步、08:30 授权回写、手动；`xinpin-u-10min` 新加坡 08:00–21:00 每小时（每次约 57 次读 + 8 次 D 列复核 + 约 15 次写，8 张建联表并发读） | 读表按人拆请求并发 3；单函数 150s 墙钟 |
 | 千易 `open.qianyierp.com`、顶妙 `gogo.topwms.com` | `sea-inventory` | 每日 2 次 | 未见限额文档 |
 | ECO 后台 | `src/routes/api/public/hooks/eco.ts` | 余额预警每日 08:50 | — |
-| Cloudflare Worker `kol-relay`（`cloudflare/kol-relay`，1214.618） | 插件白天取标签快照 / 改群发标签只连它；它每天 07:40 调 `creator-tags` relay_sync + 每站点 snapshot | Cron UTC `40 23 * * *` = 新加坡 07:40（落在 06:00–09:00 已唤醒窗口，避开 07:00 快照与 5 号 07:20 上月重算）；约 1 + 站点数（≈12）次函数调用，每次 < 1 秒 | 免费额度：KV 每天写 ≈14 次（上限 1,000）、D1 写 = 标签改动条数（上限 10 万）；插件登录直连 `creator-tags` plugin_login（每台电脑登录一次唤醒一次） |
+| Cloudflare Worker `kol-relay`（`cloudflare/kol-relay`，1214.618） | 插件白天取标签快照 / 改群发标签、上传群发结果（/touch，1214.619）只连它；它每天 07:40 调 `creator-tags` relay_sync + 每站点 snapshot | Cron UTC `40 23 * * *` = 新加坡 07:40（落在 06:00–09:00 已唤醒窗口，避开 07:00 快照与 5 号 07:20 上月重算）；约 1 + 站点数（≈12）次函数调用，每次 < 1 秒 | 免费额度：KV 每天写 ≈14 次（上限 1,000）、D1 写 = 标签改动条数（上限 10 万）；插件登录直连 `creator-tags` plugin_login（每台电脑登录一次唤醒一次） |
 | Seller Center 评价页内部接口（非 Open API，走店铺登录态） | `tools/review-crawler`（负责人 Windows 电脑 + 紫鸟，非服务器） | 建议每天新加坡 03:20（Windows 任务计划，负责人设置）；每店近 14 天约 1–5 页，页间 0.8 秒 | 不占 Open API 桶；限额未知 ⚠️；失败发飞书（config.feishu_webhook）、不完整不入库 |
 
 ---

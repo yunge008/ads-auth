@@ -10,13 +10,14 @@
 //   plugin_login                         → { name, token }：插件登录（校验本系统用户名+密码，只在这一步连数据库）。
 //              token = 用户名|签发时间|HMAC-SHA256(KOL_RELAY_SIGN_KEY)，Cloudflare Worker 用同一密钥验签，
 //              不向 Cloudflare 导出任何密码或密码哈希。
-//   relay_sync { ops:[{site, handle, tag, remove, by}] }  仅 Cloudflare 中转账号（页面权限 kol-relay）：
-//              写入插件白天攒下的标签改动，返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
+//   relay_sync { ops:[{site, handle, tag, remove, by}], touches:[{site, shop_id, handle, status, detail, content, owner, by, at}] }
+//              仅 Cloudflare 中转账号（页面权限 kol-relay）：写入插件白天攒下的标签改动与群发结果（outreach_touches kind=plugin_bulk），返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
 // 数据库用量（负责人 12-14 选 Cloudflare 中转）：插件白天只连 Cloudflare Worker `kol-relay`，
 // Worker 每天新加坡 07:40（早晨已唤醒窗口）调一次 relay_sync + 各站点 snapshot，白天不唤醒数据库（登录除外）。
 import { corsHeaders } from "../_shared/feishu.ts";
 import { admin, verifyPasscode } from "../_shared/auth.ts";
 import { normalizeHandle } from "../_shared/tts.ts";
+import { sitePool } from "../_shared/ownership.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
@@ -91,9 +92,33 @@ Deno.serve(async (req) => {
         }
         applied++;
       }
+      // 插件群发结果（达人建联第 2 步）：一条结果一行，client_ref 去重（Worker 重推不重复入库）。
+      const touches = Array.isArray(b.touches) ? (b.touches as Record<string, unknown>[]) : [];
+      const shopList = await shops();
+      const poolOf = Object.fromEntries(shopList.map((x) => [x.shop_id, sitePool(String(x.region ?? ""))]));
+      const resultOf = (st: string) => (st.startsWith("发送成功") ? "sent" : st.startsWith("跳过") ? "blocked" : "failed");
+      const rows = touches.flatMap((t) => {
+        // site_pool 与 outreach-touch 同口径（tts_shops.region → sitePool，PH2 并入 PH）
+        const site = poolOf[String(t.shop_id ?? "")] || sitePool(String(t.site ?? "")), handle = normalizeHandle(String(t.handle ?? "")), by = String(t.by ?? "");
+        const at = Number(t.at) || 0, st = String(t.status ?? "");
+        if (!site || !handle || !by || !at || !st) return [];
+        const iso = new Date(at).toISOString();
+        return [{
+          site_pool: site, shop_id: String(t.shop_id ?? "") || null, creator_key: handle, username: handle, bd: by,
+          channel: "affiliate", kind: "plugin_bulk", source: "plugin",
+          touched_at: iso, touch_date: new Date(at + 8 * 3600e3).toISOString().slice(0, 10),
+          content: String(t.content ?? "") || null, result: resultOf(st),
+          reason: st === "发送成功" ? null : [st, String(t.detail ?? ""), t.owner ? `归属 ${t.owner}` : ""].filter(Boolean).join("；").slice(0, 500),
+          message_type: "TEXT", client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
+        }];
+      });
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error: e } = await db.from("outreach_touches").upsert(rows.slice(i, i + 500), { onConflict: "client_ref", ignoreDuplicates: true });
+        if (e) throw e;
+      }
       const names = users.filter((u) => u.active && (u.is_admin || (u.tab_permissions ?? []).includes("outreach"))).map((u) => u.name);
-      const shopSites = Object.fromEntries((await shops()).map((s) => [s.shop_id, siteOfShop(s)]));
-      return json({ applied, names, admins: [...adminNames], shops: shopSites, sites: [...new Set(Object.values(shopSites))] });
+      const shopSites = Object.fromEntries(shopList.map((s) => [s.shop_id, siteOfShop(s)]));
+      return json({ applied, touched: rows.length, names, admins: [...adminNames], shops: shopSites, sites: [...new Set(Object.values(shopSites))] });
     }
 
     if (action === "me") return json({ name: acc.name, is_admin: acc.isAdmin });
