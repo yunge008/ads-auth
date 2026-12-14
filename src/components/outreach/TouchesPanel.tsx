@@ -1,0 +1,133 @@
+import * as React from "react";
+import * as XLSX from "xlsx";
+import { HelpCircle, Download, Search } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { invokeFn } from "@/lib/api";
+
+type Touch = {
+  site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
+  touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null;
+};
+type Res = { rows: Touch[]; capped: boolean; pools: string[] | null };
+
+const RESULT: Record<Touch["result"], string> = { sent: "已发", blocked: "跳过", failed: "失败" };
+const RESULT_CLS: Record<Touch["result"], string> = { sent: "text-emerald-700", blocked: "text-muted-foreground", failed: "text-red-600" };
+const sgDay = (offset = 0) => new Date(Date.now() + 8 * 3600e3 - offset * 864e5).toISOString().slice(0, 10);
+const sgTime = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600e3).toISOString().slice(5, 16).replace("T", " ");
+
+function Help({ text }: { text: string[] }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="说明" className="text-muted-foreground hover:text-foreground"><HelpCircle className="h-4 w-4" /></button>
+      </PopoverTrigger>
+      <PopoverContent className="text-xs w-72"><ul className="list-disc pl-4 space-y-1">{text.map((t) => <li key={t}>{t}</li>)}</ul></PopoverContent>
+    </Popover>
+  );
+}
+
+/** 群发记录（达人建联第 2 步）：只读。管理员看全部；BD 看自己 + 负责站点 */
+export function TouchesPanel() {
+  const [from, setFrom] = React.useState(sgDay(6));
+  const [to, setTo] = React.useState(sgDay());
+  const [site, setSite] = React.useState("");
+  const [bd, setBd] = React.useState("");
+  const [result, setResult] = React.useState("");
+  const [handle, setHandle] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [res, setRes] = React.useState<Res | null>(null);
+  const [open, setOpen] = React.useState<number | null>(null);
+
+  async function load() {
+    setBusy(true);
+    try {
+      setRes(await invokeFn<Res>("creator-tags", {
+        action: "touch_list", from, to,
+        ...(site ? { site } : {}), ...(bd ? { bd } : {}), ...(result ? { result } : {}), ...(handle.trim() ? { handle: handle.trim() } : {}),
+      }, { timeout: 60_000 }));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  React.useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rows = res?.rows ?? [];
+  const sites = [...new Set(rows.map((r) => r.site_pool))].sort();
+  const bds = [...new Set(rows.map((r) => r.bd))].sort();
+  const sum = (k: Touch["result"]) => rows.filter((r) => r.result === k).length;
+
+  function exportXlsx() {
+    const ws = XLSX.utils.json_to_sheet(rows.map((r) => ({
+      时间: sgTime(r.touched_at), 站点: r.site_pool, BD: r.bd, 达人: r.username ?? "", 结果: RESULT[r.result],
+      原因: r.reason ?? "", 话术: r.content ?? "", 来源: r.source === "plugin" ? "插件" : "系统",
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "群发记录");
+    XLSX.writeFile(wb, `群发记录_${from}_${to}.xlsx`);
+  }
+
+  const sel = "h-9 rounded-md border bg-background px-2 text-sm";
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="date" aria-label="开始日期" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
+        <Input type="date" aria-label="结束日期" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+        <select aria-label="站点" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
+          <option value="">全部站点</option>{sites.map((s) => <option key={s}>{s}</option>)}
+        </select>
+        <select aria-label="BD" className={sel} value={bd} onChange={(e) => setBd(e.target.value)}>
+          <option value="">全部 BD</option>{bds.map((s) => <option key={s}>{s}</option>)}
+        </select>
+        <select aria-label="结果" className={sel} value={result} onChange={(e) => setResult(e.target.value)}>
+          <option value="">全部结果</option>{Object.entries(RESULT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <Input aria-label="达人用户名" placeholder="达人" value={handle} onChange={(e) => setHandle(e.target.value)} className="w-40"
+          onKeyDown={(e) => { if (e.key === "Enter") void load(); }} />
+        <Button size="sm" onClick={() => void load()} disabled={busy} aria-label="查询"><Search className="h-4 w-4" /></Button>
+        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!rows.length} aria-label="导出"><Download className="h-4 w-4" /></Button>
+        <Help text={[
+          "来源 = 插件群发（登录本系统后）· 次日新加坡 07:40 入库",
+          "已发 = 发送成功，存话术全文；跳过 / 失败存原因",
+          "跳过含：他人归属 · 未回复 2 条 · 冷却期内 · 达人有回复",
+          "BD 可见 = 自己的 + 当前负责站点的全部；管理员全部",
+          "日期 = 新加坡自然日 · 单次最多 2,000 行",
+        ]} />
+        {res && (
+          <span className="text-sm text-muted-foreground ml-auto tabular-nums">
+            已发 {sum("sent")} · 跳过 {sum("blocked")} · 失败 {sum("failed")}{res.capped ? " · 已截到 2,000 行" : ""}
+          </span>
+        )}
+      </div>
+      <div className="overflow-auto border rounded-md">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50 text-left">
+            <tr><th className="p-2">时间</th><th className="p-2">站点</th><th className="p-2">BD</th><th className="p-2">达人</th><th className="p-2">结果</th><th className="p-2">话术 / 原因</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} className="border-t align-top">
+                <td className="p-2 whitespace-nowrap tabular-nums">{sgTime(r.touched_at)}</td>
+                <td className="p-2">{r.site_pool}</td>
+                <td className="p-2 whitespace-nowrap">{r.bd}</td>
+                <td className="p-2">{r.username}</td>
+                <td className={`p-2 whitespace-nowrap ${RESULT_CLS[r.result]}`}>{RESULT[r.result]}</td>
+                <td className="p-2 max-w-xl">
+                  <button type="button" className={`text-left ${open === i ? "whitespace-pre-wrap" : "line-clamp-1"}`}
+                    aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
+                    {r.result === "sent" ? r.content : r.reason}
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

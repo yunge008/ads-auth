@@ -10,6 +10,7 @@
 //   plugin_login                         → { name, token }：插件登录（校验本系统用户名+密码，只在这一步连数据库）。
 //              token = 用户名|签发时间|HMAC-SHA256(KOL_RELAY_SIGN_KEY)，Cloudflare Worker 用同一密钥验签，
 //              不向 Cloudflare 导出任何密码或密码哈希。
+//   touch_list { from, to, site?, bd?, result?, handle? }  群发记录只读（管理员全部；BD = 自己 + 负责站点），最多 2,000 行
 //   relay_sync { ops:[{site, handle, tag, remove, by}], touches:[{site, shop_id, handle, status, detail, content, owner, by, at}] }
 //              仅 Cloudflare 中转账号（页面权限 kol-relay）：写入插件白天攒下的标签改动与群发结果（outreach_touches kind=plugin_bulk），返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
 // 数据库用量（负责人 12-14 选 Cloudflare 中转）：插件白天只连 Cloudflare Worker `kol-relay`，
@@ -122,6 +123,35 @@ Deno.serve(async (req) => {
     }
 
     if (action === "me") return json({ name: acc.name, is_admin: acc.isAdmin });
+
+    // 群发记录只读查询（第 2 步，Q5=A）：管理员看全部；BD 看自己的 + 自己负责站点（staff_site_permissions 当前有效）的全部记录。
+    if (action === "touch_list") {
+      const from = String(b.from ?? "").slice(0, 10), to = String(b.to ?? "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error("from / to 须为 YYYY-MM-DD");
+      let pools: string[] | null = null;
+      if (!acc.isAdmin) {
+        const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+        const { data: perms, error: pe } = await db.from("staff_site_permissions").select("country,start_date,end_date").eq("staff_name", acc.name);
+        if (pe) throw pe;
+        pools = [...new Set(((perms ?? []) as { country: string; start_date: string | null; end_date: string | null }[])
+          .filter((p) => (!p.start_date || p.start_date <= today) && (!p.end_date || p.end_date >= today))
+          .map((p) => (p.country.toUpperCase().startsWith("MX") ? "MX" : sitePool(p.country))))];
+      }
+      let q = db.from("outreach_touches")
+        .select("site_pool,shop_id,username,bd,kind,source,touched_at,touch_date,content,result,reason")
+        .gte("touch_date", from).lte("touch_date", to).order("touched_at", { ascending: false }).limit(2000);
+      if (b.site) q = q.eq("site_pool", String(b.site).toUpperCase());
+      if (b.bd) q = q.eq("bd", String(b.bd));
+      if (b.result) q = q.eq("result", String(b.result));
+      if (b.handle) q = q.ilike("creator_key", `%${normalizeHandle(String(b.handle)).replace(/[%_]/g, "")}%`);
+      if (pools) {
+        const own = `bd.eq.${JSON.stringify(acc.name)}`;
+        q = q.or(pools.length ? `${own},site_pool.in.(${pools.join(",")})` : own);
+      }
+      const { data, error: e } = await q;
+      if (e) throw e;
+      return json({ rows: data ?? [], capped: (data ?? []).length >= 2000, pools });
+    }
 
     if (action === "snapshot") {
       const site = await resolveSite(b as { shop_id?: string; site?: string });

@@ -5,6 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ttsApi, type TtsShop } from "@/lib/ttsApi";
 import { SampleAdvicePanel } from "@/components/outreach/SampleAdvicePanel";
 import { CreatorTagsPanel } from "@/components/outreach/CreatorTagsPanel";
+import { TouchesPanel } from "@/components/outreach/TouchesPanel";
 import { useCurrentAccount } from "@/lib/account";
 
 export const Route = createFileRoute("/outreach")({
@@ -28,9 +29,11 @@ function OutreachPage() {
       <Tabs defaultValue="samples">
         <TabsList>
           <TabsTrigger value="samples">申样审核</TabsTrigger>
+          <TabsTrigger value="touches">群发记录</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="tags">达人标签</TabsTrigger>}
         </TabsList>
         <TabsContent value="samples"><SampleAdvicePanel shops={shops} /></TabsContent>
+        <TabsContent value="touches"><TouchesPanel /></TabsContent>
         {account?.isAdmin && <TabsContent value="tags"><CreatorTagsPanel /></TabsContent>}
       </Tabs>
     </div>
