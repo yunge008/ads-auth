@@ -7,7 +7,7 @@
 > 标记：✅ 已核验 ｜ ⚠️ 未核验（代码写了但没实测或无权限确认）｜ 🙋 需负责人决策/提供 ｜ 🔧 需负责人手动操作（跑 SQL / 让 Lovable 部署）
 > 优先级：P0 本轮必须做 ｜ P1 本轮争取 ｜ P2 之后
 
-最后更新：2026-12-14（1214.617）
+最后更新：2026-12-14（1214.618）
 
 ---
 
@@ -69,7 +69,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G49 | 降低数据库在线时长（1213.607）：计费按活跃小时（空闲约 5 分钟停，估算），每次定时触发都唤醒库；停海外仓预警 + 刻字订单定时（1213.608）→ 跑 `20261213020000_cron_off_sea_engrave.sql`；GMV API 主窗口 03:15–03:59 + 早晨补跑窗口（1213.609）→ 跑 `20261213030000_gmv_api_window.sql`；方案 https://claude.ai/artifact/4AWDJsdXUNZwsmHrfTUmuS | 🔧 SQL + 🙋 | ⚠️ 待执行；🙋 集中早晨窗口与 U 列迁 GitHub Actions 待定；12-14 看 12-13 Database 费核验模型。1213.612 集中第 1 步（令牌 03:10、授权 08:30、余额 08:50，负责人批准）→ 跑 `20261214010000_cron_consolidate_step1.sql`；第 2 步（评价、飞书同步进早晨窗口 + 收短达人出单窗口）12-19 按 5 天数据定。1214.615：指引写入 `docs/API_RATE_LIMITS.md` §0/§10（AGENTS.md 已引用）；⚠️ 库 3.28GB、11-26 起日增约 57MB（原估每月 0.3GB 偏低），🙋 `attribution_run_rows` 1GB 快照明细保留策略待定 |
 | G50 | 飞书 U 列迁出 Lovable（1213.610，负责人 12-13 定：并行一周没问题再停 Lovable；超过 1 天没刷新发飞书）：GitHub Actions `xinpin-u`（新加坡 08:05–21:05 每小时，由 Cloudflare 免费 Worker `xinpin-u-cron` 准点触发；1213.611 并行期只比对 Lovable 写入结果、不写表，切换时 Worker 变量 `DISPATCH_MODE=write`）+ 监控（GitHub 每天 10:20 看各建联表 U1「上次刷新」，Worker 10:40 看 GitHub 最近成功运行）| 🔧 GitHub Secrets + Cloudflare | ✅ 12-13 负责人已配 GitHub Secrets 与 Cloudflare secrets，GitHub 只读试跑 diff 0。12-13 本地 dryrun：9 张表 47k 行与 Lovable 写入结果逐格一致，17 秒、73 次飞书调用。并行到约 12-21 后停 `xinpin-u-10min` |
 | G51 | 达人出单 SKU 表 PID 主图（1214.614）：缩略图 300×300，点开看原图；缓存 `co_pid_img`（2,304 个 站点×PID ≈ 1MB），只查页面显示到的 PID，30 天重查 → 跑 `20261214120000_co_pid_img.sql` + Publish | ✅ SQL + Publish 已做 | ✅ 负责人 12-14 确认页面已显示主图 |
-| G52 | 达人建联第 1 步·接管 360 标签（1214.616–617）：跑 `20261214130000_creator_tags.sql` + Lovable 部署 `creator-tags` + Supabase secret `KOL_RELAY_SIGN_KEY` / Worker secret `SIGN_KEY`（同值）+ 账号「插件中转」（只勾 kol-relay，密码 = Worker secret `RELAY_PASS`）；之后达人建联页「达人标签」导入 360、插件（1214.B40）弹窗登录测试 | 🔧 SQL + Lovable + 密钥 | ⚠️ 待执行（负责人 12-14 定部署最后一起给）；✅ Cloudflare Worker `kol-relay` 已部署（白天插件只连它） |
+| G52 | 达人建联第 1 步·接管 360 标签（1214.616、1214.618）：跑 `20261214130000_creator_tags.sql` + Lovable 部署 `creator-tags` + Supabase secret `KOL_RELAY_SIGN_KEY` / Worker secret `SIGN_KEY`（同值）+ 账号「插件中转」（只勾 kol-relay，密码 = Worker secret `RELAY_PASS`）；之后达人建联页「达人标签」导入 360、插件（1214.B40）弹窗登录测试 | 🔧 SQL + Lovable + 密钥 | ⚠️ 待执行（负责人 12-14 定部署最后一起给）；✅ Cloudflare Worker `kol-relay` 已部署（白天插件只连它） |
 | G7 | 部署 `tts-export`（1125.288：店铺数据导出页财务列取数修正，PH 物流服务费等两列恒空、TH 缺进口关税等列；1203.512：商品导出补商品识别码两列，「全部店铺」合并导出前端已生效；1203.518：订单导出退货口径改为全部申请计入，与后台一致；1203.520：折扣活动 ID 改存库，预览与正式页共用；1203.525：导出记录存本浏览器 24 小时（撤回 1203.523 服务器方案，不需 SQL）；1203.524：商品导出按后台表核对后修 SKU 级重量 / 单 SKU 默认变体 / 货到付款留空，去掉起拍价与商品属性列；1203.529：订单导出 7 店 11 月与后台逐列比对后修 取消单退货件数/退款金额、配送方式中文、承运商、US 时间格式；🙋 JP/MX 三店应用缺订单权限 `seller.order.info`，US 缺联盟订单权限） | 🔧 Lovable | ⚠️ 1203.518、1203.520 已部署（1203.522）；1203.524、1203.525 已部署（1203.527，线上源码与 main 一致）；1203.529 已部署（1203.530，source `077038c8`）；之后负责人逐店测试 订单 / 财务结算 / 联盟订单 三个按钮与后台导出比对（页面导出此前未逐列核对，联盟订单从未核对） |
 
 ---
