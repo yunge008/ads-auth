@@ -105,7 +105,7 @@
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒 | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing` | 手动/定时 | 每页 | ≈2.8/s |
-| `/product/202309/products/{x}` | `tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
+| `/product/202309/products/{x}` | `tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
 | `/product/202309/inventory/search` | `sea-inventory` | SEA 库存每日 2 次 | 每批 | 低 |
 | `/product/202309/products/{x}/inventory/update` | `sea-inventory`（开关关闭） | — | 0 | — |
 | `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing` | 少量 | 1/店 | 低 |

@@ -122,14 +122,20 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
               return jsonRes(r);
             }
             case "media": {
-              // 页面当前显示的封面 / 视频 / 头像（1209.595）；每次最多 300 个 VID、100 个达人
+              // 页面当前显示的封面 / 视频 / 头像（1209.595）+ SKU 表 PID 主图（1214.614）；每次最多 300 个 VID、100 个达人、60 个 PID
               const pairs = (x: unknown, n: number) =>
                 (Array.isArray(x) ? x : [])
                   .filter((p): p is [unknown, unknown] => Array.isArray(p) && p.length === 2)
                   .slice(0, n)
                   .map(([a, b]) => [String(a), String(b)] as [string, string]);
               return jsonRes(
-                await fetchMedia(db, pairs(body.vids, 300), pairs(body.creators, 100), Date.now() + 15_000),
+                await fetchMedia(
+                  db,
+                  pairs(body.vids, 300),
+                  pairs(body.creators, 100),
+                  Date.now() + 15_000,
+                  pairs(body.pids, 60),
+                ),
               );
             }
             case "names_step": {

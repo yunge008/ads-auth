@@ -580,7 +580,9 @@ function CreatorOrdersPage() {
     a: Record<string, string | null>;
     s: Record<string, string>;
     sig: Record<string, string>;
-  }>({ v: {}, a: {}, s: {}, sig: {} });
+    p: Record<string, [string | null, string | null] | null>;
+  }>({ v: {}, a: {}, s: {}, sig: {}, p: {} });
+  const [imgPreview, setImgPreview] = React.useState<{ pid: string; url: string } | null>(null);
   // 浏览器直连 TikTok CDN 失败一次后，全部改走本站中转（1214.613）
   const [proxyAll, setProxyAll] = React.useState(false);
   const px = (u: string) =>
@@ -849,6 +851,36 @@ function CreatorOrdersPage() {
   // 页面显示到的 VID / 达人，渲染后统一去取封面与头像
   const needV: [string, string][] = [];
   const needA: [string, string][] = [];
+  const needP: [string, string][] = [];
+  // PID 主图缩略图（1214.614）：点开看原图；没有图时留空格子
+  const pidImg = (site: string, pid: string) => {
+    const k = `${site}|${pid}`;
+    const m = media.p[k];
+    if (m === undefined && pid !== "-1") needP.push([site, pid]);
+    const thumb = m?.[0] ?? m?.[1] ?? null;
+    if (!thumb || broken.has(thumb))
+      return <span aria-hidden className="mr-2 block h-8 w-8 shrink-0 rounded bg-muted" />;
+    return (
+      <button
+        type="button"
+        aria-label={`查看主图 ${pid}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setImgPreview({ pid, url: m?.[1] ?? thumb });
+        }}
+        className="mr-2 block h-8 w-8 shrink-0 overflow-hidden rounded bg-muted ring-primary hover:ring-2 focus-visible:ring-2"
+      >
+        <img
+          src={px(thumb)}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => imgFail(thumb)}
+          className="h-full w-full object-cover"
+        />
+      </button>
+    );
+  };
   const avatar = (r: Row) => {
     const name = r.nick || r.handle || "";
     if (r.acct === "card" || !r.handle)
@@ -1175,11 +1207,18 @@ function CreatorOrdersPage() {
     } else {
       // SKU → PID（链接）→ 达人 → VID（1209.595 负责人）：同站点同主 SKU 的链接合并一行
       const nP = new Set(g.rows.map((y) => y.spu)).size;
+      // 主图取出单最多的 PID
+      const topP = (() => {
+        const m = new Map<string, number>();
+        for (const y of g.rows) m.set(y.spu, (m.get(y.spu) ?? 0) + y.o);
+        return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? r.spu;
+      })();
       body.push(
         tr(
           [
             <span className="flex items-center">
               <Tog k={g.k} />
+              {pidImg(r.site, topP)}
               <span className="inline-flex min-w-0 flex-col leading-tight select-text">
                 <span className="truncate">
                   {r.sku || <span className="text-muted-foreground">—</span>}
@@ -1212,6 +1251,7 @@ function CreatorOrdersPage() {
             [
               <span className="flex items-center pl-6">
                 <Tog k={pk} />
+                {pidImg(pr.site, pr.spu)}
                 <span
                   className="inline-flex min-w-0 flex-col leading-tight select-text"
                   title={pr.pname ?? undefined}
@@ -1283,24 +1323,34 @@ function CreatorOrdersPage() {
       body.push(subPager(g.k, pl.p, pl.n));
     }
   }
-  const needKey = JSON.stringify([needV, needA]);
+  const needKey = JSON.stringify([needV, needA, needP]);
   React.useEffect(() => {
-    const [nv, na] = JSON.parse(needKey) as [[string, string][], [string, string][]];
+    const [nv, na, np] = JSON.parse(needKey) as [
+      [string, string][],
+      [string, string][],
+      [string, string][],
+    ];
     const pend = mediaPending.current;
     const vids = nv.filter(([, v]) => !pend.has(`v:${v}`)).slice(0, 300);
     const cre = na.filter(([c, h]) => !pend.has(`a:${c}|${h}`)).slice(0, 100);
-    if (!vids.length && !cre.length) return;
+    const pids = [...new Map(np.map((x) => [`${x[0]}|${x[1]}`, x])).values()]
+      .filter(([c, p]) => !pend.has(`p:${c}|${p}`))
+      .slice(0, 60);
+    if (!vids.length && !cre.length && !pids.length) return;
     vids.forEach(([, v]) => pend.add(`v:${v}`));
     cre.forEach(([c, h]) => pend.add(`a:${c}|${h}`));
+    pids.forEach(([c, p]) => pend.add(`p:${c}|${p}`));
     api<{
       v: Record<string, [string | null, string | null]>;
       a: Record<string, string | null>;
       s?: Record<string, string>;
       sig?: Record<string, string>;
+      p?: Record<string, [string | null, string | null] | null>;
     }>({
       action: "media",
       vids,
       creators: cre,
+      pids,
     })
       .then((r) => {
         const now = Date.now();
@@ -1314,12 +1364,14 @@ function CreatorOrdersPage() {
           a: { ...m.a, ...r.a },
           s: { ...m.s, ...(r.s ?? {}) },
           sig: { ...m.sig, ...(r.sig ?? {}) },
+          p: { ...m.p, ...(r.p ?? {}) },
         }));
       })
       .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
       .finally(() => {
         vids.forEach(([, v]) => pend.delete(`v:${v}`));
         cre.forEach(([c, h]) => pend.delete(`a:${c}|${h}`));
+        pids.forEach(([c, p]) => pend.delete(`p:${c}|${p}`));
       });
   }, [needKey]);
   const kpi = (k: MetKey, val: string) => {
@@ -1917,6 +1969,21 @@ function CreatorOrdersPage() {
                 className="h-[min(80vh,700px)] w-[min(88vw,394px)] rounded"
               />
             ))}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!imgPreview} onOpenChange={(o) => !o && setImgPreview(null)}>
+        <DialogContent className="w-auto max-w-[min(92vw,640px)] gap-2 p-3">
+          <DialogTitle className="pr-6 font-mono text-sm font-normal">
+            {imgPreview?.pid}
+          </DialogTitle>
+          {imgPreview && (
+            <img
+              src={px(imgPreview.url)}
+              alt={`主图 ${imgPreview.pid}`}
+              referrerPolicy="no-referrer"
+              className="max-h-[80vh] w-full rounded object-contain"
+            />
+          )}
         </DialogContent>
       </Dialog>
     </TooltipProvider>

@@ -83,6 +83,7 @@ const normHandle = (s: string | null | undefined) =>
     .replace(/\s+/g, "")
     .toLowerCase();
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const chunk = <T>(a: T[], n: number) =>
   Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const num = (v: unknown) => {
@@ -1328,6 +1329,7 @@ export async function fetchMedia(
   vids: [string, string][],
   creators: [string, string][],
   deadline: number,
+  pids: [string, string][] = [],
 ) {
   const shops = await shopsByCountry(db);
   const v: Record<string, [string | null, string | null]> = {};
@@ -1467,9 +1469,105 @@ export async function fetchMedia(
       // 有 open_id 但到时限没查完：不返回，页面下次再要
     }
   }
+  const p = await pidImages(db, shops, pids, deadline);
   // 中转签名（1214.613）：浏览器直连 TikTok CDN 失败时改走 /api/public/hooks/co-media
   const sig: Record<string, string> = {};
-  for (const [t, p] of Object.values(v)) for (const u of [t, p]) if (u) sig[u] = mediaSig(u);
+  for (const [t, pl] of Object.values(v)) for (const u of [t, pl]) if (u) sig[u] = mediaSig(u);
   for (const u of Object.values(a)) if (u) sig[u] = mediaSig(u);
-  return { v, a, s: st, sig };
+  for (const x of Object.values(p)) for (const u of x ?? []) if (u) sig[u] = mediaSig(u);
+  return { v, a, s: st, sig, p };
+}
+
+/**
+ * SKU 表 PID 主图（1214.614）：co_pid_img 缓存 → 缺的 / 超过 30 天的 / 失败超过 1 天的查 Get Product（同站点串行、间隔 350ms，到 deadline 停）。
+ * 返回 站点|PID → [缩略图, 原图]；null = 查不到（页面显示空格子）；没返回 = 本次没查完，页面下次再要。
+ * 表未建（migration 未跑）：不查接口，全部不返回。
+ */
+async function pidImages(
+  db: SupabaseClient,
+  shops: Map<string, Shop>,
+  pids: [string, string][],
+  deadline: number,
+) {
+  const out: Record<string, [string | null, string | null] | null> = {};
+  const want = new Map<string, { c: string; id: string }>();
+  for (const [c, id] of pids) if (/^\d{6,25}$/.test(id)) want.set(`${c}|${id}`, { c, id });
+  if (!want.size) return out;
+  const have = new Map<
+    string,
+    { thumb: string | null; url: string | null; checked_at: string; error: string | null }
+  >();
+  for (const part of chunk([...new Set([...want.values()].map((x) => x.id))], 200)) {
+    const { data, error } = await db
+      .from("co_pid_img")
+      .select("country,pid,thumb,url,checked_at,error")
+      .in("pid", part);
+    if (error) return out;
+    for (const r of (data ?? []) as {
+      country: string;
+      pid: string;
+      thumb: string | null;
+      url: string | null;
+      checked_at: string;
+      error: string | null;
+    }[])
+      have.set(`${r.country}|${r.pid}`, r);
+  }
+  const todo = new Map<string, string[]>(); // 站点 → PID
+  for (const [k, { c, id }] of want) {
+    const h = have.get(k);
+    const age = h ? Date.now() - Date.parse(h.checked_at) : Infinity;
+    if (h && (h.url || h.thumb)) out[k] = [h.thumb, h.url];
+    else if (h) out[k] = null;
+    const stale = !h || age > (h.error ? 86400_000 : 30 * 86400_000);
+    if (stale && shops.has(c)) (todo.get(c) ?? todo.set(c, []).get(c)!).push(id);
+  }
+  const save: {
+    country: string;
+    pid: string;
+    thumb: string | null;
+    url: string | null;
+    checked_at: string;
+    error: string | null;
+  }[] = [];
+  await Promise.all(
+    [...todo.entries()].map(async ([c, ids]) => {
+      const shop = shops.get(c)!;
+      for (const id of ids) {
+        if (Date.now() > deadline) return;
+        const r = await ttsGet<{ main_images?: { thumb_urls?: string[]; urls?: string[] }[] }>(
+          shop,
+          `/product/202309/products/${id}`,
+          {},
+        );
+        const img = r.data?.main_images?.[0];
+        const thumb = img?.thumb_urls?.[0] ?? null;
+        const url = img?.urls?.[0] ?? thumb;
+        const ok = r.code === 0;
+        save.push({
+          country: c,
+          pid: id,
+          thumb: ok ? thumb : null,
+          url: ok ? url : null,
+          checked_at: new Date().toISOString(),
+          error: ok ? null : r.message.slice(0, 300),
+        });
+        // 接口失败但有旧图：继续用旧图
+        if (ok) out[`${c}|${id}`] = thumb || url ? [thumb, url] : null;
+        else if (!(`${c}|${id}` in out)) out[`${c}|${id}`] = null;
+        await sleep(350);
+      }
+    }),
+  );
+  // 失败时不覆盖已有图片地址
+  const keep = save.filter((x) => !x.error || !have.get(`${x.country}|${x.pid}`)?.url);
+  const failOld = save.filter((x) => x.error && have.get(`${x.country}|${x.pid}`)?.url);
+  if (keep.length) await db.from("co_pid_img").upsert(keep, { onConflict: "country,pid" });
+  for (const x of failOld)
+    await db
+      .from("co_pid_img")
+      .update({ checked_at: x.checked_at, error: x.error })
+      .eq("country", x.country)
+      .eq("pid", x.pid);
+  return out;
 }
