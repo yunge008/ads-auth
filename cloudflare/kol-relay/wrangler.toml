@@ -1,0 +1,25 @@
+name = "kol-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# 新加坡 07:40 = UTC 23:40（早晨已唤醒窗口，见 docs/API_RATE_LIMITS.md §10.3）
+[triggers]
+crons = ["40 23 * * *"]
+
+[vars]
+FN_URL = "https://ifwyjsdvptbfuqhonnzd.supabase.co/functions/v1/creator-tags"
+RELAY_NAME = "插件中转"
+# SUPABASE_KEY：公开 publishable key（与网页前端同一把），部署时写入
+
+[[kv_namespaces]]
+binding = "KV"
+id = "d46bbb6dda5d41578f0a1f2d71c44abc"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kol_relay"
+database_id = "aaa9d916-59bd-4a43-8993-afd4f23a6dae"
+
+# 密钥（Cloudflare 后台 Workers → kol-relay → Settings → Variables and Secrets 添加）：
+#   SIGN_KEY   = Lovable secret KOL_RELAY_SIGN_KEY 的同一个值
+#   RELAY_PASS = Lovable 账号「插件中转」的密码（该账号只勾 kol-relay 权限）

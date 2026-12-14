@@ -7,7 +7,13 @@
 //   tag_remove{ shop_id | site, handle, tag }   只删自己加的；管理员可删任何人的
 //   import_360 { rows:[{handle, shop, owner, tag?, updated?}], replace_scope?:[{shop, owner}] }（第一批带：先删这些「站点 × 360负责人」的旧导入）  仅管理员；
 //              店铺名 → 站点按 tts_shops（app_code 非 sea 用 app_code，否则 region）；每次最多 5,000 行，前端分批调。
-// 数据库用量：插件只在登录 / 每天第一次打开时取一次快照并缓存在本机，不轮询（API_RATE_LIMITS §0 A5）。
+//   plugin_login                         → { name, token }：插件登录（校验本系统用户名+密码，只在这一步连数据库）。
+//              token = 用户名|签发时间|HMAC-SHA256(KOL_RELAY_SIGN_KEY)，Cloudflare Worker 用同一密钥验签，
+//              不向 Cloudflare 导出任何密码或密码哈希。
+//   relay_sync { ops:[{site, handle, tag, remove, by}] }  仅 Cloudflare 中转账号（页面权限 kol-relay）：
+//              写入插件白天攒下的标签改动，返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
+// 数据库用量（负责人 12-14 选 Cloudflare 中转）：插件白天只连 Cloudflare Worker `kol-relay`，
+// Worker 每天新加坡 07:40（早晨已唤醒窗口）调一次 relay_sync + 各站点 snapshot，白天不唤醒数据库（登录除外）。
 import { corsHeaders } from "../_shared/feishu.ts";
 import { admin, verifyPasscode } from "../_shared/auth.ts";
 import { normalizeHandle } from "../_shared/tts.ts";
@@ -44,10 +50,51 @@ const dash = (v: unknown) => { const s = String(v ?? "").trim(); return !s || s 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const acc = await verifyPasscode(req, "outreach");
+    const acc = await verifyPasscode(req);
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(b.action ?? "");
     const db = admin();
+    const relay = acc.isAdmin || acc.tabs.includes("kol-relay");
+    const outreach = acc.isAdmin || acc.tabs.includes("outreach");
+    if (action === "relay_sync" ? !relay : !(outreach || (relay && action === "snapshot"))) {
+      return json({ error: `无权限访问 ${action === "relay_sync" ? "kol-relay" : "outreach"}` }, 403);
+    }
+
+    if (action === "plugin_login") {
+      const key = Deno.env.get("KOL_RELAY_SIGN_KEY");
+      if (!key) throw new Error("未配置 KOL_RELAY_SIGN_KEY");
+      const payload = `${encodeURIComponent(acc.name)}|${Date.now()}`;
+      const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(payload)));
+      const hex = Array.from(sig).map((x) => x.toString(16).padStart(2, "0")).join("");
+      return json({ name: acc.name, token: `${payload}|${hex}` });
+    }
+
+    if (action === "relay_sync") {
+      const { data: accs, error } = await db.from("app_accounts").select("name,is_admin,tab_permissions,active");
+      if (error) throw error;
+      const users = (accs ?? []) as { name: string; is_admin: boolean; tab_permissions: string[] | null; active: boolean }[];
+      const adminNames = new Set(users.filter((u) => u.is_admin).map((u) => u.name));
+      const ops = Array.isArray(b.ops) ? (b.ops as Record<string, unknown>[]) : [];
+      let applied = 0;
+      for (const o of ops) {
+        const site = String(o.site ?? "").toUpperCase(), handle = normalizeHandle(String(o.handle ?? "")), tag = cleanTag(o.tag), by = String(o.by ?? "");
+        if (!site || !handle || !tag || !by) continue;
+        if (o.remove) {
+          let q = db.from("creator_tags").delete().eq("site", site).eq("handle", handle).eq("tag", tag);
+          if (!adminNames.has(by)) q = q.eq("created_by", by);
+          const { error: e } = await q;
+          if (e) throw e;
+        } else {
+          const { error: e } = await db.from("creator_tags").upsert({ site, handle, tag, created_by: by }, { onConflict: "site,handle,tag", ignoreDuplicates: true });
+          if (e) throw e;
+        }
+        applied++;
+      }
+      const names = users.filter((u) => u.active && (u.is_admin || (u.tab_permissions ?? []).includes("outreach"))).map((u) => u.name);
+      const shopSites = Object.fromEntries((await shops()).map((s) => [s.shop_id, siteOfShop(s)]));
+      return json({ applied, names, admins: [...adminNames], shops: shopSites, sites: [...new Set(Object.values(shopSites))] });
+    }
 
     if (action === "me") return json({ name: acc.name, is_admin: acc.isAdmin });
 
@@ -108,7 +155,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, received: rows.length, written: list.length, duplicate: rows.length - list.length - [...unknownShops.values()].reduce((a, n) => a + n, 0), unknown_shops: Object.fromEntries(unknownShops) });
     }
 
-    throw new Error("action 只能是 me / snapshot / tag_add / tag_remove / import_360");
+    throw new Error("action 只能是 me / plugin_login / snapshot / tag_add / tag_remove / import_360 / relay_sync");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

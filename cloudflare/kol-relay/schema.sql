@@ -1,0 +1,1 @@
+create table if not exists tag_ops (id integer primary key autoincrement, site text not null, handle text not null, tag text not null, remove integer not null default 0, by text not null, at integer not null, synced_at integer);
