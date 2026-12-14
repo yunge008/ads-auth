@@ -435,6 +435,19 @@ git push origin main
 
 ---
 
+## 外部 API 限速与 Lovable 数据库用量（负责人 2026-12-14 要求）
+
+所有指引、数字与时间线在 `docs/API_RATE_LIMITS.md`，新增功能前先读它的 §0。
+
+* 优先级：**Lovable 数据库活跃时长 > TikTok Shop / BC 限速 > 飞书限速**（负责人 2026-12-13 定）。
+* 数据库按活跃小时计费（约 0.0775 积分/小时，空闲约 5 分钟停），任何定时触发、接口读写、打开网页都会唤醒。
+* 新定时任务**先放进已唤醒窗口**（新加坡 00:35–02:40、03:10–04:00、06:00–09:00、23:00），单独时段要先算积分并由负责人拍板；不加全天高频轮询。
+* 窗口内**分散 API 调用**：同一 BC 接口、同一店铺同类 Shop 接口不并行，按分钟槽错开；重数据库任务不并行。
+* 不需要数据库的任务（飞书 → 飞书等）放 GitHub Actions / Cloudflare Worker。
+* 改完更新 `docs/API_RATE_LIMITS.md` 的登记表、§4 时间线、§10.3 唤醒窗口，跑 `bash tools/check-api-limits.sh`。
+
+---
+
 ## 归因 skill 版本同步
 
 （负责人 2026-12-03 要求）归因口径同时存在于网页（本仓库）和 skill `tts-gmv-margin-attribution`（仓库 yunge008/skills）。任一侧改口径：①另一侧是否同步改，在回复里明说；②skill 升版本后把 GitHub Release 的 `.skill` 链接给负责人，提醒在 Claude 账号里整包替换；③会话里有 `~/.claude/skills/synced/*/tts-gmv-margin-attribution/` 时，开工先比对它的 MANIFEST 版本与仓库 main，不一致先告诉负责人。
