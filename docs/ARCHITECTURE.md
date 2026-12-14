@@ -283,3 +283,9 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 表：`co_daily`（日期 × 广告户 × VID × SPU，ID bigint、金额整数分，只存非 0 行）、`co_vid`（VID → 用户名/昵称/账号类型/发布时间/open_id）、`co_avatar`（站点 × open_id → 头像地址，约 48 小时过期，1209.597）、`co_vid_status`（广告户 × VID → GMV Max 素材投放状态，每天同步覆盖，1209.598）、`co_pid_img`（站点 × PID → 主图缩略图/原图地址，页面按需查 Get Product，30 天重查、失败 1 天重试，1214.614）、`co_state`（各户同步状态）、`co_settings`（爆单门槛、官号关键词）；RPC `co_query(start,end,countries)` 仅 service_role。RLS 开、无策略。
 - GMV MAX监控规则（`/gmv-max-monitor`，tab `gmv-max-monitor`，1130.387）：表 `gmm_settings`（站点、规则参数 jsonb、定时游标）、`gmm_adv`（广告户时区）、`gmm_campaign`（广告组名称/状态/目标 ROI/商品列表）、`gmm_intraday`（历史当天累计 组×商品×素材，滚动 50 小时）、`gmm_snap`（每份快照的当地时刻/错误）、`gmm_product`（商品详情 listing 名、第一个 SKU）；`sku_product_map.row_no`（飞书行号）。完整日复用 `co_daily`。路由 `api/public/hooks/gmv-max-monitor{,-cron}.ts`，逻辑 `src/lib/gmv-max-monitor.server.ts`，pg_cron `gmv-max-monitor` 自 1213.606 起停用，保留手动能力和历史数据。规则按需计算不落库。
 - 日期 = 广告户时区自然日（素材级无小时维度）；主 SKU = 商品在飞书 SKU 表里出现最多的基础货号（AR/NE + 3–4 位数字）。
+
+### SKU 主表 sku_catalog（1215.621，平行期）
+- 来源：`sku-catalog-sync` action `api` 每晚用 Search Products（202502，全部状态）列 11 个授权店，主键 国家+SKU ID；国家代码 `siteCode`：MX 三店按应用（MX-AR/SJ/NE）、应用 ph2 = PH2、其余 region。
+- 比对：action `compare` 读源表「SKU匹配表-TK」A–N，与库逐行比，整张重写同文档「SKU匹配表-TK-比对」（A–M 同源表、N 商家SKU修正、O 状态、P 首次出现、Q 最后核对、R 比对结果、S 处理、T 飞书原值）；N/S 人工填，次晚读回库（`sku_override` / `decision`）。
+- 字段归属：A–F 与状态 = 接口；G–M（成本、净重、备注、SPU）= 飞书；商家 SKU 以后台为准（负责人 Q1）。
+- 平行期 `sku_product_map` 仍由 `feishu-read-sku` 从飞书同步；切换开关 `sku_sync_state.state.sku_source`（feishu / api），切换后改由 `sku_catalog` 重建。

@@ -202,6 +202,40 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
             },
           },
           {
+            // 1215.621 新增（负责人 2026-12-14 批准，平行跑一个月）：TikTok Shop 接口 → sku_catalog，
+            // 与飞书「SKU匹配表-TK」逐行比对后整张重写「SKU匹配表-TK-比对」；有新 PID 发飞书群提醒补成本。
+            // 平行期不写源表、不改 sku_product_map（下一步「同步 SKU 匹配表」照旧读飞书）。
+            key: "sku-catalog",
+            label: "SKU 主表比对（平行期）",
+            run: async () => {
+              const a = await callFn("sku-catalog-sync", { action: "api" });
+              const c = await callFn("sku-catalog-sync", { action: "compare" });
+              const counts = (c.counts ?? {}) as Record<string, number>;
+              const news = (Array.isArray(c.new_products) ? c.new_products : []) as Array<{
+                country: string; product_id: string; title: string; skus: string[]; no_cost: string[];
+              }>;
+              if (news.length) {
+                const skuN = news.reduce((s, p) => s + p.skus.length, 0);
+                await postFeishuBot(`SKU匹配表新增 ${news.length} 个商品 / ${skuN} 个 SKU（比对期）`, [
+                  ...news.slice(0, 30).map((p) =>
+                    `· ${p.country} ${p.product_id}  ${p.title.slice(0, 40)}  ${p.skus.length} 个 SKU：${p.skus.slice(0, 6).join("、")}` +
+                    (p.no_cost.length ? `  ← 商品信息表无此款号：${p.no_cost.join("、")}` : ""),
+                  ),
+                  ...(news.length > 30 ? [`…另 ${news.length - 30} 个，见比对 sheet「新增」`] : []),
+                  `比对 sheet：${String(c.sheet_url ?? "")}`,
+                ]);
+              }
+              const apiErrs = Array.isArray(a.errors) ? (a.errors as string[]) : [];
+              const show = ["一致", "新增", "商家SKU不同", "商品ID不同", "名称不同", "变体不同", "接口无", "已删除", "国家不同", "重复", "无授权店"]
+                .filter((k) => counts[k]).map((k) => `${k} ${counts[k]}`).join(" · ");
+              let s = `接口 ${num(a.skus)} 个 SKU · 比对 ${num(c.compare_rows)} 行：${show}`;
+              if (num(c.detail_pending)) s += ` · 待补变体 ${num(c.detail_pending)} 个商品`;
+              if (news.length) s += ` · 新 PID ${news.length} 个已发群`;
+              if (apiErrs.length) throw new Error(`${s}；接口列表失败：${apiErrs.join("；")}`);
+              return s;
+            },
+          },
+          {
             // 2026-11-17 新增：商品 SKU 映射（飞书「SKU匹配表-TK」→ sku_product_map），供申样审核显示商家 SKU
             key: "sku",
             label: "同步 SKU 匹配表",

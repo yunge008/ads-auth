@@ -140,8 +140,8 @@
 | `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动 | 每页 | 低 |
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒 | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
-| `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing` | 手动/定时 | 每页 | ≈2.8/s |
-| `/product/202309/products/{x}` | `tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
+| `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing`、`sku-catalog-sync`（1215.621，每晚 23:00 11 店各列全部商品，约 30–40 页） | 手动/定时 | 每页 | ≈2.8/s |
+| `/product/202309/products/{x}` | `sku-catalog-sync`（1215.621，每晚只取「新增」商品的变体，≤60 个）、`tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
 | `/product/202309/inventory/search` | `sea-inventory` | SEA 库存每日 2 次 | 每批 | 低 |
 | `/product/202309/products/{x}/inventory/update` | `sea-inventory`（开关关闭） | — | 0 | — |
 | `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing` | 少量 | 1/店 | 低 |
@@ -201,7 +201,7 @@
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | 10:20 / 10:40 | GitHub `xinpin-u-monitor` / Worker 反向检查（不经数据库） | — | ⚠️ GitHub schedule 12-14 未触发 | 飞书读 9 次 / GitHub 1 次 | — |
-| 23:00 | `feishu-sync-nightly` | `0 15 * * *` | 12-13 1 次，330 秒 | 飞书（调用次数未统计 ⚠️） | — |
+| 23:00 | `feishu-sync-nightly` | `0 15 * * *` | 12-13 1 次，330 秒 | 飞书（调用次数未统计 ⚠️）；1215.621 起首步 SKU 主表比对：Shop products/search 约 30–40 次 + 详情 ≤60 次，读源表约 50 次、写比对 sheet 约 17 次 | — |
 
 **已停用（不再唤醒数据库）**：`gmv-max-monitor`（1213.606）、`sea-inventory-day` / `-night`、`engrave-followup`（1213.608，页面手动照常）、`attribution-snapshot-nightly-3`、`gmv-max-sync`（`GMV_MAX_SYNC_PAUSED`）。
 **非 pg_cron**：评价采集 `tools/review-crawler`（负责人 Windows 任务计划，建议 03:20，写库时会唤醒数据库，⚠️ 实际时间未核验）。

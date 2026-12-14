@@ -202,3 +202,8 @@
 - ✅ 1206.589：折线 = 近 30 天日 GMV（co_daily，截至昨天/所选月月末），悬停仍为近 12 个月；列标题「?」；co_vid 用户名↔昵称合并（昵称只对 1 个用户名才合并）。🔧 跑 `20261206170000_attr_unmatched_daily.sql` + Lovable 部署 `attribution-upload`。涉及：`supabase/functions/attribution-upload/index.ts`、`src/routes/gmv-attribution.tsx`、`src/lib/attributionApi.ts`
 - ✅ 1206.590：「未归因达人」列表去掉人工白名单「不归给 · 任何人」（NICKNAME/HANDLE，含通配；现为 win 系 6 条）的达人（负责人 12-06 选「不显示」，只改展示）。同上 SQL + 部署 `attribution-upload`
 - ✅ 1206.592：未归因达人按 VID→co_vid.handle 串月份（Excel 昵称行挂用户名，显示昵称、用户名悬停可见）；所选月份 = 未归因 GMV，悬停其他月份 = 达人全部 GMV，折线 = 达人全部日 GMV（负责人 12-06）。🔧 依次跑 `20261206170000`、`20261206180000` + Lovable 部署 `attribution-upload`
+
+## Claude 2026-12-15：SKU匹配表-TK 改由接口维护（平行期）
+- 🔶 1215.621：负责人 12-14 批准计划（https://claude.ai/artifact/1H63J3MKo7LQqPC6m3uBxr），先平行跑一个月、每周报告状态。已做：`sku_catalog` / `sku_sync_state` 表（`20261215010000_sku_catalog.sql`）、新函数 `sku-catalog-sync`（api / compare / status）、每晚 23:00 飞书同步首步「SKU 主表比对（平行期）」+ 新 PID 发飞书群。平行期不写源表、不改 `sku_product_map`。
+- 负责人定：Q1 商家 SKU 以后台为准；Q2 除已删除外都同步；Q3 不删行，SKU ID 重复的才删；Q4 发飞书群；Q5 上线后比对 sheet 只留 30 天日志；Q6 skill T2 改只读（切换时做，平行期 skill 照旧维护源表）；Q7 比对一个月，每周报告。
+- 剩余：①平行期看比对结果 ②「同步到源表」预览 + 写入 ③开关 `sku_source=api` → `sku_product_map` 从 `sku_catalog` 重建 ④skill T2 只读 ⑤`feishu-read-sku` 保留一个月后下线。涉及文件：`supabase/functions/sku-catalog-sync/`、`_shared/sku-catalog.ts`、`src/routes/api/public/hooks/feishu-sync-cron.ts`。
