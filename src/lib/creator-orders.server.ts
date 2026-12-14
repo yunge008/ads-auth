@@ -1303,6 +1303,14 @@ async function queryRangeLegacy(
 }
 
 // ───────────────────────── 封面 / 视频 / 头像（1209.595） ─────────────────────────
+/** co-media 中转签名（1214.613） */
+export function mediaSig(u: string): string {
+  return createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "")
+    .update(`co-media|${u}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
 /** 签名地址的过期时间：x-expires=秒 */
 function urlExpiry(u: string): string | null {
   const m = /[?&]x-expires=(\d{9,11})/.exec(u);
@@ -1459,5 +1467,9 @@ export async function fetchMedia(
       // 有 open_id 但到时限没查完：不返回，页面下次再要
     }
   }
-  return { v, a, s: st };
+  // 中转签名（1214.613）：浏览器直连 TikTok CDN 失败时改走 /api/public/hooks/co-media
+  const sig: Record<string, string> = {};
+  for (const [t, p] of Object.values(v)) for (const u of [t, p]) if (u) sig[u] = mediaSig(u);
+  for (const u of Object.values(a)) if (u) sig[u] = mediaSig(u);
+  return { v, a, s: st, sig };
 }

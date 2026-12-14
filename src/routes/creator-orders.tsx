@@ -518,7 +518,13 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
   ],
   vid: [
     ["封面", null, false, "52px", undefined, true],
-    ["素材 VID", null, false, "11.5%", "下行 = GMV Max 素材投放状态 · 新加坡时间每天 06:00 开始同步"],
+    [
+      "素材 VID",
+      null,
+      false,
+      "11.5%",
+      "下行 = GMV Max 素材投放状态 · 新加坡时间每天 06:00 开始同步",
+    ],
     ["站点", null, false, "4.5%"],
     ["达人", "handle", false, "15%"],
     ["SKU/PID", null, false, "12%", SKU_TIP],
@@ -573,7 +579,18 @@ function CreatorOrdersPage() {
     v: Record<string, [string | null, string | null, number]>;
     a: Record<string, string | null>;
     s: Record<string, string>;
-  }>({ v: {}, a: {}, s: {} });
+    sig: Record<string, string>;
+  }>({ v: {}, a: {}, s: {}, sig: {} });
+  // 浏览器直连 TikTok CDN 失败一次后，全部改走本站中转（1214.613）
+  const [proxyAll, setProxyAll] = React.useState(false);
+  const px = (u: string) =>
+    proxyAll && media.sig[u]
+      ? `/api/public/hooks/co-media?u=${encodeURIComponent(u)}&s=${media.sig[u]}`
+      : u;
+  const imgFail = (u: string) => {
+    if (!proxyAll && media.sig[u]) setProxyAll(true);
+    else setBroken((b) => new Set(b).add(u));
+  };
   const [broken, setBroken] = React.useState<Set<string>>(new Set());
   const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
   const [playFailed, setPlayFailed] = React.useState(false);
@@ -841,11 +858,11 @@ function CreatorOrdersPage() {
     if (url === undefined) needA.push([r.site, r.handle]);
     return url && !broken.has(url) ? (
       <img
-        src={url}
+        src={px(url)}
         alt=""
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setBroken((b) => new Set(b).add(url))}
+        onError={() => imgFail(url)}
         className="h-7 w-7 shrink-0 rounded-full bg-muted object-cover"
       />
     ) : (
@@ -876,11 +893,11 @@ function CreatorOrdersPage() {
       >
         {thumb && !broken.has(thumb) ? (
           <img
-            src={thumb}
+            src={px(thumb)}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setBroken((b) => new Set(b).add(thumb))}
+            onError={() => imgFail(thumb)}
             className="h-full w-full object-cover"
           />
         ) : null}
@@ -1279,6 +1296,7 @@ function CreatorOrdersPage() {
       v: Record<string, [string | null, string | null]>;
       a: Record<string, string | null>;
       s?: Record<string, string>;
+      sig?: Record<string, string>;
     }>({
       action: "media",
       vids,
@@ -1295,6 +1313,7 @@ function CreatorOrdersPage() {
           },
           a: { ...m.a, ...r.a },
           s: { ...m.s, ...(r.s ?? {}) },
+          sig: { ...m.sig, ...(r.sig ?? {}) },
         }));
       })
       .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
@@ -1878,11 +1897,14 @@ function CreatorOrdersPage() {
             (preview.play && !playFailed ? (
               <video
                 key={preview.play}
-                src={preview.play}
+                src={px(preview.play)}
                 controls
                 autoPlay
                 playsInline
-                onError={() => setPlayFailed(true)}
+                onError={() => {
+                  if (!proxyAll && preview.play && media.sig[preview.play]) setProxyAll(true);
+                  else setPlayFailed(true);
+                }}
                 className="max-h-[80vh] w-full rounded bg-black"
               />
             ) : (

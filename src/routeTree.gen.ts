@@ -31,6 +31,7 @@ import { Route as OauthTtsCallbackRouteImport } from './routes/oauth.tts.callbac
 import { Route as ApiPublicHooksAttributionCronRouteImport } from './routes/api/public/hooks/attribution-cron'
 import { Route as ApiPublicHooksAuthorizeCronRouteImport } from './routes/api/public/hooks/authorize-cron'
 import { Route as ApiPublicHooksBalanceAlertCronRouteImport } from './routes/api/public/hooks/balance-alert-cron'
+import { Route as ApiPublicHooksCoMediaRouteImport } from './routes/api/public/hooks/co-media'
 import { Route as ApiPublicHooksCreatorOrdersRouteImport } from './routes/api/public/hooks/creator-orders'
 import { Route as ApiPublicHooksCreatorOrdersCronRouteImport } from './routes/api/public/hooks/creator-orders-cron'
 import { Route as ApiPublicHooksCronOverviewRouteImport } from './routes/api/public/hooks/cron-overview'
@@ -164,6 +165,11 @@ const ApiPublicHooksBalanceAlertCronRoute =
     path: '/api/public/hooks/balance-alert-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksCoMediaRoute = ApiPublicHooksCoMediaRouteImport.update({
+  id: '/api/public/hooks/co-media',
+  path: '/api/public/hooks/co-media',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHooksCreatorOrdersRoute =
   ApiPublicHooksCreatorOrdersRouteImport.update({
     id: '/api/public/hooks/creator-orders',
@@ -299,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
+  '/api/public/hooks/co-media': typeof ApiPublicHooksCoMediaRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
@@ -342,6 +349,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
+  '/api/public/hooks/co-media': typeof ApiPublicHooksCoMediaRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
@@ -386,6 +394,7 @@ export interface FileRoutesById {
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
   '/api/public/hooks/balance-alert-cron': typeof ApiPublicHooksBalanceAlertCronRoute
+  '/api/public/hooks/co-media': typeof ApiPublicHooksCoMediaRoute
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
@@ -431,6 +440,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
     | '/api/public/hooks/balance-alert-cron'
+    | '/api/public/hooks/co-media'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
@@ -474,6 +484,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
     | '/api/public/hooks/balance-alert-cron'
+    | '/api/public/hooks/co-media'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
@@ -517,6 +528,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
     | '/api/public/hooks/balance-alert-cron'
+    | '/api/public/hooks/co-media'
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
@@ -561,6 +573,7 @@ export interface RootRouteChildren {
   ApiPublicHooksAttributionCronRoute: typeof ApiPublicHooksAttributionCronRoute
   ApiPublicHooksAuthorizeCronRoute: typeof ApiPublicHooksAuthorizeCronRoute
   ApiPublicHooksBalanceAlertCronRoute: typeof ApiPublicHooksBalanceAlertCronRoute
+  ApiPublicHooksCoMediaRoute: typeof ApiPublicHooksCoMediaRoute
   ApiPublicHooksCreatorOrdersRoute: typeof ApiPublicHooksCreatorOrdersRoute
   ApiPublicHooksCreatorOrdersCronRoute: typeof ApiPublicHooksCreatorOrdersCronRoute
   ApiPublicHooksCronOverviewRoute: typeof ApiPublicHooksCronOverviewRoute
@@ -738,6 +751,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksBalanceAlertCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/co-media': {
+      id: '/api/public/hooks/co-media'
+      path: '/api/public/hooks/co-media'
+      fullPath: '/api/public/hooks/co-media'
+      preLoaderRoute: typeof ApiPublicHooksCoMediaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/creator-orders': {
       id: '/api/public/hooks/creator-orders'
       path: '/api/public/hooks/creator-orders'
@@ -897,6 +917,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksAttributionCronRoute: ApiPublicHooksAttributionCronRoute,
   ApiPublicHooksAuthorizeCronRoute: ApiPublicHooksAuthorizeCronRoute,
   ApiPublicHooksBalanceAlertCronRoute: ApiPublicHooksBalanceAlertCronRoute,
+  ApiPublicHooksCoMediaRoute: ApiPublicHooksCoMediaRoute,
   ApiPublicHooksCreatorOrdersRoute: ApiPublicHooksCreatorOrdersRoute,
   ApiPublicHooksCreatorOrdersCronRoute: ApiPublicHooksCreatorOrdersCronRoute,
   ApiPublicHooksCronOverviewRoute: ApiPublicHooksCronOverviewRoute,
