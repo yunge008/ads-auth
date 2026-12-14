@@ -1,0 +1,146 @@
+import * as React from "react";
+import * as XLSX from "xlsx";
+import { HelpCircle, Upload, RotateCw } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { invokeFn } from "@/lib/api";
+import { SITE_ORDER } from "@/lib/sites";
+
+type Snapshot = { site: string; at: string; n: number; c: Record<string, [string | null, string | null, string[]]> };
+type ImportRes = { written: number; duplicate: number; unknown_shops: Record<string, number> };
+
+// 360「我的达人」导出表头 → 字段（其余列不入库）
+const COLS: Record<string, string> = { 达人ID: "handle", 归属店铺: "shop", 归属负责人: "owner", "标签/类目": "tag", 最近更新: "updated" };
+const CHUNK = 2000;
+
+function Help({ text }: { text: string[] }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="说明" className="text-muted-foreground hover:text-foreground"><HelpCircle className="h-4 w-4" /></button>
+      </PopoverTrigger>
+      <PopoverContent className="text-xs w-72"><ul className="list-disc pl-4 space-y-1">{text.map((t) => <li key={t}>{t}</li>)}</ul></PopoverContent>
+    </Popover>
+  );
+}
+
+/** 达人标签（接管 360）：管理员导入 360 导出表、按站点看插件快照与 360 负责人差异 */
+export function CreatorTagsPanel() {
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const [replace, setReplace] = React.useState(false);
+  const [busy, setBusy] = React.useState("");
+  const [result, setResult] = React.useState<ImportRes | null>(null);
+  const [site, setSite] = React.useState("PH");
+  const [snap, setSnap] = React.useState<Snapshot | null>(null);
+
+  async function onFile(f: File) {
+    setBusy("读取文件…");
+    setResult(null);
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: false });
+      const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: "" });
+      const missing = Object.keys(COLS).filter((k) => !(raw[0] && k in raw[0]));
+      if (missing.length) throw new Error(`缺少列：${missing.join("、")}`);
+      const rows = raw.map((r) => Object.fromEntries(Object.entries(COLS).map(([k, v]) => [v, String(r[k] ?? "").trim()])));
+      const total: ImportRes = { written: 0, duplicate: 0, unknown_shops: {} };
+      // 替换：只在第一批带上本文件涉及的「店铺 × 360负责人」，后端删这些组合的旧导入（360 单次导出 ≤5,000 行，全量要分负责人多次导，互不覆盖）
+      const scope = [...new Map(rows.filter((r) => r.shop).map((r) => [`${r.shop}|${r.owner}`, { shop: r.shop, owner: r.owner }])).values()];
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        setBusy(`导入 ${Math.min(i + CHUNK, rows.length).toLocaleString()} / ${rows.length.toLocaleString()}`);
+        const r = await invokeFn<ImportRes>("creator-tags", {
+          action: "import_360", rows: rows.slice(i, i + CHUNK), ...(i === 0 && replace ? { replace_scope: scope } : {}),
+        }, { timeout: 120_000 });
+        total.written += r.written;
+        total.duplicate += r.duplicate;
+        for (const [k, n] of Object.entries(r.unknown_shops ?? {})) total.unknown_shops[k] = (total.unknown_shops[k] ?? 0) + n;
+      }
+      setResult(total);
+      toast.success(`已导入 ${total.written.toLocaleString()} 行`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy("");
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function loadSnap() {
+    setBusy("读取快照…");
+    try {
+      setSnap(await invokeFn<Snapshot>("creator-tags", { action: "snapshot", site }, { timeout: 120_000 }));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const stats = React.useMemo(() => {
+    if (!snap) return null;
+    let both = 0, same = 0, onlySys = 0, only360 = 0, tagged = 0;
+    const diff: [string, string, string][] = [];
+    for (const [h, [o, o360, tags]] of Object.entries(snap.c)) {
+      if (tags.length) tagged++;
+      if (o && o360) { both++; if (o === o360) same++; else if (diff.length < 20) diff.push([h, o, o360]); }
+      else if (o) onlySys++;
+      else if (o360) only360++;
+    }
+    return { both, same, onlySys, only360, tagged, diff };
+  }, [snap]);
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardContent className="pt-4 flex flex-wrap items-center gap-3 text-sm">
+          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" aria-label="360 导出表"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+          <Button size="sm" onClick={() => fileRef.current?.click()} disabled={!!busy}><Upload className="h-4 w-4 mr-1" />导入 360</Button>
+          <label className="flex items-center gap-1.5">
+            <Checkbox checked={replace} onCheckedChange={(v) => setReplace(v === true)} />替换同店铺同负责人旧数据
+          </label>
+          <Help text={["列：达人ID · 归属店铺 · 归属负责人 · 标签/类目 · 最近更新", "其余列不入库", "店铺名 → 站点按已授权店铺换算", "「-」视为空"]} />
+          {busy && <span className="text-muted-foreground">{busy}</span>}
+          {result && (
+            <span>
+              写入 {result.written.toLocaleString()} · 重复 {result.duplicate.toLocaleString()}
+              {Object.keys(result.unknown_shops).length > 0 && <span className="text-red-600"> · 未识别店铺 {Object.entries(result.unknown_shops).map(([k, n]) => `${k || "（空）"} ${n}`).join("、")}</span>}
+            </span>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="pt-4 space-y-3 text-sm">
+          <div className="flex items-center gap-2">
+            <select aria-label="站点" className="h-8 rounded-md border px-2" value={site} onChange={(e) => setSite(e.target.value)}>
+              {SITE_ORDER.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <Button size="sm" variant="outline" onClick={loadSnap} disabled={!!busy}><RotateCw className="h-4 w-4 mr-1" />插件快照</Button>
+            <Help text={["快照 = 插件每天取一次的整站数据", "当前归属 = 归因同口径（按用户名），插件不可改", "360 负责人只作对照"]} />
+          </div>
+          {snap && stats && (
+            <>
+              <div className="flex flex-wrap gap-4">
+                <span>达人 {snap.n.toLocaleString()}</span>
+                <span>两边都有 {stats.both.toLocaleString()}（一致 {stats.same.toLocaleString()}）</span>
+                <span>只有系统归属 {stats.onlySys.toLocaleString()}</span>
+                <span>只有 360 {stats.only360.toLocaleString()}</span>
+                <span>有标签 {stats.tagged.toLocaleString()}</span>
+                <span className="text-muted-foreground">{new Date(snap.at).toLocaleString("zh-CN", { hour12: false })}</span>
+              </div>
+              {stats.diff.length > 0 && (
+                <table className="text-xs">
+                  <thead><tr className="text-muted-foreground"><th className="text-left pr-4">用户名</th><th className="text-left pr-4">系统归属</th><th className="text-left">360 负责人</th></tr></thead>
+                  <tbody>{stats.diff.map(([h, o, o3]) => <tr key={h}><td className="pr-4">{h}</td><td className="pr-4">{o}</td><td>{o3}</td></tr>)}</tbody>
+                </table>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

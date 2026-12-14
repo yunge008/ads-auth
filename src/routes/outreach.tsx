@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ttsApi, type TtsShop } from "@/lib/ttsApi";
 import { SampleAdvicePanel } from "@/components/outreach/SampleAdvicePanel";
+import { CreatorTagsPanel } from "@/components/outreach/CreatorTagsPanel";
+import { useCurrentAccount } from "@/lib/account";
 
 export const Route = createFileRoute("/outreach")({
   head: () => ({ meta: [{ title: "达人建联 - TikTok授权工具" }] }),
@@ -13,6 +15,7 @@ export const Route = createFileRoute("/outreach")({
 // 达人建联（规则 docs/CREATOR_OWNERSHIP_RULES.md）：申样审核为第一个功能，后续群发/定向、收件箱、达人总表都放这里
 function OutreachPage() {
   const [shops, setShops] = React.useState<TtsShop[]>([]);
+  const account = useCurrentAccount();
   React.useEffect(() => {
     ttsApi.shops().then((r) => setShops(r.shops)).catch((e) => toast.error(`读取店铺失败：${(e as Error).message}`));
   }, []);
@@ -25,8 +28,10 @@ function OutreachPage() {
       <Tabs defaultValue="samples">
         <TabsList>
           <TabsTrigger value="samples">申样审核</TabsTrigger>
+          {account?.isAdmin && <TabsTrigger value="tags">达人标签</TabsTrigger>}
         </TabsList>
         <TabsContent value="samples"><SampleAdvicePanel shops={shops} /></TabsContent>
+        {account?.isAdmin && <TabsContent value="tags"><CreatorTagsPanel /></TabsContent>}
       </Tabs>
     </div>
   );
