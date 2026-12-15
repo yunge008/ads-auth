@@ -1519,6 +1519,7 @@ export type Database = {
           id: number
           names_cursor: number | null
           own_kw: string
+          step_lease_until: string | null
           sync_cursor: number | null
           sync_tries: number
           t_cr: number
@@ -1538,6 +1539,7 @@ export type Database = {
           id?: number
           names_cursor?: number | null
           own_kw?: string
+          step_lease_until?: string | null
           sync_cursor?: number | null
           sync_tries?: number
           t_cr?: number
@@ -1556,6 +1558,7 @@ export type Database = {
           id?: number
           names_cursor?: number | null
           own_kw?: string
+          step_lease_until?: string | null
           sync_cursor?: number | null
           sync_tries?: number
           t_cr?: number
@@ -2252,6 +2255,28 @@ export type Database = {
           frozen?: number | null
           name?: string | null
           total?: number | null
+        }
+        Relationships: []
+      }
+      engrave_ask_settings: {
+        Row: {
+          ask_key: string
+          id: number
+          shop_ids: string[]
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          ask_key?: string
+          id?: number
+          shop_ids?: string[]
+          updated_at?: string
+        }
+        Update: {
+          ask_key?: string
+          id?: number
+          shop_ids?: string[]
+          updated_at?: string
         }
         Relationships: []
       }
@@ -5471,6 +5496,7 @@ export type Database = {
         Args: { p_countries: string[]; p_end: string; p_start: string }
         Returns: Json
       }
+      co_slot: { Args: { t: string }; Returns: string }
       creator_registry_source_sheets: {
         Args: Record<PropertyKey, never>
         Returns: string[]
