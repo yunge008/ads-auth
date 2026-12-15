@@ -1,7 +1,8 @@
 // 批样通过后登记到飞书「建联-{BD}」表（1215.629，负责人 12-15 要求「和其他 BD 列格式登记一致」）。
 // 纯函数，Deno / Node 通用，便于单测。写表编排在 supabase/functions/outreach-sample-review。
 //
-// 建联表格式（12-15 读 8 张 BD 表核对）：第 2 行表头、第 3 行起数据，新行追加在最后一个「用户名」非空行之后；
+// 1215.630 负责人改：网页批样一律登记到单独的「建联-自动」sheet（A 列负责同事 = 自动，备注记批样人），不写各 BD 自己的表。
+// 建联表格式（12-15 读 8 张 BD 表核对，「建联-自动」与之同列）：第 2 行表头、第 3 行起数据，新行追加在最后一个「用户名」非空行之后；
 // 多数表预留了带公式的空行（H 30天GMV USD、L 件数、T 视频URL、X 是否新达人等），只写数据列、不动公式；
 // 预留行用完时补行，并把上一行的公式按行号平移复制过去（等同手动下拉）。
 // 列按第 2 行表头文字定位，不写死列号（各 BD 表列数不同：阿南多一列「是否为新达人」）。
@@ -34,6 +35,7 @@ const HEADERS: Array<[string, (h: string) => boolean]> = [
   ["qty", (h) => h.startsWith("寄送样品数量")],
   ["gmvLocal", (h) => h.includes("30天GMV") && h.includes("本币")],
   ["channel", (h) => h === "联系渠道"],
+  ["note", (h) => h === "备注"],
 ];
 export type ColMap = Partial<Record<string, number>>;
 export function headerMap(row2: unknown[]): ColMap {
@@ -82,7 +84,7 @@ export type Cell = string | number | { type: "formula"; text: string } | null;
  */
 export type CellWrite = { row: number; col: number; v: Cell };
 export function buildWrites(opts: {
-  cols: ColMap; staff: string; site: string; ymd: string; items: RegisterItem[];
+  cols: ColMap; staff: string; site: string; ymd: string; items: RegisterItem[]; note?: string;
   firstRow: number; templateRow: number; template: unknown[]; targets: unknown[][];
 }): CellWrite[] {
   const { cols, items, firstRow, templateRow, template, targets } = opts;
@@ -109,6 +111,7 @@ export function buildWrites(opts: {
     put(cols.sku, it.merchant_sku || it.sku_name);
     put(cols.gmvLocal, it.gmv_local);
     put(cols.channel, "已通过样品中心申请");
+    if (opts.note && empty(cur[cols.note ?? -1])) put(cols.note, opts.note);
     // 佣金：目标格空时沿用本表同站点上一行（如 15-5 / 17-6）；目标格已预填就不动
     if (cols.commission !== undefined) {
       if (empty(cur[cols.commission]) && sameSite && !empty(template[cols.commission])) put(cols.commission, String(template[cols.commission]));
@@ -118,7 +121,8 @@ export function buildWrites(opts: {
     for (let c = 0; c < width; c++) {
       if (done.has(c) || !empty(cur[c])) continue;
       const tv = template[c];
-      if (typeof tv === "string" && tv.startsWith("=")) put(c, { type: "formula", text: shiftFormula(tv, row - templateRow) });
+      // ARRAYFORMULA 是整列溢出公式（如「建联-自动」X3 是否新达人），不能逐行复制，否则溢出冲突
+      if (typeof tv === "string" && tv.startsWith("=") && !/ARRAYFORMULA\s*\(/i.test(tv)) put(c, { type: "formula", text: shiftFormula(tv, row - templateRow) });
       else if (c === cols.qty) put(c, 1);
     }
   });

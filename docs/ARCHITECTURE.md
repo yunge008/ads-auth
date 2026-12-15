@@ -196,7 +196,7 @@
   **本线路不使用 `gmv-max-sync` 的 `ttGet`**（AGENTS.md 那条约定针对 Business API；交接文档明确要求独立实现）。
 - 表 `tts_shops`：店铺授权（shop_cipher / token / 到期 / scope / 联系方式），RLS 开、无 policy，仅 service role 读写。
 - Edge Function `tts-p0-probe`（管理员）：P0 实测工具，`exchange/shops/refresh/read/write/raw`。
-- Edge Function `outreach-sample-review`（管理员，1215.629）：申样审核「批样通过」——逐条调 Review a Sample Application（闸门只放行 APPROVE）→ 通过的按 `_shared/sampleRegister.ts` 写进「建联-{BD}」末行（第 2 行表头定位列，预留行用完补行并平移复制公式；飞书失败不回滚批样）。`tts-export kind=samples` 另返回归因 BD（creator_ownership）、最近互动、站点（应用代号）。
+- Edge Function `outreach-sample-review`（管理员，1215.629）：申样审核「批样通过」——逐条调 Review a Sample Application（闸门只放行 APPROVE）→ 通过的按 `_shared/sampleRegister.ts` 写进「建联-自动」末行（1215.630：A 负责同事 = 自动、备注 = 网页批样 · 操作人）（第 2 行表头定位列，预留行用完补行并平移复制公式；飞书失败不回滚批样）。`tts-export kind=samples` 另返回归因 BD（creator_ownership）、最近互动、站点（应用代号）。
 - Edge Function `tts-export`（管理员，只读）：店铺固定内容分片导出 `kind=orders|finance|products|affiliate`，前端 `src/lib/ttsExport.ts` 循环 `next_cursor` 并生成与卖家后台同列名的 CSV/xlsx；页面 `/tts-export`。
 - 达人标签（1214.616，接管 360）：表 `creator_360`（360 导出精简导入，主键 站点+用户名）、`creator_tags`（BD 群发标签）；RPC `creator_tag_snapshot(site)` 出整站快照 `{c:{用户名:[当前归属(creator_ownership HANDLE), 360负责人, [标签]]}}`；Edge Function `creator-tags`（me/plugin_login/snapshot/tag_add/tag_remove/import_360/relay_sync）。插件白天只连 Cloudflare Worker `kol-relay`（`cloudflare/kol-relay`：KV 存每站点快照、D1 `tag_ops` 存标签改动；新加坡 07:40 调 relay_sync + snapshot），登录直连 plugin_login 换 HMAC token（KOL_RELAY_SIGN_KEY），不向 Cloudflare 导出密码。
 - 插件群发记录（1214.619）：插件登录后每条群发结果 → Worker `kol-relay` `/touch`（D1 `touches`）→ 每天 07:40 relay_sync → `outreach_touches`（kind=plugin_bulk）。发送成功存话术全文，跳过/失败存原因。

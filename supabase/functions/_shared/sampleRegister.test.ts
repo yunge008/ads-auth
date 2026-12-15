@@ -27,6 +27,7 @@ Deno.test("表头定位与最后数据行", () => {
   const c = headerMap(h);
   eq([c.staff, c.date, c.site, c.username, c.nickname, c.followers, c.fulfill, c.commission, c.sku, c.qty, c.gmvLocal, c.channel],
     [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 18, 24]);
+  eq(c.note, 17);
   eq(lastDataRow([["a"], [""], ["b"], [null], []]), 5);
   eq(lastDataRow([]), 2);
 });
@@ -67,4 +68,19 @@ Deno.test("跨站点不沿用佣金（何莎莎 PH2 → PH）", () => {
   });
   eq(w.some((x) => x.col === 5), false);
   eq(w.find((x) => x.col === 4)?.v, "AR9");
+});
+
+Deno.test("建联-自动：ARRAYFORMULA 不逐行复制，备注写批样人", () => {
+  const cols = { staff: 0, date: 1, site: 2, username: 3, sku: 10, note: 17 };
+  const template = ["自动", 46372, "JP", "a", "", "", "", "=ROUND(S3/162,2)", "", "", "AR1", "", "", "", "", "", "", "", "", "=IF(P3<>\"\",1,0)", "", "", "",
+    "=ARRAYFORMULA(IF(D3:D8361=\"\",\"\",1))"];
+  const w = buildWrites({
+    cols, staff: "自动", site: "JP", ymd: "2026-12-16", note: "网页批样 · yunge", firstRow: 4, templateRow: 3, template, targets: [[]],
+    items: [{ application_id: "1", username: "b", nickname: "", followers: null, fulfill: null, gmv_local: null, merchant_sku: "AR2", sku_name: "" }],
+  });
+  const m = Object.fromEntries(w.map((x) => [x.col, x.v]));
+  eq(m[23], undefined, "ARRAYFORMULA");
+  eq(m[7], { type: "formula", text: "=ROUND(S4/162,2)" });
+  eq(m[17], "网页批样 · yunge");
+  eq(m[0], "自动");
 });

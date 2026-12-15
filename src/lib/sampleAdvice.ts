@@ -184,18 +184,15 @@ export function downloadSampleXlsx(raws: SampleRaw[], k: SampleRules, region: st
   XLSX.writeFile(wb, `${region}_申样审核建议_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-// ── 批样通过（1215.629）：调 outreach-sample-review，通过后登记到「建联-{BD}」表 ──
+// ── 批样通过（1215.629）：调 outreach-sample-review，通过后登记到「建联-自动」sheet（1215.630）──
 export type ReviewResult = { application_id: string; ok: boolean; error?: string; row?: number };
 export type ApproveResponse = { site: string; results: ReviewResult[]; sheet: string | null; register_error: string | null; style_error: string | null };
-export async function reviewStaff(shopId: string) {
-  return invokeFn<{ site: string; bds: string[]; site_owners: string[] }>("outreach-sample-review", { action: "staff", shop_id: shopId });
-}
 /** 可批的申样单：平台未标不可审批 */
 export const approvableApps = (r: SampleCreatorRow) => r.apps.filter((a) => a.approvable !== false);
-export async function approveSamples(shopId: string, staff: string, apps: SampleRaw[]) {
+export async function approveSamples(shopId: string, apps: SampleRaw[]) {
   const items = apps.map((a) => ({
     application_id: a.appId, username: a.username, nickname: a.nickname, followers: a.followers, fulfill: a.fulfill,
     gmv_local: a.gmvLocal, merchant_sku: a.merchantSku, sku_name: a.sku,
   }));
-  return invokeFn<ApproveResponse>("outreach-sample-review", { action: "approve", shop_id: shopId, staff, items }, { timeout: 150000 });
+  return invokeFn<ApproveResponse>("outreach-sample-review", { action: "approve", shop_id: shopId, items }, { timeout: 150000 });
 }

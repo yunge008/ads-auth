@@ -1,18 +1,18 @@
 // 批样通过 + 登记到飞书建联表（1215.629，负责人 12-15 要求）。仅管理员（与申样审核读取 tts-export kind=samples 一致）。
-// Body: { action, ... }
-//   staff   { shop_id }  → { site, bds: [BD 姓名], site_owners: [当前负责该站点的 BD] }（「登记到」下拉 + 默认值）
-//   approve { shop_id, staff, items: RegisterItem[] }（每条 = 一张申样单 = 建联表一行）
+// Body: { action: "approve", shop_id, items: RegisterItem[] }（每条 = 一张申样单 = 建联表一行）
 //     ① 逐条调 TikTok Review a Sample Application（review_result=APPROVE，写接口，超时不重试）
-//     ② 通过的按 _shared/sampleRegister.ts 写进「建联-{staff}」表最后数据行之后（预留行用完则补行并平移复制公式）
+//     ② 通过的按 _shared/sampleRegister.ts 写进「建联-自动」sheet 最后数据行之后（1215.630 负责人定：网页批样统一登记这张，
+//        A 列负责同事 = 自动、备注 = 网页批样 · 操作账号；预留行用完则补行并平移复制公式）
 //     → { results: [{ application_id, ok, error?, row? }], sheet, register_error? }
 //   飞书写失败不回滚批样（已通过的申样无法撤回），返回 register_error，页面提示手动登记。
 import { corsHeaders, getSpreadsheetToken, getTenantAccessToken, listSheets, readRange, writeValues } from "../_shared/feishu.ts";
 import { admin, requireAdmin } from "../_shared/auth.ts";
 import { ttsCall } from "../_shared/tts.ts";
-import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
-import { loadSheetConfig, makeOptionalResolver, staffSheetName } from "../_shared/sheetConfig.ts";
+import { makeOptionalResolver } from "../_shared/sheetConfig.ts";
 import { buildWrites, colLetter, headerMap, lastDataRow, type RegisterItem, REQUIRED_COLS } from "../_shared/sampleRegister.ts";
 
+const AUTO_SHEET = "建联-自动";
+const AUTO_STAFF = "自动";
 const FEISHU_BASE = "https://open.feishu.cn/open-apis";
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const bad = (m: string): never => { const e = new Error(m) as Error & { status: number }; e.status = 400; throw e; };
@@ -31,12 +31,6 @@ const siteOf = (s: Shop) => {
 /** 新加坡日期 YYYY-MM-DD（发样日期按新加坡时间，项目统一口径） */
 const sgtToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 
-async function bdList(): Promise<Array<{ name: string; sheet_name: string }>> {
-  const { data, error } = await admin().from("staff_sheets").select("name,sheet_name,active,role").eq("active", true).eq("role", "BD");
-  if (error) throw error;
-  return ((data ?? []) as Array<{ name: string; sheet_name: string }>).filter((s) => s.name && !isAuthOnlyStaff(s.name));
-}
-
 async function feishuCall(tok: string, method: string, path: string, body: unknown) {
   const r = await fetch(`${FEISHU_BASE}${path}`, { method, headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
@@ -44,11 +38,10 @@ async function feishuCall(tok: string, method: string, path: string, body: unkno
   return j.data;
 }
 
-async function register(staff: { name: string; sheet_name: string }, site: string, items: RegisterItem[]) {
+async function register(site: string, items: RegisterItem[], by: string) {
   const tok = await getTenantAccessToken();
   const st = getSpreadsheetToken();
-  const sheetName = staffSheetName(await loadSheetConfig(admin()), "JIANLIAN", staff.name, staff.sheet_name).name;
-  if (!sheetName) throw new Error(`人员表里 ${staff.name} 没有建联 sheet 名`);
+  const sheetName = AUTO_SHEET;
   const sheets = (await listSheets(tok, st)) as Array<{ sheet_id: string; title: string; grid_properties?: { row_count?: number } }>;
   const sid = makeOptionalResolver(sheets)(sheetName);
   if (!sid) throw new Error(`飞书里找不到 sheet「${sheetName}」`);
@@ -66,9 +59,11 @@ async function register(staff: { name: string; sheet_name: string }, site: strin
   const first = last + 1, end = last + items.length;
   if (end > rowCount) await feishuCall(tok, "POST", `/sheets/v2/spreadsheets/${st}/dimension_range`, { dimension: { sheetId: sid, majorDimension: "ROWS", length: end - rowCount } });
   const block = await readRange(tok, st, `${sid}!A${last}:${lastCol}${end}`, 50, "Formula");
-  const template = last >= 3 ? (block[0] ?? []) : [];
   const targets = Array.from({ length: items.length }, (_, i) => block[i + 1] ?? []);
-  const writes = buildWrites({ cols, staff: staff.name, site, ymd: sgtToday(), items, firstRow: first, templateRow: last, template, targets });
+  // 空表（「建联-自动」首次写）：没有数据行可当模板，用第 3 行预置公式行（H/T 等）当模板，往下平移
+  const template = last >= 3 ? (block[0] ?? []) : (targets[0] ?? []);
+  const templateRow = last >= 3 ? last : 3;
+  const writes = buildWrites({ cols, staff: AUTO_STAFF, site, ymd: sgtToday(), items, note: `网页批样 · ${by}`, firstRow: first, templateRow, template, targets });
   for (let i = 0; i < writes.length; i += 100) {
     await writeValues(tok, st, writes.slice(i, i + 100).map((w) => ({ range: `${sid}!${colLetter(w.col)}${w.row}:${colLetter(w.col)}${w.row}`, values: [[w.v]] })));
   }
@@ -84,27 +79,13 @@ async function register(staff: { name: string; sheet_name: string }, site: strin
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await requireAdmin(req);
+    const acc = await requireAdmin(req);
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(b.action ?? "");
     const shop = await loadShop(String(b.shop_id ?? "").trim() || bad("shop_id 必填"));
     const site = siteOf(shop);
 
-    if (action === "staff") {
-      const today = sgtToday();
-      const pool = site.startsWith("PH") ? ["PH", "PH2", "PHL"] : [site];
-      const { data, error } = await admin().from("staff_site_permissions").select("staff_name,country,start_date,end_date").in("country", pool);
-      if (error) throw error;
-      const owners = ((data ?? []) as Array<{ staff_name: string; country: string; start_date: string | null; end_date: string | null }>)
-        .filter((r) => (!r.start_date || r.start_date <= today) && (!r.end_date || r.end_date >= today))
-        .sort((a, b) => (a.country === site ? 0 : 1) - (b.country === site ? 0 : 1) || String(b.start_date).localeCompare(String(a.start_date)))
-        .map((r) => r.staff_name);
-      return json({ site, bds: (await bdList()).map((s) => s.name), site_owners: [...new Set(owners)] });
-    }
-
     if (action === "approve") {
-      const staff = (await bdList()).find((s) => s.name === String(b.staff ?? "").trim());
-      if (!staff) bad("「登记到」必须是人员表里在职的 BD");
       const items = (Array.isArray(b.items) ? b.items : []) as RegisterItem[];
       if (!items.length) bad("没有要批的申样");
       if (items.length > 100) bad("一次最多 100 条");
@@ -121,12 +102,12 @@ Deno.serve(async (req) => {
       const okItems = items.filter((it) => results.find((r) => r.application_id === String(it.application_id))?.ok);
       let reg: Awaited<ReturnType<typeof register>> | null = null, registerError = "";
       if (okItems.length) {
-        try { reg = await register(staff!, site, okItems); } catch (e) { registerError = (e as Error).message; }
+        try { reg = await register(site, okItems, acc.name); } catch (e) { registerError = (e as Error).message; }
         if (reg) okItems.forEach((it, i) => { const r = results.find((x) => x.application_id === String(it.application_id)); if (r) r.row = reg!.first + i; });
       }
       return json({ site, results, sheet: reg?.sheet ?? null, register_error: registerError || null, style_error: reg?.styleError || null });
     }
-    return bad("action 只能是 staff / approve");
+    return bad("action 只能是 approve");
   } catch (e) {
     const err = e as Error & { status?: number };
     return json({ error: err.message }, err.status ?? 500);

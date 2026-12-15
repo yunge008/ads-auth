@@ -3,7 +3,6 @@ import { Check, Download, HelpCircle, RotateCw } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useCurrentAccount } from "@/lib/account";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,7 +14,7 @@ import { toast } from "sonner";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
   approvableApps, approveSamples, CACHE_MINUTES, cached, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
-  type Mark, type RegItem, type ReviewResult, reviewStaff, type SampleCreatorRow, type SampleRaw, type SampleRules,
+  type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
 const ADVICE_STYLE: Record<string, string> = {
@@ -51,22 +50,12 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const [filter, setFilter] = React.useState("全部");
   const [rules, setRulesState] = React.useState<SampleRules>(loadRules);
   const [, tick] = React.useReducer((x: number) => x + 1, 0);
-  const myName = useCurrentAccount()?.name ?? "";
-  // 批样通过：已处理结果（申样单 ID → 结果，页面内保留）、多选、登记到哪位 BD
+  // 批样通过：已处理结果（申样单 ID → 结果，页面内保留）、多选
   const [done, setDone] = React.useState<Record<string, ReviewResult & { sheet?: string | null }>>({});
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
-  const [staffOpts, setStaffOpts] = React.useState<{ bds: string[]; owners: string[] }>({ bds: [], owners: [] });
-  const [regTo, setRegTo] = React.useState("");
   const [confirm, setConfirm] = React.useState<SampleCreatorRow[] | null>(null);
   const [approving, setApproving] = React.useState(false);
-  React.useEffect(() => {
-    if (!shopId) return;
-    setPicked(new Set());
-    reviewStaff(shopId).then((r) => {
-      setStaffOpts({ bds: r.bds, owners: r.site_owners });
-      setRegTo(r.bds.includes(myName) ? myName : r.site_owners.find((o) => r.bds.includes(o)) ?? "");
-    }).catch(() => setStaffOpts({ bds: [], owners: [] }));
-  }, [shopId, myName]);
+  React.useEffect(() => { setPicked(new Set()); }, [shopId]);
   React.useEffect(() => { const t = setInterval(tick, 30_000); return () => clearInterval(t); }, []);
   React.useEffect(() => { if (!shopId && shops[0]) setShopId(shops[0].shop_id); }, [shops, shopId]);
 
@@ -107,13 +96,13 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const togglePick = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const runApprove = async (targets: SampleCreatorRow[]) => {
     const apps = targets.flatMap(pendingApps);
-    if (!apps.length || !regTo) return;
+    if (!apps.length) return;
     setApproving(true);
     try {
       const all: ReviewResult[] = [];
       let sheet: string | null = null, regErr: string | null = null;
       for (let i = 0; i < apps.length; i += 50) {
-        const r = await approveSamples(shopId, regTo, apps.slice(i, i + 50));
+        const r = await approveSamples(shopId, apps.slice(i, i + 50));
         all.push(...r.results); sheet = r.sheet ?? sheet; regErr = r.register_error ?? regErr;
       }
       setDone((d) => ({ ...d, ...Object.fromEntries(all.map((x) => [x.application_id, { ...x, sheet }])) }));
@@ -161,17 +150,13 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
               <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内不重复读取。</div>
               <div className="font-medium">归因 BD · 截止 · 批样</div>
-              <div>归因 BD：当前归属表（与 GMV 归因同口径，每晚同步达人登记后重建），用户名优先、昵称兜底；悬停看依据。副行 = 建联表最近一次发样 / 回素材（VID 登记日）。</div>
+              <div>归因 BD：当前归属表（与 GMV 归因同口径，每晚同步达人登记后重建），用户名优先、昵称兜底；右侧日期 = 建联表上次发样 / 回素材（VID 登记日）；悬停看依据。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
-              <div>批样：「通过」只批平台可审批的申样单；勾选 → 批准所选，不勾 → 批准全部「推荐批准」。通过后每张申样单在「登记到」的建联表末尾登记一行（一行一个 SKU，发样日期 = 新加坡今天，联系渠道 = 已通过样品中心申请）；建联表登记失败不会撤回批样，按提示手动补。</div>
+              <div>批样：「通过」只批平台可审批的申样单；勾选 → 批准所选，不勾 → 批准全部「推荐批准」。通过后每张申样单在「建联-自动」末尾登记一行（负责同事 = 自动，备注 = 网页批样 · 操作人）（一行一个 SKU，发样日期 = 新加坡今天，联系渠道 = 已通过样品中心申请）；建联表登记失败不会撤回批样，按提示手动补。</div>
             </PopoverContent>
           </Popover>
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            <select aria-label="登记到 BD 建联表" className="h-7 rounded-md border bg-background px-1.5 text-xs" value={regTo} onChange={(e) => setRegTo(e.target.value)}>
-              <option value="">登记到…</option>
-              {staffOpts.bds.map((b) => <option key={b} value={b}>{`建联-${b}`}{staffOpts.owners.includes(b) ? " ·站点负责" : ""}</option>)}
-            </select>
-            <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || !regTo || approving || loading}
+            <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || approving || loading}
               onClick={() => setConfirm(batch)}>
               <Check className="h-3.5 w-3.5 mr-1" />{pickedRows.length ? `批准所选 ${pickedRows.length}` : `按推荐批准 ${recRows.length}`}
             </Button>
@@ -250,9 +235,10 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     </div>
                   </td>
                   <td className="px-2 py-1.5 whitespace-nowrap"><Deadline ts={r.deadlineTs} local={r.deadline} /></td>
-                  <td className="px-2 py-1.5 whitespace-nowrap" title={r.ownerWhy || undefined}>
-                    <div className={r.ownerBd ? "font-medium text-foreground" : "text-muted-foreground"}>{r.ownerBd || "无归因"}</div>
-                    <div className="text-muted-foreground">{r.actDate ? `${r.actDate.slice(5)} ${r.actType}` : "无互动"}</div>
+                  {/* 一行：归因 BD + 右侧上次互动日期（发样 / 回素材）；都没有则空白（负责人 12-15） */}
+                  <td className="px-2 py-1.5 whitespace-nowrap" title={[r.ownerWhy, r.actType && `上次互动 ${r.actDate} ${r.actType}`].filter(Boolean).join("\n") || undefined}>
+                    {r.ownerBd && <span className="font-medium text-foreground">{r.ownerBd}</span>}
+                    {r.actDate && <span className="ml-1.5 text-muted-foreground tabular-nums">{r.actDate.slice(5)}</span>}
                   </td>
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.followers]}`}>{fmt(r.followers)}</td>
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.gmv]}`} title={r.gmvLocal !== null ? `${fmt(r.gmvLocal, 2)} ${r.currency}` : "接口未返回 GMV"}>
@@ -279,7 +265,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     </div>
                   </td>
                   <td className="px-2 py-1.5 min-w-56 text-muted-foreground">{r.reasons}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} pending={pendingApps(r).length} busy={approving || !regTo}
+                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} pending={pendingApps(r).length} busy={approving}
                     onClick={() => setConfirm([r])} /></td>
                 </tr>
               ))}
@@ -294,7 +280,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
             <AlertDialogTitle>批样通过 {confirm?.flatMap(pendingApps).length ?? 0} 条</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-1 text-sm">
-                <div>{confirm?.length ?? 0} 位达人 · 登记到「建联-{regTo}」</div>
+                <div>{confirm?.length ?? 0} 位达人 · 登记到「建联-自动」</div>
                 <div className="max-h-40 overflow-auto text-xs text-muted-foreground">{confirm?.map((r) => `@${r.username}（${pendingApps(r).map((a) => a.merchantSku || a.sku).join("、")}）`).join("，")}</div>
               </div>
             </AlertDialogDescription>
