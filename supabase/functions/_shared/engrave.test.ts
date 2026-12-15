@@ -62,12 +62,12 @@ Deno.test("订单 SKU：刻字排前、件数合并", () => {
   eq(x.map((v) => v.eng), [true, false]);
 });
 
-Deno.test("登记规则第 3 版：刻字 ≥2，或刻字 1 件且无客户留言", () => {
+Deno.test("登记规则第 4 版：刻字 ≥1 件且无客户留言", () => {
   const R = { minEngraved: 2, singleNoMsg: true };
   eq(matchesRule({ id: "a", line_items: [L("AR807-1-2K"), L("AR807-1-2K")] }, R), true, "刻字 2 件");
   eq(matchesRule({ id: "b", line_items: [L("AR807-1-2K"), L("AR141")] }, R), true, "刻字 1 件、无留言");
   eq(matchesRule({ id: "c", line_items: [L("AR807-1-2K"), L("AR141")], buyer_message: "front: Lloyd" }, R), false, "刻字 1 件、有留言");
-  eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR807-2-2K")], buyer_message: "x" }, R), true, "刻字 2 件、有留言也登记");
+  eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR807-2-2K")], buyer_message: "x" }, R), false, "刻字 2 件、有留言不登记（第 4 版变更）");
   eq(matchesRule({ id: "e", line_items: [L("AR141"), L("AR141")] }, R), false, "无刻字");
 });
 
