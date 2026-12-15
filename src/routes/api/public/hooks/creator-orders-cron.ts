@@ -1,8 +1,16 @@
-// 新加坡 06:00 每日一轮，08:55 最后一次检查。按广告户×天分步抓取，再按站点补名。
-// 每步软预算 25 秒，游标存 co_settings，跨 UTC 午夜仍属于同一新加坡日期。
+// 新加坡 06:00 每日一轮（前天/昨天/今天），08:55 最后一次检查；1215.625 起 12:02、17:02 各加一轮只刷今天
+// （跟在刻字跟进后，数据库已醒）。按广告户×天分步抓取，再按站点补名。
+// 每步软预算 25 秒，游标存 co_settings；轮次 = 新加坡日期 + 时段（与 SQL public.co_slot 一致）。
+// 同一时刻只允许一步在跑：co_settings.step_lease_until 租约 6 分钟（单步偶尔超跑到约 5 分钟）（列未建时不加租约，照旧）。
 import { createFileRoute } from "@tanstack/react-router";
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { adminDb, backfillDays, enrichNames, sgDate, syncAll } from "@/lib/creator-orders.server";
+
+/** 轮次：新加坡日期 + d（06–08 点）/ n（12–16 点）/ e（17 点后），与 SQL public.co_slot 一致 */
+function coSlot(ms: number): string {
+  const h = new Date(ms + 8 * 3600_000).getUTCHours();
+  return `${sgDate(0, ms)}|${h < 9 ? "d" : h < 17 ? "n" : "e"}`;
+}
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -14,8 +22,18 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
         if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
         const started = Date.now();
         const hour = new Date(started + 8 * 3600_000).getUTCHours();
-        if (hour < 6 || hour >= 9) return jsonRes({ ok: true, skipped: "不在每日同步时段" });
+        if (!((hour >= 6 && hour < 9) || hour === 12 || hour === 17))
+          return jsonRes({ ok: true, skipped: "不在同步时段" });
         const db = adminDb();
+        const leaseUntil = new Date(started + 360_000).toISOString();
+        const { data: leased, error: leaseErr } = await db
+          .from("co_settings")
+          .update({ step_lease_until: leaseUntil })
+          .eq("id", 1)
+          .or(`step_lease_until.is.null,step_lease_until.lt.${new Date(started).toISOString()}`)
+          .select("id");
+        if (!leaseErr && !leased?.length) return jsonRes({ ok: true, skipped: "上一步还在跑" });
+        const hasLease = !leaseErr;
         try {
           const { data: st, error } = await db
             .from("co_settings")
@@ -24,7 +42,8 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
             .maybeSingle();
           if (error || !st) throw new Error(error?.message ?? "缺少达人出单调度状态");
           // 新一天的户×日期列表不同，不能沿用昨天的下标或失败次数。
-          const fresh = !st.cycle_started_at || sgDate(0, Date.parse(st.cycle_started_at)) !== sgDate(0, started);
+          const fresh = !st.cycle_started_at || coSlot(Date.parse(st.cycle_started_at)) !== coSlot(started);
+          const morning = coSlot(started).endsWith("|d");
           const cycle = fresh ? new Date(started).toISOString() : st.cycle_started_at;
           let syncCursor: number | null = fresh ? 0 : st.sync_cursor;
           let namesCursor: number | null = fresh ? null : st.names_cursor;
@@ -42,6 +61,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
               deadline,
               start: syncCursor,
               skipAt: tries >= 2 ? syncCursor : undefined,
+              ...(morning ? {} : { days: [sgDate(0)], noTzFill: true }),
             });
             step = r;
             syncCursor = r.next;
@@ -66,7 +86,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
           // （:00–:14、:30–:44，API_RATE_LIMITS §7.2）逐户×天补；与日常同步同一路串行，不叠加 BC 报表调用。
           // 进度在 co_settings.bf_*（migration 20261203180000）；列未建时整段跳过。
           const minute = new Date().getUTCMinutes();
-          if (syncCursor == null && namesCursor == null && minute % 30 < 15 && Date.now() < deadline - 3000) {
+          if (morning && syncCursor == null && namesCursor == null && minute % 30 < 15 && Date.now() < deadline - 3000) {
             const { data: bf, error: be } = await db
               .from("co_settings")
               .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors")
@@ -99,12 +119,15 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
           return jsonRes({
             ok: true,
             ms: Date.now() - started,
+            slot: coSlot(started),
             sync_cursor: syncCursor,
             names_cursor: namesCursor,
             step,
           });
         } catch (e) {
           return jsonRes({ ok: false, error: (e as Error).message }, 500);
+        } finally {
+          if (hasLease) await db.from("co_settings").update({ step_lease_until: null }).eq("id", 1);
         }
       },
     },

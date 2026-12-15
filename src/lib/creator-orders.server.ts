@@ -273,6 +273,8 @@ export async function syncAll(
     start?: number;
     skipAt?: number;
     backfill?: boolean;
+    /** 只刷指定日期，不按监控站点时区补当地日期（1215.625 午间/傍晚轮） */
+    noTzFill?: boolean;
   },
 ) {
   // 最小步 = 广告户 × 天（大户单日数据量大，整户跑可能超过单次请求时长）；cursor = 步序号
@@ -316,7 +318,7 @@ export async function syncAll(
       .map((day) => ({ adv, day })),
   );
   // 日常任务默认抓前天、昨天和今天，不额外读取已停用的监控配置。手动指定日期时保留原有时区补齐。
-  if (opts.days && !opts.backfill && !opts.only) {
+  if (opts.days && !opts.backfill && !opts.only && !opts.noTzFill) {
     const { data: gs } = await db
       .from("gmm_settings")
       .select("countries")
