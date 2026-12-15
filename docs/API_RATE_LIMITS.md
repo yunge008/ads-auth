@@ -4,7 +4,7 @@
 > 核对脚本：`bash tools/check-api-limits.sh`。代码里出现、本文「登记表」没有的接口路径会被列出并返回非 0；把新路径补进对应表格（含频率、峰值估算）后再提交。
 > 标记：✅ 已核验 ｜ ⚠️ 未核验/估算 ｜ 🔴 已知超速风险
 
-最后更新：2026-12-14（1214.615：新增 §0 规则速查、§1.3 飞书限额、§4 改为 12-14 实测时间线（新加坡时间）、§10 Lovable 数据库用量与积分）
+最后更新：2026-12-15（1215.626：Cloudflare Worker `engrave-ask` 刻字单自动询问，PH 每分钟查单；之前 1214.615：新增 §0 规则速查、§1.3 飞书限额、§4 改为 12-14 实测时间线（新加坡时间）、§10 Lovable 数据库用量与积分）
 
 ---
 
@@ -125,13 +125,14 @@
 | `/analytics/202609/shop_videos/batch_performance` | 达人出单补名 + 页面封面/视频（`media`，打开/翻页时每站点每 100 个 VID 1 次，封面 6 小时过期、页面缓存 5 小时，1209.595）、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58，租约内或收尾后跳过 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
 | `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低 |
 | `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版） |
-| `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测） | 手动 | 每店 ≤20 页×20 | 低 |
-| `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe | 手动 | 每店 ≤10 次 | 低 |
+| `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测）；Worker `engrave-ask` 用 POST（Create Conversation，按 buyer_user_id 取/重开对话，1215.626） | 手动；`engrave-ask` 每张待查刻字单 1 次 | 每分钟 ≤6 单（MAX_CONV）；PH 试点组估 ≤200 单/天 | 低；客服查询每店每天 1 万次（45101004） |
+| `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe；Worker `engrave-ask` 读下单前 3 天至今客户消息 | 手动；`engrave-ask` 每单 1–3 页×10 | 每店 ≤10 次；`engrave-ask` ≤18 次/分钟 | 低 |
+| `/customer_service/202606/conversations/{x}/messages` | Worker `engrave-ask` 发一句刻字询问（POST Send Message；**默认不发**：话术表 B1=发送 且 Worker 变量 ALLOW_SEND=1 才发） | 每单最多 1 次 | ≤6 次/分钟 | 低 |
 | `/customer_service/202309/agents/settings` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | `/customer_service/202602/sessions/search` | `tts-p0-probe` ai_get（POST 查询，1206.584） | 手动 | 每次排查 ≤约 10 页×100 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | （任意 raw 白名单 GET） | `tts-p0-probe` ai_get（1206.581，AI 只读排查） | 手动，AI 会话里逐条调用 | 每次排查 ≤约 20 次 | 低；走 ttsCall 限速+退避 |
-| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558） | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
+| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558）、Cloudflare Worker `engrave-ask`（1215.626，不经 Lovable） | `engrave-ask` PH 每分钟 1 次（update_time ≥ 近 10 分钟，≤3 页×50）；`tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
 | `/order/202309/orders` | `tts-export`、刻字跟进 `engrave-followup` | 同上（刻字跟进：已登记单离开待发货后查最终状态） | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
@@ -177,6 +178,7 @@
 | 千易 `open.qianyierp.com`、顶妙 `gogo.topwms.com` | `sea-inventory` | 每日 2 次 | 未见限额文档 |
 | ECO 后台 | `src/routes/api/public/hooks/eco.ts` | 余额预警每日 08:50 | — |
 | Cloudflare Worker `kol-relay`（`cloudflare/kol-relay`，1214.618） | 插件白天取标签快照 / 改群发标签、上传群发结果（/touch，1214.619）只连它；它每天 07:40 调 `creator-tags` relay_sync + 每站点 snapshot | Cron UTC `40 23 * * *` = 新加坡 07:40（落在 06:00–09:00 已唤醒窗口，避开 07:00 快照与 5 号 07:20 上月重算）；约 1 + 站点数（≈12）次函数调用，每次 < 1 秒 | 免费额度：KV 每天写 ≈14 次（上限 1,000）、D1 写 = 标签改动条数（上限 10 万）；插件登录直连 `creator-tags` plugin_login（每台电脑登录一次唤醒一次） |
+| Cloudflare Worker `engrave-ask`（`cloudflare/engrave-ask`，1215.626） | 刻字单自动询问第 1 步：每分钟查 PH 近 10 分钟有更新的待发货单 → 刻字判定 → 查买家对话 → 写飞书「刻字询问记录」；只登记不发（见上表 202606） | Cron `* * * * *`（账户免费 5 个 cron 已用满）；UTC 23:45 = 新加坡 07:45 那一分钟调 Lovable `engrave-ask-token` 取令牌（**唯一一次碰 Lovable 数据库**，落在 06:00–09:00 已唤醒窗口）；令牌出错时最多每小时重拉 1 次 | 免费额度：D1 写约 1.5 万次/天（上限 10 万）；每次运行子请求 ≤约 30；飞书读话术表 10 分钟 1 次、追加记录每分钟 ≤1 次 |
 | Seller Center 评价页内部接口（非 Open API，走店铺登录态） | `tools/review-crawler`（负责人 Windows 电脑 + 紫鸟，非服务器） | 建议每天新加坡 03:20（Windows 任务计划，负责人设置）；每店近 14 天约 1–5 页，页间 0.8 秒 | 不占 Open API 桶；限额未知 ⚠️；失败发飞书（config.feishu_webhook）、不完整不入库 |
 
 ---
@@ -200,6 +202,7 @@
 | 08:05–21:05 每小时 | GitHub Actions `xinpin-u`（Cloudflare Worker 触发，**不经 Lovable 数据库**） | Worker `5 0-13 * * *` | 并行期只比对不写 | 飞书（每轮约 73 次） | — |
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
+| 全天每分钟 | Cloudflare Worker `engrave-ask`（1215.626，**不经 Lovable 数据库**；07:45 那一分钟先调 `engrave-ask-token` 取令牌，会唤醒数据库，落在早晨窗口） | Worker `* * * * *` | 12-15 部署，待密钥 | Shop 订单查询 PH 1 次/分钟 + 客服对话每单 2–4 次 + 飞书 | Shop PH（与 08:00/12:00/17:00 刻字跟进同店同接口，但每分钟只 1 次查询，不冲突） |
 | 10:20 / 10:40 | GitHub `xinpin-u-monitor` / Worker 反向检查（不经数据库） | — | ⚠️ GitHub schedule 12-14 未触发 | 飞书读 9 次 / GitHub 1 次 | — |
 | 23:00 | `feishu-sync-nightly` | `0 15 * * *` | 12-13 1 次，330 秒 | 飞书（调用次数未统计 ⚠️）；1215.621 起首步 SKU 主表比对：Shop products/search 约 30–40 次 + 详情 ≤60 次，读源表约 50 次、写比对 sheet 约 17 次 | — |
 
@@ -343,6 +346,7 @@
 | 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 08:00 U 列 + 08:30 授权 + 08:50 余额 | 约 180 分钟 |
 | 09:00–21:00 每小时 | `xinpin-u-10min`（13 次 × 约 6 分钟） | 约 78 分钟 |
 | 23:00 | `feishu-sync-nightly`（330 秒） | 约 11 分钟 |
+| 07:45 | Worker `engrave-ask` 取令牌（`engrave-ask-token` 读 1 次 `tts_shops`，落在 06:00–09:00 窗口内，不加时长） | 0 |
 | 12:00 / 17:00 | `engrave-followup`（1215.624 恢复，08:00 那轮落在早晨窗口；1215.625 接入 cron_req_log）+ `creator-orders-midday` 12:02/17:02 只刷今天（11 户×1 天，每分钟一步，⚠️ 估约 6 分钟） | 约 2 × 13 分钟 ≈ 1.1 积分/月（12-21 停 U 列每小时任务后才是单独唤醒；试一周看 cron_req_log 实测） |
 | 合计 | | **约 5.7 小时/天 ≈ 0.44 积分/天** |
 

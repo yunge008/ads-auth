@@ -1,0 +1,260 @@
+// Cloudflare Worker `engrave-ask`：无留言刻字单 → 查买家对话 → 客户没发过消息就发一句询问刻字内容（负责人 2026-12-15，第 1 步，不接 AI）。
+// 现阶段默认「只登记」：判定结果写飞书「刻字询问记录」，不发任何消息。真正发送要同时满足：
+//   ① 飞书「刻字询问话术」B1 = 发送  ② Worker 变量 ALLOW_SEND = "1"（硬闸，负责人看过只登记结果后才设）
+// 不碰 Lovable 数据库：每天新加坡 07:45（早晨已唤醒窗口）调一次 Lovable 路由 engrave-ask-token 取店铺短期令牌，存 D1。
+//
+// 定时：
+//   "* * * * *"  每分钟：查各店近 10 分钟有更新的订单（断档最多补 1 小时）→ 刻字单判定 → 排队查对话（每轮最多 MAX_CONV 单）→ 写飞书
+//   其中 UTC 23:45（新加坡 07:45）那一分钟先拉令牌（账户免费额度共 5 个 cron，只剩 1 个）
+// 绑定：D1 `DB`（schema.sql）
+// 变量（wrangler.toml [vars]）：TOKEN_URL、FEISHU_SS、LOG_SHEET、TPL_SHEET、MAX_CONV、MAX_AGE_H、ALLOW_SEND
+// 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
+//   ENGRAVE_ASK_KEY（= Lovable 库 engrave_ask_settings.ask_key）、FEISHU_APP_ID、FEISHU_APP_SECRET、FEISHU_BOT_WEBHOOK、TEST_KEY（可选，手动测试用）
+import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace } from "./logic.js";
+
+const TT = "https://open-api.tiktokglobalshop.com";
+const FS = "https://open.feishu.cn/open-apis";
+const now = () => Math.floor(Date.now() / 1000);
+const enc = new TextEncoder();
+const WAIT = new Set(["ON_HOLD", "AWAITING_SHIPMENT"]);
+
+// ───────────── D1 配置 ─────────────
+async function cfgAll(env) {
+  const { results } = await env.DB.prepare("select k, v, at from cfg").all();
+  const m = {};
+  for (const r of results ?? []) m[r.k] = { v: r.v, at: r.at };
+  return m;
+}
+const cfgSet = (env, k, v) => env.DB.prepare("insert into cfg (k, v, at) values (?1, ?2, ?3) on conflict(k) do update set v = ?2, at = ?3").bind(k, String(v), now());
+
+// ───────────── TikTok Shop 签名调用 ─────────────
+async function hmac(secret, text) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(text));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function tts(shop, method, path, query = {}, body) {
+  const bodyText = body === undefined ? "" : JSON.stringify(body);
+  const q = { ...query, app_key: shop.app_key, timestamp: String(now()) };
+  if (shop.shop_cipher) q.shop_cipher = shop.shop_cipher;
+  let s = path;
+  for (const k of Object.keys(q).sort()) s += k + q[k];
+  q.sign = await hmac(shop.app_secret, shop.app_secret + s + bodyText + shop.app_secret);
+  try {
+    const r = await fetch(`${TT}${path}?${new URLSearchParams(q)}`, {
+      method,
+      headers: { "content-type": "application/json", "x-tts-access-token": shop.access_token },
+      body: method === "POST" ? bodyText : undefined,
+    });
+    const j = await r.json().catch(() => ({ code: null, message: `HTTP ${r.status}` }));
+    return { code: typeof j.code === "number" ? j.code : null, message: j.message ?? `HTTP ${r.status}`, data: j.data ?? null };
+  } catch (e) {
+    return { code: null, message: String(e), data: null };
+  }
+}
+
+// ───────────── 飞书 ─────────────
+async function fsToken(env, cfg) {
+  const c = cfg.fs_token;
+  if (c && c.at > now() - 5400) return c.v; // 有效 2 小时，用 1.5 小时
+  const r = await fetch(`${FS}/auth/v3/tenant_access_token/internal`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ app_id: env.FEISHU_APP_ID, app_secret: env.FEISHU_APP_SECRET }),
+  });
+  const j = await r.json();
+  if (j.code !== 0) throw new Error(`飞书 token：${j.code} ${j.msg}`);
+  await cfgSet(env, "fs_token", j.tenant_access_token).run();
+  cfg.fs_token = { v: j.tenant_access_token, at: now() };
+  return j.tenant_access_token;
+}
+async function fs(tok, method, path, body) {
+  const r = await fetch(FS + path, {
+    method, headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${tok}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
+  if (j.code !== 0) throw new Error(`飞书 ${path.split("?")[0]}：${j.code} ${j.msg}`);
+  return j.data;
+}
+async function bot(env, cfg, kind, title, lines) {
+  // 同类提醒 6 小时最多一次
+  const k = `alert_${kind}`;
+  if (!env.FEISHU_BOT_WEBHOOK || (cfg[k] && cfg[k].at > now() - 6 * 3600)) return;
+  await fetch(env.FEISHU_BOT_WEBHOOK, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ msg_type: "post", content: { post: { zh_cn: { title, content: lines.map((t) => [{ tag: "text", text: t }]) } } } }),
+  });
+  await cfgSet(env, k, "1").run();
+}
+
+/** 话术表：B1 = 模式；第 4 行起 A 站点 B 产品组 C 刻字面（空 = 任意面）D 产品类型 E 刻字约束 F 话术（1 件）G 话术（多件）。10 分钟读一次，缓存在 D1。 */
+async function loadTpl(env, cfg, tok) {
+  if (cfg.tpl && cfg.tpl.at > now() - 600) return JSON.parse(cfg.tpl.v);
+  const d = await fs(tok, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${env.TPL_SHEET}!A1:G300`)}?valueRenderOption=ToString`);
+  const rows = d?.valueRange?.values ?? [];
+  const mode = String(rows[0]?.[1] ?? "").trim() || "只登记";
+  const list = [];
+  for (const r of rows.slice(3)) {
+    const site = String(r?.[0] ?? "").trim(), key = normKey(r?.[1]);
+    if (site && key) list.push([site, key, normFace(r?.[2]), String(r?.[5] ?? ""), String(r?.[6] ?? "")]);
+  }
+  const t = { mode, list };
+  await cfgSet(env, "tpl", JSON.stringify(t)).run();
+  return t;
+}
+
+// ───────────── 令牌 ─────────────
+async function pullTokens(env) {
+  if (!env.ENGRAVE_ASK_KEY) throw new Error("Worker 未设密钥 ENGRAVE_ASK_KEY");
+  const r = await fetch(env.TOKEN_URL, { method: "POST", headers: { "x-engrave-ask-key": env.ENGRAVE_ASK_KEY ?? "" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !Array.isArray(j.shops)) throw new Error(`取令牌 HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+  await env.DB.batch([cfgSet(env, "shops", JSON.stringify(j.shops)), env.DB.prepare("delete from cfg where k = 'pull_fail'")]);
+  return j.shops;
+}
+
+// ───────────── 每分钟一轮 ─────────────
+async function tick(env) {
+  const cfg = await cfgAll(env);
+  const t0 = now();
+  let tok;
+  try {
+    tok = await fsToken(env, cfg);
+  } catch (e) {
+    await bot(env, cfg, "feishu", "刻字询问：飞书 token 失败", [String(e)]);
+    return { error: String(e) };
+  }
+  const tpl = await loadTpl(env, cfg, tok);
+  if (tpl.mode === "关闭") return { mode: tpl.mode };
+  const tplMap = new Map(tpl.list.map(([site, key, face, one, multi]) => [`${site}|${key}|${face}`, { one, multi }]));
+
+  let shops = cfg.shops ? JSON.parse(cfg.shops.v) : null;
+  if (!shops && env.ENGRAVE_ASK_KEY && !(cfg.pull_fail && cfg.pull_fail.at > now() - 3600)) {
+    try { shops = await pullTokens(env); } catch (e) { await cfgSet(env, "pull_fail", String(e)).run(); await bot(env, cfg, "pull", "刻字询问：取店铺令牌失败", [String(e)]); }
+  }
+  if (!shops?.length) return { error: "无店铺令牌" };
+  const shopOf = new Map(shops.map((s) => [String(s.shop_id), s]));
+
+  // ① 查单：update_time ≥ max(上次成功 − 2 分钟, 现在 − 1 小时)，至少回看 10 分钟
+  const last = Number(cfg.last_ok?.v ?? 0);
+  const ge = Math.min(t0 - 600, Math.max(last - 120, t0 - 3600));
+  const maxAge = Number(env.MAX_AGE_H ?? 24) * 3600;
+  const ins = [], logRows = [], errs = [];
+  let seen = 0;
+  for (const shop of shops) {
+    let page_token = "";
+    for (let p = 0; p < 3; p++) {
+      const r = await tts(shop, "POST", "/order/202309/orders/search",
+        { page_size: "50", sort_field: "update_time", sort_order: "DESC", ...(page_token ? { page_token } : {}) }, { update_time_ge: ge });
+      if (r.code !== 0) { errs.push(`${shop.site} orders/search ${r.code} ${r.message}`); break; }
+      for (const o of r.data?.orders ?? []) {
+        seen++;
+        if (!WAIT.has(o.status) || Number(o.create_time) < t0 - maxAge) continue;
+        const j = judgeOrder(o, shop.site, tplMap);
+        if (!j) continue;
+        ins.push(env.DB.prepare(
+          "insert into ask (order_id, shop_id, site, create_time, buyer_uid, skus, groups, state, reason, msg, first_at) values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) on conflict(order_id) do nothing",
+        ).bind(String(o.id), String(shop.shop_id), shop.site, Number(o.create_time), String(o.user_id ?? ""), j.skus, j.groups, j.state, j.reason, j.msg, t0));
+      }
+      page_token = r.data?.next_page_token ?? "";
+      if (!page_token) break;
+    }
+  }
+  if (ins.length) await env.DB.batch(ins);
+
+  // ② 排队单查对话（每轮最多 MAX_CONV 单）
+  const { results: queue } = await env.DB.prepare("select * from ask where state = 'queue' order by first_at limit ?1").bind(Number(env.MAX_CONV ?? 6)).all();
+  const upd = [];
+  const canSend = tpl.mode === "发送" && env.ALLOW_SEND === "1";
+  for (const a of queue ?? []) {
+    const shop = shopOf.get(a.shop_id);
+    let state, reason = "", conv = "";
+    if (!shop) { state = "失败"; reason = "店铺无令牌"; }
+    else if (!a.buyer_uid) { state = "失败"; reason = "订单无 user_id"; }
+    else {
+      const c = await tts(shop, "POST", "/customer_service/202309/conversations", {}, { buyer_user_id: a.buyer_uid });
+      conv = c.data?.conversation_id ?? "";
+      if (c.code !== 0 || !conv) { state = "失败"; reason = `建会话 ${c.code} ${c.message}`.slice(0, 200); }
+      else {
+        // 窗口 = 下单前 3 天至今（Q2 默认），倒序翻页直到早于窗口，最多 3 页
+        const since = Number(a.create_time) - 3 * 86400;
+        let spoke = null, pt = "", err = "";
+        for (let p = 0; p < 3 && !spoke; p++) {
+          const m = await tts(shop, "GET", `/customer_service/202309/conversations/${conv}/messages`,
+            { page_size: "10", sort_order: "DESC", sort_field: "create_time", ...(pt ? { page_token: pt } : {}) });
+          if (m.code !== 0) { err = `读消息 ${m.code} ${m.message}`; break; }
+          const ms = m.data?.messages ?? [];
+          spoke = buyerSpoke(ms, since);
+          pt = m.data?.next_page_token ?? "";
+          if (!pt || !ms.length || Math.min(...ms.map((x) => Number(x.create_time ?? 0))) < since) break;
+        }
+        if (err) { state = "失败"; reason = err.slice(0, 200); }
+        else if (spoke) { state = "跳过·客户已发消息"; reason = `${sgt(spoke.at)} ${spoke.type} ${spoke.text}`; }
+        else if (!a.msg) { state = "跳过·话术未填"; }
+        else if (!canSend) { state = "待发·只登记"; }
+        else {
+          const s = await tts(shop, "POST", `/customer_service/202606/conversations/${conv}/messages`, {},
+            { type: "TEXT", content: JSON.stringify({ content: a.msg }) });
+          if (s.code === 0) state = "已发送";
+          else { state = "失败"; reason = `发送 ${s.code} ${s.message}`.slice(0, 200); }
+        }
+      }
+    }
+    upd.push(env.DB.prepare("update ask set state = ?2, reason = ?3, conv_id = ?4, done_at = ?5 where order_id = ?1").bind(a.order_id, state, reason, conv, now()));
+    if (state === "失败") errs.push(`${a.site} ${a.order_id} ${reason}`);
+  }
+  if (upd.length) await env.DB.batch(upd);
+
+  // ③ 写飞书：本轮新落定的单（不含仍在排队的）
+  const { results: fresh } = await env.DB.prepare("select * from ask where logged = 0 and state <> 'queue' order by first_at limit 200").all();
+  if (fresh?.length) {
+    for (const a of fresh) {
+      logRows.push([sgt(a.done_at || a.first_at), a.site, `'${a.order_id}`, sgt(a.create_time), a.skus, a.groups, a.state, a.reason ?? "", a.conv_id ? `'${a.conv_id}` : "", a.msg ?? ""]);
+    }
+    try {
+      await fs(tok, "POST", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values_append?insertDataOption=INSERT_ROWS`,
+        { valueRange: { range: `${env.LOG_SHEET}!A1:J${logRows.length}`, values: logRows } });
+      await env.DB.batch(fresh.map((a) => env.DB.prepare("update ask set logged = 1 where order_id = ?1").bind(a.order_id)));
+    } catch (e) {
+      errs.push(String(e));
+    }
+  }
+
+  const tokenBad = errs.some((e) => /105001|105002|36004004|access.?token/i.test(e));
+  if (tokenBad && !(cfg.pull_fail && cfg.pull_fail.at > now() - 3600)) {
+    try { await pullTokens(env); } catch (e) { await cfgSet(env, "pull_fail", String(e)).run(); }
+  }
+  if (!errs.length) await cfgSet(env, "last_ok", t0).run();
+  else await bot(env, cfg, "tick", "刻字询问：本轮有错误", errs.slice(0, 8));
+  await env.DB.prepare("insert or replace into runlog (at, seen, queued, done, logged, err) values (?1,?2,?3,?4,?5,?6)")
+    .bind(t0, seen, ins.length, upd.length, logRows.length, errs.join(" | ").slice(0, 1000)).run();
+  return { mode: tpl.mode, seen, candidates: ins.length, checked: upd.length, logged: logRows.length, errs };
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    // 账户免费额度只剩 1 个 cron（共 5 个），拉令牌并进每分钟触发：UTC 23:45 = 新加坡 07:45 那一分钟先拉令牌再跑
+    const t = new Date(event.scheduledTime);
+    const pull = t.getUTCHours() === 23 && t.getUTCMinutes() === 45;
+    ctx.waitUntil((async () => {
+      if (pull) await pullTokens(env).catch(async (e) => bot(env, await cfgAll(env), "pull", "刻字询问：每日取令牌失败", [String(e)]));
+      await tick(env);
+    })());
+  },
+  // 手动：GET /?key=TEST_KEY&run=tokens|tick|status（没设 TEST_KEY 就禁用）
+  async fetch(req, env) {
+    const u = new URL(req.url);
+    if (!env.TEST_KEY || u.searchParams.get("key") !== env.TEST_KEY) return new Response("ok");
+    const run = u.searchParams.get("run");
+    let out;
+    if (run === "tokens") out = (await pullTokens(env)).map((s) => ({ site: s.site, shop_id: s.shop_id, access_expires_at: s.access_expires_at }));
+    else if (run === "tick") out = await tick(env);
+    else {
+      const { results: byState } = await env.DB.prepare("select state, count(*) n from ask group by state").all();
+      const { results: runs } = await env.DB.prepare("select * from runlog order by at desc limit 10").all();
+      out = { byState, runs };
+    }
+    return new Response(JSON.stringify(out, null, 1), { headers: { "content-type": "application/json; charset=utf-8" } });
+  },
+};
+export { textOf };

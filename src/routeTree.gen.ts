@@ -37,6 +37,7 @@ import { Route as ApiPublicHooksCreatorOrdersCronRouteImport } from './routes/ap
 import { Route as ApiPublicHooksCronOverviewRouteImport } from './routes/api/public/hooks/cron-overview'
 import { Route as ApiPublicHooksEcoRouteImport } from './routes/api/public/hooks/eco'
 import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/hooks/eco-ping'
+import { Route as ApiPublicHooksEngraveAskTokenRouteImport } from './routes/api/public/hooks/engrave-ask-token'
 import { Route as ApiPublicHooksEngraveFollowupCronRouteImport } from './routes/api/public/hooks/engrave-followup-cron'
 import { Route as ApiPublicHooksFeishuSyncCronRouteImport } from './routes/api/public/hooks/feishu-sync-cron'
 import { Route as ApiPublicHooksGmvApiDailyCronRouteImport } from './routes/api/public/hooks/gmv-api-daily-cron'
@@ -198,6 +199,12 @@ const ApiPublicHooksEcoPingRoute = ApiPublicHooksEcoPingRouteImport.update({
   path: '/api/public/hooks/eco-ping',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksEngraveAskTokenRoute =
+  ApiPublicHooksEngraveAskTokenRouteImport.update({
+    id: '/api/public/hooks/engrave-ask-token',
+    path: '/api/public/hooks/engrave-ask-token',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksEngraveFollowupCronRoute =
   ApiPublicHooksEngraveFollowupCronRouteImport.update({
     id: '/api/public/hooks/engrave-followup-cron',
@@ -311,6 +318,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
+  '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -355,6 +363,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
+  '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -400,6 +409,7 @@ export interface FileRoutesById {
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
+  '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -446,6 +456,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
+    | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -490,6 +501,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
+    | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -534,6 +546,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/cron-overview'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
+    | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -579,6 +592,7 @@ export interface RootRouteChildren {
   ApiPublicHooksCronOverviewRoute: typeof ApiPublicHooksCronOverviewRoute
   ApiPublicHooksEcoRoute: typeof ApiPublicHooksEcoRoute
   ApiPublicHooksEcoPingRoute: typeof ApiPublicHooksEcoPingRoute
+  ApiPublicHooksEngraveAskTokenRoute: typeof ApiPublicHooksEngraveAskTokenRoute
   ApiPublicHooksEngraveFollowupCronRoute: typeof ApiPublicHooksEngraveFollowupCronRoute
   ApiPublicHooksFeishuSyncCronRoute: typeof ApiPublicHooksFeishuSyncCronRoute
   ApiPublicHooksGmvApiDailyCronRoute: typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -793,6 +807,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksEcoPingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/engrave-ask-token': {
+      id: '/api/public/hooks/engrave-ask-token'
+      path: '/api/public/hooks/engrave-ask-token'
+      fullPath: '/api/public/hooks/engrave-ask-token'
+      preLoaderRoute: typeof ApiPublicHooksEngraveAskTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/engrave-followup-cron': {
       id: '/api/public/hooks/engrave-followup-cron'
       path: '/api/public/hooks/engrave-followup-cron'
@@ -923,6 +944,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksCronOverviewRoute: ApiPublicHooksCronOverviewRoute,
   ApiPublicHooksEcoRoute: ApiPublicHooksEcoRoute,
   ApiPublicHooksEcoPingRoute: ApiPublicHooksEcoPingRoute,
+  ApiPublicHooksEngraveAskTokenRoute: ApiPublicHooksEngraveAskTokenRoute,
   ApiPublicHooksEngraveFollowupCronRoute:
     ApiPublicHooksEngraveFollowupCronRoute,
   ApiPublicHooksFeishuSyncCronRoute: ApiPublicHooksFeishuSyncCronRoute,

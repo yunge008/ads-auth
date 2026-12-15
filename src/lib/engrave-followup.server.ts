@@ -42,7 +42,7 @@ export type EngSettings = {
   running_until: string | null;
 };
 
-type ShopCred = {
+export type ShopCred = {
   shop_id: string;
   shop_name: string | null;
   region: string | null;
@@ -333,7 +333,7 @@ export async function loadSettings(db: SupabaseClient): Promise<EngSettings> {
   return data as EngSettings;
 }
 
-async function loadShops(db: SupabaseClient, ids: string[]): Promise<ShopCred[]> {
+export async function loadShops(db: SupabaseClient, ids: string[]): Promise<ShopCred[]> {
   const [{ data: shops, error: e1 }, { data: apps, error: e2 }, { data: sites }] = await Promise.all([
     db.from("tts_shops").select("shop_id,shop_name,region,access_token,shop_cipher,app_code").in("shop_id", ids),
     db.from("tts_apps").select("code,app_key,app_secret"),

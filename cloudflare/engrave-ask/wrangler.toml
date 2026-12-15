@@ -1,0 +1,27 @@
+name = "engrave-ask"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# 每分钟查单；UTC 23:45（新加坡 07:45）那一分钟顺带拉令牌（账户免费额度共 5 个 cron，只剩 1 个）（早晨已唤醒窗口，见 docs/API_RATE_LIMITS.md §10.3）
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+TOKEN_URL = "https://project--1cc99db7-f223-464e-9d06-be2aad0bd229.lovable.app/api/public/hooks/engrave-ask-token"
+FEISHU_SS = "BlwRswMwdhQv21tijN1crFg6nZd"
+TPL_SHEET = "dQmac"   # 刻字询问话术
+LOG_SHEET = "dQmad"   # 刻字询问记录
+MAX_CONV = "6"        # 每轮最多查几单对话
+MAX_AGE_H = "24"      # 只看 24 小时内下的单
+ALLOW_SEND = "0"      # 硬闸：负责人看过只登记结果后改 "1"，且话术表 B1 = 发送 才真发
+
+[[d1_databases]]
+binding = "DB"
+database_name = "engrave_ask"
+database_id = "2215d19f-5280-457c-ab3c-1057cdaf688d"
+
+# 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
+#   ENGRAVE_ASK_KEY = Lovable 库 select ask_key from public.engrave_ask_settings;
+#   FEISHU_APP_ID / FEISHU_APP_SECRET = 与 Lovable 同一个飞书应用
+#   FEISHU_BOT_WEBHOOK = 报错提醒群机器人
+#   TEST_KEY（可选）= 手动测试 ?key=…&run=status|tick|tokens
