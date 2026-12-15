@@ -2,7 +2,8 @@
 // - "5 0-13 * * *"（新加坡 08:05–21:05 每小时，排在 Lovable 整点写表之后）：调 GitHub workflow_dispatch 启动 xinpin-u；失败发飞书
 //   模式取变量 DISPATCH_MODE，没设 = dryrun（只和表里 Lovable 写的结果逐格比对、记日志，不写表；负责人 12-13 定并行一周）。
 //   切换时在 Cloudflare 后台把 DISPATCH_MODE 设为 write，再停 Lovable 的 xinpin-u-10min。
-// - "40 2 * * *"（新加坡 10:40）：查 GitHub 上 xinpin-u 最近一次成功运行，超过 24 小时发飞书
+// - "40 2 * * *"（新加坡 10:40）：查 GitHub 上 xinpin-u 最近一次成功运行，超过 24 小时发飞书；
+//   同时启动 xinpin-u-monitor（看各建联表 U1）。GitHub 自带 schedule 12-14 晚了 15 小时才跑，只作备份（1215.623）
 // Secrets（Cloudflare 后台 → Workers → xinpin-u-cron → Settings → Variables and Secrets）：
 //   GH_TOKEN（fine-grained，只授权 yunge008/ads-auth 的 Actions: Read and write）、FEISHU_BOT_WEBHOOK
 const REPO = "yunge008/ads-auth";
@@ -43,6 +44,8 @@ async function dispatch(env) {
 }
 
 async function check(env) {
+  const m = await gh(env, `/actions/workflows/xinpin-u-monitor.yml/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) });
+  if (m.status !== 204) await bot(env, "建联表 U 列监控：Cloudflare 启动 GitHub 监控失败", [`HTTP ${m.status} ${(await m.text()).slice(0, 300)}`]);
   const r = await gh(env, `/actions/workflows/${WF}/runs?status=success&per_page=1`);
   if (!r.ok) {
     await bot(env, "建联表 U 列监控：读 GitHub 运行记录失败", [`HTTP ${r.status}`]);
