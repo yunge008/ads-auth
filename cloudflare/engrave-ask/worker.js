@@ -153,8 +153,10 @@ async function tick(env) {
         const j = judgeOrder(o, shop.site, tplMap);
         if (!j) continue;
         ins.push(env.DB.prepare(
-          "insert into ask (order_id, shop_id, site, create_time, buyer_uid, skus, groups, state, reason, msg, first_at) values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) on conflict(order_id) do nothing",
-        ).bind(String(o.id), String(shop.shop_id), shop.site, Number(o.create_time), String(o.user_id ?? ""), j.skus, j.groups, j.state, j.reason, j.msg, t0));
+          "insert into ask (order_id, shop_id, site, create_time, buyer_uid, skus, groups, state, reason, msg, first_at, logged) values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) on conflict(order_id) do nothing",
+        ).bind(String(o.id), String(shop.shop_id), shop.site, Number(o.create_time), String(o.user_id ?? ""), j.skus, j.groups, j.state, j.reason, j.msg, t0,
+          // 有客户留言 / 商家备注的单只在 D1 去重，不写飞书（负责人 12-15）
+          j.state === "跳过·有留言" || j.state === "跳过·有备注" ? 1 : 0));
       }
       page_token = r.data?.next_page_token ?? "";
       if (!page_token) break;
