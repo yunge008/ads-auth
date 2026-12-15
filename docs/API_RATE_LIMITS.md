@@ -131,7 +131,7 @@
 | `/customer_service/202602/sessions/search` | `tts-p0-probe` ai_get（POST 查询，1206.584） | 手动 | 每次排查 ≤约 10 页×100 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | （任意 raw 白名单 GET） | `tts-p0-probe` ai_get（1206.581，AI 只读排查） | 手动，AI 会话里逐条调用 | 每次排查 ≤约 20 次 | 低；走 ttsCall 限速+退避 |
-| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558） | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进北京 07:50/12:50/16:50（PH、PH2、TH，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
+| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558） | `tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
 | `/order/202309/orders` | `tts-export`、刻字跟进 `engrave-followup` | 同上（刻字跟进：已登记单离开待发货后查最终状态） | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
@@ -203,7 +203,7 @@
 | 10:20 / 10:40 | GitHub `xinpin-u-monitor` / Worker 反向检查（不经数据库） | — | ⚠️ GitHub schedule 12-14 未触发 | 飞书读 9 次 / GitHub 1 次 | — |
 | 23:00 | `feishu-sync-nightly` | `0 15 * * *` | 12-13 1 次，330 秒 | 飞书（调用次数未统计 ⚠️）；1215.621 起首步 SKU 主表比对：Shop products/search 约 30–40 次 + 详情 ≤60 次，读源表约 50 次、写比对 sheet 约 17 次 | — |
 
-**已停用（不再唤醒数据库）**：`gmv-max-monitor`（1213.606）、`sea-inventory-day` / `-night`、`engrave-followup`（1213.608，页面手动照常）、`attribution-snapshot-nightly-3`、`gmv-max-sync`（`GMV_MAX_SYNC_PAUSED`）。
+**已停用（不再唤醒数据库）**：`gmv-max-monitor`（1213.606）、`sea-inventory-day` / `-night`（`engrave-followup` 1213.608 停用，1215.624 恢复为新加坡 08:00/12:00/17:00，需跑 20261215030000）、`attribution-snapshot-nightly-3`、`gmv-max-sync`（`GMV_MAX_SYNC_PAUSED`）。
 **非 pg_cron**：评价采集 `tools/review-crawler`（负责人 Windows 任务计划，建议 03:20，写库时会唤醒数据库，⚠️ 实际时间未核验）。
 
 **重叠点**：
@@ -343,6 +343,7 @@
 | 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 08:00 U 列 + 08:30 授权 + 08:50 余额 | 约 180 分钟 |
 | 09:00–21:00 每小时 | `xinpin-u-10min`（13 次 × 约 6 分钟） | 约 78 分钟 |
 | 23:00 | `feishu-sync-nightly`（330 秒） | 约 11 分钟 |
+| 12:00 / 17:00 | `engrave-followup`（1215.624 恢复，08:00 那轮落在早晨窗口；跑约 2–3 分钟 ⚠️ 未实测） | 约 15 分钟（12-21 停 U 列每小时任务后才是单独唤醒） |
 | 合计 | | **约 5.7 小时/天 ≈ 0.44 积分/天** |
 
 **已排定 / 待定的下一步**（G49）：

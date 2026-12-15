@@ -13,10 +13,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   bjTime,
   closeReason,
+  compareSheetRows,
   countLines,
   hoursSince,
   matchesRule,
   orderSkus,
+  parseSkuText,
   SHEET_CLOSE,
   SHEET_OPTIONS,
   skuText,
@@ -180,11 +182,10 @@ async function fs<T>(tok: string, method: string, path: string, body?: unknown):
   throw new Error(`飞书 ${path}：限流重试用完`);
 }
 
-/** 表头（A–M 系统写；N「客服处理」、O「客服记录」系统只读不写）。负责人 2026-12-05：去掉店铺列（站点代码已区分，如 PH / PH2 / MX-AR）；
+/** 表头（A–M 系统生成；N「客服处理」、O「客服记录」由客服填，整表重排时随订单号搬动）。负责人 2026-12-05：去掉店铺列（站点代码已区分，如 PH / PH2 / MX-AR）；
  *  「刻字SKU」改「订单SKU」= 全部 SKU，刻字的排前面并加粗标红；订单状态用中文。 */
 export const SHEET_HEADER = ["订单号", "站点", "下单时间(北京)", "总件数", "刻字件数", "订单SKU", "订单状态",
   "下单至今/至备注(时)", "商家备注", "客户留言", "系统状态", "首次登记", "最近检查", "客服处理", "客服记录"];
-const COL_LAST = "M"; // 系统写到的最后一列
 const COL_RESOLVED = 13; // N「客服处理」（0 起）
 
 type Cell = string | number | { type: "text"; text: string; segmentStyle?: { style: { bold?: boolean; foreColor?: string } } }[];
@@ -214,66 +215,113 @@ function sheetValues(x: SheetLine): Cell[] {
   ];
 }
 
-/** 读表：订单号 → 行号、客服处理=已解决 的订单号 */
+const NCOL = SHEET_HEADER.length; // A–O 15 列
+const colName = (i: number) => String.fromCharCode(65 + i);
+
+/** 读表：数据行（A–O，表头除外）、订单号 → 「客服处理」当前值 */
 async function readSheet(tok: string, ss: string, sid: string) {
   const q = await fs<{ sheets: { sheet_id: string; grid_properties?: { row_count?: number } }[] }>(tok, "GET", `/sheets/v3/spreadsheets/${ss}/sheets/query`);
   const meta = q.sheets.find((x) => x.sheet_id === sid);
   if (!meta) throw new Error(`飞书表里没有 sheet ${sid}`);
   const n = Math.max(meta.grid_properties?.row_count ?? 1, 1);
   const d = await fs<{ valueRange: { values: (string | number | null)[][] } }>(
-    tok, "GET", `/sheets/v2/spreadsheets/${ss}/values/${encodeURIComponent(`${sid}!A1:${String.fromCharCode(65 + COL_RESOLVED)}${n}`)}?valueRenderOption=ToString`,
+    tok, "GET", `/sheets/v2/spreadsheets/${ss}/values/${encodeURIComponent(`${sid}!A1:${colName(NCOL - 1)}${n}`)}?valueRenderOption=ToString`,
   );
-  const rows = d.valueRange.values ?? [];
-  const rowOf = new Map<string, number>();
+  const body: Cell[][] = [];
   const csOf = new Map<string, string>(); // 订单号 → 「客服处理」当前值
-  let last = 1;
-  rows.forEach((v, i) => {
-    if ((v ?? []).some((c) => c !== null && c !== "")) last = i + 1;
-    const id = String(v?.[0] ?? "").trim();
-    if (i === 0 || !id) return;
-    rowOf.set(id, i + 1);
-    const cs = String(v?.[COL_RESOLVED] ?? "").trim();
-    if (cs) csOf.set(id, cs);
+  (d.valueRange.values ?? []).slice(1).forEach((v) => {
+    const r = Array.from({ length: NCOL }, (_, i) => (v?.[i] ?? "") as Cell);
+    if (!r.some((c) => c !== "")) return; // 空行丢掉，重排时自然压实
+    body.push(r);
+    const id = String(r[0]).trim();
+    const cs = String(r[COL_RESOLVED] ?? "").trim();
+    if (id && cs) csOf.set(id, cs);
   });
-  return { rowOf, csOf, lastRow: last, gridRows: n };
+  return { body, csOf, gridRows: n };
 }
 
-async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine[], rowOf: Map<string, number>, lastRow: number, gridRows: number) {
-  const ranges: { range: string; values: Cell[][] }[] = [];
-  ranges.push({ range: `${sid}!A1:O1`, values: [SHEET_HEADER] }); // 每轮重写表头（列调整后自动生效）
-  let next = Math.max(lastRow, 1) + 1;
-  const appended: SheetLine[] = [];
-  for (const x of lines) {
-    const at = rowOf.get(x.row.order_id);
-    if (at) ranges.push({ range: `${sid}!A${at}:${COL_LAST}${at}`, values: [sheetValues(x)] });
-    else appended.push(x);
+/** 订单SKU 单元格：已是富文本就原样；纯文本（读表得到的）按 SKU 还原加粗标红 */
+function richSku(c: Cell): Cell {
+  if (Array.isArray(c) || typeof c !== "string" || !c) return c;
+  return parseSkuText(c).map((x, i) => ({
+    type: "text" as const, text: (i ? ", " : "") + skuText(x),
+    segmentStyle: { style: x.eng ? { bold: true, foreColor: "#D83931" } : { bold: false } },
+  }));
+}
+
+type FilterInfo = { range: string; filter_infos: { col: string; conditions: { filter_type: string; compare_type?: string; expected: string[] }[] }[] };
+
+/** 整表重写（负责人 2026-12-15）：合并本轮变化 → 按 compareSheetRows 排序 → 覆盖 A2:O；
+ *  原有筛选按同样条件、扩到最新行数重新建（= 重新筛选）。N「客服处理」、O「客服记录」写前再读一次，跟着订单号走。 */
+async function writeSheet(tok: string, ss: string, sid: string, lines: SheetLine[], first: { body: Cell[][]; gridRows: number }) {
+  const byId = new Map<string, Cell[]>();
+  const noId: Cell[][] = [];
+  for (const r of first.body) {
+    const id = String(r[0]).trim();
+    if (id && !byId.has(id)) byId.set(id, r); else noId.push(r);
   }
-  if (appended.length) {
-    // 超出网格先扩行（飞书写超出网格会报 90202），并给新行「客服处理」加「已解决」下拉
-    const need = next + appended.length - 1 - gridRows;
-    if (need > 0) {
-      await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dimension_range`, {
-        dimension: { sheetId: sid, majorDimension: "ROWS", length: need },
-      });
-    }
+  let appended = 0;
+  for (const x of lines) {
+    const prev = byId.get(x.row.order_id);
+    const sys = sheetValues(x);
+    if (!prev) appended++;
+    byId.set(x.row.order_id, [...sys, prev?.[COL_RESOLVED] ?? "", prev?.[COL_RESOLVED + 1] ?? ""]);
+  }
+  // 写前再读 N/O，减少覆盖客服刚填内容的窗口
+  const latest = await readSheet(tok, ss, sid);
+  for (const r of latest.body) {
+    const cur = byId.get(String(r[0]).trim());
+    if (cur) { cur[COL_RESOLVED] = r[COL_RESOLVED]; cur[COL_RESOLVED + 1] = r[COL_RESOLVED + 1]; }
+  }
+  const rows = [...byId.values()].sort(compareSheetRows).concat(noId).map((r) => { const c = [...r]; c[5] = richSku(c[5]); return c; });
+  const lastRow = rows.length + 1;
+  const oldLast = Math.max(first.body.length, latest.body.length) + 1;
+  const endRow = Math.max(lastRow, oldLast); // 行数变少时把多出的旧行清空
+  const grid = Math.max(first.gridRows, latest.gridRows);
+  if (endRow > grid) {
+    await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dimension_range`, { dimension: { sheetId: sid, majorDimension: "ROWS", length: endRow - grid } });
+  }
+  const blank = Array.from({ length: NCOL }, () => "" as Cell);
+  const all = rows.concat(Array.from({ length: endRow - lastRow }, () => blank));
+  await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/values_batch_update`, { valueRanges: [{ range: `${sid}!A1:${colName(NCOL - 1)}1`, values: [SHEET_HEADER] }] });
+  for (let i = 0; i < all.length; i += 1000) {
+    const part = all.slice(i, i + 1000);
+    await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/values_batch_update`, {
+      valueRanges: [{ range: `${sid}!A${i + 2}:${colName(NCOL - 1)}${i + 1 + part.length}`, values: part }],
+    });
+  }
+  // 「客服处理」下拉覆盖全部数据行（重复设置会覆盖，不报错，2026-12-15 实测）
+  if (rows.length) {
     await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dataValidation`, {
-      range: `${sid}!N${next}:N${next + appended.length - 1}`, dataValidationType: "list",
+      range: `${sid}!N2:N${lastRow}`, dataValidationType: "list",
       dataValidation: { conditionValues: SHEET_OPTIONS, options: { highlightValidData: true, colors: SHEET_OPTIONS.map((x) => ((SHEET_CLOSE as readonly string[]).includes(x) ? "#2EA121" : "#F5A623")) } },
     }).catch(() => undefined);
-    ranges.push({ range: `${sid}!A${next}:${COL_LAST}${next + appended.length - 1}`, values: appended.map(sheetValues) });
-    next += appended.length;
   }
-  for (let i = 0; i < ranges.length; i += 100) {
-    await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/values_batch_update`, { valueRanges: ranges.slice(i, i + 100) });
+  // 重新筛选：保留现有条件，范围扩到最新行；没有筛选就不建
+  let refiltered = false;
+  const f = await fs<{ sheet_filter_info?: FilterInfo }>(tok, "GET", `/sheets/v3/spreadsheets/${ss}/sheets/${sid}/filter`).catch(() => ({} as { sheet_filter_info?: FilterInfo }));
+  const info = f.sheet_filter_info;
+  if (info?.range) {
+    const m = info.range.match(/!([A-Z]+)\d+:([A-Z]+)\d+$/);
+    const range = `${sid}!${m?.[1] ?? "A"}1:${m?.[2] ?? colName(NCOL - 1)}${lastRow}`;
+    const conds = (info.filter_infos ?? []).filter((x) => x.conditions?.length);
+    await fs(tok, "DELETE", `/sheets/v3/spreadsheets/${ss}/sheets/${sid}/filter`);
+    if (conds.length) {
+      await fs(tok, "POST", `/sheets/v3/spreadsheets/${ss}/sheets/${sid}/filter`, { range, col: conds[0].col, condition: conds[0].conditions[0] });
+      for (const c of conds.slice(1)) await fs(tok, "PUT", `/sheets/v3/spreadsheets/${ss}/sheets/${sid}/filter`, { col: c.col, condition: c.conditions[0] });
+    } else {
+      await fs(tok, "POST", `/sheets/v3/spreadsheets/${ss}/sheets/${sid}/filter`, { range });
+    }
+    refiltered = true;
   }
-  return { updated: lines.length - appended.length, appended: appended.length };
+  return { updated: lines.length - appended, appended, total: rows.length, refiltered };
 }
 
 // ───────────── 主流程 ─────────────
 export type RunReport = {
   dry_run: boolean;
   shops: { shop: string; unshipped: number; matched: number; new: number; closed: Record<string, number>; open: number; errors: string[] }[];
-  sheet?: { updated: number; appended: number; closed_by_cs: number } | { error: string };
+  sheet?: { updated: number; appended: number; total: number; refiltered: boolean; closed_by_cs: number } | { error: string };
   candidates?: { shop: string; order_id: string; create_bj: string; status: string | null; items: number; engraved: number; skus: string; seller_note: string; buyer_message: string; hours: number | null }[];
   problems: string[];
 };
@@ -415,7 +463,7 @@ export async function runEngraveFollowup(
   // 写飞书
   if (st.feishu_spreadsheet && st.feishu_sheet_id && sheet && tok) {
     try {
-      const w = await writeSheet(tok, st.feishu_spreadsheet, st.feishu_sheet_id, lines, sheet.rowOf, sheet.lastRow, sheet.gridRows);
+      const w = await writeSheet(tok, st.feishu_spreadsheet, st.feishu_sheet_id, lines, sheet);
       report.sheet = { ...w, closed_by_cs: upserts.filter((x) => (SHEET_CLOSE as readonly string[]).includes(x.close_reason ?? "")).length };
     } catch (e) {
       report.sheet = { error: (e as Error).message };

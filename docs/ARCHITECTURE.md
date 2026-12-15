@@ -258,11 +258,12 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 店铺数据导出记录（1203.525）：页面生成的文件下载到本机的同时存本浏览器 IndexedDB（库 `tts-export-history`），列表在页面下方，保留 24 小时；过期在打开该页时删除（打开即清 + 打开期间每 10 分钟）。不经服务器（1203.523 的服务器方案已撤回，migration 未执行已删）。
 
 ### 刻字订单客服跟进（2026-12-05，migration 20261205120000，1205.558）
-- pg_cron `engrave-followup`（UTC `50 23,4,8 * * *` = 北京 07:50/12:50/16:50）→ `/api/public/hooks/engrave-followup-cron`（逻辑 `src/lib/engrave-followup.server.ts`，规则纯函数 `_shared/engrave.ts`）。`engrave_followup_settings.enabled=false` 时跳过；管理员可带口令手动跑，`dry_run` 只返回候选不写。
+- pg_cron `engrave-followup`（1213.608 停用；1215.624 恢复为 UTC `0 0,4,9 * * *` = 新加坡/北京 08:00/12:00/17:00，migration 20261215030000；原 07:50/12:50/16:50）→ `/api/public/hooks/engrave-followup-cron`（逻辑 `src/lib/engrave-followup.server.ts`，规则纯函数 `_shared/engrave.ts`）。`engrave_followup_settings.enabled=false` 时跳过；管理员可带口令手动跑，`dry_run` 只返回候选不写。
 - 规则（1205.571 第 3 版，**变更**）：刻字件数 ≥ `min_engraved`(2)，或 刻字 ≥1 件且客户留言为空（`single_no_msg`）；`min_items`=1 不限整单件数。原规则：整单有效件数（去取消行、赠品）≥ 3 且至少 1 件刻字（卖家 SKU 按 + 拆分任一段 `-K`/`-2K` 结尾）→ 下单即登记；关闭 = 商家备注 `seller_note` 非空 / 飞书 O 列「已解决」/ 已发货（AWAITING_COLLECTION 起）/ 已取消 / 件数变化。客户留言只展示不作关闭依据。
 - 取数：每店 `orders/search` ON_HOLD + AWAITING_SHIPMENT（近 `lookback_days`=14 天）；已登记单离开待发货后 `orders?ids=` 查最终状态。店铺串行、≥350ms 间隔、退避重试。不读 `tts_orders`。
 - 存储：`engrave_followups`（每单一行，最小字段，不存备注原文；`region` 存站点代码（advertiser_countries，如 PH2），`engrave_skus` 自 1205.564 起存订单全部 SKU 文本），关闭满 30 天删除。飞书表 A–M 系统写（1205.564：去店铺列、「订单SKU」刻字段加粗标红排前、状态中文）、N「客服处理」/ O「客服记录」只读；同一订单更新同一行；表头每轮重写。
 - 「客服处理」（N 列）下拉（1205.566）：已解决 / 已无刻字发货 / 已取消 → 关闭；沟通1次～沟通5次 → 只记录、继续跟进。每轮比对 N 列与 `cs_status`，变了就把发现时间写 `cs_changed_at` → 飞书「最近检查」（M 列，精度 = 检查间隔，不是实际编辑时刻）。
+- 飞书表整表重排（1215.624，**变更**：原为按行号原位更新 + 末尾追加）：每轮读 A–O → 合并本轮变化 → 排序「订单状态=待发货」在前 → 刻字件数↓ → 总件数↓ → 首次登记↑（`compareSheetRows`）→ 覆盖 A2:O；N/O 写前再读一次、随订单号搬动；订单SKU 由文本还原加粗标红（`parseSkuText`）；「客服处理」下拉覆盖全部行；表上已有筛选按原条件、扩到最新行数删除重建（= 重新筛选），没有筛选不新建。已关闭行的订单状态停在关闭时，不再更新。
 - 告警：接口 / 飞书失败、距上次成功 > 16 小时 → `FEISHU_BOT_WEBHOOK`。
 
 ### Listing 评价监控 / 评论查看（2026-11-25，migration 20261126100000；计划 docs/LISTING_REVIEWS_PLAN.md）

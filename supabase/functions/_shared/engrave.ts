@@ -97,3 +97,20 @@ export function hoursSince(createSec: number | null | undefined, untilMs: number
   if (!createSec) return null;
   return Math.round((untilMs / 1000 - createSec) / 360) / 10;
 }
+
+/** 「订单SKU」文本（`sku×n, sku`）→ 段列表，供整表重排时重建加粗标红（不依赖订单原文） */
+export function parseSkuText(text: string): { sku: string; n: number; eng: boolean }[] {
+  return String(text ?? "").split(", ").map((s) => s.trim()).filter(Boolean).map((s) => {
+    const m = s.match(/^(.*)×(\d+)$/);
+    const sku = m ? m[1] : s;
+    return { sku, n: m ? Number(m[2]) : 1, eng: isEngravedSku(sku) };
+  });
+}
+
+/** 飞书表排序（负责人 2026-12-15）：订单状态「待发货」在前 → 刻字件数 倒序 → 总件数 倒序 → 首次登记 从早到晚。
+ *  行 = A–O 值数组：D(3) 总件数、E(4) 刻字件数、G(6) 订单状态、L(11) 首次登记（"YYYY-MM-DD HH:mm"，字符串比较即时间序）。 */
+export function compareSheetRows(a: unknown[], b: unknown[]): number {
+  const num = (v: unknown) => (Number.isFinite(Number(v)) && v !== "" && v !== null ? Number(v) : 0);
+  const p = (r: unknown[]) => (String(r[6] ?? "") === "待发货" ? 0 : 1);
+  return p(a) - p(b) || num(b[4]) - num(a[4]) || num(b[3]) - num(a[3]) || String(a[11] ?? "").localeCompare(String(b[11] ?? ""));
+}

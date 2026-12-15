@@ -1,5 +1,5 @@
 // 跑法：deno test supabase/functions/_shared/engrave.test.ts
-import { bjTime, closeReason, countLines, hoursSince, isEngravedSku, matchesRule, orderSkus, skuText } from "./engrave.ts";
+import { bjTime, closeReason, compareSheetRows, countLines, hoursSince, isEngravedSku, matchesRule, orderSkus, parseSkuText, skuText } from "./engrave.ts";
 
 function eq(a: unknown, b: unknown, msg = "") {
   const sa = JSON.stringify(a), sb = JSON.stringify(b);
@@ -69,4 +69,24 @@ Deno.test("登记规则第 3 版：刻字 ≥2，或刻字 1 件且无客户留�
   eq(matchesRule({ id: "c", line_items: [L("AR807-1-2K"), L("AR141")], buyer_message: "front: Lloyd" }, R), false, "刻字 1 件、有留言");
   eq(matchesRule({ id: "d", line_items: [L("AR807-1-2K"), L("AR807-2-2K")], buyer_message: "x" }, R), true, "刻字 2 件、有留言也登记");
   eq(matchesRule({ id: "e", line_items: [L("AR141"), L("AR141")] }, R), false, "无刻字");
+});
+
+Deno.test("订单SKU 文本还原刻字段", () => {
+  eq(parseSkuText("AR807-1-2K+B4×2, AR807-2-2K+B4, AR141×3"), [
+    { sku: "AR807-1-2K+B4", n: 2, eng: true }, { sku: "AR807-2-2K+B4", n: 1, eng: true }, { sku: "AR141", n: 3, eng: false },
+  ]);
+  eq(parseSkuText(""), []);
+});
+
+Deno.test("飞书表排序：待发货 → 刻字件数↓ → 总件数↓ → 首次登记↑", () => {
+  const r = (id: string, items: number, eng: number, st: string, first: string) => [id, "PH", "", items, eng, "", st, "", "", "", "", first];
+  const rows = [
+    r("a", 5, 1, "已发货", "2026-12-05 08:00"),
+    r("b", 3, 2, "待发货", "2026-12-06 08:00"),
+    r("c", 4, 2, "待发货", "2026-12-07 08:00"),
+    r("d", 4, 2, "待发货", "2026-12-05 08:00"),
+    r("e", 2, 3, "待发货", "2026-12-08 08:00"),
+    r("f", 9, 9, "待处理", "2026-12-01 08:00"),
+  ];
+  eq(rows.sort(compareSheetRows).map((x) => x[0]), ["e", "d", "c", "b", "f", "a"]);
 });
