@@ -68,6 +68,14 @@ Deno.test("只读闸门：放行定向计划与达人私信，拦截审样/删�
   }
 });
 
+Deno.test("只读闸门：审样只放行 APPROVE", async () => {
+  const { ttsAccessCheck } = await import("./tts.ts");
+  const p = "/affiliate_seller/202507/sample_applications/8070747592760922552/review";
+  if (ttsAccessCheck("POST", p, { review_result: "APPROVE" }) !== null) throw new Error("APPROVE 应放行");
+  if (ttsAccessCheck("POST", p, { review_result: "REJECT", reject_reason: "OTHER" }) === null) throw new Error("REJECT 应拦截");
+  if (ttsAccessCheck("POST", p) === null) throw new Error("无 body 应拦截");
+});
+
 Deno.test("只读闸门：商品只允许传图 + 建草稿，不允许直接上架/编辑/改价", async () => {
   const { ttsAccessCheck } = await import("./tts.ts");
   const ok = (m: string, p: string, b?: unknown) => ttsAccessCheck(m, p, b) === null;

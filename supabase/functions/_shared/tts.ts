@@ -158,6 +158,11 @@ const TTS_WRITE_ALLOW: Array<{ method: string; path: RegExp; why: string; body?:
       return null;
     },
   },
+  // 2026-12-15 负责人要求申样审核页「批样通过」：只允许通过（APPROVE），不开放拒绝。
+  {
+    method: "POST", path: /^\/affiliate_seller\/\d+\/sample_applications\/\d+\/review$/, why: "批样通过（申样审核页，用户点击后执行）",
+    body: (b) => (b as { review_result?: string } | null)?.review_result === "APPROVE" ? null : "审样只允许 review_result=APPROVE",
+  },
   { method: "POST", path: /^\/product\/\d+\/global_products\/\d+\/inventory\/update$/, why: "改全球商品库存（跨境店，SEA库存监控，用户确认后执行）" },
 ];
 const TTS_READ_POST = /\/(search|filter|query|check)$/;
@@ -172,7 +177,7 @@ export function ttsAccessCheck(method: string, path: string, body?: unknown): st
     const why = w.body?.(body ?? null);
     return why ? `只读闸门拦截：${m} ${path}：${why}` : null;
   }
-  return `只读闸门拦截：${m} ${path} 不在允许清单内（当前只允许读取 + 定向计划新建/修改 + 达人私信 + 商品草稿 + 改库存；其他写接口需负责人确认后加入 _shared/tts.ts 的 TTS_WRITE_ALLOW）`;
+  return `只读闸门拦截：${m} ${path} 不在允许清单内（当前只允许读取 + 定向计划新建/修改 + 达人私信 + 商品草稿 + 改库存 + 批样通过；其他写接口需负责人确认后加入 _shared/tts.ts 的 TTS_WRITE_ALLOW）`;
 }
 
 export async function ttsCall<T = unknown>(opts: TtsCallOpts): Promise<TtsResult<T>> {

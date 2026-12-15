@@ -139,7 +139,8 @@
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
 | `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
 | `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动 | 每页 | 低 |
-| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒 | ≈2.8/s ⚠️ 未实测并发 |
+| `/affiliate_seller/202507/sample_applications/{x}/review` | `outreach-sample-review`（申样审核「批样通过」，1215.629，只允许 APPROVE） | 手动（点「通过」/ 批量） | 每张申样单 1 次，串行，每次请求 ≤50 条 | 低 ⚠️ 限额未核验；写接口超时不重试 |
+| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing`、`sku-catalog-sync`（1215.621，每晚 23:00 11 店各列全部商品，约 30–40 页） | 手动/定时 | 每页 | ≈2.8/s |
 | `/product/202309/products/{x}` | `sku-catalog-sync`（1215.621，每晚只取「新增」商品的变体，≤60 个）、`tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |

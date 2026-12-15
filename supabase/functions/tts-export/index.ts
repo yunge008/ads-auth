@@ -20,7 +20,7 @@ import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
 
-type Shop = { shop_id: string; shop_cipher: string; shop_name: string | null; region: string | null; access_token: string };
+type Shop = { shop_id: string; shop_cipher: string; shop_name: string | null; region: string | null; access_token: string; app_code?: string | null };
 type Cell = string | number | null;
 type Chunk = {
   kind: string;
@@ -50,7 +50,7 @@ function apiErr(name: string, r: TtsResult): string {
 async function loadShop(shopId: unknown): Promise<Shop> {
   const id = String(shopId ?? "").trim();
   if (!id) bad("shop_id 必填");
-  const { data, error } = await admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token").eq("shop_id", id).maybeSingle();
+  const { data, error } = await admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code").eq("shop_id", id).maybeSingle();
   if (error) throw error;
   if (!data) bad(`tts_shops 里没有 shop_id=${id}`);
   return data as Shop;
@@ -740,6 +740,7 @@ export const SAMPLE_COLUMNS = [
   "达人销量(件)", "带货内容数", "平台履约率(%)", "带货率(post_rate)", "电商视频平均播放", "近30天发视频数(中位)",
   "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事", "建联表明细",
   "商品 ID", "商品名称", "SKU ID", "SKU 名称", "商家SKU", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间",
+  "归因BD", "归因依据", "最近互动日", "最近互动", "站点", "审核截止戳",
 ];
 type Perf = { units_sold?: number; post_rate?: number | string; avg_ec_video_play_count?: number; profile_tt_uri?: string; creator_profile?: { video_publish_cnt_30d_med?: number } };
 const REGION_CURRENCY: Record<string, string> = { PH: "PHP", TH: "THB", VN: "VND", MY: "MYR", SG: "SGD", MX: "MXN", JP: "JPY", US: "USD", ID: "IDR", BR: "BRL" };
@@ -760,7 +761,10 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
   const errors: string[] = [];
   const T = { accessToken: shop.access_token, shopCipher: shop.shop_cipher };
   const region = (shop.region ?? "").toUpperCase();
-  const pool = region.startsWith("PH") ? ["PH", "PH2", "PHL"] : [region];
+  // 站点：非 sea 应用的店铺按应用代号（mx-ar → MX-AR、ph2 → PH2），与建联表 C 列一致。
+  // 上轮遗漏（1215.629 修）：此前用 region，MX 三店 region 都是 MX，建联表里是 MX-AR/MX-NE/MX-SJ → 历史全 0。
+  const site = siteOfShop(shop);
+  const pool = site.startsWith("PH") ? ["PH", "PH2", "PHL"] : [site];
   const rates = await usdRates();
   const missingCur = new Set<string>(); // GMV 有值但「汇率设置」里没有该币种（或未启用）
   const cutoff = new Date(Date.now() - UNFULFILLED_AFTER_DAYS * 86400_000).toISOString().slice(0, 10);
@@ -776,19 +780,23 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
     const skuIds = [...new Set(apps.map((a) => a.product?.sku_id ?? "").filter(Boolean))];
     // 建联表历史（同站点池）：handle 大小写/@ 不敏感
     type HistItem = { d: string; sku: string; staff: string; vid: string; post: string; st: "已出素材" | "未出素材" | "拍摄中" };
-    const hist = new Map<string, { n: number; vid: number; open: number; last: string; staff: Set<string>; items: HistItem[] }>();
+    const hist = new Map<string, { n: number; vid: number; open: number; last: string; staff: Set<string>; items: HistItem[]; act: string; actType: string }>();
     if (handles.length) {
       const { data, error } = await admin().from("connection_material_registry")
-        .select("handle,country,sample_date,vid,staff_name,source_type,sku,post_date").eq("source_type", "BD").in("country", pool)
+        .select("handle,country,sample_date,vid,staff_name,source_type,sku,post_date,register_date").eq("source_type", "BD").in("country", pool)
         // 大小写不敏感精确匹配（ilike 不带通配符），兼容表里带 @ 的写法
         .or(handles.flatMap((h) => [`handle.ilike."${h}"`, `handle.ilike."@${h}"`]).join(","))
         .limit(10000);
       if (error) errors.push(`建联表缓存：${error.message}`);
       const want = new Set(handles);
-      for (const x of (data ?? []) as Array<{ handle: string; sample_date: string | null; vid: string; staff_name: string; sku: string | null; post_date: string | null }>) {
+      for (const x of (data ?? []) as Array<{ handle: string; sample_date: string | null; vid: string; staff_name: string; sku: string | null; post_date: string | null; register_date: string | null }>) {
         const h = normHandle(x.handle);
         if (!want.has(h) || !x.sample_date) continue;
-        const a = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [] };
+        const a = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [], act: "", actType: "" };
+        // 最近互动：发样（B 发样日期）或回素材（有 VID 时取 N 视频登记日期，缺则 O 发布日期）
+        if (x.sample_date > a.act) { a.act = x.sample_date; a.actType = `发样 · ${x.staff_name}`; }
+        const back = x.vid ? (x.register_date ?? x.post_date ?? "") : "";
+        if (back && back >= a.act) { a.act = back; a.actType = `回素材 · ${x.staff_name}`; }
         a.n++;
         const st = x.vid ? "已出素材" : x.sample_date <= cutoff ? "未出素材" : "拍摄中";
         if (x.vid) a.vid++; else if (x.sample_date <= cutoff) a.open++;
@@ -804,12 +812,29 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
       if (error) errors.push(`SKU 映射：${error.message}`);
       for (const x of (data ?? []) as Array<{ sku_id: string; merchant_sku: string }>) if (x.merchant_sku) skuMap.set(x.sku_id, x.merchant_sku);
     }
+    // 归因 BD：当前归属表 creator_ownership（与归因同口径，每晚「同步达人登记」重建），用户名优先、昵称兜底
+    const own = new Map<string, { bd: string; why: string; last: string }>();
+    const nicks = [...new Set(apps.map((a) => normalizeName(a.creator?.nickname ?? "")).filter(Boolean))];
+    if (handles.length || nicks.length) {
+      const { data, error } = await admin().from("creator_ownership")
+        .select("key_type,match_key,owner_bd,country,owner_last_register_date,evidence").in("country", pool).in("match_key", [...handles, ...nicks]).limit(5000);
+      if (error) errors.push(`归属表：${error.message}`);
+      for (const x of (data ?? []) as Array<{ key_type: string; match_key: string; owner_bd: string; country: string; owner_last_register_date: string | null; evidence: { steps?: string[] } | null }>) {
+        const k = `${x.key_type}:${x.match_key}`;
+        const last = x.owner_last_register_date ?? "";
+        const cur = own.get(k);
+        if (cur && cur.last >= last) continue;
+        const steps = (x.evidence?.steps ?? []).slice(-3);
+        own.set(k, { bd: x.owner_bd, why: [`${x.country} · ${x.key_type === "HANDLE" ? "用户名" : "昵称"}匹配`, ...steps].join("\n"), last });
+      }
+    }
     const perf = new Map<string, Perf>();
     for (const oid of [...new Set(apps.map((a) => a.creator?.creator_open_id ?? "").filter(Boolean))]) {
       // 达人广场表现（销量、带货率、播放、TikTok 主页 URI）；统计窗口以接口口径为准，未核验
       const pr = await ttsCall<{ creator?: Perf }>({ ...T, method: "GET", path: `/affiliate_seller/202608/marketplace_creators/${oid}` });
       if (pr.code === 0 && pr.data?.creator) perf.set(oid, pr.data.creator);
       else errors.push(apiErr(`达人表现 ${oid}`, pr));
+      await new Promise((r) => setTimeout(r, 120)); // 1215.629：MX 109 位达人连续请求触发 429（36009037），每次间隔 120ms
     }
     for (const a of apps) {
       done++;
@@ -832,6 +857,11 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         a.product?.id ?? "", a.product?.title ?? "", a.product?.sku_id ?? "", a.product?.sku_name ?? "", skuMap.get(a.product?.sku_id ?? "") ?? "",
         a.commission_rate === undefined ? "" : String(a.commission_rate), a.is_approvable === undefined ? "" : a.is_approvable ? "是" : "否",
         (a.disapprovable_reasons ?? []).join("/"), a.partner_name ?? "", fmtTime(a.approve_expiration_time, shop),
+        ...(() => {
+          const o = own.get(`HANDLE:${normHandle(c.username ?? "")}`) ?? own.get(`NICKNAME:${normalizeName(c.nickname ?? "")}`);
+          return [o?.bd ?? "", o?.why ?? "", h?.act ?? "", h?.actType ?? ""];
+        })(),
+        site, num(a.approve_expiration_time),
       ]);
     }
     pageToken = r.data?.next_page_token ?? "";
@@ -1161,6 +1191,11 @@ async function syncFinance(shop: Shop, started: number) {
   return { part: "finance", finished, done: cur.idx, total: cur.pending.length, tx: cur.tx, errors, new_unknown: fresh };
 }
 
+const siteOfShop = (s: Shop) => {
+  const app = (s.app_code ?? "").trim();
+  return app && app !== "sea" ? app.toUpperCase() : String(s.region ?? "").toUpperCase();
+};
+const normalizeName = (s: string) => String(s ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const normHandle = (h: string) => String(h ?? "").trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
 
 Deno.serve(async (req) => {

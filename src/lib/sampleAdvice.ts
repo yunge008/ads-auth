@@ -38,6 +38,8 @@ export type SampleRaw = {
   regSamples: number; regVid: number; regOpen: number; regLast: string; regStaff: string; regItems: RegItem[];
   productId: string; product: string; skuId: string; sku: string; merchantSku: string; commission: string;
   approvable: boolean | null; disReasons: string; partner: string; deadline: string;
+  /** 归因 BD（当前归属表 creator_ownership，与归因同口径）+ 依据；最近互动 = 建联表最近一次发样 / 回素材 */
+  ownerBd: string; ownerWhy: string; actDate: string; actType: string; site: string; deadlineTs: number | null;
 };
 /** 飞书建联表的一条发样记录（悬停展示） */
 export type RegItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string };
@@ -72,6 +74,7 @@ function parse(columns: string[], rows: Cell[][]): SampleRaw[] {
       sku: s("SKU 名称"), merchantSku: s("商家SKU"), commission: s("申请佣金率"),
       approvable: g("平台可审批") === "是" ? true : g("平台可审批") === "否" ? false : null,
       disReasons: s("不可审批原因"), partner: s("服务商"), deadline: s("审核截止时间"),
+      ownerBd: s("归因BD"), ownerWhy: s("归因依据"), actDate: s("最近互动日"), actType: s("最近互动"), site: s("站点"), deadlineTs: n(g("审核截止戳")),
     };
   });
 }
@@ -123,6 +126,7 @@ export function groupByCreator(raws: SampleRaw[], k: SampleRules): SampleCreator
     if (!cur) { by.set(key, { ...c, skus: [label], appIds: [r.appId], apps: [c] }); continue; }
     if (!cur.skus.includes(label)) cur.skus.push(label);
     cur.appIds.push(r.appId); cur.apps.push(c);
+    if (r.deadlineTs !== null && (cur.deadlineTs === null || r.deadlineTs < cur.deadlineTs)) { cur.deadlineTs = r.deadlineTs; cur.deadline = r.deadline; }
     if ((RANK[c.advice] ?? 1) < (RANK[cur.advice] ?? 1)) { cur.advice = c.advice; cur.reasons = c.reasons; cur.marks = c.marks; }
   }
   return [...by.values()].sort((a, b) => (RANK[b.advice] ?? 1) - (RANK[a.advice] ?? 1) || (b.gmvUsd ?? 0) - (a.gmvUsd ?? 0));
@@ -165,16 +169,33 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
 export function downloadSampleXlsx(raws: SampleRaw[], k: SampleRules, region: string) {
   const head = ["审核建议", "建议理由", "申样单 ID", "申请状态", "达人用户名", "达人昵称", "TikTok用户ID", "粉丝数", "达人GMV(USD)", "达人GMV(本币)", "币种",
     "达人销量(件)", "平台履约率(%)", "带货率", "电商视频平均播放", "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事",
-    "商家SKU", "SKU 名称", "SKU ID", "商品 ID", "商品名称", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间", "creator_open_id"];
+    "商家SKU", "SKU 名称", "SKU ID", "商品 ID", "商品名称", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间", "creator_open_id",
+    "归因BD", "最近互动日", "最近互动"];
   const body = raws.map((r) => {
     const c = classifySample(r, k);
     return [c.advice, c.reasons, r.appId, r.status, r.username, r.nickname, r.ttUid, r.followers ?? "", r.gmvUsd ?? "", r.gmvLocal ?? "", r.currency,
       r.units ?? "", r.fulfill ?? "", r.postRate ?? "", r.plays ?? "", r.regSamples, r.regVid, r.regOpen, r.regLast, r.regStaff,
       r.merchantSku, r.sku, r.skuId, r.productId, r.product, r.commission, r.approvable === null ? "" : r.approvable ? "是" : "否",
-      r.disReasons, r.partner, r.deadline, r.openId];
+      r.disReasons, r.partner, r.deadline, r.openId, r.ownerBd, r.actDate, r.actType];
   });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...body]), "审核建议");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["条件", "值"], ...Object.entries(k).map(([a, b]) => [a, JSON.stringify(b)])]), "规则");
   XLSX.writeFile(wb, `${region}_申样审核建议_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+// ── 批样通过（1215.629）：调 outreach-sample-review，通过后登记到「建联-{BD}」表 ──
+export type ReviewResult = { application_id: string; ok: boolean; error?: string; row?: number };
+export type ApproveResponse = { site: string; results: ReviewResult[]; sheet: string | null; register_error: string | null; style_error: string | null };
+export async function reviewStaff(shopId: string) {
+  return invokeFn<{ site: string; bds: string[]; site_owners: string[] }>("outreach-sample-review", { action: "staff", shop_id: shopId });
+}
+/** 可批的申样单：平台未标不可审批 */
+export const approvableApps = (r: SampleCreatorRow) => r.apps.filter((a) => a.approvable !== false);
+export async function approveSamples(shopId: string, staff: string, apps: SampleRaw[]) {
+  const items = apps.map((a) => ({
+    application_id: a.appId, username: a.username, nickname: a.nickname, followers: a.followers, fulfill: a.fulfill,
+    gmv_local: a.gmvLocal, merchant_sku: a.merchantSku, sku_name: a.sku,
+  }));
+  return invokeFn<ApproveResponse>("outreach-sample-review", { action: "approve", shop_id: shopId, staff, items }, { timeout: 150000 });
 }
