@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Bullets, HelpTip } from "@/components/gmv-max/HelpTip";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
@@ -163,14 +164,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>发样 / 出素材：飞书建联表（同站点池所有同事，PH/PH2/PHL 合并），每晚同步；发样超过 14 天仍无 VID 算「未出素材」。</div>
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
               <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内不重复读取。</div>
-              <div className="font-medium">发样副行 · 截止 · 批样</div>
-              <div>发样副行 BD = 归因 BD（当前归属表，与 GMV 归因同口径，用户名优先、昵称兜底）；没有归因时灰字 = 建联表同事；右侧日期 = 上次发样 / 回素材；悬停看依据。</div>
-              <div>发样历史 = 飞书建联表 + 本店申样单接口；「接口+N」= 接口已发样、BD 未登记 N 次（橙色日期同此）；计数和「未出素材」条件只按飞书。</div>
+              <div className="font-medium">截止 · 批样</div>
               <div>批样按 SKU（申样单）：行首勾选 = 该达人全部 SKU；点「通过」后台排队处理，失败在右下角，需手动关闭。</div>
-              <div className="font-medium">发样历史（悬停发样数）</div>
-              <ul className="list-disc pl-4">
-                {["飞书：同一次发样（日期 + SKU + 同事）合并一行", "发样超 14 天无 VID = 未出素材", "接口：日期 = 申请日，状态取申样单", "两边 = 同 SKU · 飞书发样日在申请日 -3～+30 天"].map((t) => <li key={t}>{t}</li>)}
-              </ul>
               <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>
               <div>达人列悬停：达人广场接口的等级、视频 GPM、渠道 / 类目占比、粉丝画像等；没返回的项不显示。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
@@ -235,7 +230,11 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => (
+                  <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">
+                    {h === "发样/出素材/未出" ? <span className="inline-flex items-center gap-1">{h}<RegHelp /></span> : h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -385,6 +384,24 @@ function FailStack({ fails, onClose }: { fails: Fail[]; onClose: (id: string) =>
 const ST_STYLE: Record<string, string> = { "已出素材": "text-green-700", "未出素材": "text-red-700", "拍摄中": "text-amber-700" };
 /** 悬停：飞书建联表发样明细，固定 6 列，按发样日期倒序 */
 const SRC_STYLE: Record<string, string> = { "飞书": "bg-muted text-muted-foreground", "接口": "bg-amber-100 text-amber-800", "两边": "bg-green-100 text-green-800" };
+/** 「发样/出素材/未出」列标题旁的说明（负责人 12-16：放列标题，不放每个悬停框） */
+function RegHelp() {
+  return (
+    <HelpTip label="发样/出素材/未出">
+      <div className="pb-4"><Bullets items={[
+        "数字 = 飞书发样次数 / 出素材 / 未出素材",
+        "飞书：同一次发样（日期 + SKU + 同事）合并一行",
+        "发样超 14 天无 VID = 未出素材",
+        "「接口+N」= 申样单接口已发样、BD 未登记 N 次 · 不计入数字和「未出素材」条件",
+        "接口：日期 = 申请日，状态取申样单",
+        "两边 = 同 SKU · 飞书发样日在申请日 -3～+30 天",
+        "副行 BD = 归因 BD（同 GMV 归因口径）· 灰字 = 无归因时的建联表同事",
+        "副行日期 = 上次发样 / 回素材 · 橙色 = 来自接口",
+      ]} /></div>
+    </HelpTip>
+  );
+}
+
 function RegHistory({ items }: { items: RegItem[] }) {
   if (!items.length) return <div className="text-xs text-muted-foreground px-1">飞书建联表（同站点池）和本店申样单都没有该达人的发样记录</div>;
   return (
