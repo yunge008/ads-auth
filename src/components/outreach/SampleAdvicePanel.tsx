@@ -167,6 +167,10 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>发样副行 BD = 归因 BD（当前归属表，与 GMV 归因同口径，用户名优先、昵称兜底）；没有归因时灰字 = 建联表同事；右侧日期 = 上次发样 / 回素材；悬停看依据。</div>
               <div>发样历史 = 飞书建联表 + 本店申样单接口；「接口+N」= 接口已发样、BD 未登记 N 次（橙色日期同此）；计数和「未出素材」条件只按飞书。</div>
               <div>批样按 SKU（申样单）：行首勾选 = 该达人全部 SKU；点「通过」后台排队处理，失败在右下角，需手动关闭。</div>
+              <div className="font-medium">发样历史（悬停发样数）</div>
+              <ul className="list-disc pl-4">
+                {["飞书：同一次发样（日期 + SKU + 同事）合并一行", "发样超 14 天无 VID = 未出素材", "接口：日期 = 申请日，状态取申样单", "两边 = 同 SKU · 飞书发样日在申请日 -3～+30 天"].map((t) => <li key={t}>{t}</li>)}
+              </ul>
               <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>
               <div>达人列悬停：达人广场接口的等级、视频 GPM、渠道 / 类目占比、粉丝画像等；没返回的项不显示。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
@@ -411,9 +415,6 @@ function RegHistory({ items }: { items: RegItem[] }) {
           })}
         </tbody>
       </table>
-      <ul className="px-2 pt-1 text-[10px] leading-4 text-muted-foreground">
-        {["飞书：同一次发样（日期 + SKU + 同事）合并一行", "发样超 14 天无 VID = 未出素材", "接口：日期 = 申请日，状态取申样单", "两边 = 同 SKU · 飞书发样日在申请日 -3～+30 天"].map((t) => <li key={t}>{t}</li>)}
-      </ul>
     </div>
   );
 }
