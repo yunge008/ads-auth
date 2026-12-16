@@ -23,5 +23,6 @@ database_id = "2215d19f-5280-457c-ab3c-1057cdaf688d"
 # 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
 #   ENGRAVE_ASK_KEY = Lovable 库 select ask_key from public.engrave_ask_settings;
 #   FEISHU_APP_ID / FEISHU_APP_SECRET = 与 Lovable 同一个飞书应用
+#   ⚠️ 全部按 Secret 配（不要配成 Variable）：脚本重新部署会用本文件的 [vars] 覆盖面板里的明文变量（1215.627 部署丢了面板里的 FEISHU_APP_ID → 12-15 17:25 起飞书 token 10003 停跑）
 #   FEISHU_BOT_WEBHOOK = 报错提醒群机器人
 #   TEST_KEY（可选）= 手动测试 ?key=…&run=status|tick|tokens
