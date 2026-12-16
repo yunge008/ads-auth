@@ -26,7 +26,7 @@ export const DEFAULT_RULES: SampleRules = {
   okFollowers: { on: false, v: 5000 },
   okUnits: { on: false, v: 10 },
 };
-export const CACHE_MINUTES = 10;
+export const CACHE_MINUTES = 30;
 
 export type SampleRaw = {
   appId: string; status: string; username: string; nickname: string; ttUid: string; openId: string; avatar: string;

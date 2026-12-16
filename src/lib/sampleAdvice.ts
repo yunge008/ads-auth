@@ -1,5 +1,5 @@
 // 申样审核意见：从 tts-export(kind=samples) 读一次原始数据，在浏览器里按负责人勾选的条件分类。
-// 改条件只重新分类，不重新调 API；同一店铺 10 分钟内的数据直接复用（避免限速）。
+// 改条件只重新分类，不重新调 API；同一店铺 30 分钟内的数据直接复用，存本浏览器（刷新页面也不重读），手动「重新读取」随时可用（负责人 12-16）。
 //
 // 判定（2026-11-17 负责人要求：多选框勾选才生效，条件之间为「且」）：
 //   ① 任一勾选的「不批准条件」命中 → 不批准
@@ -18,8 +18,35 @@ type CacheEntry = {
   staleBackend: boolean; missingCurrencies: string[];
 };
 const cache = new Map<string, CacheEntry>();
-export function cached(shopId: string): CacheEntry | undefined { return cache.get(shopId); }
+const LS_PREFIX = "sample-advice-cache:";
+/** 读完整的一份才存本浏览器；超出容量就只留内存（不影响使用） */
+function persist(shopId: string, e: CacheEntry) {
+  try { localStorage.setItem(LS_PREFIX + shopId, JSON.stringify(e)); } catch {
+    try { localStorage.removeItem(LS_PREFIX + shopId); } catch { /* 忽略 */ }
+  }
+}
+export function cached(shopId: string): CacheEntry | undefined {
+  const m = cache.get(shopId);
+  if (m) return m;
+  try {
+    const s = localStorage.getItem(LS_PREFIX + shopId);
+    if (!s) return undefined;
+    const e = JSON.parse(s) as CacheEntry;
+    if (!e?.complete || !Array.isArray(e.raws)) return undefined;
+    cache.set(shopId, e);
+    return e;
+  } catch { return undefined; }
+}
 export function isFresh(e?: CacheEntry): boolean { return !!e && e.complete && Date.now() - e.fetchedAt < CACHE_MINUTES * 60_000; }
+
+/** 批样成功后从缓存去掉这些申样单：刷新页面用缓存时不再显示为待审（本次会话里按钮仍显示 ✓） */
+export function dropFromCache(shopId: string, appIds: string[]) {
+  const e = cached(shopId);
+  if (!e || !appIds.length) return;
+  const gone = new Set(appIds);
+  e.raws = e.raws.filter((r) => !gone.has(r.appId));
+  if (e.complete) persist(shopId, e);
+}
 
 /** 分片读取，每片读完回调一次（边读边显示） */
 export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p: { done: number; total: number | null }, errors: string[]) => void): Promise<CacheEntry> {
@@ -41,6 +68,7 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
   } while (cursor);
   entry.complete = true;
   entry.fetchedAt = Date.now();
+  persist(shopId, entry);
   return entry;
 }
 

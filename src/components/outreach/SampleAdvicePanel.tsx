@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Download, HelpCircle, RotateCw } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Download, HelpCircle, RotateCw } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -14,7 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
-  approvableApps, approveSamples, CACHE_MINUTES, cached, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
+  approvableApps, approveSamples, CACHE_MINUTES, cached, dropFromCache, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
@@ -24,6 +24,15 @@ const ADVICE_STYLE: Record<string, string> = {
 const MARK_STYLE: Record<Mark, string> = { pass: "bg-green-50 text-green-700 font-medium", fail: "bg-red-50 text-red-700 font-medium", none: "" };
 const fmt = (v: number | null, d = 0) => (v === null || Number.isNaN(v) ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: d }));
 const SHOP_KEY = "sample-advice-shop";
+/** 可排序列：取值为 null 的排最后；截止取该达人最早的一张申样单；发样列按飞书发样次数 */
+const SORT_KEYS: Record<string, (r: SampleCreatorRow) => number | null> = {
+  "截止": (r) => { const t = r.apps.map((a) => a.deadlineTs).filter((x): x is number => x !== null); return t.length ? Math.min(...t) : null; },
+  "粉丝": (r) => r.followers,
+  "GMV(USD)": (r) => r.gmvUsd,
+  "销量": (r) => r.units,
+  "履约率": (r) => r.fulfill,
+  "发样/出素材/未出": (r) => r.regSamples,
+};
 const RULES_KEY = "outreach-sample-rules-v2";
 /** 申样单已过审核截止（接口 approve_expiration_time） */
 const isExpired = (a: { deadlineTs: number | null }) => a.deadlineTs !== null && a.deadlineTs * 1000 < Date.now();
@@ -54,6 +63,12 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const [prog, setProg] = React.useState<{ done: number; total: number | null }>({ done: 0, total: null });
   const [fetchedAt, setFetchedAt] = React.useState<number | null>(null);
   const [filter, setFilter] = React.useState("全部");
+  const [sort, setSort] = React.useState<{ k: string; asc: boolean } | null>(null);
+  // 第一次点：截止 = 最早到期在前，其余 = 大的在前；第二次反向；第三次取消
+  const clickSort = (k: string) => setSort((o) => {
+    const first = k === "截止";
+    return !o || o.k !== k ? { k, asc: first } : o.asc === first ? { k, asc: !first } : null;
+  });
   const [rules, setRulesState] = React.useState<SampleRules>(loadRules);
   const [, tick] = React.useReducer((x: number) => x + 1, 0);
   // 批样通过：已处理结果（申样单 ID → 结果，页面内保留）、多选
@@ -95,13 +110,26 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
       toast.error(`读取申样失败：${(e as Error).message}`);
     } finally { setLoading(false); }
   };
-  React.useEffect(() => { if (shopId) { showCache(shopId); if (!cached(shopId)) void load(shopId, false); } }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 选店：30 分钟内的完整数据直接显示；过期 / 没有 / 上次没读完 → 自动读一次
+  React.useEffect(() => { if (shopId) { showCache(shopId); if (!isFresh(cached(shopId))) void load(shopId, false); } }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = React.useMemo(() => groupByCreator(raws, rules), [raws, rules]);
   // 已过期：该达人全部申样单都过了审核截止 → 排最后、单独筛选（负责人 12-16）；排序与其他行相同
   const expiredRows = rows.filter((r) => r.apps.every(isExpired));
   const live = rows.filter((r) => !r.apps.every(isExpired));
-  const shown = filter === "全部" ? [...live, ...expiredRows] : filter === "已过期" ? expiredRows : live.filter((r) => r.advice === filter);
+  // 列排序（负责人 12-16）：点表头切换顺序 → 反向 → 取消；空值始终排最后；已过期仍在最后
+  const sorter = (list: SampleCreatorRow[]) => {
+    if (!sort) return list;
+    const f = SORT_KEYS[sort.k];
+    return [...list].sort((a, b) => {
+      const x = f(a), y = f(b);
+      if (x === null && y === null) return 0;
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return sort.asc ? x - y : y - x;
+    });
+  };
+  const shown = filter === "全部" ? [...sorter(live), ...sorter(expiredRows)] : filter === "已过期" ? sorter(expiredRows) : sorter(live.filter((r) => r.advice === filter));
   const pendingApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !done[a.appId]?.ok && !busy.has(a.appId) && !isExpired(a));
   const pickedApps = rows.flatMap(pendingApps).filter((a) => picked.has(a.appId));
   const recApps = live.filter((r) => r.advice === "推荐批准").flatMap(pendingApps);
@@ -123,6 +151,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
           const by = new Map(part.map((a) => [a.appId, a]));
           for (const x of r.results.filter((x) => !x.ok)) { const a = by.get(x.application_id); addFail({ who: a ? label(a) : x.application_id, text: `批样失败：${x.error ?? "未知原因"}` }); }
           const okApps = r.results.filter((x) => x.ok).map((x) => by.get(x.application_id)).filter(Boolean) as Classified[];
+          dropFromCache(shop, okApps.map((a) => a.appId));
           if (r.register_error && okApps.length) addFail({ who: okApps.map(label).join("、"), text: `TikTok 已通过，登记「建联-自动」失败，请手动登记：${r.register_error}` });
         } catch (e) {
           setDone((d) => ({ ...d, ...Object.fromEntries(part.map((a) => [a.appId, { application_id: a.appId, ok: false, error: (e as Error).message }])) }));
@@ -135,8 +164,6 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   };
   const count = (a: string) => live.filter((r) => r.advice === a).length;
   const pct = prog.total ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : loading ? 2 : raws.length ? 100 : 0;
-  const ageMin = fetchedAt ? Math.floor((Date.now() - fetchedAt) / 60_000) : null;
-  const canRefetch = !fetchedAt || (ageMin ?? 0) >= CACHE_MINUTES;
   const shop = shops.find((s) => s.shop_id === shopId);
   const set = (k: keyof SampleRules) => (c: Cond) => setRules({ ...rules, [k]: c });
 
@@ -148,9 +175,9 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
           <select className="h-8 rounded-md border bg-background px-2 text-sm" value={shopId} disabled={loading} onChange={(e) => setShopId(e.target.value)}>
             {shops.map((s) => <option key={s.shop_id} value={s.shop_id}>{s.region} · {s.shop_name ?? s.shop_id}</option>)}
           </select>
-          <Button size="sm" onClick={() => load(shopId, true)} disabled={loading || !shopId || !canRefetch}
-            title={canRefetch ? "重新从 TikTok 读取" : `${CACHE_MINUTES} 分钟内不重复读取接口`}>
-            <RotateCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />{loading ? "读取中" : canRefetch ? "重新读取" : `${CACHE_MINUTES - (ageMin ?? 0)} 分钟后可重读`}
+          <Button size="sm" onClick={() => load(shopId, true)} disabled={loading || !shopId}
+            title="重新从 TikTok 读取">
+            <RotateCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />{loading ? "读取中" : "重新读取"}
           </Button>
           <Button size="sm" variant="outline" disabled={loading || !raws.length} onClick={() => downloadSampleXlsx(raws, rules, shop?.region ?? shopId)}>
             <Download className="h-4 w-4 mr-1" />导出
@@ -166,7 +193,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>粉丝、GMV、销量、履约率、带货率：TikTok 接口（GMV 为本币，按「设置 → 汇率设置」折美元；统计窗口以平台为准，未核验是否近 30 天）。</div>
               <div>发样 / 出素材：飞书建联表（同站点池所有同事，PH/PH2/PHL 合并），每晚同步；发样超过 14 天仍无 VID 算「未出素材」。</div>
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
-              <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内不重复读取。</div>
+              <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内打开 / 切换 / 刷新页面都用本浏览器缓存，不重读接口；点「重新读取」随时重读。</div>
               <div className="font-medium">截止 · 批样</div>
               <div>批样按 SKU（申样单）：行首勾选 = 该达人全部 SKU；点「通过」后台排队处理，失败在右下角，需手动关闭。</div>
               <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>
@@ -234,8 +261,18 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
                 {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">
-                    {h === "发样/出素材/未出" ? <span className="inline-flex items-center gap-1">{h}<RegHelp /></span> : h}
+                  <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap"
+                    aria-sort={sort?.k === h ? (sort.asc ? "ascending" : "descending") : SORT_KEYS[h] ? "none" : undefined}>
+                    <span className="inline-flex items-center gap-1">
+                      {SORT_KEYS[h] ? (
+                        <button type="button" className="inline-flex items-center gap-0.5 hover:text-foreground" onClick={() => clickSort(h)}
+                          aria-label={`按${h}排序`}>
+                          {h}
+                          {sort?.k === h ? (sort.asc ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />) : <ArrowUpDown className="h-3 w-3 opacity-40" />}
+                        </button>
+                      ) : h}
+                      {h === "发样/出素材/未出" && <RegHelp />}
+                    </span>
                   </th>
                 ))}
               </tr>
