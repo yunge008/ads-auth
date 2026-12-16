@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
   approvableApps, approveSamples, CACHE_MINUTES, cached, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
-  type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
+  type CreatorDetail, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
 const ADVICE_STYLE: Record<string, string> = {
@@ -149,8 +149,10 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>发样 / 出素材：飞书建联表（同站点池所有同事，PH/PH2/PHL 合并），每晚同步；发样超过 14 天仍无 VID 算「未出素材」。</div>
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
               <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内不重复读取。</div>
-              <div className="font-medium">归因 BD · 截止 · 批样</div>
-              <div>归因 BD：当前归属表（与 GMV 归因同口径，每晚同步达人登记后重建），用户名优先、昵称兜底；右侧日期 = 建联表上次发样 / 回素材（VID 登记日）；悬停看依据。</div>
+              <div className="font-medium">发样副行 · 截止 · 批样</div>
+              <div>发样副行 BD = 归因 BD（当前归属表，与 GMV 归因同口径，用户名优先、昵称兜底）；没有归因时灰字 = 建联表同事；右侧日期 = 上次发样 / 回素材；悬停看依据。</div>
+              <div>发样历史 = 飞书建联表 + 本店申样单接口；「接口+N」= 接口已发样、BD 未登记 N 次（橙色日期同此）；计数和「未出素材」条件只按飞书。</div>
+              <div>达人列悬停：达人广场接口的等级、视频 GPM、渠道 / 类目占比、粉丝画像等；没返回的项不显示。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
               <div>批样：「通过」只批平台可审批的申样单；勾选 → 批准所选，不勾 → 批准全部「推荐批准」。通过后每张申样单在「建联-自动」末尾登记一行（负责同事 = 自动，备注 = 网页批样 · 操作人）（一行一个 SKU，发样日期 = 新加坡今天，联系渠道 = 已通过样品中心申请）；建联表登记失败不会撤回批样，按提示手动补。</div>
             </PopoverContent>
@@ -213,7 +215,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.length > 0 && shown.every((r) => picked.has(r.appIds[0]) || !pendingApps(r).length) && shown.some((r) => pendingApps(r).length)}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.filter((r) => pendingApps(r).length).map((r) => r.appIds[0])) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "归因 BD", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "申样 SKU", "理由", "批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "申样 SKU", "理由", "批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -227,19 +229,14 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     <div className="flex items-center gap-2 min-w-44">
                       {r.avatar ? <img src={r.avatar} alt="" className="h-7 w-7 rounded-full object-cover" referrerPolicy="no-referrer" /> : <div className="h-7 w-7 rounded-full bg-muted" />}
                       {/* 固定三行：昵称 / 用户名 / ID（负责人 12-15） */}
-                      <div className="leading-tight min-w-0 max-w-60">
+                      <CreatorDetailHover d={r.detail} label={`@${r.username} 达人详情`}>
                         <div className="font-medium text-foreground truncate" title={r.nickname}>{r.nickname || "—"}</div>
                         <div className="text-muted-foreground truncate">@{r.username}</div>
                         <div className="text-muted-foreground tabular-nums whitespace-nowrap">{r.ttUid ? `ID ${r.ttUid}` : "ID —"}</div>
-                      </div>
+                      </CreatorDetailHover>
                     </div>
                   </td>
                   <td className="px-2 py-1.5 whitespace-nowrap"><Deadline ts={r.deadlineTs} local={r.deadline} /></td>
-                  {/* 一行：归因 BD + 右侧上次互动日期（发样 / 回素材）；都没有则空白（负责人 12-15） */}
-                  <td className="px-2 py-1.5 whitespace-nowrap" title={[r.ownerWhy, r.actType && `上次互动 ${r.actDate} ${r.actType}`].filter(Boolean).join("\n") || undefined}>
-                    {r.ownerBd && <span className="font-medium text-foreground">{r.ownerBd}</span>}
-                    {r.actDate && <span className="ml-1.5 text-muted-foreground tabular-nums">{r.actDate.slice(5)}</span>}
-                  </td>
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.followers]}`}>{fmt(r.followers)}</td>
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.gmv]}`} title={r.gmvLocal !== null ? `${fmt(r.gmvLocal, 2)} ${r.currency}` : "接口未返回 GMV"}>
                     {r.gmvUsd !== null ? `$${fmt(r.gmvUsd)}` : r.gmvLocal !== null ? <span className="rounded bg-amber-100 px-1 text-amber-800">{fmt(r.gmvLocal)} {r.currency || "本币"}</span> : "—"}
@@ -250,7 +247,15 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     <HoverCard openDelay={150}>
                       <HoverCardTrigger asChild>
                         <span className="cursor-help underline decoration-dotted underline-offset-2">
-                          {r.regSamples} / {r.regVid} / {r.regOpen}{r.regStaff ? <div className="text-muted-foreground font-normal no-underline">{r.regStaff}</div> : null}
+                          {r.regSamples} / {r.regVid} / {r.regOpen}
+                          {r.apiOnly > 0 && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800 no-underline" aria-label={`接口发样 ${r.apiOnly} 次，飞书未登记`}>接口+{r.apiOnly}</span>}
+                          {/* 副行：归因 BD（无则建联表同事）+ 右侧上次互动日期；都没有则空白（负责人 12-16：不另设归因列） */}
+                          {(r.ownerBd || r.regStaff || r.actDate) && (
+                            <div className="font-normal whitespace-nowrap" title={[r.ownerWhy, r.actType && `上次互动 ${r.actDate} ${r.actType}`].filter(Boolean).join("\n") || undefined}>
+                              <span className={r.ownerBd ? "text-foreground" : "text-muted-foreground"}>{r.ownerBd || r.regStaff}</span>
+                              {r.actDate && <span className={`ml-1.5 tabular-nums ${r.actType.includes("接口") ? "text-amber-700" : "text-foreground"}`}>{r.actDate.slice(5)}</span>}
+                            </div>
+                          )}
                         </span>
                       </HoverCardTrigger>
                       <HoverCardContent align="start" className="w-auto max-w-[640px] p-2"><RegHistory items={r.regItems} /></HoverCardContent>
@@ -269,7 +274,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     onClick={() => setConfirm([r])} /></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={15} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
+              {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -337,17 +342,19 @@ function ApproveCell({ r, done, pending, busy, onClick }: {
 
 const ST_STYLE: Record<string, string> = { "已出素材": "text-green-700", "未出素材": "text-red-700", "拍摄中": "text-amber-700" };
 /** 悬停：飞书建联表发样明细，固定 6 列，按发样日期倒序 */
+const SRC_STYLE: Record<string, string> = { "飞书": "bg-muted text-muted-foreground", "接口": "bg-amber-100 text-amber-800", "两边": "bg-green-100 text-green-800" };
 function RegHistory({ items }: { items: RegItem[] }) {
-  if (!items.length) return <div className="text-xs text-muted-foreground px-1">飞书建联表（同站点池）没有该达人的发样记录</div>;
+  if (!items.length) return <div className="text-xs text-muted-foreground px-1">飞书建联表（同站点池）和本店申样单都没有该达人的发样记录</div>;
   return (
     <div className="max-h-72 overflow-auto">
       <table className="text-xs">
         <thead className="text-muted-foreground sticky top-0 bg-popover">
-          <tr>{["发样日期", "SKU", "同事", "状态", "VID", "视频发布"].map((h) => <th key={h} className="px-2 py-1 text-left font-medium whitespace-nowrap">{h}</th>)}</tr>
+          <tr>{["来源", "日期", "SKU", "同事", "状态", "VID", "视频发布"].map((h) => <th key={h} className="px-2 py-1 text-left font-medium whitespace-nowrap">{h}</th>)}</tr>
         </thead>
         <tbody>
           {items.map((x, i) => (
             <tr key={i} className="border-t">
+              <td className="px-2 py-1 whitespace-nowrap"><span className={`rounded px-1 ${SRC_STYLE[x.src ?? "飞书"]}`} title={x.api ? `接口状态：${x.api}` : undefined}>{x.src === "接口" ? "接口·未登记" : x.src ?? "飞书"}</span></td>
               <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.d}</td>
               <td className="px-2 py-1 whitespace-nowrap">{x.sku || "—"}</td>
               <td className="px-2 py-1 whitespace-nowrap">{x.staff}</td>
@@ -358,7 +365,64 @@ function RegHistory({ items }: { items: RegItem[] }) {
           ))}
         </tbody>
       </table>
-      <div className="px-2 pt-1 text-[10px] text-muted-foreground">发样超过 14 天仍无 VID 记为「未出素材」，14 天内为「拍摄中」。</div>
+      <div className="px-2 pt-1 text-[10px] text-muted-foreground">飞书：发样超 14 天无 VID = 未出素材 · 接口：日期 = 申请日，状态取申样单 · 两边 = 同 SKU 且飞书发样日在申请日 -3～+30 天</div>
     </div>
+  );
+}
+
+// 达人广场一级类目（PH 店 /product/202309/categories 2026-12-16 实取，parent_id=0；其他站点 ID 是否相同未核验，查不到显示 ID）
+const TOP_CATEGORY: Record<string, string> = {
+  "600001": "家居用品", "600024": "厨具", "600154": "家纺布艺", "600942": "家用电器", "601152": "女装和内衣", "601303": "穆斯林时尚", "601352": "鞋靴",
+  "601450": "美妆个护", "601739": "手机和电子产品", "601755": "电脑和办公设备", "602118": "宠物用品", "602284": "母婴用品", "603014": "运动与户外",
+  "604206": "玩具和爱好", "604453": "家具", "604579": "工具及五金", "604968": "家居装修", "605196": "汽车和摩托车相关", "605248": "时尚配饰",
+  "700437": "食品饮料", "700645": "健康保健", "801928": "图书、杂志和音乐", "802184": "童装", "824328": "男装与男士内衣", "824584": "箱包",
+  "856720": "二手", "951432": "收藏品", "953224": "珠宝配饰和衍生品",
+};
+
+/** 达人列悬停 / 键盘聚焦 / 点按：达人广场接口补充字段（负责人 12-16 选「只加悬停」）；接口没返回的行不显示 */
+function CreatorDetailHover({ d, label, children }: { d: CreatorDetail | null; label: string; children: React.ReactNode }) {
+  const [open, setOpen] = React.useState(false);
+  const timer = React.useRef<number | undefined>(undefined);
+  const box = <div className="leading-tight min-w-0 max-w-60">{children}</div>;
+  if (!d) return box;
+  const pct = (v?: number) => (v === undefined ? undefined : `${v}%`);
+  const num = (v?: number) => (v === undefined ? undefined : v.toLocaleString());
+  const lines: [string, string | undefined][] = [
+    ["等级", d.lv !== undefined ? `LV${d.lv}${d.rising ? " · 潜力新星" : ""}` : undefined],
+    ["样品分", d.sample !== undefined ? String(d.sample) : undefined],
+    ["90 天履约分", d.ful90 !== undefined ? String(d.ful90) : undefined],
+    ["视频 GPM", d.vgpm !== undefined ? `${d.vgpm.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${d.gpmCur ?? ""}`.trim() : undefined],
+    ["带货视频 / 推广商品", d.vids !== undefined || d.prods !== undefined ? `${num(d.vids) ?? "—"} / ${num(d.prods) ?? "—"}` : undefined],
+    ["品牌合作", num(d.brands)],
+    ["GMV 渠道", [d.video !== undefined && `视频 ${d.video}%`, d.live && `直播 ${d.live}%`, d.card && `商品卡 ${d.card}%`].filter(Boolean).join(" · ") || undefined],
+    ["主类目", d.cat ? `${TOP_CATEGORY[d.cat.id ?? ""] ?? d.cat.id} ${d.cat.pct}%` : undefined],
+    ["粉丝", [d.female !== undefined && `女 ${pct(d.female)}`, d.male !== undefined && `男 ${pct(d.male)}`, d.age && `${d.age.k} 岁 ${d.age.pct}%`].filter(Boolean).join(" · ") || undefined],
+    ["视频均赞 / 评 / 转", d.like !== undefined ? `${num(d.like)} / ${num(d.cmt) ?? "—"} / ${num(d.shr) ?? "—"}` : undefined],
+    ["视频互动率", d.eng],
+    ["平均佣金率", d.comm !== undefined ? `${Number(d.comm) / 100}%` : undefined],
+    ["卖家评分", d.rating !== undefined ? String(d.rating) : undefined],
+    ["GMV 区间", d.gmvRange],
+    ["客单价", d.aov],
+  ];
+  const shown = lines.filter(([, v]) => v);
+  const enter = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), 150); };
+  const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(false), 120); };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={label} className="text-left cursor-help rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          onMouseEnter={enter} onMouseLeave={leave} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
+          {box}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto max-w-[360px] p-2 text-xs" onMouseEnter={enter} onMouseLeave={leave}
+        onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+          {shown.map(([k, v]) => (
+            <React.Fragment key={k}><dt className="text-muted-foreground whitespace-nowrap">{k}</dt><dd className="tabular-nums">{v}</dd></React.Fragment>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
   );
 }

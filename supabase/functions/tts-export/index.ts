@@ -734,15 +734,56 @@ type SampleApp = {
   creator?: { creator_open_id?: string; username?: string; nickname?: string; follower_count?: number; avatar_url?: string; gmv?: { amount?: string; currency?: string };
     content_count?: number; fulfillment_percentage?: string | number; ec_video_view?: number };
   product?: { id?: string; title?: string; sku_id?: string; sku_name?: string };
+  create_time?: number; update_time?: number;
 };
+/** 接口申样单状态 → 发样历史里的状态；不在表里的（待审 / 拒绝 / 撤回 / 卖家未发货取消）不算发样 */
+const API_SAMPLE_ST: Record<string, string> = {
+  APPROVED: "已批待发", SHIPPED: "已寄出", CONTENT_PENDING: "拍摄中", COMPLETED: "已出素材",
+  UNFULFILL_CANCELLED: "未出素材", UNFULFILLABLE_CANCELLED: "无法履约",
+};
+const skuKey = (v: string) => v.toLowerCase().replace(/[\s_]/g, "");
 export const SAMPLE_COLUMNS = [
   "申样单 ID", "申请状态", "达人用户名", "达人昵称", "TikTok用户ID", "creator_open_id", "头像", "粉丝数", "达人GMV(本币)", "GMV币种", "达人GMV(USD)",
   "达人销量(件)", "带货内容数", "平台履约率(%)", "带货率(post_rate)", "电商视频平均播放", "近30天发视频数(中位)",
   "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事", "建联表明细",
   "商品 ID", "商品名称", "SKU ID", "SKU 名称", "商家SKU", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间",
-  "归因BD", "归因依据", "最近互动日", "最近互动", "站点", "审核截止戳",
+  "归因BD", "归因依据", "最近互动日", "最近互动", "站点", "审核截止戳", "达人详情", "接口发样未登记",
 ];
-type Perf = { units_sold?: number; post_rate?: number | string; avg_ec_video_play_count?: number; profile_tt_uri?: string; creator_profile?: { video_publish_cnt_30d_med?: number } };
+type Money = { amount?: string; currency?: string };
+type Dist = { key?: string; content_type?: string; category_id?: string; value?: string }[];
+type Perf = {
+  units_sold?: number; post_rate?: number | string; avg_ec_video_play_count?: number; profile_tt_uri?: string;
+  gpm?: Money; video_gpm?: Money; ec_video_count?: number; promoted_product_num?: number; brand_collaboration_count?: number;
+  ec_video_engagement_rate?: string; avg_ec_video_like_count?: number; avg_ec_video_comment_count?: number; avg_ec_video_share_count?: number;
+  avg_commission_rate?: number | string; rating?: number | string; gmv_range?: { formatted_range?: string }; avg_gmv_per_buyer_range?: { formatted_range?: string };
+  content_gmv_distribution?: Dist; follower_gender?: Dist; follower_age?: Dist; category_gmv_distribution?: Dist;
+  creator_profile?: { video_publish_cnt_30d_med?: number; creator_level?: number; sample_score?: number; creator_fulfillment_score_90d?: number; is_rising_star?: boolean };
+};
+/** 1216.632：达人广场接口里页面悬停用的字段（同一次调用，不加请求）；缺的字段不输出 */
+function perfDetail(p: Perf | undefined): string {
+  if (!p) return "";
+  const share = (d: Dist | undefined, k: string) => {
+    const x = (d ?? []).find((e) => (e.key ?? e.content_type) === k)?.value;
+    return x === undefined ? undefined : Math.round(Number(x) * 1000) / 10;
+  };
+  const top = (d: Dist | undefined) => [...(d ?? [])].sort((a, b) => Number(b.value) - Number(a.value))[0];
+  const age = top(p.follower_age);
+  const cat = top((p.category_gmv_distribution ?? []).filter((e) => e.category_id !== "-1"));
+  const o: Record<string, unknown> = {
+    lv: p.creator_profile?.creator_level, sample: p.creator_profile?.sample_score, ful90: p.creator_profile?.creator_fulfillment_score_90d,
+    rising: p.creator_profile?.is_rising_star || undefined,
+    vgpm: p.video_gpm?.amount !== undefined ? Number(p.video_gpm.amount) : undefined, gpmCur: p.video_gpm?.currency ?? p.gpm?.currency,
+    vids: p.ec_video_count, prods: p.promoted_product_num, brands: p.brand_collaboration_count,
+    video: share(p.content_gmv_distribution, "video_gmv"), live: share(p.content_gmv_distribution, "live_gmv"), card: share(p.content_gmv_distribution, "showcase_gmv"),
+    cat: cat ? { id: cat.category_id, pct: Math.round(Number(cat.value) * 1000) / 10 } : undefined,
+    female: share(p.follower_gender, "female"), male: share(p.follower_gender, "male"),
+    age: age ? { k: age.key, pct: Math.round(Number(age.value) * 1000) / 10 } : undefined,
+    eng: p.ec_video_engagement_rate, like: p.avg_ec_video_like_count, cmt: p.avg_ec_video_comment_count, shr: p.avg_ec_video_share_count,
+    comm: p.avg_commission_rate, rating: p.rating, gmvRange: p.gmv_range?.formatted_range, aov: p.avg_gmv_per_buyer_range?.formatted_range,
+  };
+  for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null || o[k] === "") delete o[k];
+  return Object.keys(o).length ? JSON.stringify(o) : "";
+}
 const REGION_CURRENCY: Record<string, string> = { PH: "PHP", TH: "THB", VN: "VND", MY: "MYR", SG: "SGD", MX: "MXN", JP: "JPY", US: "USD", ID: "IDR", BR: "BRL" };
 /** 发样超过多少天仍没有 VID 才算「未出素材」（刚发的样还在拍） */
 const UNFULFILLED_AFTER_DAYS = 14;
@@ -779,8 +820,10 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
     const handles = [...new Set(apps.map((a) => normHandle(a.creator?.username ?? "")).filter(Boolean))];
     const skuIds = [...new Set(apps.map((a) => a.product?.sku_id ?? "").filter(Boolean))];
     // 建联表历史（同站点池）：handle 大小写/@ 不敏感
-    type HistItem = { d: string; sku: string; staff: string; vid: string; post: string; st: "已出素材" | "未出素材" | "拍摄中" };
-    const hist = new Map<string, { n: number; vid: number; open: number; last: string; staff: Set<string>; items: HistItem[]; act: string; actType: string }>();
+    // src：飞书 = 只在建联表；接口 = 只在 TikTok 申样单（BD 没登记）；两边 = 同一次发样两边都有（1216.632）
+    type HistItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string; src: "飞书" | "接口" | "两边"; api?: string };
+    type Hist = { n: number; vid: number; open: number; last: string; staff: Set<string>; items: HistItem[]; act: string; actType: string; api: number };
+    const hist = new Map<string, Hist>();
     if (handles.length) {
       const { data, error } = await admin().from("connection_material_registry")
         .select("handle,country,sample_date,vid,staff_name,source_type,sku,post_date,register_date").eq("source_type", "BD").in("country", pool)
@@ -792,7 +835,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
       for (const x of (data ?? []) as Array<{ handle: string; sample_date: string | null; vid: string; staff_name: string; sku: string | null; post_date: string | null; register_date: string | null }>) {
         const h = normHandle(x.handle);
         if (!want.has(h) || !x.sample_date) continue;
-        const a = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [], act: "", actType: "" };
+        const a = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [], act: "", actType: "", api: 0 };
         // 最近互动：发样（B 发样日期）或回素材（有 VID 时取 N 视频登记日期，缺则 O 发布日期）
         if (x.sample_date > a.act) { a.act = x.sample_date; a.actType = `发样 · ${x.staff_name}`; }
         const back = x.vid ? (x.register_date ?? x.post_date ?? "") : "";
@@ -800,7 +843,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         a.n++;
         const st = x.vid ? "已出素材" : x.sample_date <= cutoff ? "未出素材" : "拍摄中";
         if (x.vid) a.vid++; else if (x.sample_date <= cutoff) a.open++;
-        a.items.push({ d: x.sample_date, sku: x.sku ?? "", staff: x.staff_name, vid: x.vid ?? "", post: x.post_date ?? "", st });
+        a.items.push({ d: x.sample_date, sku: x.sku ?? "", staff: x.staff_name, vid: x.vid ?? "", post: x.post_date ?? "", st, src: "飞书" });
         if (x.sample_date > a.last) a.last = x.sample_date;
         a.staff.add(x.staff_name);
         hist.set(h, a);
@@ -829,12 +872,56 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
       }
     }
     const perf = new Map<string, Perf>();
+    const apiHist = new Map<string, SampleApp[]>();
+    const merged = new Set<string>();
     for (const oid of [...new Set(apps.map((a) => a.creator?.creator_open_id ?? "").filter(Boolean))]) {
       // 达人广场表现（销量、带货率、播放、TikTok 主页 URI）；统计窗口以接口口径为准，未核验
       const pr = await ttsCall<{ creator?: Perf }>({ ...T, method: "GET", path: `/affiliate_seller/202608/marketplace_creators/${oid}` });
       if (pr.code === 0 && pr.data?.creator) perf.set(oid, pr.data.creator);
       else errors.push(apiErr(`达人表现 ${oid}`, pr));
       await new Promise((r) => setTimeout(r, 120)); // 1215.629：MX 109 位达人连续请求触发 429（36009037），每次间隔 120ms
+      // 1216.632：本店该达人全部申样单（只读，取最近 50 条），补飞书没登记的发样
+      const hs = await ttsCall<{ sample_applications?: SampleApp[] }>({
+        ...T, method: "POST", path: "/affiliate_seller/202508/sample_applications/search", query: { page_size: 50 }, body: { creator_user_oepn_id: oid },
+      });
+      if (hs.code === 0) apiHist.set(oid, (hs.data?.sample_applications ?? []).filter((x) => API_SAMPLE_ST[x.status ?? ""]));
+      else errors.push(apiErr(`申样历史 ${oid}`, hs));
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    // 接口历史 SKU → 商家 SKU（与建联表 SKU 对得上）
+    const moreSku = [...new Set([...apiHist.values()].flat().map((x) => x.product?.sku_id ?? "").filter((id) => id && !skuMap.has(id)))];
+    if (moreSku.length) {
+      const { data } = await admin().from("sku_product_map").select("sku_id,merchant_sku").in("sku_id", moreSku);
+      for (const x of (data ?? []) as Array<{ sku_id: string; merchant_sku: string }>) if (x.merchant_sku) skuMap.set(x.sku_id, x.merchant_sku);
+    }
+    // 合并：接口申样单 vs 建联表。同 SKU（商家 SKU 互相包含）且建联表发样日在申请日 -3～+30 天内 → 同一次发样（两边）；
+    // 否则算「接口」（BD 未登记）。飞书只有、接口没有的保持「飞书」（线下寄样 / 其他店铺）。
+    const localDay = (ts?: number) => (ts ? new Date((ts + offsetOf(shop) * 3600) * 1000).toISOString().slice(0, 10) : "");
+    const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString().slice(0, 10);
+    for (const a of apps) {
+      const oid = a.creator?.creator_open_id ?? "";
+      const h = normHandle(a.creator?.username ?? "");
+      const list = apiHist.get(oid);
+      if (!list || !h || merged.has(h)) continue;
+      merged.add(h);
+      const e = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [], act: "", actType: "", api: 0 };
+      for (const x of list) {
+        const day = localDay(x.create_time);
+        const sku = skuMap.get(x.product?.sku_id ?? "") || x.product?.sku_name || "";
+        const st = API_SAMPLE_ST[x.status ?? ""];
+        const k = skuKey(sku);
+        const hit = e.items
+          .filter((it) => it.src === "飞书" && day && it.d >= addDays(day, -3) && it.d <= addDays(day, 30)
+            && (!k || !skuKey(it.sku) || skuKey(it.sku).includes(k) || k.includes(skuKey(it.sku))))
+          .sort((p, q) => Math.abs(Date.parse(p.d) - Date.parse(day)) - Math.abs(Date.parse(q.d) - Date.parse(day)))[0];
+        if (hit) { hit.src = "两边"; hit.api = st; continue; }
+        e.items.push({ d: day, sku, staff: "", vid: "", post: "", st, src: "接口" });
+        if (x.status !== "APPROVED") {
+          e.api++;
+          if (day > e.act) { e.act = day; e.actType = "发样 · 接口（BD 未登记）"; }
+        }
+      }
+      if (e.items.length) hist.set(h, e);
     }
     for (const a of apps) {
       done++;
@@ -861,7 +948,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
           const o = own.get(`HANDLE:${normHandle(c.username ?? "")}`) ?? own.get(`NICKNAME:${normalizeName(c.nickname ?? "")}`);
           return [o?.bd ?? "", o?.why ?? "", h?.act ?? "", h?.actType ?? ""];
         })(),
-        site, num(a.approve_expiration_time),
+        site, num(a.approve_expiration_time), perfDetail(pf), h?.api ?? 0,
       ]);
     }
     pageToken = r.data?.next_page_token ?? "";

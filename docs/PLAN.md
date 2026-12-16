@@ -19,7 +19,7 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
-| `tts-export`、新函数 `outreach-sample-review` | 1215.629 申样审核：归因 BD / 最近互动 / 截止列、MX 站点映射修复、达人表现 429 间隔；批样通过（只允许 APPROVE）+ 登记「建联-自动」（1215.630） | 页面「申样审核」出现归因 BD 列有值、MX 发样数不再全 0；点一条「通过」后核对 TikTok 状态与「建联-自动」末行 |
+| `tts-export`、新函数 `outreach-sample-review` | 1215.629 申样审核：归因 BD / 最近互动 / 截止列、MX 站点映射修复、达人表现 429 间隔；批样通过（只允许 APPROVE）+ 登记「建联-自动」（1215.630）；1216.632 每达人加 1 次申样单查询（发样历史接口来源）+ 达人详情悬停 | 页面「申样审核」出现归因 BD 列有值、MX 发样数不再全 0；点一条「通过」后核对 TikTok 状态与「建联-自动」末行 |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
 | ~~`tts-p0-probe`~~ | ✅ 1209.594 已按 main 重新部署（工作树文件与 HEAD 一致，sha256 `61b991f3`，含 1206.584 的 `AI_POST_READ` 行；该文件自 `d28573e` 起未再改动），source_sha256 `4d0d51d25ab3b9db9d5df59d82ea68829fa1892e4b3b1a86a013870074980e70`；不带口令 POST `{"action":"ai_get",…}` 返回 401，函数在线 | **待 AI 侧实测**：用只读口令 POST `{"action":"ai_get","method":"POST","path":"/customer_service/202602/sessions/search",...}` 返回 code 0（本环境 secrets 无「AI只读」口令，未实跑；口令在 Claude 侧注入） |
 

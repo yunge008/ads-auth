@@ -138,7 +138,7 @@
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
 | `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
-| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动 | 每页 | 低 |
+| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动 | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
 | `/affiliate_seller/202507/sample_applications/{x}/review` | `outreach-sample-review`（申样审核「批样通过」，1215.629，只允许 APPROVE） | 手动（点「通过」/ 批量） | 每张申样单 1 次，串行，每次请求 ≤50 条 | 低 ⚠️ 限额未核验；写接口超时不重试 |
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |

@@ -36,13 +36,27 @@ export type SampleRaw = {
   followers: number | null; gmvLocal: number | null; currency: string; gmvUsd: number | null; units: number | null;
   contentCount: number | null; fulfill: number | null; postRate: number | null; plays: number | null; videos30: number | null;
   regSamples: number; regVid: number; regOpen: number; regLast: string; regStaff: string; regItems: RegItem[];
+  /** 接口有发样、飞书建联表没登记的次数（不含已批待发） */
+  apiOnly: number;
   productId: string; product: string; skuId: string; sku: string; merchantSku: string; commission: string;
   approvable: boolean | null; disReasons: string; partner: string; deadline: string;
   /** 归因 BD（当前归属表 creator_ownership，与归因同口径）+ 依据；最近互动 = 建联表最近一次发样 / 回素材 */
   ownerBd: string; ownerWhy: string; actDate: string; actType: string; site: string; deadlineTs: number | null;
+  /** 达人广场接口补充字段（1216.632，只在达人列悬停展示）；接口没返回的键不存在 */
+  detail: CreatorDetail | null;
 };
+export type CreatorDetail = {
+  lv?: number; sample?: number; ful90?: number; rising?: boolean; vgpm?: number; gpmCur?: string; vids?: number; prods?: number; brands?: number;
+  video?: number; live?: number; card?: number; cat?: { id?: string; pct: number }; female?: number; male?: number; age?: { k?: string; pct: number };
+  eng?: string; like?: number; cmt?: number; shr?: number; comm?: number | string; rating?: number | string; gmvRange?: string; aov?: string;
+};
+function parseDetail(raw: string): CreatorDetail | null {
+  if (!raw) return null;
+  try { const v = JSON.parse(raw); return v && typeof v === "object" ? v : null; } catch { return null; }
+}
 /** 飞书建联表的一条发样记录（悬停展示） */
-export type RegItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string };
+/** src（1216.632）：飞书 = 只在建联表；接口 = 只在 TikTok 申样单（BD 未登记）；两边 = 同一次发样两边都有（api = 接口状态） */
+export type RegItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string; src?: "飞书" | "接口" | "两边"; api?: string };
 /** 每个指标对当前条件的判定：pass 满足（绿）/ fail 不满足或命中不批准（红）/ none 未勾选相关条件 */
 export type Mark = "pass" | "fail" | "none";
 export type Marks = { approvable: Mark; fulfill: Mark; unfulfilled: Mark; gmv: Mark; followers: Mark; units: Mark };
@@ -70,11 +84,12 @@ function parse(columns: string[], rows: Cell[][]): SampleRaw[] {
       gmvUsd: n(g("达人GMV(USD)")), units: n(g("达人销量(件)")), contentCount: n(g("带货内容数")), fulfill: n(g("平台履约率(%)")),
       postRate: n(g("带货率(post_rate)")), plays: n(g("电商视频平均播放")), videos30: n(g("近30天发视频数(中位)")),
       regSamples: Number(g("建联表发样次数") ?? 0), regVid: Number(g("建联表有VID次数") ?? 0), regOpen: Number(g("建联表未出素材次数") ?? 0),
-      regLast: s("最近发样日"), regStaff: s("建联同事"), regItems: parseItems(s("建联表明细")), productId: s("商品 ID"), product: s("商品名称"), skuId: s("SKU ID"),
+      regLast: s("最近发样日"), regStaff: s("建联同事"), regItems: parseItems(s("建联表明细")), apiOnly: Number(g("接口发样未登记") ?? 0), productId: s("商品 ID"), product: s("商品名称"), skuId: s("SKU ID"),
       sku: s("SKU 名称"), merchantSku: s("商家SKU"), commission: s("申请佣金率"),
       approvable: g("平台可审批") === "是" ? true : g("平台可审批") === "否" ? false : null,
       disReasons: s("不可审批原因"), partner: s("服务商"), deadline: s("审核截止时间"),
       ownerBd: s("归因BD"), ownerWhy: s("归因依据"), actDate: s("最近互动日"), actType: s("最近互动"), site: s("站点"), deadlineTs: n(g("审核截止戳")),
+      detail: parseDetail(s("达人详情")),
     };
   });
 }
@@ -170,13 +185,13 @@ export function downloadSampleXlsx(raws: SampleRaw[], k: SampleRules, region: st
   const head = ["审核建议", "建议理由", "申样单 ID", "申请状态", "达人用户名", "达人昵称", "TikTok用户ID", "粉丝数", "达人GMV(USD)", "达人GMV(本币)", "币种",
     "达人销量(件)", "平台履约率(%)", "带货率", "电商视频平均播放", "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事",
     "商家SKU", "SKU 名称", "SKU ID", "商品 ID", "商品名称", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间", "creator_open_id",
-    "归因BD", "最近互动日", "最近互动"];
+    "归因BD", "最近互动日", "最近互动", "接口发样未登记"];
   const body = raws.map((r) => {
     const c = classifySample(r, k);
     return [c.advice, c.reasons, r.appId, r.status, r.username, r.nickname, r.ttUid, r.followers ?? "", r.gmvUsd ?? "", r.gmvLocal ?? "", r.currency,
       r.units ?? "", r.fulfill ?? "", r.postRate ?? "", r.plays ?? "", r.regSamples, r.regVid, r.regOpen, r.regLast, r.regStaff,
       r.merchantSku, r.sku, r.skuId, r.productId, r.product, r.commission, r.approvable === null ? "" : r.approvable ? "是" : "否",
-      r.disReasons, r.partner, r.deadline, r.openId, r.ownerBd, r.actDate, r.actType];
+      r.disReasons, r.partner, r.deadline, r.openId, r.ownerBd, r.actDate, r.actType, r.apiOnly];
   });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...body]), "审核建议");
