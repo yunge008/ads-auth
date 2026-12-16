@@ -384,7 +384,7 @@ const SRC_STYLE: Record<string, string> = { "飞书": "bg-muted text-muted-foreg
 function RegHistory({ items }: { items: RegItem[] }) {
   if (!items.length) return <div className="text-xs text-muted-foreground px-1">飞书建联表（同站点池）和本店申样单都没有该达人的发样记录</div>;
   return (
-    <div className="max-h-72 overflow-auto">
+    <div className="max-h-72 overflow-y-auto overflow-x-hidden">
       <table className="text-xs">
         <thead className="text-muted-foreground sticky top-0 bg-popover">
           <tr>{["来源", "日期", "SKU", "同事", "状态", "VID", "视频发布"].map((h) => <th key={h} className="px-2 py-1 text-left font-medium whitespace-nowrap">{h}</th>)}</tr>
@@ -397,7 +397,7 @@ function RegHistory({ items }: { items: RegItem[] }) {
               <tr key={i} className="border-t align-top leading-5">
                 <td className="px-2 py-1 whitespace-nowrap"><span className={`rounded px-1 ${SRC_STYLE[x.src ?? "飞书"]}`} title={x.api ? `接口状态：${x.api}` : undefined}>{x.src === "接口" ? "接口·未登记" : x.src ?? "飞书"}</span></td>
                 <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.d}</td>
-                <td className="px-2 py-1 whitespace-nowrap">{x.sku || "—"}</td>
+                <td className="px-2 py-1 max-w-48 break-all">{x.sku || "—"}</td>
                 <td className="px-2 py-1 whitespace-nowrap">{x.staff}</td>
                 <td className={`px-2 py-1 whitespace-nowrap font-medium ${ST_STYLE[x.st] ?? ""}`}>{x.st}{vs.length > 1 ? ` ×${vs.length}` : ""}</td>
                 <td className="px-2 py-1 whitespace-nowrap tabular-nums">
@@ -411,7 +411,9 @@ function RegHistory({ items }: { items: RegItem[] }) {
           })}
         </tbody>
       </table>
-      <div className="px-2 pt-1 text-[10px] text-muted-foreground">飞书：同一次发样（日期 + SKU + 同事）合并一行 · 发样超 14 天无 VID = 未出素材 · 接口：日期 = 申请日，状态取申样单 · 两边 = 同 SKU 且飞书发样日在申请日 -3～+30 天</div>
+      <ul className="px-2 pt-1 text-[10px] leading-4 text-muted-foreground">
+        {["飞书：同一次发样（日期 + SKU + 同事）合并一行", "发样超 14 天无 VID = 未出素材", "接口：日期 = 申请日，状态取申样单", "两边 = 同 SKU · 飞书发样日在申请日 -3～+30 天"].map((t) => <li key={t}>{t}</li>)}
+      </ul>
     </div>
   );
 }
