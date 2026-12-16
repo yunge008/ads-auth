@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
   approvableApps, approveSamples, CACHE_MINUTES, cached, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
-  type CreatorDetail, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
+  type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
 const ADVICE_STYLE: Record<string, string> = {
@@ -23,6 +23,8 @@ const ADVICE_STYLE: Record<string, string> = {
 const MARK_STYLE: Record<Mark, string> = { pass: "bg-green-50 text-green-700 font-medium", fail: "bg-red-50 text-red-700 font-medium", none: "" };
 const fmt = (v: number | null, d = 0) => (v === null || Number.isNaN(v) ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: d }));
 const RULES_KEY = "outreach-sample-rules-v2";
+/** 申样单已过审核截止（接口 approve_expiration_time） */
+const isExpired = (a: { deadlineTs: number | null }) => a.deadlineTs !== null && a.deadlineTs * 1000 < Date.now();
 function loadRules(): SampleRules {
   try { return { ...DEFAULT_RULES, ...JSON.parse(localStorage.getItem(RULES_KEY) ?? "{}") }; } catch { return { ...DEFAULT_RULES }; }
 }
@@ -52,9 +54,13 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const [, tick] = React.useReducer((x: number) => x + 1, 0);
   // 批样通过：已处理结果（申样单 ID → 结果，页面内保留）、多选
   const [done, setDone] = React.useState<Record<string, ReviewResult & { sheet?: string | null }>>({});
+  // 1216.633（负责人 12-16）：勾选与审批按申样单（= 一个 SKU）；点「通过」弹窗立即关闭，后台排队串行处理（防同时写建联表撞行），
+  // 结果回到各 SKU 行；失败进右下角常驻提示，手动关闭
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = React.useState<SampleCreatorRow[] | null>(null);
-  const [approving, setApproving] = React.useState(false);
+  const [confirm, setConfirm] = React.useState<Classified[] | null>(null);
+  const [busy, setBusy] = React.useState<Set<string>>(new Set());
+  const [fails, setFails] = React.useState<Fail[]>([]);
+  const queue = React.useRef<Promise<void>>(Promise.resolve());
   React.useEffect(() => { setPicked(new Set()); }, [shopId]);
   React.useEffect(() => { const t = setInterval(tick, 30_000); return () => clearInterval(t); }, []);
   React.useEffect(() => { if (!shopId && shops[0]) setShopId(shops[0].shop_id); }, [shops, shopId]);
@@ -88,34 +94,42 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   React.useEffect(() => { if (shopId) { showCache(shopId); if (!cached(shopId)) void load(shopId, false); } }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = React.useMemo(() => groupByCreator(raws, rules), [raws, rules]);
-  const shown = filter === "全部" ? rows : rows.filter((r) => r.advice === filter);
-  const pendingApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !done[a.appId]?.ok);
-  const pickedRows = rows.filter((r) => picked.has(r.appIds[0]) && pendingApps(r).length);
-  const recRows = rows.filter((r) => r.advice === "推荐批准" && pendingApps(r).length);
-  const batch = pickedRows.length ? pickedRows : recRows;
-  const togglePick = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const runApprove = async (targets: SampleCreatorRow[]) => {
-    const apps = targets.flatMap(pendingApps);
+  // 已过期：该达人全部申样单都过了审核截止 → 排最后、单独筛选（负责人 12-16）；排序与其他行相同
+  const expiredRows = rows.filter((r) => r.apps.every(isExpired));
+  const live = rows.filter((r) => !r.apps.every(isExpired));
+  const shown = filter === "全部" ? [...live, ...expiredRows] : filter === "已过期" ? expiredRows : live.filter((r) => r.advice === filter);
+  const pendingApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !done[a.appId]?.ok && !busy.has(a.appId) && !isExpired(a));
+  const pickedApps = rows.flatMap(pendingApps).filter((a) => picked.has(a.appId));
+  const recApps = live.filter((r) => r.advice === "推荐批准").flatMap(pendingApps);
+  const batch = pickedApps.length ? pickedApps : recApps;
+  const togglePick = (ids: string[], on: boolean) => setPicked((p) => { const n = new Set(p); for (const k of ids) { if (on) n.add(k); else n.delete(k); } return n; });
+  const addFail = (f: Omit<Fail, "id">) => setFails((x) => [...x, { ...f, id: `${Date.now()}-${Math.random()}` }]);
+  const enqueue = (apps: Classified[]) => {
     if (!apps.length) return;
-    setApproving(true);
-    try {
-      const all: ReviewResult[] = [];
-      let sheet: string | null = null, regErr: string | null = null;
+    const shop = shopId, ids = apps.map((a) => a.appId);
+    setBusy((b) => new Set([...b, ...ids]));
+    setPicked((p) => { const n = new Set(p); for (const k of ids) n.delete(k); return n; });
+    const label = (a: Classified) => `@${a.username}（${a.merchantSku || a.sku || a.skuId}）`;
+    queue.current = queue.current.then(async () => {
       for (let i = 0; i < apps.length; i += 50) {
-        const r = await approveSamples(shopId, apps.slice(i, i + 50));
-        all.push(...r.results); sheet = r.sheet ?? sheet; regErr = r.register_error ?? regErr;
+        const part = apps.slice(i, i + 50);
+        try {
+          const r = await approveSamples(shop, part);
+          setDone((d) => ({ ...d, ...Object.fromEntries(r.results.map((x) => [x.application_id, { ...x, sheet: r.sheet }])) }));
+          const by = new Map(part.map((a) => [a.appId, a]));
+          for (const x of r.results.filter((x) => !x.ok)) { const a = by.get(x.application_id); addFail({ who: a ? label(a) : x.application_id, text: `批样失败：${x.error ?? "未知原因"}` }); }
+          const okApps = r.results.filter((x) => x.ok).map((x) => by.get(x.application_id)).filter(Boolean) as Classified[];
+          if (r.register_error && okApps.length) addFail({ who: okApps.map(label).join("、"), text: `TikTok 已通过，登记「建联-自动」失败，请手动登记：${r.register_error}` });
+        } catch (e) {
+          setDone((d) => ({ ...d, ...Object.fromEntries(part.map((a) => [a.appId, { application_id: a.appId, ok: false, error: (e as Error).message }])) }));
+          addFail({ who: part.map(label).join("、"), text: `批样请求失败（TikTok 是否已通过未知，重新读取核对）：${(e as Error).message}` });
+        } finally {
+          setBusy((b) => { const n = new Set(b); for (const a of part) n.delete(a.appId); return n; });
+        }
       }
-      setDone((d) => ({ ...d, ...Object.fromEntries(all.map((x) => [x.application_id, { ...x, sheet }])) }));
-      setPicked(new Set());
-      const ok = all.filter((x) => x.ok).length, fail = all.length - ok;
-      if (regErr) toast.error(`已通过 ${ok} 条，但登记建联表失败：${regErr}（请手动登记）`, { duration: 20000 });
-      else if (ok) toast.success(`已通过 ${ok} 条，已登记到「${sheet}」${fail ? `；${fail} 条失败` : ""}`);
-      if (fail && !ok) toast.error(`批样失败 ${fail} 条：${all.find((x) => !x.ok)?.error ?? ""}`);
-    } catch (e) {
-      toast.error(`批样失败：${(e as Error).message}`);
-    } finally { setApproving(false); setConfirm(null); }
+    });
   };
-  const count = (a: string) => rows.filter((r) => r.advice === a).length;
+  const count = (a: string) => live.filter((r) => r.advice === a).length;
   const pct = prog.total ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : loading ? 2 : raws.length ? 100 : 0;
   const ageMin = fetchedAt ? Math.floor((Date.now() - fetchedAt) / 60_000) : null;
   const canRefetch = !fetchedAt || (ageMin ?? 0) >= CACHE_MINUTES;
@@ -152,20 +166,22 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div className="font-medium">发样副行 · 截止 · 批样</div>
               <div>发样副行 BD = 归因 BD（当前归属表，与 GMV 归因同口径，用户名优先、昵称兜底）；没有归因时灰字 = 建联表同事；右侧日期 = 上次发样 / 回素材；悬停看依据。</div>
               <div>发样历史 = 飞书建联表 + 本店申样单接口；「接口+N」= 接口已发样、BD 未登记 N 次（橙色日期同此）；计数和「未出素材」条件只按飞书。</div>
+              <div>批样按 SKU（申样单）：行首勾选 = 该达人全部 SKU；点「通过」后台排队处理，失败在右下角，需手动关闭。</div>
+              <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>
               <div>达人列悬停：达人广场接口的等级、视频 GPM、渠道 / 类目占比、粉丝画像等；没返回的项不显示。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
               <div>批样：「通过」只批平台可审批的申样单；勾选 → 批准所选，不勾 → 批准全部「推荐批准」。通过后每张申样单在「建联-自动」末尾登记一行（负责同事 = 自动，备注 = 网页批样 · 操作人）（一行一个 SKU，发样日期 = 新加坡今天，联系渠道 = 已通过样品中心申请）；建联表登记失败不会撤回批样，按提示手动补。</div>
             </PopoverContent>
           </Popover>
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || approving || loading}
+            <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || loading}
               onClick={() => setConfirm(batch)}>
-              <Check className="h-3.5 w-3.5 mr-1" />{pickedRows.length ? `批准所选 ${pickedRows.length}` : `按推荐批准 ${recRows.length}`}
+              <Check className="h-3.5 w-3.5 mr-1" />{pickedApps.length ? `批准所选 ${pickedApps.length}` : `按推荐批准 ${recApps.length}`}
             </Button>
             <span className="mx-1 h-5 w-px bg-border" />
-            {["全部", "推荐批准", "待审核", "不批准"].map((f) => (
+            {["全部", "推荐批准", "待审核", "不批准", "已过期"].map((f) => (
               <Button key={f} size="sm" className="h-7 px-2" variant={filter === f ? "default" : "outline"} onClick={() => setFilter(f)}>
-                {f} {f === "全部" ? rows.length : count(f)}
+                {f} {f === "全部" ? rows.length : f === "已过期" ? expiredRows.length : count(f)}
               </Button>
             ))}
           </div>
@@ -212,8 +228,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
             <thead className="bg-muted text-muted-foreground sticky top-0 z-10 shadow-[0_1px_0_hsl(var(--border))]">
               <tr>
                 <th className="px-2 py-1.5 w-8">
-                  <Checkbox aria-label="全选当前列表" checked={shown.length > 0 && shown.every((r) => picked.has(r.appIds[0]) || !pendingApps(r).length) && shown.some((r) => pendingApps(r).length)}
-                    onCheckedChange={(v) => setPicked(v === true ? new Set(shown.filter((r) => pendingApps(r).length).map((r) => r.appIds[0])) : new Set())} />
+                  <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
+                    onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
                 {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "申样 SKU", "理由", "批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
               </tr>
@@ -222,7 +238,9 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               {shown.map((r) => (
                 <tr key={r.appIds[0]} className="border-t align-top hover:bg-muted/30">
                   <td className="px-2 py-1.5">
-                    <Checkbox aria-label={`选择 ${r.username}`} disabled={!pendingApps(r).length} checked={picked.has(r.appIds[0])} onCheckedChange={() => togglePick(r.appIds[0])} />
+                    <Checkbox aria-label={`选择 ${r.username} 全部 SKU`} disabled={!pendingApps(r).length}
+                      checked={pendingApps(r).length > 0 && pendingApps(r).every((a) => picked.has(a.appId)) ? true : pendingApps(r).some((a) => picked.has(a.appId)) ? "indeterminate" : false}
+                      onCheckedChange={(v) => togglePick(pendingApps(r).map((a) => a.appId), v === true)} />
                   </td>
                   <td className="px-2 py-1.5"><span className={`rounded px-1.5 py-0.5 whitespace-nowrap ${ADVICE_STYLE[r.advice] ?? ""}`}>{r.advice}</span></td>
                   <td className={`px-2 py-1.5 ${r.marks.approvable === "fail" ? MARK_STYLE.fail : ""}`}>
@@ -266,12 +284,12 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   {/* SKU 限宽换行；其余列 nowrap 保最小宽度（负责人 12-15） */}
                   <td className="px-2 py-1.5" title={r.apps.map((a) => a.product).join("\n")}>
                     <div className="w-48 flex flex-wrap">
-                      {r.skus.map((k, i) => <span key={i} className="mr-1 whitespace-nowrap">{k}{i < r.skus.length - 1 ? "、" : ""}</span>)}
+                      {r.skus.map((k, i) => <span key={i} className="mr-1 whitespace-nowrap max-w-48 truncate" title={k}>{k}{i < r.skus.length - 1 ? "、" : ""}</span>)}
                     </div>
                   </td>
                   <td className="px-2 py-1.5 min-w-56 text-muted-foreground">{r.reasons}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} pending={pendingApps(r).length} busy={approving}
-                    onClick={() => setConfirm([r])} /></td>
+                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} busy={busy} picked={picked} multi={r.apps.length > 1}
+                    onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
                 </tr>
               ))}
               {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
@@ -279,25 +297,24 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
           </table>
         </div>
       </CardContent>
-      <AlertDialog open={!!confirm} onOpenChange={(o) => { if (!o && !approving) setConfirm(null); }}>
+      <AlertDialog open={!!confirm} onOpenChange={(o) => { if (!o) setConfirm(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>批样通过 {confirm?.flatMap(pendingApps).length ?? 0} 条</AlertDialogTitle>
+            <AlertDialogTitle>批样通过 {confirm?.length ?? 0} 个 SKU</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-1 text-sm">
-                <div>{confirm?.length ?? 0} 位达人 · 登记到「建联-自动」</div>
-                <div className="max-h-40 overflow-auto text-xs text-muted-foreground">{confirm?.map((r) => `@${r.username}（${pendingApps(r).map((a) => a.merchantSku || a.sku).join("、")}）`).join("，")}</div>
+                <div>{new Set(confirm?.map((a) => a.openId || a.username)).size} 位达人 · 登记到「建联-自动」</div>
+                <div className="max-h-40 overflow-auto text-xs text-muted-foreground">{confirm?.map((a) => `@${a.username}（${a.merchantSku || a.sku || a.skuId}）`).join("，")}</div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={approving}>取消</AlertDialogCancel>
-            <AlertDialogAction disabled={approving} onClick={(e) => { e.preventDefault(); if (confirm) void runApprove(confirm); }}>
-              {approving ? "处理中…" : "通过"}
-            </AlertDialogAction>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (confirm) enqueue(confirm); setConfirm(null); }}>通过</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <FailStack fails={fails} onClose={(id) => setFails((x) => x.filter((f) => f.id !== id))} />
     </Card>
   );
 }
@@ -315,27 +332,52 @@ function Deadline({ ts, local }: { ts: number | null; local: string }) {
   );
 }
 
-/** 批样列：未处理 → 「通过」按钮；已处理 → 结果（第几行 / 失败原因） */
-function ApproveCell({ r, done, pending, busy, onClick }: {
-  r: SampleCreatorRow; done: Record<string, ReviewResult & { sheet?: string | null }>; pending: number; busy: boolean; onClick: () => void;
+/** 批样列（1216.633 按 SKU）：每个申样单一行 — 可审 → [勾选] 通过 SKU；处理中；✓ 第 N 行；✗ 失败可重试；已过期 / 不可审批 */
+function ApproveCell({ r, done, busy, picked, multi, onPick, onApprove }: {
+  r: SampleCreatorRow; done: Record<string, ReviewResult & { sheet?: string | null }>; busy: Set<string>; picked: Set<string>; multi: boolean;
+  onPick: (id: string, on: boolean) => void; onApprove: (a: Classified) => void;
 }) {
-  const res = r.apps.map((a) => done[a.appId]).filter(Boolean);
-  const ok = res.filter((x) => x.ok), bad = res.filter((x) => !x.ok);
   return (
-    <div className="space-y-0.5">
-      {pending > 0 && (
-        <Button size="sm" variant="outline" className="h-6 px-2 text-xs border-green-600 text-green-700 hover:bg-green-50" disabled={busy} onClick={onClick}
-          aria-label={`批样通过 @${r.username}`}>
-          通过{pending > 1 ? ` ${pending}` : ""}
-        </Button>
-      )}
-      {ok.length > 0 && (
-        <div className="text-green-700" title={ok.map((x) => (x.row ? `${x.sheet ?? ""} 第 ${x.row} 行` : "未登记建联表")).join("\n")}>
-          ✓ 已通过{ok.some((x) => !x.row) ? " · 未登记" : ` · 第 ${ok.map((x) => x.row).join("/")} 行`}
+    <div className="space-y-1">
+      {r.apps.map((a) => {
+        const sku = a.merchantSku || a.sku || a.skuId;
+        const res = done[a.appId];
+        const can = a.approvable !== false && !isExpired(a) && !res?.ok && !busy.has(a.appId);
+        return (
+          <div key={a.appId} className="flex items-center gap-1.5">
+            {multi && <Checkbox aria-label={`选择 @${r.username} ${sku}`} disabled={!can} checked={can && picked.has(a.appId)} onCheckedChange={(v) => onPick(a.appId, v === true)} />}
+            {busy.has(a.appId) ? <span className="text-muted-foreground">处理中…</span>
+              : res?.ok ? <span className="text-green-700" title={res.row ? `${res.sheet ?? ""} 第 ${res.row} 行` : "未登记建联表"}>✓ {res.row ? `第 ${res.row} 行` : "未登记"}</span>
+              : can ? (
+                <Button size="sm" variant="outline" className="h-6 px-2 text-xs border-green-600 text-green-700 hover:bg-green-50" onClick={() => onApprove(a)}
+                  aria-label={`批样通过 @${r.username} ${sku}`}>通过</Button>
+              ) : <span className="text-muted-foreground" title={a.disReasons || undefined}>{isExpired(a) ? "已过期" : "不可审批"}</span>}
+            {res && !res.ok && !busy.has(a.appId) && <span className="text-red-700" title={res.error}>✗</span>}
+            {multi && <span className="text-muted-foreground max-w-32 truncate" title={sku}>{sku}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type Fail = { id: string; who: string; text: string };
+/** 右下角失败提示：不自动消失、手动关闭、新的在下面往上叠；悬停 / 聚焦展开全文 */
+function FailStack({ fails, onClose }: { fails: Fail[]; onClose: (id: string) => void }) {
+  if (!fails.length) return null;
+  return (
+    <div className="fixed bottom-4 right-4 z-50 flex max-h-[70vh] w-96 flex-col gap-2 overflow-auto" role="alert" aria-live="assertive">
+      {fails.map((f) => (
+        <div key={f.id} tabIndex={0} className="group rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-800 shadow-md outline-none focus:ring-2 focus:ring-red-400">
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium truncate group-hover:whitespace-normal group-focus:whitespace-normal">{f.who}</div>
+              <div className="line-clamp-1 group-hover:line-clamp-none group-focus:line-clamp-none">{f.text}</div>
+            </div>
+            <button type="button" aria-label="关闭" className="shrink-0 rounded px-1 text-red-700 hover:bg-red-100" onClick={() => onClose(f.id)}>×</button>
+          </div>
         </div>
-      )}
-      {bad.length > 0 && <div className="text-red-700 max-w-40 truncate" title={bad.map((x) => x.error).join("\n")}>✗ 失败 {bad.length}</div>}
-      {!pending && !res.length && <span className="text-muted-foreground">不可审批</span>}
+      ))}
     </div>
   );
 }
