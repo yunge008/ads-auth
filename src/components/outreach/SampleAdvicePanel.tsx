@@ -23,6 +23,7 @@ const ADVICE_STYLE: Record<string, string> = {
 };
 const MARK_STYLE: Record<Mark, string> = { pass: "bg-green-50 text-green-700 font-medium", fail: "bg-red-50 text-red-700 font-medium", none: "" };
 const fmt = (v: number | null, d = 0) => (v === null || Number.isNaN(v) ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: d }));
+const SHOP_KEY = "sample-advice-shop";
 const RULES_KEY = "outreach-sample-rules-v2";
 /** 申样单已过审核截止（接口 approve_expiration_time） */
 const isExpired = (a: { deadlineTs: number | null }) => a.deadlineTs !== null && a.deadlineTs * 1000 < Date.now();
@@ -43,7 +44,9 @@ function CondInput({ c, onChange, pre, post, w = "w-16" }: { c: Cond; onChange: 
 
 /** 待审申样：一行一个达人，按店铺切换；条件在本页勾选/修改，立即在浏览器内重新分类，不重新读接口 */
 export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
-  const [shopId, setShopId] = React.useState("");
+  // 选中店铺记在本浏览器，切 TAB / 刷新后不回到默认站点（负责人 12-16）
+  const [shopId, setShopIdState] = React.useState(() => { try { return localStorage.getItem(SHOP_KEY) ?? ""; } catch { return ""; } });
+  const setShopId = (id: string) => { setShopIdState(id); try { localStorage.setItem(SHOP_KEY, id); } catch { /* 隐私模式忽略 */ } };
   const [raws, setRaws] = React.useState<SampleRaw[]>([]);
   const [errors, setErrors] = React.useState<string[]>([]);
   const [diag, setDiag] = React.useState<{ stale: boolean; missing: string[] }>({ stale: false, missing: [] });
@@ -64,7 +67,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const queue = React.useRef<Promise<void>>(Promise.resolve());
   React.useEffect(() => { setPicked(new Set()); }, [shopId]);
   React.useEffect(() => { const t = setInterval(tick, 30_000); return () => clearInterval(t); }, []);
-  React.useEffect(() => { if (!shopId && shops[0]) setShopId(shops[0].shop_id); }, [shops, shopId]);
+  React.useEffect(() => { if (shops.length && !shops.some((x) => x.shop_id === shopId)) setShopId(shops[0].shop_id); }, [shops, shopId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setRules = (r: SampleRules) => {
     setRulesState(r);

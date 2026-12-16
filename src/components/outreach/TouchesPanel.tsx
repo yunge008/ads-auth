@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { invokeFn } from "@/lib/api";
 
+/** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
+const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
+
 type Touch = {
   site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
   touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null;
@@ -49,7 +52,7 @@ export function TouchesPanel() {
         ...(site ? { site } : {}), ...(bd ? { bd } : {}), ...(result ? { result } : {}), ...(handle.trim() ? { handle: handle.trim() } : {}),
       }, { timeout: 60_000 }));
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(fnErr(e));
     } finally {
       setBusy(false);
     }

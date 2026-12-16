@@ -17,6 +17,9 @@ export const Route = createFileRoute("/outreach")({
 function OutreachPage() {
   const [shops, setShops] = React.useState<TtsShop[]>([]);
   const account = useCurrentAccount();
+  // 访问过的 TAB 保持挂载、只隐藏：切走再回来读取不中断、筛选与批样状态不丢（负责人 12-16）
+  const [tab, setTab] = React.useState("samples");
+  const [seen, setSeen] = React.useState<Set<string>>(() => new Set(["samples"]));
   React.useEffect(() => {
     ttsApi.shops().then((r) => setShops(r.shops)).catch((e) => toast.error(`读取店铺失败：${(e as Error).message}`));
   }, []);
@@ -26,15 +29,15 @@ function OutreachPage() {
         <h2 className="text-xl font-semibold tracking-tight">达人建联</h2>
         <p className="text-sm text-muted-foreground mt-1">申样审核、达人外联与归属管理。规则见「达人归属与外联保护规则」。</p>
       </div>
-      <Tabs defaultValue="samples">
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); setSeen((x) => new Set(x).add(v)); }}>
         <TabsList>
           <TabsTrigger value="samples">申样审核</TabsTrigger>
           <TabsTrigger value="touches">群发记录</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="tags">达人标签</TabsTrigger>}
         </TabsList>
-        <TabsContent value="samples"><SampleAdvicePanel shops={shops} /></TabsContent>
-        <TabsContent value="touches"><TouchesPanel /></TabsContent>
-        {account?.isAdmin && <TabsContent value="tags"><CreatorTagsPanel /></TabsContent>}
+        {seen.has("samples") && <TabsContent value="samples" forceMount className="data-[state=inactive]:hidden"><SampleAdvicePanel shops={shops} /></TabsContent>}
+        {seen.has("touches") && <TabsContent value="touches" forceMount className="data-[state=inactive]:hidden"><TouchesPanel /></TabsContent>}
+        {account?.isAdmin && seen.has("tags") && <TabsContent value="tags" forceMount className="data-[state=inactive]:hidden"><CreatorTagsPanel /></TabsContent>}
       </Tabs>
     </div>
   );

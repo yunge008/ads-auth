@@ -7,6 +7,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { invokeFn } from "@/lib/api";
+
+/** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
+const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
 import { SITE_ORDER } from "@/lib/sites";
 
 type Snapshot = { site: string; at: string; n: number; c: Record<string, [string | null, string | null, string[]]> };
@@ -60,7 +63,7 @@ export function CreatorTagsPanel() {
       setResult(total);
       toast.success(`已导入 ${total.written.toLocaleString()} 行`);
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(fnErr(e));
     } finally {
       setBusy("");
       if (fileRef.current) fileRef.current.value = "";
@@ -72,7 +75,7 @@ export function CreatorTagsPanel() {
     try {
       setSnap(await invokeFn<Snapshot>("creator-tags", { action: "snapshot", site }, { timeout: 120_000 }));
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(fnErr(e));
     } finally {
       setBusy("");
     }
