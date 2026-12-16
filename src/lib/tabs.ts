@@ -48,6 +48,11 @@ export const TABS: TabDef[] = [
   { key: "api-test", label: "API测试", to: "/api-test", icon: TerminalSquare, position: "bottom" },
 ];
 
+// 只作权限、不进导航的键（服务账号用）。key 同样存进 app_accounts.tab_permissions。
+export const PERMISSION_ONLY: { key: string; label: string }[] = [
+  { key: "kol-relay", label: "插件中转（kol-relay）" },
+];
+
 export function tabByPath(path: string): TabDef | undefined {
   // longest-prefix match (so /settings/foo matches /settings)
   return [...TABS]

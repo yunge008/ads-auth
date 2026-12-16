@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
-import { TABS } from "@/lib/tabs";
+import { PERMISSION_ONLY, TABS } from "@/lib/tabs";
 
 type Account = {
   id: string;
@@ -197,7 +197,7 @@ export function AccountsManager() {
                           <span className="text-xs text-muted-foreground">—</span>
                         ) : (
                           a.tab_permissions.map((k) => {
-                            const t = TABS.find((x) => x.key === k);
+                            const t = TABS.find((x) => x.key === k) ?? PERMISSION_ONLY.find((x) => x.key === k);
                             return (
                               <span
                                 key={k}
@@ -304,7 +304,7 @@ export function AccountsManager() {
                   可访问 Tab
                 </label>
                 <div className="flex flex-wrap gap-3">
-                  {TABS.map((t) => (
+                  {[...TABS, ...PERMISSION_ONLY].map((t) => (
                     <label
                       key={t.key}
                       className="inline-flex items-center gap-2 text-sm"
