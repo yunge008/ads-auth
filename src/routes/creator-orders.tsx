@@ -496,7 +496,7 @@ function Spark({ daily, hot }: { daily: { o: number }[]; hot: boolean }) {
 type Col = [string, string | null, boolean, string, string?, boolean?];
 const SKU_TIP = "主 SKU：商品对应货号 AR / NE + 3–4 位数字；下行为 PID";
 const MET_COLS: Col[] = [
-  ["归属", null, false, "6.5%"],
+  ["归属", null, false, "8.5em"],
   ["订单", "o", true, "5%"],
   ["GMV (USD)", "g", true, "7%"],
   ["花费", "c", true, "6%"],
@@ -514,7 +514,7 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
     ["达人", "handle", false, "14%"],
     ["站点", null, false, "4.5%"],
     ["素材 VID", null, false, "14%"],
-    ["SKU/PID", null, false, "12%", SKU_TIP],
+    ["SKU/PID", null, false, "11.5em", SKU_TIP],
   ],
   vid: [
     ["封面", null, false, "52px", undefined, true],
@@ -526,8 +526,9 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
       "下行 = GMV Max 素材投放状态 · 新加坡时间每天 06:00 开始同步",
     ],
     ["站点", null, false, "4.5%"],
-    ["达人", "handle", false, "15%"],
-    ["SKU/PID", null, false, "12%", SKU_TIP],
+    ["达人", "handle", false, "13.5%"],
+    ["发布时间", null, false, "8em", "站点当地时间"],
+    ["SKU/PID", null, false, "11.5em", SKU_TIP],
   ],
   sku: [
     ["SKU/PID", "sku", false, "16%", SKU_TIP],
@@ -581,7 +582,8 @@ function CreatorOrdersPage() {
     s: Record<string, string>;
     sig: Record<string, string>;
     p: Record<string, [string | null, string | null] | null>;
-  }>({ v: {}, a: {}, s: {}, sig: {}, p: {} });
+    t: Record<string, string>;
+  }>({ v: {}, a: {}, s: {}, sig: {}, p: {}, t: {} });
   const [imgPreview, setImgPreview] = React.useState<{ pid: string; url: string } | null>(null);
   // 浏览器直连 TikTok CDN 失败一次后，全部改走本站中转（1214.613）
   const [proxyAll, setProxyAll] = React.useState(false);
@@ -989,6 +991,17 @@ function CreatorOrdersPage() {
         </span>
       </span>
     );
+  // 发布时间（站点当地）：日期主行、时分副行；商品卡 / 未取到显示 —
+  const postedCell = (vid: string) => {
+    const t = vid === "-1" ? null : media.t[vid];
+    if (!t) return <span className="text-muted-foreground">—</span>;
+    return (
+      <span className="inline-flex flex-col leading-tight tabular-nums select-text">
+        <span>{t.slice(0, 10)}</span>
+        <small className="text-[11.5px] text-muted-foreground">{t.slice(11, 16)}</small>
+      </span>
+    );
+  };
   const skuCell = (r: Row) => (
     <span
       className="inline-flex min-w-0 flex-col leading-tight select-text"
@@ -1196,6 +1209,7 @@ function CreatorOrdersPage() {
             </span>,
             r.site,
             who(r, true),
+            postedCell(r.vid),
             skuCell(r),
             ownerCell(g.rows),
             ...metrics(g, isHot),
@@ -1346,6 +1360,7 @@ function CreatorOrdersPage() {
       s?: Record<string, string>;
       sig?: Record<string, string>;
       p?: Record<string, [string | null, string | null] | null>;
+      t?: Record<string, string>;
     }>({
       action: "media",
       vids,
@@ -1365,6 +1380,7 @@ function CreatorOrdersPage() {
           s: { ...m.s, ...(r.s ?? {}) },
           sig: { ...m.sig, ...(r.sig ?? {}) },
           p: { ...m.p, ...(r.p ?? {}) },
+          t: { ...m.t, ...(r.t ?? {}) },
         }));
       })
       .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
@@ -1587,7 +1603,7 @@ function CreatorOrdersPage() {
 
               <section ref={tableRef} className="min-w-0 scroll-mt-0 rounded-lg border bg-card">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1560px] table-fixed border-collapse text-sm">
+                  <table className="w-full min-w-[1640px] table-fixed border-collapse text-sm">
                     <colgroup>
                       {COLS.map((c) => (
                         <col key={c[0]} style={{ width: c[3] }} />

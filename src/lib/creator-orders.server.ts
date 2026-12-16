@@ -1336,6 +1336,7 @@ export async function fetchMedia(
   const shops = await shopsByCountry(db);
   const v: Record<string, [string | null, string | null]> = {};
   const st: Record<string, string> = {};
+  const pt: Record<string, string> = {}; // 发布时间（站点当地，1216）
   const a: Record<string, string | null> = {};
   const byC = new Map<string, string[]>();
   for (const [c, id] of vids)
@@ -1358,11 +1359,14 @@ export async function fetchMedia(
         for (const x of r.data?.videos ?? []) {
           const vv = x.video ?? {};
           const id = String(x.video_id ?? vv.id ?? "");
-          if (id)
+          if (id) {
             v[id] = [
               (vv.thumbnail_url as string | undefined) ?? null,
               (vv.play_url as string | undefined) ?? null,
             ];
+            const t = vv.video_post_time ?? vv.post_time;
+            if (typeof t === "string" && t) pt[id] = t;
+          }
         }
       }
     }),
@@ -1378,6 +1382,17 @@ export async function fetchMedia(
       .order("updated_at", { ascending: true });
     if (error) break;
     for (const r of (data ?? []) as { vid: string; status: string }[]) st[String(r.vid)] = r.status;
+  }
+  // 发布时间：co_vid.posted_local（补名时写入）优先
+  for (const part of chunk(allVids, 300)) {
+    const { data, error } = await db
+      .from("co_vid")
+      .select("vid::text,posted_local")
+      .in("vid", part)
+      .not("posted_local", "is", null);
+    if (error) break;
+    for (const r of (data ?? []) as { vid: string; posted_local: string }[])
+      pt[String(r.vid)] = r.posted_local;
   }
 
   // 头像：先找 open_id
@@ -1477,7 +1492,7 @@ export async function fetchMedia(
   for (const [t, pl] of Object.values(v)) for (const u of [t, pl]) if (u) sig[u] = mediaSig(u);
   for (const u of Object.values(a)) if (u) sig[u] = mediaSig(u);
   for (const x of Object.values(p)) for (const u of x ?? []) if (u) sig[u] = mediaSig(u);
-  return { v, a, s: st, sig, p };
+  return { v, a, s: st, sig, p, t: pt };
 }
 
 /**
