@@ -1,0 +1,130 @@
+// 每日「快过期的推荐批准申样」飞书（负责人 2026-12-16 选：新加坡 08:40、发 FEISHU_BOT_WEBHOOK 群、48 小时内到期）。
+//
+// pg_cron `sample-digest`（UTC 00:40）带 x-cron-key 调本路由 → 逐店调 Edge Function tts-export
+// {kind:"samples", lite:true}（只读：申样单 search + 库内建联表 / 归属表，不逐达人调接口）→
+// 用页面同一套判定（src/lib/sampleRules.ts，默认规则 DEFAULT_RULES；页面上改的条件只存浏览器，不影响这里）
+// 取「推荐批准」且审核截止在 48 小时内、平台可审批的申样单，每天发一条（没有也发一句，确认任务在跑）。
+import { isCronCaller } from "@/lib/cron-caller.server";
+import { createFileRoute } from "@tanstack/react-router";
+import { createClient } from "@supabase/supabase-js";
+import { DEFAULT_RULES, groupByCreator, parse, type Chunk, type SampleRaw } from "@/lib/sampleRules";
+
+const WITHIN_HOURS = 48;
+const CONCURRENCY = 3;
+const MAX_PAGES = 30;
+const PAGE_URL = "https://ads-auth.lovable.app/outreach";
+
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+type Shop = { shop_id: string; region: string | null; shop_name: string | null; app_code: string | null };
+
+async function postFeishu(text: string) {
+  const url = process.env.FEISHU_BOT_WEBHOOK;
+  if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ msg_type: "text", content: { text } }),
+  });
+  const j = (await r.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
+  const code = j.code ?? j.StatusCode ?? (r.ok ? 0 : r.status);
+  if (code !== 0) throw new Error(`飞书机器人发送失败 code=${code}: ${j.msg ?? ""}`);
+}
+
+const sgt = (ts: number) => new Date((ts + 8 * 3600) * 1000).toISOString().slice(5, 16).replace("T", " ");
+const siteOf = (s: Shop) => (s.app_code && s.app_code !== "sea" ? s.app_code.toUpperCase() : (s.region ?? "").toUpperCase());
+
+export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
+        const supabaseUrl = process.env.SUPABASE_URL!;
+        const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.SUPABASE_PUBLISHABLE_KEY ?? "";
+        const admin = createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+          auth: { autoRefreshToken: false, persistSession: false },
+        });
+        const { data: cronKey } = await admin.rpc("get_gmv_cron_secret");
+        if (!cronKey) return jsonRes({ error: "missing vault secret gmv_max_cron_secret" }, 500);
+        const { data: shopRows, error } = await admin.from("tts_shops").select("shop_id,region,shop_name,app_code");
+        if (error) return jsonRes({ error: error.message }, 500);
+        const shops = (shopRows ?? []) as Shop[];
+
+        const started = Date.now();
+        const now = Date.now() / 1000;
+        const until = now + WITHIN_HOURS * 3600;
+        const errors: string[] = [];
+        const sections: { site: string; name: string; lines: string[]; n: number }[] = [];
+
+        const readShop = async (s: Shop): Promise<SampleRaw[]> => {
+          const raws: SampleRaw[] = [];
+          let cursor: Record<string, unknown> | null = null;
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const r = await fetch(`${supabaseUrl}/functions/v1/tts-export`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: anonKey,
+                Authorization: `Bearer ${anonKey}`,
+                "x-cron-key": cronKey as string,
+              },
+              body: JSON.stringify({ kind: "samples", shop_id: s.shop_id, lite: true, cursor }),
+            });
+            const c = (await r.json().catch(() => ({}))) as Chunk & { error?: string };
+            if (!r.ok || !c.columns) throw new Error(c.error ?? `HTTP ${r.status}`);
+            raws.push(...parse(c.columns, c.rows));
+            if (c.errors?.length) errors.push(`${siteOf(s)}：${c.errors[0]}`);
+            cursor = c.next_cursor;
+            if (!cursor) break;
+          }
+          return raws;
+        };
+
+        const queue = [...shops];
+        await Promise.all(
+          Array.from({ length: CONCURRENCY }, async () => {
+            for (let s = queue.shift(); s; s = queue.shift()) {
+              try {
+                const rows = groupByCreator(await readShop(s), DEFAULT_RULES).filter((r) => r.advice === "推荐批准");
+                const lines: string[] = [];
+                let n = 0;
+                for (const r of rows) {
+                  const apps = r.apps.filter((a) => a.approvable !== false && a.deadlineTs !== null && a.deadlineTs > now && a.deadlineTs <= until);
+                  if (!apps.length) continue;
+                  n += apps.length;
+                  const dl = Math.min(...apps.map((a) => a.deadlineTs as number));
+                  const left = Math.max(1, Math.round((dl - now) / 3600));
+                  lines.push(
+                    `· @${r.username}${r.nickname ? `（${r.nickname}）` : ""}｜截止 ${sgt(dl)}（剩 ${left} 小时）｜GMV ${r.gmvUsd !== null ? `$${Math.round(r.gmvUsd).toLocaleString()}` : "—"}｜履约 ${r.fulfill ?? "无"}%｜${apps.map((a) => a.merchantSku || a.sku || a.skuId).join("、")}`,
+                  );
+                }
+                if (lines.length) sections.push({ site: siteOf(s), name: s.shop_name ?? s.shop_id, lines, n });
+              } catch (e) {
+                errors.push(`${siteOf(s)}：${(e as Error).message}`);
+              }
+            }
+          }),
+        );
+
+        sections.sort((a, b) => a.site.localeCompare(b.site));
+        const total = sections.reduce((x, s) => x + s.n, 0);
+        const text = [
+          total
+            ? `📦 申样快过期·推荐批准：${total} 个 SKU（${WITHIN_HOURS} 小时内到期，按默认规则）`
+            : `📦 申样快过期·推荐批准：今天没有 ${WITHIN_HOURS} 小时内到期的`,
+          ...sections.flatMap((s) => [``, `【${s.site} · ${s.name}】${s.n} 个`, ...s.lines]),
+          ...(errors.length ? [``, `⚠️ 读取失败 ${errors.length} 处：`, ...errors.slice(0, 8).map((e) => `· ${e.slice(0, 160)}`)] : []),
+          ``,
+          `审核：${PAGE_URL}（达人建联 → 申样审核）`,
+        ].join("\n");
+        try {
+          await postFeishu(text);
+        } catch (e) {
+          return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: (e as Error).message }, 500);
+        }
+        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, skus: total, errors: errors.length });
+      },
+    },
+  },
+});

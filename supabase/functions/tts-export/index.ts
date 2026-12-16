@@ -796,6 +796,8 @@ async function usdRates(): Promise<Map<string, number>> {
 
 async function exportSamples(shop: Shop, b: Record<string, unknown>, started: number): Promise<Chunk> {
   const status = String(b.status ?? "PENDING");
+  // lite（1216.634，每日快过期推荐批准飞书用）：不逐达人调达人广场 / 申样历史接口，只用申样单本身 + 库内建联表 / 归属表
+  const lite = b.lite === true;
   const cur = (b.cursor ?? {}) as { page_token?: string; done?: number };
   let pageToken = cur.page_token ?? "", done = Number(cur.done ?? 0), total: number | null = null;
   const rows: Cell[][] = [];
@@ -874,7 +876,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
     const perf = new Map<string, Perf>();
     const apiHist = new Map<string, SampleApp[]>();
     const merged = new Set<string>();
-    for (const oid of [...new Set(apps.map((a) => a.creator?.creator_open_id ?? "").filter(Boolean))]) {
+    for (const oid of lite ? [] : [...new Set(apps.map((a) => a.creator?.creator_open_id ?? "").filter(Boolean))]) {
       // 达人广场表现（销量、带货率、播放、TikTok 主页 URI）；统计窗口以接口口径为准，未核验
       const pr = await ttsCall<{ creator?: Perf }>({ ...T, method: "GET", path: `/affiliate_seller/202608/marketplace_creators/${oid}` });
       if (pr.code === 0 && pr.data?.creator) perf.set(oid, pr.data.creator);
@@ -1291,8 +1293,9 @@ Deno.serve(async (req) => {
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const kind = String(b.kind ?? "");
-    // cron 只放行 sync；其余一律管理员口令
-    if (!(kind === "sync" && (await cronAuthed(req)))) await requireAdmin(req);
+    // 定时身份只放行：每日入库 sync、只读 lite 申样（每日快过期推荐批准飞书，1216.634）
+    const cronOk = kind === "sync" || (kind === "samples" && b.lite === true && (b.status ?? "PENDING") === "PENDING");
+    if (!(cronOk && (await cronAuthed(req)))) await requireAdmin(req);
     // 店铺数据导出页的折扣活动 ID（按店铺），存库而非浏览器，换域名/换电脑都带得过去
     if (kind === "activity_get" || kind === "activity_set") {
       const key = { shop_id: "_global", kind: "export_activity_ids" };
