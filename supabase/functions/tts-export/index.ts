@@ -823,7 +823,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
     const skuIds = [...new Set(apps.map((a) => a.product?.sku_id ?? "").filter(Boolean))];
     // 建联表历史（同站点池）：handle 大小写/@ 不敏感
     // src：飞书 = 只在建联表；接口 = 只在 TikTok 申样单（BD 没登记）；两边 = 同一次发样两边都有（1216.632）
-    type HistItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string; src: "飞书" | "接口" | "两边"; api?: string };
+    type HistItem = { key?: string; d: string; sku: string; staff: string; vid: string; post: string; vids?: { v: string; p: string }[]; st: string; src: "飞书" | "接口" | "两边"; api?: string };
     type Hist = { n: number; vid: number; open: number; last: string; staff: Set<string>; items: HistItem[]; act: string; actType: string; api: number };
     const hist = new Map<string, Hist>();
     if (handles.length) {
@@ -842,13 +842,27 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         if (x.sample_date > a.act) { a.act = x.sample_date; a.actType = `发样 · ${x.staff_name}`; }
         const back = x.vid ? (x.register_date ?? x.post_date ?? "") : "";
         if (back && back >= a.act) { a.act = back; a.actType = `回素材 · ${x.staff_name}`; }
-        a.n++;
-        const st = x.vid ? "已出素材" : x.sample_date <= cutoff ? "未出素材" : "拍摄中";
-        if (x.vid) a.vid++; else if (x.sample_date <= cutoff) a.open++;
-        a.items.push({ d: x.sample_date, sku: x.sku ?? "", staff: x.staff_name, vid: x.vid ?? "", post: x.post_date ?? "", st, src: "飞书" });
+        // 1216.635：建联表一个 VID 一行 → 同一次发样（发样日 + SKU + 同事）合并成一条，VID 列表挂在下面；
+        // 次数按发样算（上轮遗漏：原来按行算，一次发样回 3 条素材记成发样 3 / 出素材 3）
+        const key = `${x.sample_date}|${(x.sku ?? "").trim().toLowerCase()}|${x.staff_name}`;
+        let it = a.items.find((y) => y.key === key);
+        if (!it) {
+          it = { key, d: x.sample_date, sku: x.sku ?? "", staff: x.staff_name, vid: "", post: "", vids: [], st: "", src: "飞书" };
+          a.items.push(it);
+        }
+        if (x.vid && !it.vids!.some((v) => v.v === x.vid)) it.vids!.push({ v: x.vid, p: x.post_date ?? "" });
         if (x.sample_date > a.last) a.last = x.sample_date;
         a.staff.add(x.staff_name);
         hist.set(h, a);
+      }
+      for (const a of hist.values()) {
+        for (const it of a.items) {
+          it.vids!.sort((p, q) => (p.p < q.p ? 1 : -1));
+          it.vid = it.vids![0]?.v ?? ""; it.post = it.vids![0]?.p ?? "";
+          it.st = it.vids!.length ? "已出素材" : it.d <= cutoff ? "未出素材" : "拍摄中";
+          a.n++;
+          if (it.vids!.length) a.vid++; else if (it.d <= cutoff) a.open++;
+        }
       }
     }
     const skuMap = new Map<string, string>();
@@ -942,7 +956,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         c.fulfillment_percentage === undefined || c.fulfillment_percentage === "" ? null : Number(c.fulfillment_percentage),
         num(pf?.post_rate), num(pf?.avg_ec_video_play_count), num(pf?.creator_profile?.video_publish_cnt_30d_med),
         h?.n ?? 0, h?.vid ?? 0, h?.open ?? 0, h?.last ?? "", h ? [...h.staff].join("/") : "",
-        h ? JSON.stringify(h.items.sort((p, q) => (p.d < q.d ? 1 : -1))) : "[]",
+        h ? JSON.stringify(h.items.sort((p, q) => (p.d < q.d ? 1 : -1)).map(({ key: _k, ...it }) => it)) : "[]",
         a.product?.id ?? "", a.product?.title ?? "", a.product?.sku_id ?? "", a.product?.sku_name ?? "", skuMap.get(a.product?.sku_id ?? "") ?? "",
         a.commission_rate === undefined ? "" : String(a.commission_rate), a.is_approvable === undefined ? "" : a.is_approvable ? "是" : "否",
         (a.disapprovable_reasons ?? []).join("/"), a.partner_name ?? "", fmtTime(a.approve_expiration_time, shop),

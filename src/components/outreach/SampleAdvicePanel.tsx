@@ -276,15 +276,18 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                           )}
                         </span>
                       </HoverCardTrigger>
-                      <HoverCardContent align="start" className="w-auto max-w-[640px] p-2"><RegHistory items={r.regItems} /></HoverCardContent>
+                      <HoverCardContent align="start" className="w-auto max-w-[800px] p-2"><RegHistory items={r.regItems} /></HoverCardContent>
                     </HoverCard>
                   </td>
                   <td className="px-2 py-1.5">{fmt(r.postRate, 2)}</td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
-                  {/* SKU 限宽换行；其余列 nowrap 保最小宽度（负责人 12-15） */}
+                  {/* 申样 SKU：一个申样单一行（h-6），与右侧「批样」列逐行对齐，同一行是同一个 SKU（负责人 12-16） */}
                   <td className="px-2 py-1.5" title={r.apps.map((a) => a.product).join("\n")}>
-                    <div className="w-48 flex flex-wrap">
-                      {r.skus.map((k, i) => <span key={i} className="mr-1 whitespace-nowrap max-w-48 truncate" title={k}>{k}{i < r.skus.length - 1 ? "、" : ""}</span>)}
+                    <div className="space-y-1">
+                      {r.apps.map((a) => {
+                        const k = a.merchantSku || a.sku || a.skuId;
+                        return <div key={a.appId} className="h-6 flex items-center max-w-56 whitespace-nowrap"><span className="truncate" title={k}>{k}</span></div>;
+                      })}
                     </div>
                   </td>
                   <td className="px-2 py-1.5 min-w-56 text-muted-foreground">{r.reasons}</td>
@@ -344,7 +347,7 @@ function ApproveCell({ r, done, busy, picked, multi, onPick, onApprove }: {
         const res = done[a.appId];
         const can = a.approvable !== false && !isExpired(a) && !res?.ok && !busy.has(a.appId);
         return (
-          <div key={a.appId} className="flex items-center gap-1.5">
+          <div key={a.appId} className="h-6 flex items-center gap-1.5">
             {multi && <Checkbox aria-label={`选择 @${r.username} ${sku}`} disabled={!can} checked={can && picked.has(a.appId)} onCheckedChange={(v) => onPick(a.appId, v === true)} />}
             {busy.has(a.appId) ? <span className="text-muted-foreground">处理中…</span>
               : res?.ok ? <span className="text-green-700" title={res.row ? `${res.sheet ?? ""} 第 ${res.row} 行` : "未登记建联表"}>✓ {res.row ? `第 ${res.row} 行` : "未登记"}</span>
@@ -353,7 +356,6 @@ function ApproveCell({ r, done, busy, picked, multi, onPick, onApprove }: {
                   aria-label={`批样通过 @${r.username} ${sku}`}>通过</Button>
               ) : <span className="text-muted-foreground" title={a.disReasons || undefined}>{isExpired(a) ? "已过期" : "不可审批"}</span>}
             {res && !res.ok && !busy.has(a.appId) && <span className="text-red-700" title={res.error}>✗</span>}
-            {multi && <span className="text-muted-foreground max-w-32 truncate" title={sku}>{sku}</span>}
           </div>
         );
       })}
@@ -394,20 +396,28 @@ function RegHistory({ items }: { items: RegItem[] }) {
           <tr>{["来源", "日期", "SKU", "同事", "状态", "VID", "视频发布"].map((h) => <th key={h} className="px-2 py-1 text-left font-medium whitespace-nowrap">{h}</th>)}</tr>
         </thead>
         <tbody>
-          {items.map((x, i) => (
-            <tr key={i} className="border-t">
-              <td className="px-2 py-1 whitespace-nowrap"><span className={`rounded px-1 ${SRC_STYLE[x.src ?? "飞书"]}`} title={x.api ? `接口状态：${x.api}` : undefined}>{x.src === "接口" ? "接口·未登记" : x.src ?? "飞书"}</span></td>
-              <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.d}</td>
-              <td className="px-2 py-1 whitespace-nowrap">{x.sku || "—"}</td>
-              <td className="px-2 py-1 whitespace-nowrap">{x.staff}</td>
-              <td className={`px-2 py-1 whitespace-nowrap font-medium ${ST_STYLE[x.st] ?? ""}`}>{x.st}</td>
-              <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.vid ? <a className="underline" href={`https://www.tiktok.com/@artphro/video/${x.vid}`} target="_blank" rel="noreferrer">{x.vid}</a> : "—"}</td>
-              <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.post || "—"}</td>
-            </tr>
-          ))}
+          {items.map((x, i) => {
+            // 一次发样多条素材：VID 与发布日各占一行、行高一致，两列逐行对齐；其他列只在首行（负责人 12-16）
+            const vs = x.vids?.length ? x.vids : x.vid ? [{ v: x.vid, p: x.post }] : [];
+            return (
+              <tr key={i} className="border-t align-top leading-5">
+                <td className="px-2 py-1 whitespace-nowrap"><span className={`rounded px-1 ${SRC_STYLE[x.src ?? "飞书"]}`} title={x.api ? `接口状态：${x.api}` : undefined}>{x.src === "接口" ? "接口·未登记" : x.src ?? "飞书"}</span></td>
+                <td className="px-2 py-1 whitespace-nowrap tabular-nums">{x.d}</td>
+                <td className="px-2 py-1 whitespace-nowrap">{x.sku || "—"}</td>
+                <td className="px-2 py-1 whitespace-nowrap">{x.staff}</td>
+                <td className={`px-2 py-1 whitespace-nowrap font-medium ${ST_STYLE[x.st] ?? ""}`}>{x.st}{vs.length > 1 ? ` ×${vs.length}` : ""}</td>
+                <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                  {vs.length ? vs.map((v) => <div key={v.v} className="h-5 leading-5"><a className="underline" href={`https://www.tiktok.com/@artphro/video/${v.v}`} target="_blank" rel="noreferrer">{v.v}</a></div>) : <div className="h-5 leading-5">—</div>}
+                </td>
+                <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+                  {vs.length ? vs.map((v) => <div key={v.v} className="h-5 leading-5">{v.p || "—"}</div>) : <div className="h-5 leading-5">—</div>}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
-      <div className="px-2 pt-1 text-[10px] text-muted-foreground">飞书：发样超 14 天无 VID = 未出素材 · 接口：日期 = 申请日，状态取申样单 · 两边 = 同 SKU 且飞书发样日在申请日 -3～+30 天</div>
+      <div className="px-2 pt-1 text-[10px] text-muted-foreground">飞书：同一次发样（日期 + SKU + 同事）合并一行 · 发样超 14 天无 VID = 未出素材 · 接口：日期 = 申请日，状态取申样单 · 两边 = 同 SKU 且飞书发样日在申请日 -3～+30 天</div>
     </div>
   );
 }

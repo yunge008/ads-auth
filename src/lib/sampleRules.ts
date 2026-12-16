@@ -53,7 +53,8 @@ function parseDetail(raw: string): CreatorDetail | null {
 }
 /** 飞书建联表的一条发样记录（悬停展示） */
 /** src（1216.632）：飞书 = 只在建联表；接口 = 只在 TikTok 申样单（BD 未登记）；两边 = 同一次发样两边都有（api = 接口状态） */
-export type RegItem = { d: string; sku: string; staff: string; vid: string; post: string; st: string; src?: "飞书" | "接口" | "两边"; api?: string };
+/** vids（1216.635）：同一次发样的全部素材，按视频发布日倒序；vid/post = 第一条（旧数据只有这两个） */
+export type RegItem = { d: string; sku: string; staff: string; vid: string; post: string; vids?: { v: string; p: string }[]; st: string; src?: "飞书" | "接口" | "两边"; api?: string };
 /** 每个指标对当前条件的判定：pass 满足（绿）/ fail 不满足或命中不批准（红）/ none 未勾选相关条件 */
 export type Mark = "pass" | "fail" | "none";
 export type Marks = { approvable: Mark; fulfill: Mark; unfulfilled: Mark; gmv: Mark; followers: Mark; units: Mark };
