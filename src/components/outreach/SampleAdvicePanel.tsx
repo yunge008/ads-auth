@@ -231,7 +231,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "申样 SKU", "理由", "批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -281,21 +281,13 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   </td>
                   <td className="px-2 py-1.5">{fmt(r.postRate, 2)}</td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
-                  {/* 申样 SKU：一个申样单一行（h-6），与右侧「批样」列逐行对齐，同一行是同一个 SKU（负责人 12-16） */}
-                  <td className="px-2 py-1.5" title={r.apps.map((a) => a.product).join("\n")}>
-                    <div className="space-y-1">
-                      {r.apps.map((a) => {
-                        const k = a.merchantSku || a.sku || a.skuId;
-                        return <div key={a.appId} className="h-6 flex items-center max-w-56 whitespace-nowrap"><span className="truncate" title={k}>{k}</span></div>;
-                      })}
-                    </div>
-                  </td>
                   <td className="px-2 py-1.5 min-w-56 text-muted-foreground">{r.reasons}</td>
+                  {/* 申样 SKU · 批样：一个申样单一行，SKU 右侧即该 SKU 的批样按钮（负责人 12-16） */}
                   <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} busy={busy} picked={picked} multi={r.apps.length > 1}
                     onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
+              {!shown.length && <tr><td colSpan={13} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -349,6 +341,8 @@ function ApproveCell({ r, done, busy, picked, multi, onPick, onApprove }: {
         return (
           <div key={a.appId} className="h-6 flex items-center gap-1.5">
             {multi && <Checkbox aria-label={`选择 @${r.username} ${sku}`} disabled={!can} checked={can && picked.has(a.appId)} onCheckedChange={(v) => onPick(a.appId, v === true)} />}
+            {!multi && <span className="w-4 shrink-0" aria-hidden />}
+            <span className="w-40 shrink-0 truncate" title={[sku, a.product].filter(Boolean).join("\n")}>{sku}</span>
             {busy.has(a.appId) ? <span className="text-muted-foreground">处理中…</span>
               : res?.ok ? <span className="text-green-700" title={res.row ? `${res.sheet ?? ""} 第 ${res.row} 行` : "未登记建联表"}>✓ {res.row ? `第 ${res.row} 行` : "未登记"}</span>
               : can ? (
