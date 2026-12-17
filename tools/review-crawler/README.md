@@ -96,7 +96,7 @@
 
 **配置**（`config.json`）：
 - `"exports"`：`orders_dir` / `finance_dir` / `affiliate_dir` 三个保存目录（必填）；`finance_from`：某站点目录里一个财务文件都没有时从哪天所在月起（不填 = 同订单起点）；`wait_min`：等平台生成文件最多几分钟（默认 15）；`browser_download_dir`：紫鸟浏览器自己的下载目录（只有收不到下载事件时才用，见下）；三个 `*_date_format`：往页面日期框里打字的格式（按录屏：订单 `YYYY-MM-DD`、财务 `DD/MM/YYYY`、联盟 `YYYY/M/D HH:mm:ss`）。
-- 每个店铺：`orders_from`（可选）；`affiliate_url`（联盟订单页地址，含 `shop_id`，不填就跳过联盟订单）；`order_url` / `finance_url`（可选，默认用评价页地址的域名 + `/order?shop_region=…` / `/finance/bills?shop_region=…&tab=overview`）；`export`（`true` / `false`，不写就跟 `enabled` 一样——只想下载、不采评价的店铺写 `"enabled": false, "export": true`）。
+- 每个店铺：`orders_from`（可选）；`affiliate_url`（联盟订单页地址，含 `shop_id`，不填就跳过联盟订单）；`order_url` / `finance_url`（可选，默认用评价页地址的域名 + `/order?shop_region=…` / `/finance/bills?shop_region=…&tab=overview`）；`orders_date_format` / `finance_date_format` / `affiliate_date_format`（可选，某店铺日期格式和东南亚不同时单独设，如 US 可能是 `MM/DD/YYYY`）；`export`（`true` / `false`，不写就跟 `enabled` 一样——只想下载、不采评价的店铺写 `"enabled": false, "export": true`）。
 
 **命令**（也可双击 `export.bat`，参数相同）：
 

@@ -171,14 +171,14 @@ async function run() {
             }
           };
           if (j.kind === "orders") {
-            await step(() => exportOrders(page, { url: u.orders, from: j.from, to: j.to, target: j.target, fmt: ex.orders_date_format, waitMs, fallbackDir, log: slog }), j.target);
+            await step(() => exportOrders(page, { url: u.orders, from: j.from, to: j.to, target: j.target, fmt: st.orders_date_format || ex.orders_date_format, waitMs, fallbackDir, log: slog }), j.target);
           } else if (j.kind === "finance") {
             if (fs.existsSync(j.target) && !force) { await step(null, j.target); continue; }
             if (!financeOpened) {
               try { await financeReady(page, { url: u.finance, log: slog }); financeOpened = true; }
               catch (e) { results.push({ site, kind: "财务", ok: false, range: `${j.from} ~ ${j.to}`, msg: `打开结算单页失败：${e.message}` }); slog(results.at(-1).msg); await evidence(page, logDir, `export-${site}-finance`); continue; }
             }
-            await step(() => exportFinance(page, { from: j.from, to: j.to, target: j.target, fmt: ex.finance_date_format, waitMs, fallbackDir, log: slog }), j.target);
+            await step(() => exportFinance(page, { from: j.from, to: j.to, target: j.target, fmt: st.finance_date_format || ex.finance_date_format, waitMs, fallbackDir, log: slog }), j.target);
           } else if (j.kind === "affiliate") {
             if (!u.affiliate) { results.push({ site, kind: "联盟", ok: false, range: `${j.from} ~ ${j.to}`, msg: "config 里这个店铺没填 affiliate_url（联盟订单页地址，含 shop_id），跳过" }); slog(results.at(-1).msg); continue; }
             if (!affTypes) {
@@ -188,7 +188,7 @@ async function run() {
             }
             for (const type of affTypes) {
               const target = path.join(dirs.affiliate, affiliateName(site, j.month, type));
-              await step(() => exportAffiliate(page, { url: u.affiliate, type, from: j.from, to: j.to, target, fmt: ex.affiliate_date_format, waitMs, fallbackDir, log: slog }), target);
+              await step(() => exportAffiliate(page, { url: u.affiliate, type, from: j.from, to: j.to, target, fmt: st.affiliate_date_format || ex.affiliate_date_format, waitMs, fallbackDir, log: slog }), target);
             }
           }
         }
