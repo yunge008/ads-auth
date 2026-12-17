@@ -28,8 +28,21 @@
   "rest_sec": [8, 20],
   "site_gap_sec": [20, 60],
   "reload_every": 50,
+  "exports": {
+    "orders_dir": "D:\\OneDrive\\...\\0. 月度数据存档\\2. 订单",
+    "finance_dir": "D:\\OneDrive\\...\\0. 月度数据存档\\3. 财务（导出为结算日期）",
+    "affiliate_dir": "D:\\OneDrive\\...\\0. 月度数据存档\\5. 联盟订单",
+    "finance_from": "",
+    "browser_download_dir": "",
+    "wait_min": 15,
+    "site_gap_sec": [10, 30],
+    "orders_date_format": "YYYY-MM-DD",
+    "finance_date_format": "DD/MM/YYYY",
+    "affiliate_date_format": "YYYY/M/D HH:mm:ss"
+  },
   "stores": [
-    { "site": "PH", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller-ph.tiktok.com/product/rating?shop_region=PH" },
+    { "site": "PH", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller-ph.tiktok.com/product/rating?shop_region=PH", "orders_from": "2026-08-01", "affiliate_url": "联盟订单页地址（含 shop_id）" },
+    { "site": "MY", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller.tiktokshopglobalselling.com/product/rating?shop_region=MY", "enabled": false, "export": true, "affiliate_url": "https://affiliate.tiktokshopglobalselling.com/product/order?shop_region=MY&shop_id=7494720669361540086" },
     { "site": "TH", "ziniao_store": "紫鸟里的店铺名", "url": "从浏览器地址栏复制评价页地址", "enabled": false },
     { "site": "JP", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller.tiktokshopglobalselling.com/product/rating?shop_region=JP", "enabled": false },
     { "site": "US", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller.us.tiktokshopglobalselling.com/product/rating?shop_region=US", "enabled": false }

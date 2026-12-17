@@ -82,6 +82,40 @@
 | `node crawl.mjs --close-ziniao` / `--open-ziniao` | 只关 / 只开紫鸟 |
 | `node crawl.mjs --retry-failed` | 只补跑上一次定时全量运行失败的站点（记录在 `logs\retry-pending.json`，20 小时内有效，只补一次） |
 
+## 手动批量下载订单 / 财务 / 联盟订单（export.mjs，只手动运行）
+
+和评价采集共用紫鸟连接与 `config.json`，但**不进计划任务**（`nightly.bat`、`install-task.ps1`、`scheduler.mjs` 都不调用它）。按 `stores` 的顺序逐个店铺打开紫鸟，每个站点依次下载：
+
+| 表 | 日期段 | 页面上的操作 | 存成 |
+|---|---|---|---|
+| 订单 | 本年 1 月 1 日 ~ 今天；店铺写了 `orders_from`（如 PH `2026-08-01`）且更晚就从它起；`--from` / `--to` 可指定 | 管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel | `{站点} 订单 yymmdd-yymmdd.xlsx` |
+| 财务 | 看 `finance_dir` 里已有的 `{站点} 财务 yymmdd-yymmdd.xlsx`，从**最后一个整月都有的月份的下个月**起；到上月底的整月 2～3 个月一个文件（每个 ≤ 90 天），本月 1 日 ~ 今天单独一个 | 财务 → 结算单 → 按订单查看 → 导出 → 时间范围 → 确认 → 导出历史记录 → 下载 | `{站点} 财务 yymmdd-yymmdd.xlsx` |
+| 联盟订单 | 上一个整月（`--month 2026-10` 可指定） | 联盟订单 → 导出订单 → 每个订单类型（达人订单 / 联盟服务商订单，从页面读）→ 订单创建时间 → Excel → 导出 → 导出记录 → 下载 | `{yy}.{月}月{订单类型} {站点}.xlsx` |
+
+例：MY 已有 `MY 财务 260801-260930`、`MY 财务 261001-261118`，12-17 运行 → 10 月整月已有、11 月只到 18 日 → 下载 `MY 财务 261101-261130`、`MY 财务 261201-261217`。目标文件已存在就跳过（`--force` 重下覆盖）；**不删、不改目录里已有的文件**。
+
+**配置**（`config.json`）：
+- `"exports"`：`orders_dir` / `finance_dir` / `affiliate_dir` 三个保存目录（必填）；`finance_from`：某站点目录里一个财务文件都没有时从哪天所在月起（不填 = 同订单起点）；`wait_min`：等平台生成文件最多几分钟（默认 15）；`browser_download_dir`：紫鸟浏览器自己的下载目录（只有收不到下载事件时才用，见下）；三个 `*_date_format`：往页面日期框里打字的格式（按录屏：订单 `YYYY-MM-DD`、财务 `DD/MM/YYYY`、联盟 `YYYY/M/D HH:mm:ss`）。
+- 每个店铺：`orders_from`（可选）；`affiliate_url`（联盟订单页地址，含 `shop_id`，不填就跳过联盟订单）；`order_url` / `finance_url`（可选，默认用评价页地址的域名 + `/order?shop_region=…` / `/finance/bills?shop_region=…&tab=overview`）；`export`（`true` / `false`，不写就跟 `enabled` 一样——只想下载、不采评价的店铺写 `"enabled": false, "export": true`）。
+
+**命令**（也可双击 `export.bat`，参数相同）：
+
+| 命令 | 作用 |
+|---|---|
+| `node export.mjs --plan` | 只列出每个站点要下哪些文件（按本机日期算），不打开紫鸟。**先跑这个核对** |
+| `node export.mjs --site MY` | 只跑 MY（订单、财务、联盟都下） |
+| `node export.mjs --site MY,PH --only finance` | 只下财务表（`--only` 可写 `orders,finance,affiliate` 任意组合） |
+| `node export.mjs --from 2026-03-01 --to 2026-11-30` | 订单表指定日期段 |
+| `node export.mjs --finance-from 2026-06-01` | 财务表不看目录里已有文件，从 6 月起重下 |
+| `node export.mjs --month 2026-10` | 联盟订单下 10 月 |
+| `node export.mjs --keep-open` / `--reopen` / `--force` | 同评价采集；`--force` 覆盖已存在的文件 |
+
+**注意**：
+- 不要和夜里的评价采集同时跑（两边都要用紫鸟的自动化模式）。
+- 日志 `logs\export-时间.log`；某一步失败会存截图和弹层 HTML（`logs\export-站点-类型-时间.png/.html`），把它们发给开发即可对照修改。
+- 遇到滑动验证、跳登录页：该文件记失败，接着下一个；脚本不处理验证。
+- ⚠️ 未在真实店铺上跑过：页面元素按 12-17 马来站录屏（中文界面）写，其他站点（尤其 PH 本土店 `seller-ph.tiktok.com`、US、MX）界面可能不同；紫鸟浏览器里点「下载」能不能被脚本接住（下载事件）也要首次试跑确认，接不住时在 `exports.browser_download_dir` 填紫鸟的下载目录。
+
 ## 出错时
 
 - 日志：`logs\run-时间.log`；失败会发飞书（填了 `feishu_webhook`）。
@@ -93,5 +127,5 @@
 
 ## 开发
 
-`npm test`：用模拟评价页验证（需 Chromium，`CHROME_PATH` 指定）。插件更新后把 `webscraper-rebuilt/tiktok_core.js`、`tiktok_capture_hook.js` 重新复制到 `vendor/`。
+`npm test`：用模拟评价页验证（需 Chromium，`CHROME_PATH` 指定）；`node --test test/exportPlan.test.mjs` 只测手动下载的日期计算（不需要浏览器）。插件更新后把 `webscraper-rebuilt/tiktok_core.js`、`tiktok_capture_hook.js` 重新复制到 `vendor/`。
 ⚠️ 紫鸟 WebDriver 接口形态取自第三方 SDK `yuehua-ziniao-webdriver` 0.1.24 源码，未对照官方文档；真实店铺的评价接口字段、签名、时区以首次试跑为准。
