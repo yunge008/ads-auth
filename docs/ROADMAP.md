@@ -22,7 +22,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | G3 | AI 数据库只读通道 v2（`rpc/ai_db_query`，口令头 + ai_reader + 只读事务） | — | ✅ 已执行并实测可用；单条查询上限 3 秒（anon 平台默认，函数内无法放宽）。Lovable 扫描报「ai_db_query 拼 SQL」Critical 属设计如此，已建议忽略 |
 | G4 | 定时任务密钥 `gmv_max_cron_secret` 明文写在历史 migration `20260605144834`（Lovable Critical） | 🔧 SQL | ✅ 2026-11-24 已轮换（64 位随机）；读取方均运行时取 vault，无需部署。✅ 当晚 23:00 飞书同步、23:30 归因快照（6/7/8 月）均正常；✅ 11-25 19:00 自动授权正常（成功 3、失败 0、无鉴权错误）。历史 migration 不改，扫描可能仍报，可标已处理 |
 | G6 | 财务/订单每日入库 | — | ✅ 全部已部署/执行/发布；空间监控已生效（3.45GB / 上限 7.6GB = 45%） |
-| G57 | 未发货临期预警（1217.673；1217.674 每分钟 1 家店，负责人 12-17 定 7 店 PH/TH/VN/MY/JP/SG/PH2；同时修刻字询问查单 150 上限可能漏单），负责人 12-17：两轮，8 点 X=30、12 点复查同批 < 26 小时，按关单时间从近到远；不走 Lovable）：Cloudflare Worker `engrave-ask` 新加坡 08:05 / 12:05，写飞书刻字表新 sheet「未发货临期预警」，B1/B2 改小时数 | 🔧 部署 Worker | 🙋 待负责人点头部署；现只覆盖 PH（令牌只有 PH），其他店要加进 engrave_ask_settings.shop_ids |
+| G57 | 未发货临期预警（1217.673；1217.674 每分钟 1 家店，负责人 12-17 定 7 店 PH/TH/VN/MY/JP/SG/PH2；同时修刻字询问查单 150 上限可能漏单），负责人 12-17：两轮，8 点 X=30、12 点复查同批 < 26 小时，按关单时间从近到远；不走 Lovable）：Cloudflare Worker `engrave-ask` 新加坡 08:05 / 12:05，写飞书刻字表新 sheet「未发货临期预警」，B1/B2 改小时数 | ✅ 12-17 16:09 UTC 已部署 | ⚠️ 待核 12-18 新加坡 08:05 首轮（7 店）；现只覆盖 PH（令牌只有 PH），其他店要加进 engrave_ask_settings.shop_ids |
 | G7 | 部署 `bc-list-advertisers`（设置→授权 账户名显示成 ID 的修复，1125.282） | 🔧 Lovable | ⚠️ 待部署；部署后刷新设置页核对账户名 |
 | G5 | 导出防公式注入：素材成效已修（Lovable 1124.257）；「TikTok授权结果」CSV 与其他 Excel 导出待 Lovable 修/检查 | Lovable 免费修 | 进行中 |
 | G8 | 评论查看：跑 `20261127260000_review_list_spec.sql`（SKU 列改卖家 SKU）+ 重新部署 `reviews`（1127.355）| 🔧 SQL + Lovable | 至 20261127250000 ✅ |
