@@ -114,9 +114,10 @@ export function coverage(site, dirs) {
       if (!by.has(m[3])) by.set(m[3], []);
       by.get(m[3]).push(month);
     }
-    rows.push(["联盟", by.size
-      ? [...by].map(([type, months]) => { const r = monthRuns(months); return `${c.dim(type)} ${c.white(r.text)}${r.gaps.length ? c.yellow(`（缺 ${r.gaps.map(ym).join("、")}）`) : ""}`; }).join(c.dim("  ·  "))
-      : c.dim("没有文件")]);
+    // 每个订单类型一行（类型多时一行放不下会折行，1217.652）
+    if (!by.size) rows.push(["联盟", c.dim("没有文件")]);
+    const tw = Math.max(0, ...[...by.keys()].map(dw));
+    [...by].forEach(([type, months], i) => { const r = monthRuns(months); rows.push([i ? "" : "联盟", `${c.dim(pad(type, tw))}  ${c.white(r.text)}${r.gaps.length ? c.yellow(`（缺 ${r.gaps.map(ym).join("、")}）`) : ""}`]); });
   }
   return rows;
 }

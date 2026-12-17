@@ -16,8 +16,8 @@ import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
 import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
-import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence } from "./lib/exportUi.js";
-import { c, table, status, coverage, makeOut } from "./lib/exportView.js";
+import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, exportFinanceBatch } from "./lib/exportUi.js";
+import { c, pad, table, status, coverage, makeOut } from "./lib/exportView.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -46,6 +46,12 @@ const dirs = { orders: ex.orders_dir, finance: ex.finance_dir, affiliate: ex.aff
 for (const k of only) if (!dirs[k]) { console.error(`config.json 的 "exports" 里没填 ${k}_dir（${k === "orders" ? "订单" : k === "finance" ? "财务" : "联盟订单"}表存放目录）`); process.exit(2); }
 const waitMs = Math.max(1, Number(ex.wait_min || 15)) * 60_000;
 const fallbackDir = ex.browser_download_dir || null;
+// 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
+const parallel = Math.max(1, Math.floor(Number(opt("--parallel") ?? ex.parallel ?? 5)) || 1);
+const staggerMs = Math.max(0, Number(ex.parallel_stagger_sec ?? 15)) * 1000;
+const winSize = Array.isArray(ex.window_size) && ex.window_size.length === 2 ? ex.window_size.map(Number) : [1400, 900];
+// 滑动验证：等人来拖，最多几分钟（负责人 12-17：不报错，最多等 30 分钟）
+const captchaMin = Math.max(1, Number(ex.captcha_wait_min ?? 30));
 
 // ── 店铺（顺序 = config.stores 的顺序）。不带 --site：店铺写了 "export": true/false 就按它，没写就跟评价采集的 "enabled" 一样；带 --site 只跑点名的
 const sitesArg = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -150,7 +156,12 @@ async function run() {
   const all = []; // 所有任务（汇总用）
   const siteFail = []; // 整个站点没跑成：{ site, msg }
   const deletions = []; // { site, file, ok, msg }
-  out.line(c.dim(`开始 ${new Date().toLocaleString()} · 站点 ${stores.map((s) => String(s.site).toUpperCase()).join("、")} · 类型 ${only.map((k) => names[k]).join("、")} · 每个文件最多等 ${waitMs / 60000} 分钟`));
+  const siteOf = new WeakMap(); // 页面 → 站点（滑动验证提醒用）
+  setHumanGate({
+    waitMs: captchaMin * 60_000,
+    onStart: (pg, mins) => { process.stdout.write("\x07"); out.warn(`${siteOf.get(pg) ?? ""} 遇到滑动验证：请到紫鸟里该站点的窗口手动拖完${mins ? `（已等 ${mins} 分钟）` : ""}，最多等 ${captchaMin} 分钟，过了会自动继续`, "  "); },
+  });
+  out.line(c.dim(`开始 ${new Date().toLocaleString()} · 站点 ${stores.map((s) => String(s.site).toUpperCase()).join("、")} · 类型 ${only.map((k) => names[k]).join("、")} · 每个文件最多等 ${waitMs / 60000} 分钟 · 同一紫鸟店铺最多 ${parallel} 个站点并行 · 滑动验证最多等 ${captchaMin} 分钟`));
   try {
     closedNormal = cfg.ziniao.close_normal !== false ? await zn.closeNormal(zlog) : false;
     await zn.start(zlog);
@@ -160,18 +171,41 @@ async function run() {
     for (const g of groups) {
       const zs = zStores.find((x) => x.browserName === g.name);
       if (!zs) { for (const st of g.stores) siteFail.push({ site: String(st.site).toUpperCase(), msg: `紫鸟里找不到店铺「${g.name}」（node crawl.mjs --list-stores 看准确名称）` }); out.line(c.red(`  紫鸟里找不到店铺「${g.name}」`)); continue; }
-      let browser = null, page = null;
-      // 紫鸟打开店铺后会自己开关标签页（启动页、IP 检测页），刚新开的标签可能马上被关（12-17 MY 实测）。
-      // 取标签和评价采集同一套：①直接新开 ②等紫鸟标签稳定 8 秒再新开 ③借用紫鸟自己的标签；浏览器断开才重开店铺
-      let context = null;
-      const connect = async () => {
-        if (browser) await browser.close().catch(() => {});
-        const port = await zn.open(zs);
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
-        context = browser.contexts()[0] ?? (await browser.newContext());
-        page = null;
+      const n = Math.min(parallel, g.stores.length);
+      // ── 连接（几个站点共用；浏览器断开时只重连一次，其他站点等它）
+      let browser = null, context = null, gen = 0, connecting = null;
+      const connect = () => (connecting ??= (async () => {
+        try {
+          if (browser) await browser.close().catch(() => {});
+          const port = await zn.open(zs);
+          browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
+          context = browser.contexts()[0] ?? (await browser.newContext());
+          gen++;
+          // 紫鸟打开店铺后会自己开关标签（启动页、IP 检测页），等它稳定再开我们的窗口
+          await settle(context, { log: zlog }).catch(() => {});
+        } finally { connecting = null; }
+      })());
+      // ── 取页面：并行时每个站点一个独立窗口（同一窗口里的后台页签会被浏览器暂停渲染，点击会卡住），错开摆放
+      // 新窗口开不出来 / 被紫鸟关掉时，退回和评价采集同一套取标签办法（①新开 ②等 8 秒再新开 ③借紫鸟自己的标签）
+      let winLock = Promise.resolve(), warnedTab = false;
+      const targetIdOf = async (p) => { const s = await context.newCDPSession(p); try { return (await s.send("Target.getTargetInfo")).targetInfo.targetId; } finally { await s.detach().catch(() => {}); } };
+      const newWindow = async (slot) => {
+        const cdp = await browser.newBrowserCDPSession();
+        try {
+          const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
+          let pg = null;
+          for (let k = 0; k < 30 && !pg; k++) {
+            for (const p of context.pages()) if (!p.isClosed() && (await targetIdOf(p).catch(() => null)) === targetId) { pg = p; break; }
+            if (!pg) await new Promise((r) => setTimeout(r, 500));
+          }
+          if (!pg) throw new Error("新窗口开了但连不上");
+          const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId });
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => {});
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 20 + slot * 60, top: 10 + slot * 40, width: winSize[0], height: winSize[1] } }).catch(() => {});
+          return pg;
+        } finally { await cdp.detach().catch(() => {}); }
       };
-      const pickPage = async (note) => {
+      const pickTab = async (note) => {
         for (let i = 1; i <= 3; i++) {
           if (i >= 2) await settle(context, { log: note });
           let pg;
@@ -189,18 +223,26 @@ async function run() {
         }
         throw new Error("店铺窗口里取不到可用的标签页（新开的标签都被紫鸟关掉）");
       };
-      const ensurePage = async (note) => {
-        if (page && !page.isClosed() && browser?.isConnected()) return false;
-        if (!browser?.isConnected()) { note("店铺窗口断开了，重新打开店铺"); await connect(); }
-        page = await pickPage(note);
-        return true;
+      const getPage = async (slot, note) => {
+        const prev = winLock; let done; winLock = new Promise((r) => (done = r));
+        await prev;
+        try {
+          if (n > 1) {
+            for (let i = 1; i <= 2; i++) {
+              const pg = await newWindow(slot).catch((e) => { note(`开新窗口失败：${String(e.message).split("\n")[0]}`); return null; });
+              if (pg) { await new Promise((r) => setTimeout(r, 3000)); if (!pg.isClosed()) return pg; note(`新窗口被紫鸟关掉了（第 ${i} 次）`); }
+              await settle(context, { log: note }).catch(() => {});
+            }
+            if (!warnedTab) { warnedTab = true; out.warn("开不了独立窗口，改用同一窗口的页签并行：后台页签可能卡住，卡住的文件会报超时，可用 --parallel 1 重跑", "  "); }
+          }
+          return await pickTab(note);
+        } finally { done(); }
       };
       try {
-        zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}）`);
+        zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${n > 1 ? `，${n} 个站点并行，每个站点一个窗口` : ""}）`);
         await zn.close(zs);
         await new Promise((r) => setTimeout(r, 5000));
         await connect();
-        page = await pickPage(zlog);
       } catch (e) {
         for (const st of g.stores) siteFail.push({ site: String(st.site).toUpperCase(), msg: `打开紫鸟店铺「${g.name}」失败：${e.message}` });
         out.line(c.red(`  打开紫鸟店铺「${g.name}」失败：${e.message}`));
@@ -208,66 +250,138 @@ async function run() {
         if (browser) await browser.close().catch(() => {});
         continue;
       }
-      for (const [si, st] of g.stores.entries()) {
+
+      // 财务多段一起申请、一起等；下好的段 done=true，没成的留给后面单独再做一次
+      const financeBatch = async (w, fin) => {
+        const fileOf = (t) => c.bold(c.white(t.file));
+        out.line(`    ${w.tag} 财务 ${fin.length} 段一起申请：${fin.map((t) => fileOf(t)).join("、")}`);
+        const t0 = Date.now();
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const left = fin.filter((t) => !t.done);
+          if (!left.length) break;
+          try {
+            await w.ensure();
+            await financeReady(w.page, { url: w.u.finance, log: w.note });
+            await exportFinanceBatch(w.page, {
+              ranges: left.map((t) => ({ from: t.from, to: t.to, target: t.target, t })), waitMs, fallbackDir, log: w.note,
+              onEvent: (r, kind, info) => {
+                const t = r.t;
+                if (kind === "submitted") out.line(`    ${w.tag} ${c.dim("已申请")} ${t.file} ${c.dim(`→ 记录里的 ${info}`)}`);
+                else if (kind === "saved") {
+                  t.state = "ok"; t.done = true; t.secs = Math.round((Date.now() - t0) / 1000);
+                  if (info.file !== t.target) t.file = path.basename(info.file);
+                  t.msg = `${t.secs} 秒（一起申请）${info.via && info.via !== "下载事件" ? ` · 经${info.via}` : ""}`;
+                  out.line(`    ${w.tag} ${status.ok()}  ${c.green(t.file)}  ${c.dim(t.msg)}`);
+                } else out.warn(`${w.site} ${t.file} 一起申请没成：${info}（稍后单独再做一次）`);
+              },
+            });
+            break;
+          } catch (e) {
+            if (attempt === 1 && (isPageClosed(e) || (await humanGate(w.page, w.note).catch(() => false)))) { out.warn(`${w.site} 财务一起申请中断，重来一次（${String(e.message).split("\n")[0]}）`); continue; }
+            out.warn(`${w.site} 财务一起申请出错：${String(e.message).split("\n")[0]}，没下好的段单独再做`);
+            break;
+          }
+        }
+      };
+
+      // ── 每个站点一个 worker：w.page 是它自己的窗口
+      const workers = g.stores.map((st, slot) => {
         const site = String(st.site).toUpperCase();
-        const note = (m) => out.note(m);
-        if (si > 0) { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; const ms = Math.round((a + Math.random() * Math.max(0, b - a)) * 1000); out.note(`${site}：等 ${sec(ms)}再开始（放慢节奏）`, "  "); await new Promise((r) => setTimeout(r, ms)); }
-        const u = urls(st);
-        let today, jobs;
+        const w = { st, site, slot, u: urls(st), page: null, gen: -1, tag: c.cyan(pad(site, 4)) };
+        w.note = (m) => out.note(`${site} ${m}`);
+        w.ensure = async () => {
+          if (w.page && !w.page.isClosed() && browser?.isConnected() && w.gen === gen) return false;
+          if (!browser?.isConnected()) { w.note("店铺窗口断开了，重新打开店铺"); await connect(); }
+          w.page = await getPage(slot % 8, w.note); w.gen = gen; siteOf.set(w.page, site);
+          return true;
+        };
+        return w;
+      });
+      const pool = async (items, k, fn) => { let i = 0; await Promise.all(Array.from({ length: Math.min(k, items.length) }, async () => { while (i < items.length) { const j = i++; await fn(items[j], j); } })); };
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      // ① 准备：各站点打开订单页、按店铺时区算今天、列计划（并行时错开 parallel_stagger_sec 秒启动）
+      await pool(workers, n, async (w, j) => {
+        if (j > 0) {
+          if (n > 1) await pause(staggerMs * Math.min(j, n - 1));
+          else { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; const ms = Math.round((a + Math.random() * Math.max(0, b - a)) * 1000); w.note(`等 ${sec(ms)}再开始（放慢节奏）`); await pause(ms); }
+        }
         try {
-          await ensurePage(note);
-          await page.goto(u.orders, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
-          today = await pageDay(page, 0).catch(() => localDay());
-          jobs = plan(st, today);
-        } catch (e) { siteFail.push({ site, msg: e.message }); out.head(site); out.line(c.red(`    ${e.message}`)); continue; }
-        let tasks = toTasks(st, jobs, defaultTypes());
-        printSite(st, g.name, today, jobs, tasks);
-        all.push(...tasks);
-        out.sub("进度");
+          await w.ensure();
+          await w.page.goto(w.u.orders, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+          await humanGate(w.page, w.note);
+          w.today = await pageDay(w.page, 0).catch(() => localDay());
+          w.jobs = plan(w.st, w.today);
+          w.tasks = toTasks(w.st, w.jobs, defaultTypes());
+          all.push(...w.tasks);
+        } catch (e) { w.err = e.message; siteFail.push({ site: w.site, msg: e.message }); }
+      });
+      for (const w of workers) {
+        if (w.err) { out.head(w.site); out.line(c.red(`    ${w.err}`)); continue; }
+        printSite(w.st, g.name, w.today, w.jobs, w.tasks);
+      }
+      const ready = workers.filter((w) => !w.err);
+      out.blank();
+      out.sub(`进度${n > 1 ? `（${ready.map((w) => w.site).join("、")} 并行，每个站点一个窗口：别最小化、别用其他窗口整个盖住它们）` : ""}`);
+
+      // ② 下载：每个站点内部按顺序（订单 → 财务 → 联盟），站点之间并行
+      await pool(ready, n, async (w, j) => {
+        if (j > 0 && j < n) await pause(5000 * j); // 并行时错开几秒再开始点
+        else if (j >= n && n === 1) { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; await pause(Math.round((a + Math.random() * Math.max(0, b - a)) * 1000)); }
+        const { tasks, u, note } = w;
         let financeOpened = false, typesChecked = !!(Array.isArray(ex.affiliate_types) && ex.affiliate_types.length);
         for (let i = 0; i < tasks.length; i++) {
           const t = tasks[i];
-          const head = `${c.dim(`[${i + 1}/${tasks.length}]`)} ${names[t.kind]}  ${fileText({ ...t, state: t.state === "todo" ? "run" : t.state })}`;
-          if (t.state === "exists") { out.line(`    ${head}  ${status.exists()}${c.dim("，跳过")}`); continue; }
-          if (t.state === "fail") { out.line(`    ${head}  ${status.fail()}  ${c.red(t.msg)}`); continue; }
+          if (t.done) continue; // 财务一起申请时已经下好
+          const head = `    ${w.tag} ${c.dim(`[${i + 1}/${tasks.length}]`)} ${names[t.kind]}  ${fileText({ ...t, state: t.state === "todo" ? "run" : t.state })}`;
+          if (t.state === "exists") { out.line(`${head}  ${status.exists()}${c.dim("，跳过")}`); continue; }
+          if (t.state === "fail") { out.line(`${head}  ${status.fail()}  ${c.red(t.msg)}`); continue; }
           // 联盟：第一次进联盟页时读页面上的订单类型，和计划对一遍
           if (t.kind === "affiliate" && !typesChecked) {
             typesChecked = true;
-            await ensurePage(note).catch(() => {});
-            const got = await affiliateTypes(page, { url: u.affiliate, log: note }).catch((e) => { note(`读订单类型失败：${e.message}`); return []; });
+            await w.ensure().catch(() => {});
+            const got = await affiliateTypes(w.page, { url: u.affiliate, log: note }).catch((e) => { note(`读订单类型失败：${e.message}`); return []; });
             if (got.length) {
               const planned = tasks.filter((x) => x.kind === "affiliate").map((x) => x.type);
               const extra = got.filter((x) => !planned.includes(x)), missing = planned.filter((x) => !got.includes(x));
               for (const x of tasks.filter((x) => x.kind === "affiliate" && missing.includes(x.type))) { x.state = "skip"; x.msg = "页面上没有这种订单类型"; }
               if (extra.length) {
                 const tpl = tasks.find((x) => x.kind === "affiliate");
-                const add = toTasks(st, [{ kind: "affiliate", from: tpl.from, to: tpl.to, month: tpl.month }], extra);
+                const add = toTasks(w.st, [{ kind: "affiliate", from: tpl.from, to: tpl.to, month: tpl.month }], extra);
                 tasks.push(...add); all.push(...add);
               }
-              if (extra.length || missing.length) out.warn(`页面上的订单类型是 ${got.join("、")}${extra.length ? `，加下 ${extra.join("、")}` : ""}${missing.length ? `，没有 ${missing.join("、")}` : ""}`);
-              if (t.state === "skip") { out.line(`    ${head}  ${status.skip()}  ${c.dim(t.msg)}`); continue; }
+              if (extra.length || missing.length) out.warn(`${w.site} 页面上的订单类型是 ${got.join("、")}${extra.length ? `，加下 ${extra.join("、")}` : ""}${missing.length ? `，没有 ${missing.join("、")}` : ""}`);
+              if (t.state === "skip") { out.line(`${head}  ${status.skip()}  ${c.dim(t.msg)}`); continue; }
             }
           }
-          out.line(`    ${head}`);
+          // 财务有 2 段以上要下：一起申请、一起等（负责人 12-17）；一起申请没成的段落下面再单独做一次
+          if (t.kind === "finance" && !t.batched) {
+            const fin = tasks.filter((x) => x.kind === "finance" && x.state === "todo");
+            fin.forEach((x) => (x.batched = true));
+            if (fin.length > 1) { await financeBatch(w, fin); financeOpened = false; if (t.done) continue; }
+          }
+          out.line(head);
           t.state = "run";
           const t0 = Date.now();
-          const fn = () => t.kind === "orders" ? exportOrders(page, { url: u.orders, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
-            : t.kind === "finance" ? exportFinance(page, { from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
-              : exportAffiliate(page, { url: u.affiliate, type: t.type, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note });
+          const fn = () => t.kind === "orders" ? exportOrders(w.page, { url: u.orders, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
+            : t.kind === "finance" ? exportFinance(w.page, { from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
+              : exportAffiliate(w.page, { url: u.affiliate, type: t.type, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note });
           try {
-            if (await ensurePage(note)) financeOpened = false;
+            if (await w.ensure()) financeOpened = false;
             if (t.kind === "finance" && !financeOpened) {
-              try { await financeReady(page, { url: u.finance, log: note }); financeOpened = true; }
+              try { await financeReady(w.page, { url: u.finance, log: note }); financeOpened = true; }
               catch (e) { throw new Error(`打开结算单页失败：${e.message}`); }
             }
             let r;
-            try { r = await fn(); }
-            catch (e1) {
-              if (!isPageClosed(e1)) throw e1;
-              out.warn("标签页被紫鸟关掉了，换个标签重做这个文件");
-              await ensurePage(note);
-              if (t.kind === "finance") await financeReady(page, { url: u.finance, log: note });
-              r = await fn();
+            for (let attempt = 1; ; attempt++) {
+              try { r = await fn(); break; }
+              catch (e1) {
+                if (attempt >= 3) throw e1;
+                if (isPageClosed(e1)) { out.warn(`${w.site} 标签页被紫鸟关掉了，换个窗口重做这个文件`); await w.ensure(); }
+                else if (await humanGate(w.page, note)) note("验证过了，这个文件从头再做一次"); // 有滑动验证：等人处理完重做；等超时会直接报错
+                else throw e1;
+                if (t.kind === "finance") await financeReady(w.page, { url: u.finance, log: note });
+              }
             }
             t.secs = Math.round((Date.now() - t0) / 1000);
             if (r.file) {
@@ -275,26 +389,28 @@ async function run() {
               if (r.file !== t.target) { t.file = path.basename(r.file); }
               t.msg = `${r.rows != null ? `${r.rows} 单 · ` : ""}${t.secs} 秒${r.via && r.via !== "下载事件" ? ` · 经${r.via}` : ""}`;
             } else { t.state = "skip"; t.msg = r.skipped; }
-            out.line(`      ${t.state === "ok" ? status.ok() : status.skip()}  ${c.dim(t.msg)}`);
+            out.line(`    ${w.tag} ${t.state === "ok" ? status.ok() : status.skip()}  ${t.state === "ok" ? c.green(t.file) : c.dim(t.file)}  ${c.dim(t.msg)}`);
           } catch (e) {
-            const pic = await evidence(page, logDir, `export-${site}-${t.kind}`);
+            const pic = await evidence(w.page, logDir, `export-${w.site}-${t.kind}`);
             t.state = "fail"; t.msg = String(e.message).split("\n")[0]; t.pic = pic;
             if (t.kind === "finance") financeOpened = false;
-            out.line(`      ${status.fail()}  ${c.red(t.msg)}`);
-            if (pic) out.line(c.dim(`              截图 ${pic}`));
+            out.line(`    ${w.tag} ${status.fail()}  ${c.red(t.file)}  ${c.red(t.msg)}`);
+            if (pic) out.line(c.dim(`         截图 ${pic}`));
           }
         }
         // 财务新文件全部成功（含已存在跳过）后，删除旧的未满月文件（负责人 12-17：重叠的旧文件直接删除）
-        if (jobs.superseded?.length) {
+        const sup = w.jobs.superseded || [];
+        if (sup.length) {
           const fin = tasks.filter((x) => x.kind === "finance");
           if (fin.every((x) => x.state === "ok" || x.state === "exists")) {
-            for (const n of jobs.superseded) {
-              try { fs.unlinkSync(path.join(dirs.finance, n)); deletions.push({ site, file: n, ok: true }); out.line(`    ${status.deleted()}  ${c.dim(n)}`); }
-              catch (e) { deletions.push({ site, file: n, ok: false, msg: e.message }); out.line(`    ${c.red("✗ 删除失败")}  ${n}  ${c.red(e.message)}`); }
+            for (const nm of sup) {
+              try { fs.unlinkSync(path.join(dirs.finance, nm)); deletions.push({ site: w.site, file: nm, ok: true }); out.line(`    ${w.tag} ${status.deleted()}  ${c.dim(nm)}`); }
+              catch (e) { deletions.push({ site: w.site, file: nm, ok: false, msg: e.message }); out.line(`    ${w.tag} ${c.red("✗ 删除失败")}  ${nm}  ${c.red(e.message)}`); }
             }
-          } else { for (const n of jobs.superseded) deletions.push({ site, file: n, ok: null }); out.line(c.dim(`    财务没有全部成功，旧文件先保留：${jobs.superseded.join("、")}`)); }
+          } else { for (const nm of sup) deletions.push({ site: w.site, file: nm, ok: null }); out.line(c.dim(`    ${w.site} 财务没有全部成功，旧文件先保留：${sup.join("、")}`)); }
         }
-      }
+        out.line(`    ${w.tag} ${c.bold("本站点完成")}`);
+      });
       if (!flag("--keep-open")) await zn.close(zs);
       if (browser) await browser.close().catch(() => {});
     }
@@ -329,7 +445,7 @@ function summary(all, siteFail, deletions) {
     }
     const sites = [...new Set([...failed.map((t) => t.site), ...siteFail.map((f) => f.site).filter((s) => s !== "-")])];
     const kinds = siteFail.length ? only : [...new Set(failed.map((t) => t.kind))];
-    const extra = [oFrom && `--from ${oFrom}`, oTo && `--to ${oTo}`, month && `--month ${month}`, fFrom && `--finance-from ${fFrom}`].filter(Boolean).join(" ");
+    const extra = [opt("--parallel") && `--parallel ${opt("--parallel")}`, oFrom && `--from ${oFrom}`, oTo && `--to ${oTo}`, month && `--month ${month}`, fFrom && `--finance-from ${fFrom}`].filter(Boolean).join(" ");
     out.blank();
     out.sub("补跑命令（已下好的文件会自动跳过）");
     out.line(`    ${c.bold(c.yellow(`node export.mjs --site ${sites.join(",") || stores.map((s) => s.site).join(",")}${kinds.length < KINDS.length ? ` --only ${kinds.join(",")}` : ""}${extra ? ` ${extra}` : ""}`))}`);
