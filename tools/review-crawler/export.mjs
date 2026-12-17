@@ -47,7 +47,6 @@ for (const k of only) if (!dirs[k]) { console.error(`config.json 的 "exports" �
 const waitMs = Math.max(1, Number(ex.wait_min || 15)) * 60_000;
 const fallbackDir = ex.browser_download_dir || null;
 // 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
-const parallel = Math.max(1, Math.floor(Number(opt("--parallel") ?? ex.parallel ?? 5)) || 1);
 const staggerMs = Math.max(0, Number(ex.parallel_stagger_sec ?? 15)) * 1000;
 const winSize = Array.isArray(ex.window_size) && ex.window_size.length === 2 ? ex.window_size.map(Number) : [1400, 900];
 // 滑动验证：等人来拖，最多几分钟（负责人 12-17：不报错，最多等 30 分钟）
@@ -56,6 +55,8 @@ const captchaMin = Math.max(1, Number(ex.captcha_wait_min ?? 30));
 // ── 店铺（顺序 = config.stores 的顺序）。不带 --site：店铺写了 "export": true/false 就按它，没写就跟评价采集的 "enabled" 一样；带 --site 只跑点名的
 const sitesArg = (opt("--site") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 const stores = (cfg.stores || []).filter((s) => (sitesArg.length ? sitesArg.includes(String(s.site).toUpperCase()) : (s.export ?? s.enabled !== false) !== false));
+// 最多几个站点同时跑（所有紫鸟店铺合计；0 或不填 = 全部站点一起跑，负责人 12-17）
+const parallel = (() => { const v = Math.floor(Number(opt("--parallel") ?? ex.parallel ?? 0)) || 0; return v > 0 ? v : Math.max(1, stores.length); })();
 if (!stores.length) { console.error(sitesArg.length ? `config.stores 里没有站点 ${sitesArg.join("、")}` : "config.stores 里没有要下载的店铺"); process.exit(2); }
 const region = (st) => { try { const r = new URL(st.url).searchParams.get("shop_region"); if (r) return r; } catch { /* 无 */ } return String(st.site).toUpperCase().replace(/[-\d].*$/, "").replace(/L$/, ""); };
 const origin = (st) => { try { return new URL(st.url).origin; } catch { return "https://seller.tiktokshopglobalselling.com"; } };
@@ -161,42 +162,52 @@ async function run() {
     waitMs: captchaMin * 60_000,
     onStart: (pg, mins) => { process.stdout.write("\x07"); out.warn(`${siteOf.get(pg) ?? ""} 遇到滑动验证：请到紫鸟里该站点的窗口手动拖完${mins ? `（已等 ${mins} 分钟）` : ""}，最多等 ${captchaMin} 分钟，过了会自动继续`, "  "); },
   });
-  out.line(c.dim(`开始 ${new Date().toLocaleString()} · 站点 ${stores.map((s) => String(s.site).toUpperCase()).join("、")} · 类型 ${only.map((k) => names[k]).join("、")} · 每个文件最多等 ${waitMs / 60000} 分钟 · 同一紫鸟店铺最多 ${parallel} 个站点并行 · 滑动验证最多等 ${captchaMin} 分钟`));
+  out.line(c.dim(`开始 ${new Date().toLocaleString()} · 站点 ${stores.map((s) => String(s.site).toUpperCase()).join("、")} · 类型 ${only.map((k) => names[k]).join("、")} · 每个文件最多等 ${waitMs / 60000} 分钟 · 最多 ${parallel} 个站点同时跑（所有店铺合计） · 滑动验证最多等 ${captchaMin} 分钟`));
   try {
     closedNormal = cfg.ziniao.close_normal !== false ? await zn.closeNormal(zlog) : false;
     await zn.start(zlog);
     const zStores = await zn.list();
     const groups = [];
     for (const st of stores) { const g = groups.find((x) => x.name === st.ziniao_store); if (g) g.stores.push(st); else groups.push({ name: st.ziniao_store, stores: [st] }); }
-    for (const g of groups) {
-      const zs = zStores.find((x) => x.browserName === g.name);
-      if (!zs) { for (const st of g.stores) siteFail.push({ site: String(st.site).toUpperCase(), msg: `紫鸟里找不到店铺「${g.name}」（node crawl.mjs --list-stores 看准确名称）` }); out.line(c.red(`  紫鸟里找不到店铺「${g.name}」`)); continue; }
-      const n = Math.min(parallel, g.stores.length);
-      // ── 连接（几个站点共用；浏览器断开时只重连一次，其他站点等它）
-      let browser = null, context = null, gen = 0, connecting = null;
-      const connect = () => (connecting ??= (async () => {
+    const n = parallel;
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    const pool = async (items, k, fn) => { let i = 0; await Promise.all(Array.from({ length: Math.min(k, items.length) }, async () => { while (i < items.length) { const j = i++; await fn(items[j], j); } })); };
+    // 紫鸟 WebDriver 的打开 / 关闭店铺排队做，避免几个店铺同时开关互相干扰
+    let zLock = Promise.resolve();
+    const zSerial = (fn) => { const p = zLock.then(fn, fn); zLock = p.catch(() => {}); return p; };
+
+    // ── 每个紫鸟店铺一个连接（负责人 12-17：PH TH VN MY SG 在同一个紫鸟店铺里一起跑，其他店铺各开自己的紫鸟店铺同时跑）
+    // 第一个要用它的站点开始时才打开；店铺里所有站点做完就关
+    const makeGroup = (g, zs) => {
+      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, left: 0, closed: false };
+      const multi = n > 1 && g.stores.length > 1;
+      G.connect = () => (G.connecting ??= (async () => {
         try {
-          if (browser) await browser.close().catch(() => {});
-          const port = await zn.open(zs);
-          browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
-          context = browser.contexts()[0] ?? (await browser.newContext());
-          gen++;
+          if (G.failed) throw G.failed;
+          if (G.browser) await G.browser.close().catch(() => {});
+          if (!G.opened) { zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${multi ? `，店铺里每个站点一个窗口` : ""}）`); await zSerial(() => zn.close(zs)); await pause(5000); }
+          const port = await zSerial(() => zn.open(zs));
+          G.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
+          G.context = G.browser.contexts()[0] ?? (await G.browser.newContext());
+          G.gen++;
           // 紫鸟打开店铺后会自己开关标签（启动页、IP 检测页），等它稳定再开我们的窗口
-          await settle(context, { log: zlog }).catch(() => {});
-        } finally { connecting = null; }
+          await settle(G.context, { log: zlog }).catch(() => {});
+        } catch (e) {
+          if (!G.opened) G.failed = new Error(`打开紫鸟店铺「${g.name}」失败：${String(e.message).split("\n")[0]}`);
+          throw G.failed || e;
+        } finally { G.opened = true; G.connecting = null; }
       })());
-      // ── 取页面：并行时每个站点一个独立窗口（同一窗口里的后台页签会被浏览器暂停渲染，点击会卡住），错开摆放
+      // ── 取页面：店铺里有几个站点并行时，每个站点一个独立窗口（同一窗口里的后台页签会被浏览器暂停渲染，点击会卡住），错开摆放
       // 新窗口开不出来 / 被紫鸟关掉时，退回和评价采集同一套取标签办法（①新开 ②等 8 秒再新开 ③借紫鸟自己的标签）
-      let winLock = Promise.resolve(), warnedTab = false;
-      const targetIdOf = async (p) => { const s = await context.newCDPSession(p); try { return (await s.send("Target.getTargetInfo")).targetInfo.targetId; } finally { await s.detach().catch(() => {}); } };
+      const targetIdOf = async (p) => { const s = await G.context.newCDPSession(p); try { return (await s.send("Target.getTargetInfo")).targetInfo.targetId; } finally { await s.detach().catch(() => {}); } };
       const newWindow = async (slot) => {
-        const cdp = await browser.newBrowserCDPSession();
+        const cdp = await G.browser.newBrowserCDPSession();
         try {
           const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
           let pg = null;
           for (let k = 0; k < 30 && !pg; k++) {
-            for (const p of context.pages()) if (!p.isClosed() && (await targetIdOf(p).catch(() => null)) === targetId) { pg = p; break; }
-            if (!pg) await new Promise((r) => setTimeout(r, 500));
+            for (const p of G.context.pages()) if (!p.isClosed() && (await targetIdOf(p).catch(() => null)) === targetId) { pg = p; break; }
+            if (!pg) await pause(500);
           }
           if (!pg) throw new Error("新窗口开了但连不上");
           const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId });
@@ -207,49 +218,51 @@ async function run() {
       };
       const pickTab = async (note) => {
         for (let i = 1; i <= 3; i++) {
-          if (i >= 2) await settle(context, { log: note });
+          if (i >= 2) await settle(G.context, { log: note });
           let pg;
-          if (i < 3) pg = await context.newPage().catch(() => null);
+          if (i < 3) pg = await G.context.newPage().catch(() => null);
           else {
-            const open = context.pages().filter((p) => !p.isClosed());
-            pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage().catch(() => null);
+            const open = G.context.pages().filter((p) => !p.isClosed());
+            pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await G.context.newPage().catch(() => null);
             if (pg) note(`借用紫鸟自己的标签：${pg.url().split("?")[0] || "空白页"}`);
           }
           if (!pg) continue;
           await pg.bringToFront().catch(() => {});
-          await new Promise((r) => setTimeout(r, 3000));
+          await pause(3000);
           if (!pg.isClosed()) return pg;
           note(`新开的标签被紫鸟关掉了（第 ${i} 次），换一种方式再取`);
         }
         throw new Error("店铺窗口里取不到可用的标签页（新开的标签都被紫鸟关掉）");
       };
-      const getPage = async (slot, note) => {
-        const prev = winLock; let done; winLock = new Promise((r) => (done = r));
+      G.getPage = async (slot, note) => {
+        const prev = G.winLock; let done; G.winLock = new Promise((r) => (done = r));
         await prev;
         try {
-          if (n > 1) {
+          if (multi) {
             for (let i = 1; i <= 2; i++) {
               const pg = await newWindow(slot).catch((e) => { note(`开新窗口失败：${String(e.message).split("\n")[0]}`); return null; });
-              if (pg) { await new Promise((r) => setTimeout(r, 3000)); if (!pg.isClosed()) return pg; note(`新窗口被紫鸟关掉了（第 ${i} 次）`); }
-              await settle(context, { log: note }).catch(() => {});
+              if (pg) { await pause(3000); if (!pg.isClosed()) return pg; note(`新窗口被紫鸟关掉了（第 ${i} 次）`); }
+              await settle(G.context, { log: note }).catch(() => {});
             }
-            if (!warnedTab) { warnedTab = true; out.warn("开不了独立窗口，改用同一窗口的页签并行：后台页签可能卡住，卡住的文件会报超时，可用 --parallel 1 重跑", "  "); }
+            if (!G.warnedTab) { G.warnedTab = true; out.warn(`店铺「${g.name}」开不了独立窗口，改用同一窗口的页签并行：后台页签可能卡住，卡住的文件会报超时，可用 --parallel 1 重跑`, "  "); }
           }
           return await pickTab(note);
         } finally { done(); }
       };
-      try {
-        zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${n > 1 ? `，${n} 个站点并行，每个站点一个窗口` : ""}）`);
-        await zn.close(zs);
-        await new Promise((r) => setTimeout(r, 5000));
-        await connect();
-      } catch (e) {
-        for (const st of g.stores) siteFail.push({ site: String(st.site).toUpperCase(), msg: `打开紫鸟店铺「${g.name}」失败：${e.message}` });
-        out.line(c.red(`  打开紫鸟店铺「${g.name}」失败：${e.message}`));
-        if (!flag("--keep-open")) await zn.close(zs);
-        if (browser) await browser.close().catch(() => {});
-        continue;
-      }
+      G.close = async () => {
+        if (G.closed) return; G.closed = true;
+        if (G.opened && !flag("--keep-open")) await zSerial(() => zn.close(zs));
+        if (G.browser) await G.browser.close().catch(() => {});
+      };
+      return G;
+    };
+
+    const groupList = [];
+    for (const g of groups) {
+      const zs = zStores.find((x) => x.browserName === g.name);
+      if (!zs) { for (const st of g.stores) siteFail.push({ site: String(st.site).toUpperCase(), msg: `紫鸟里找不到店铺「${g.name}」（node crawl.mjs --list-stores 看准确名称）` }); out.line(c.red(`  紫鸟里找不到店铺「${g.name}」`)); continue; }
+      groupList.push(makeGroup(g, zs));
+    }
 
       // 财务多段一起申请、一起等；下好的段 done=true，没成的留给后面单独再做一次
       const financeBatch = async (w, fin) => {
@@ -317,48 +330,54 @@ async function run() {
         }
       };
 
-      // ── 每个站点一个 worker：w.page 是它自己的窗口
-      const workers = g.stores.map((st, slot) => {
-        const site = String(st.site).toUpperCase();
-        const w = { st, site, slot, u: urls(st), page: null, gen: -1, tag: c.cyan(pad(site, 4)) };
-        w.note = (m) => out.note(`${site} ${m}`);
-        w.ensure = async () => {
-          if (w.page && !w.page.isClosed() && browser?.isConnected() && w.gen === gen) return false;
-          if (!browser?.isConnected()) { w.note("店铺窗口断开了，重新打开店铺"); await connect(); }
-          w.page = await getPage(slot % 8, w.note); w.gen = gen; siteOf.set(w.page, site);
-          return true;
-        };
-        return w;
-      });
-      const pool = async (items, k, fn) => { let i = 0; await Promise.all(Array.from({ length: Math.min(k, items.length) }, async () => { while (i < items.length) { const j = i++; await fn(items[j], j); } })); };
-      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-      // ① 准备：各站点打开订单页、按店铺时区算今天、列计划（并行时错开 parallel_stagger_sec 秒启动）
-      await pool(workers, n, async (w, j) => {
-        if (j > 0) {
-          if (n > 1) await pause(staggerMs * Math.min(j, n - 1));
-          else { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; const ms = Math.round((a + Math.random() * Math.max(0, b - a)) * 1000); w.note(`等 ${sec(ms)}再开始（放慢节奏）`); await pause(ms); }
-        }
-        try {
-          await w.ensure();
-          await w.page.goto(w.u.orders, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
-          await humanGate(w.page, w.note);
-          w.today = await pageDay(w.page, 0).catch(() => localDay());
-          w.jobs = plan(w.st, w.today);
-          w.tasks = toTasks(w.st, w.jobs, defaultTypes());
-          all.push(...w.tasks);
-        } catch (e) { w.err = e.message; siteFail.push({ site: w.site, msg: e.message }); }
-      });
-      for (const w of workers) {
-        if (w.err) { out.head(w.site); out.line(c.red(`    ${w.err}`)); continue; }
-        printSite(w.st, g.name, w.today, w.jobs, w.tasks);
+    // ── 每个站点一个 worker；排队顺序在店铺之间轮流（每个店铺的第一个站点先开始），同时跑的站点总数 ≤ parallel（所有店铺合计）
+    const byGroup = groupList.map((G) => G.g.stores.map((st, k) => ({ G, st, k })));
+    const order = [];
+    for (let k = 0; byGroup.some((x) => x[k]); k++) for (const x of byGroup) if (x[k]) order.push(x[k]);
+    const workers = order.map(({ G, st }, slot) => {
+      const site = String(st.site).toUpperCase();
+      const w = { G, st, site, slot, u: urls(st), page: null, gen: -1, tag: c.cyan(pad(site, 4)) };
+      w.note = (m) => out.note(`${site} ${m}`);
+      w.ensure = async () => {
+        if (w.page && !w.page.isClosed() && G.browser?.isConnected() && w.gen === G.gen) return false;
+        if (!G.browser?.isConnected()) { if (G.opened) w.note("店铺窗口断开了，重新打开店铺"); await G.connect(); }
+        w.page = await G.getPage(slot % 8, w.note); w.gen = G.gen; siteOf.set(w.page, site);
+        return true;
+      };
+      return w;
+    });
+
+    // ① 准备：各站点打开订单页、按店铺时区算今天、列计划（并行时错开 parallel_stagger_sec 秒启动）
+    await pool(workers, n, async (w, j) => {
+      if (j > 0) {
+        if (n > 1) await pause(staggerMs * Math.min(j, n - 1));
+        else { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; const ms = Math.round((a + Math.random() * Math.max(0, b - a)) * 1000); w.note(`等 ${sec(ms)}再开始（放慢节奏）`); await pause(ms); }
       }
-      const ready = workers.filter((w) => !w.err);
-      out.blank();
-      out.sub(`进度${n > 1 ? `（${ready.map((w) => w.site).join("、")} 并行，每个站点一个窗口：别最小化、别用其他窗口整个盖住它们）` : ""}`);
+      try {
+        await w.ensure();
+        await w.page.goto(w.u.orders, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+        await humanGate(w.page, w.note);
+        w.today = await pageDay(w.page, 0).catch(() => localDay());
+        w.jobs = plan(w.st, w.today);
+        w.tasks = toTasks(w.st, w.jobs, defaultTypes());
+        all.push(...w.tasks);
+      } catch (e) { w.err = String(e.message).split("\n")[0]; siteFail.push({ site: w.site, msg: w.err }); }
+    });
+    // 计划表按 config 里的店铺顺序打印
+    for (const G of groupList) for (const st of G.g.stores) {
+      const w = workers.find((x) => x.st === st);
+      if (w.err) { out.head(w.site); out.line(c.red(`    ${w.err}`)); continue; }
+      printSite(w.st, G.g.name, w.today, w.jobs, w.tasks);
+    }
+    const ready = workers.filter((w) => !w.err);
+    for (const G of groupList) { G.left = ready.filter((w) => w.G === G).length; if (!G.left) await G.close(); }
+    out.blank();
+    out.sub(`进度${n > 1 && ready.length > 1 ? `（${ready.length} 个站点，最多 ${n} 个同时跑；同一紫鸟店铺的站点各开一个窗口，别最小化、别用其他窗口整个盖住它们）` : ""}`);
 
-      // ② 下载：每个站点内部按顺序（订单 → 财务 → 联盟），站点之间并行
-      await pool(ready, n, async (w, j) => {
+    // ② 下载：每个站点内部按顺序（订单 → 财务 → 联盟），站点之间并行（所有店铺合计最多 parallel 个）
+    await pool(ready, n, async (w, j) => {
+      try {
         if (j > 0 && j < n) await pause(5000 * j); // 并行时错开几秒再开始点
         else if (j >= n && n === 1) { const [a, b] = Array.isArray(ex.site_gap_sec) ? ex.site_gap_sec : [10, 30]; await pause(Math.round((a + Math.random() * Math.max(0, b - a)) * 1000)); }
         const { tasks, u, note } = w;
@@ -449,10 +468,9 @@ async function run() {
           } else { for (const nm of sup) deletions.push({ site: w.site, file: nm, ok: null }); out.line(c.dim(`    ${w.site} 财务没有全部成功，旧文件先保留：${sup.join("、")}`)); }
         }
         out.line(`    ${w.tag} ${c.bold("本站点完成")}`);
-      });
-      if (!flag("--keep-open")) await zn.close(zs);
-      if (browser) await browser.close().catch(() => {});
-    }
+      } finally { if (--w.G.left === 0) await w.G.close(); }
+    });
+    for (const G of groupList) await G.close();
   } catch (e) {
     siteFail.push({ site: "-", msg: e.message });
     out.line(c.red(`  出错：${e.message}`));

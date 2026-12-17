@@ -36,7 +36,7 @@
     "browser_download_dir": "",
     "wait_min": 15,
     "site_gap_sec": [10, 30],
-    "parallel": 5,
+    "parallel": 0,
     "parallel_stagger_sec": 15,
     "window_size": [1400, 900],
     "captcha_wait_min": 30
