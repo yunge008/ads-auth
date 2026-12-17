@@ -58,7 +58,7 @@ assert.deepEqual(writes[0][1].valueRange.values, [["早晨预警（小时）", 3
 let b = writes[1][1].valueRanges;
 assert.equal(b[1].range, "LS!A4:G6");
 assert.deepEqual(b[1].values.slice(1).map((x) => x[1]), ["'3", "'1"]);
-assert.match(b[0].values[0][0], /早晨预警 < 30 小时：2 单/);
+assert.match(b[0].values[0][0], /早晨预警 < 30 小时（PH）：2 单/);
 let st = JSON.parse(rows.get("late").v);
 assert.equal(st.am, "done"); assert.deepEqual(st.batch.map((x) => x.order_id), ["3", "1"]);
 
@@ -70,11 +70,21 @@ assert.equal(r.rows, 1);
 b = writes[2][1].valueRanges;
 assert.equal(b[1].range, "LS!A4:G6");
 assert.deepEqual(b[1].values.map((x) => x[1]), ["订单号", "'3", ""]);
-assert.match(b[0].values[0][0], /最后预警 < 26 小时：早晨 2 单中仍未发货 1 单/);
+assert.match(b[0].values[0][0], /最后预警 < 26 小时（PH）：早晨 2 单中仍未发货 1 单/);
 assert.equal(JSON.parse(rows.get("late").v).pm, "done");
 // 某页所有单都还剩 ≥ 30 + 24 小时 → 不再翻下一页
 clock += 20 * H; rows.delete("late"); searchN = 0;
 page2 = [{ id: "9", status: "AWAITING_SHIPMENT", cancel_order_sla_time: clock + 60 * H, line_items: [] }];
 r = await late(env, "am");
 assert.equal(searchN, 1); assert.equal(r.rows, 0); assert.deepEqual(r.errs, []);
+
+// 多店：每分钟只处理 1 家，最后一家处理完才写飞书；3 家店分 3 分钟
+clock += 20 * H; rows.delete("late"); page2 = null; searchN = 0; const w0 = writes.length;
+rows.set("shops", { v: JSON.stringify(["PH", "TH", "JP"].map((site, i) => ({ shop_id: `s${i}`, site, app_key: "k", app_secret: "x", access_token: "t" }))), at: 0 });
+r = await late(env, "am"); assert.deepEqual([r.step, r.pending], ["PH", 2]); assert.equal(writes.length, w0);
+clock += 60; r = await late(env, "am"); assert.deepEqual([r.step, r.pending], ["TH", 1]);
+clock += 60; r = await late(env, "am");
+assert.deepEqual(r.shops, ["PH", "TH", "JP"]); assert.equal(searchN, 3); assert.equal(writes.length, w0 + 1);
+st = JSON.parse(rows.get("late").v); assert.equal(st.am, "done"); assert.equal(st.cur, undefined); assert.equal(st.amTry, 1);
+assert.match(writes.at(-1)[1].valueRanges[0].values[0][0], /（PH\/TH\/JP）/);
 console.log("late.worker.test ok");

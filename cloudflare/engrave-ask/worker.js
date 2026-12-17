@@ -175,25 +175,31 @@ async function tick(env) {
   const maxAge = Number(env.MAX_AGE_H ?? 24) * 3600;
   const ins = [], logRows = [];
   let seen = 0;
+  // 只查两种待处理状态（1217.674）：原来不分状态查近 10 分钟所有更新、最多 3 页×50，
+  // 发货/签收等更新一多就只看到最新 150 条，刚进待发货的单可能被挤掉。现在按状态分开查、每页 100、翻到底（每状态最多 LIST_PAGES 页）
+  const maxP = Number(env.LIST_PAGES ?? 5);
   for (const shop of shops) {
-    let page_token = "";
-    for (let p = 0; p < 3; p++) {
-      const r = await tts(shop, "POST", "/order/202309/orders/search",
-        { page_size: "50", sort_field: "update_time", sort_order: "DESC", ...(page_token ? { page_token } : {}) }, { update_time_ge: ge });
-      if (r.code !== 0) { errs.push(`${shop.site} orders/search ${r.code} ${r.message}`); break; }
-      for (const o of r.data?.orders ?? []) {
-        seen++;
-        if (!WAIT.has(o.status) || Number(o.create_time) < t0 - maxAge) continue;
-        const j = judgeOrder(o, shop.site, tplMap);
-        if (!j) continue;
-        ins.push(env.DB.prepare(
-          "insert into ask (order_id, shop_id, site, create_time, buyer_uid, skus, groups, state, reason, msg, first_at, logged) values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) on conflict(order_id) do nothing",
-        ).bind(String(o.id), String(shop.shop_id), shop.site, Number(o.create_time), String(o.user_id ?? ""), j.skus, j.groups, j.state, j.reason, j.msg, t0,
-          // 有客户留言 / 商家备注的单只在 D1 去重，不写飞书（负责人 12-15）
-          j.state === "跳过·有留言" || j.state === "跳过·有备注" ? 1 : 0));
+    for (const order_status of WAIT) {
+      let page_token = "", p = 0;
+      for (; p < maxP; p++) {
+        const r = await tts(shop, "POST", "/order/202309/orders/search",
+          { page_size: "100", sort_field: "update_time", sort_order: "DESC", ...(page_token ? { page_token } : {}) }, { order_status, update_time_ge: ge });
+        if (r.code !== 0) { errs.push(`${shop.site} orders/search ${order_status} ${r.code} ${r.message}`); page_token = ""; break; }
+        for (const o of r.data?.orders ?? []) {
+          seen++;
+          if (!WAIT.has(o.status) || Number(o.create_time) < t0 - maxAge) continue;
+          const j = judgeOrder(o, shop.site, tplMap);
+          if (!j) continue;
+          ins.push(env.DB.prepare(
+            "insert into ask (order_id, shop_id, site, create_time, buyer_uid, skus, groups, state, reason, msg, first_at, logged) values (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) on conflict(order_id) do nothing",
+          ).bind(String(o.id), String(shop.shop_id), shop.site, Number(o.create_time), String(o.user_id ?? ""), j.skus, j.groups, j.state, j.reason, j.msg, t0,
+            // 有客户留言 / 商家备注的单只在 D1 去重，不写飞书（负责人 12-15）
+            j.state === "跳过·有留言" || j.state === "跳过·有备注" ? 1 : 0));
+        }
+        page_token = r.data?.next_page_token ?? "";
+        if (!page_token) break;
       }
-      page_token = r.data?.next_page_token ?? "";
-      if (!page_token) break;
+      if (page_token) errs.push(`${shop.site} ${order_status} 近 ${Math.round((t0 - ge) / 60)} 分钟更新超过 ${maxP * 100} 单，只看了最新的 ${maxP * 100} 单`);
     }
   }
   if (ins.length) await env.DB.batch(ins);
@@ -308,6 +314,8 @@ async function awaitingOrders(shop, maxPages, errs, t0, hours) {
   return out;
 }
 
+/** 一轮预警分几分钟跑完（1217.674）：第 1 分钟读设置、建当轮待办（店铺列表），之后每分钟处理 1 家店（不超免费版每次 50 个外部请求、CPU 也少），
+ *  最后一家处理完再整体排序写飞书。进行中的轮次存在 cfg.late.cur；30 分钟没推进视为中断，重开（计 1 次尝试）。 */
 async function late(env, round) {
   const cfg = await cfgAll(env);
   const t0 = now(), day = sgtDay(t0);
@@ -315,42 +323,50 @@ async function late(env, round) {
   try { st = JSON.parse(cfg.late?.v ?? "{}"); } catch { /* 旧值作废 */ }
   if (st.day !== day) st = { day, rows: st.rows ?? 0 };
   const tryK = round === "am" ? "amTry" : "pmTry";
-  st[tryK] = (st[tryK] ?? 0) + 1;
-  await cfgSet(env, "late", JSON.stringify(st)).run(); // 先记次数：出错时每轮最多试 3 次
-  const errs = [];
+  const save = () => cfgSet(env, "late", JSON.stringify(st)).run();
+  let cur = st.cur && st.cur.round === round && st.cur.at > t0 - 1800 ? st.cur : null;
   try {
     const shops = cfg.shops ? JSON.parse(cfg.shops.v) : [];
-    if (!shops.length) throw new Error("D1 无店铺令牌");
-    const sid = await lateSheet(env, cfg);
-    const set = await fs(env, cfg, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${sid}!B1:B2`)}?valueRenderOption=ToString`);
-    const xAm = parseHours(set?.valueRange?.values?.[0]?.[0], 30), xPm = parseHours(set?.valueRange?.values?.[1]?.[0], 26);
-    const hours = round === "am" ? xAm : xPm;
-    let rows = [], noDeadline = 0, scope = "";
-    const take = (orders, shop) => { const r = lateRows(orders, t0, hours, shop.site, shop.shop_id); rows.push(...r.rows); noDeadline += r.noDeadline; };
-    if (round === "pm" && Array.isArray(st.batch)) {
-      // 复查早晨那批：按店分组，每 50 单查一次详情
-      scope = `早晨 ${st.batch.length} 单中仍未发货 `;
-      const byShop = new Map();
-      for (const b of st.batch) byShop.set(b.shop_id, [...(byShop.get(b.shop_id) ?? []), b.order_id]);
-      for (const [shopId, ids] of byShop) {
-        const shop = shops.find((s) => String(s.shop_id) === shopId);
-        if (!shop) { errs.push(`店铺 ${shopId} 无令牌，${ids.length} 单未复查`); continue; }
-        for (let i = 0; i < ids.length; i += 50) {
+    if (!cur) {
+      st[tryK] = (st[tryK] ?? 0) + 1;
+      delete st.cur;
+      await save(); // 先记次数：出错时每轮最多试 3 次
+      if (!shops.length) throw new Error("D1 无店铺令牌");
+      const sid = await lateSheet(env, cfg);
+      const set = await fs(env, cfg, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${sid}!B1:B2`)}?valueRenderOption=ToString`);
+      const xAm = parseHours(set?.valueRange?.values?.[0]?.[0], 30), xPm = parseHours(set?.valueRange?.values?.[1]?.[0], 26);
+      const batch = round === "pm" && Array.isArray(st.batch) ? st.batch : null;
+      cur = { round, at: t0, start: t0, sid, xAm, xPm, hours: round === "am" ? xAm : xPm, batch: !!batch,
+        todo: batch ? [...new Set(batch.map((x) => x.shop_id))] : shops.map((x) => String(x.shop_id)),
+        done: [], rows: [], noDeadline: 0, errs: [] };
+      st.cur = cur;
+    }
+    const take = (orders, shop) => { const r = lateRows(orders, t0, cur.hours, shop.site, shop.shop_id); cur.rows.push(...r.rows); cur.noDeadline += r.noDeadline; };
+    const shopId = cur.todo.shift();
+    if (shopId) {
+      const shop = shops.find((x) => String(x.shop_id) === shopId);
+      if (cur.batch) {
+        // 中午复查早晨那批：这家店的单每 50 个查一次详情
+        const ids = st.batch.filter((x) => x.shop_id === shopId).map((x) => x.order_id);
+        if (!shop) cur.errs.push(`店铺 ${shopId} 无令牌，${ids.length} 单未复查`);
+        else for (let i = 0; i < ids.length; i += 50) {
           const r = await tts(shop, "GET", "/order/202309/orders", { ids: ids.slice(i, i + 50).join(",") });
-          if (r.code !== 0) { errs.push(`${shop.site} orders ${r.code} ${r.message}`); continue; }
+          if (r.code !== 0) { cur.errs.push(`${shop.site} orders ${r.code} ${r.message}`); continue; }
           take(r.data?.orders ?? [], shop);
         }
-      }
-    } else {
-      // 早晨轮，或中午没有早晨批次时重新查。免费版每次运行最多 50 个外部请求：店多时每店少翻几页
-      const maxPages = Math.max(1, Math.min(10, Math.floor(40 / shops.length)));
-      for (const shop of shops) take(await awaitingOrders(shop, maxPages, errs, t0, hours), shop);
+      } else if (!shop) cur.errs.push(`店铺 ${shopId} 无令牌`);
+      else take(await awaitingOrders(shop, 10, cur.errs, t0, cur.hours), shop);
+      cur.done.push(shop?.site ?? shopId);
+      cur.at = t0;
     }
+    if (cur.todo.length) { await save(); return { round, step: cur.done.at(-1), pending: cur.todo.length }; }
+
+    const { sid, xAm, xPm, rows, noDeadline, errs } = cur;
     rows.sort((a, b) => a.at - b.at);
     if (round === "am") st.batch = rows.map((r) => ({ order_id: r.order_id, shop_id: r.shop_id }));
-
     const name = round === "am" ? `早晨预警 < ${xAm} 小时` : `最后预警 < ${xPm} 小时`;
-    const status = `${sgt(t0)} ${name}：${scope}${rows.length} 单` + (noDeadline ? `；${noDeadline} 单无自动取消时间未列` : "") + (errs.length ? `；有错误：${errs.join(" | ").slice(0, 300)}` : "");
+    const scope = cur.batch ? `早晨 ${st.batch.length} 单中仍未发货 ` : "";
+    const status = `${sgt(cur.start)} ${name}（${cur.done.join("/")}）：${scope}${rows.length} 单` + (noDeadline ? `；${noDeadline} 单无自动取消时间未列` : "") + (errs.length ? `；有错误：${errs.join(" | ").slice(0, 300)}` : "");
     const body = [LATE_HEAD, ...rows.map((r) => [r.site, `'${r.order_id}`, r.left, sgt(r.at), sgt(r.rts), sgt(r.create_time), r.skus])];
     const n = Math.max(body.length, (st.rows ?? 0) + 1); // 覆盖：比上次短就把多出来的行清空
     while (body.length < n) body.push(LATE_HEAD.map(() => ""));
@@ -362,11 +378,15 @@ async function late(env, round) {
     });
     st.rows = rows.length;
     st[round] = "done";
-    await cfgSet(env, "late", JSON.stringify(st)).run();
+    delete st.cur;
+    await save();
     if (errs.length) await bot(env, cfg, "late", "未发货临期预警：有错误", errs.slice(0, 8));
-    return { round, hours, rows: rows.length, noDeadline, errs };
+    return { round, hours: cur.hours, shops: cur.done, rows: rows.length, noDeadline, errs };
   } catch (e) {
-    await bot(env, cfg, "late", "未发货临期预警：失败", [`${round} 第 ${st[tryK]} 次：${String(e)}`]);
+    // 中途出错：已推进的店保留，下一分钟接着跑；同一轮连错 3 次就放弃这一轮（下分钟重开，计尝试次数）
+    if (st.cur) { st.cur.fail = (st.cur.fail ?? 0) + 1; if (st.cur.fail >= 3) delete st.cur; }
+    await save().catch(() => {});
+    if (!st.cur) await bot(env, cfg, "late", "未发货临期预警：失败", [`${round} 第 ${st[tryK]} 次：${String(e)}`]);
     return { round, error: String(e) };
   }
 }
