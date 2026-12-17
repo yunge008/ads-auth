@@ -16,7 +16,7 @@ import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
 import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
-import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, exportFinanceBatch } from "./lib/exportUi.js";
+import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, exportFinanceBatch, exportAffiliateBatch } from "./lib/exportUi.js";
 import { c, pad, table, status, coverage, makeOut } from "./lib/exportView.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -284,6 +284,39 @@ async function run() {
         }
       };
 
+      // 联盟几种订单类型一起申请、一起等（负责人 12-17）；0 单的直接跳过，没成的留给后面单独再做一次
+      const affiliateBatch = async (w, aff) => {
+        out.line(`    ${w.tag} 联盟 ${aff.length} 种订单类型一起申请：${aff.map((t) => t.type).join("、")}`);
+        const t0 = Date.now();
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const left = aff.filter((t) => !t.done);
+          if (!left.length) break;
+          try {
+            await w.ensure();
+            await exportAffiliateBatch(w.page, {
+              url: w.u.affiliate, items: left.map((t) => ({ type: t.type, from: t.from, to: t.to, target: t.target, t })), waitMs, fallbackDir, log: w.note,
+              onEvent: (it, kind, info) => {
+                const t = it.t;
+                if (kind === "submitted") out.line(`    ${w.tag} ${c.dim("已申请")} ${t.file} ${c.dim(`→ 记录里的 ${info}`)}`);
+                else if (kind === "skipped") { t.state = "skip"; t.done = true; t.msg = "0 单，没有导出"; out.line(`    ${w.tag} ${status.skip()}  ${c.dim(t.file)}  ${c.dim(t.msg)}`); }
+                else if (kind === "saved") {
+                  t.state = "ok"; t.done = true; t.secs = Math.round((Date.now() - t0) / 1000);
+                  if (info.file !== t.target) t.file = path.basename(info.file);
+                  const rows = it.count ? `${it.count.replace(/,/g, "")} 单 · ` : "";
+                  t.msg = `${rows}${t.secs} 秒（一起申请）${info.via && info.via !== "下载事件" ? ` · 经${info.via}` : ""}`;
+                  out.line(`    ${w.tag} ${status.ok()}  ${c.green(t.file)}  ${c.dim(t.msg)}`);
+                } else out.warn(`${w.site} ${t.file} 一起申请没成：${info}（稍后单独再做一次）`);
+              },
+            });
+            break;
+          } catch (e) {
+            if (attempt === 1 && (isPageClosed(e) || (await humanGate(w.page, w.note).catch(() => false)))) { out.warn(`${w.site} 联盟一起申请中断，重来一次（${String(e.message).split("\n")[0]}）`); continue; }
+            out.warn(`${w.site} 联盟一起申请出错：${String(e.message).split("\n")[0]}，没下好的类型单独再做`);
+            break;
+          }
+        }
+      };
+
       // ── 每个站点一个 worker：w.page 是它自己的窗口
       const workers = g.stores.map((st, slot) => {
         const site = String(st.site).toUpperCase();
@@ -359,6 +392,12 @@ async function run() {
             const fin = tasks.filter((x) => x.kind === "finance" && x.state === "todo");
             fin.forEach((x) => (x.batched = true));
             if (fin.length > 1) { await financeBatch(w, fin); financeOpened = false; if (t.done) continue; }
+          }
+          // 联盟有 2 种以上订单类型要下：一起申请、一起等（负责人 12-17）
+          if (t.kind === "affiliate" && !t.batched && t.state === "todo") {
+            const aff = tasks.filter((x) => x.kind === "affiliate" && x.state === "todo");
+            aff.forEach((x) => (x.batched = true));
+            if (aff.length > 1) { await affiliateBatch(w, aff); financeOpened = false; if (t.done) continue; }
           }
           out.line(head);
           t.state = "run";

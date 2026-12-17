@@ -450,21 +450,21 @@ export async function exportFinance(page, { from, to, target, waitMs, fallbackDi
   return { ...r, exported: row.name };
 }
 
-// 财务多段一起申请、一起等（负责人 12-17）：按顺序逐段提交，每提交一段就在「已导出报告」里认领最上面新冒出来的文件名
-// （后申请的在最上面），全部提交完再一起等生成，哪段好了先下哪段。
-// ranges: [{ from, to, target }]；onEvent(range, kind, info)：kind = submitted / saved / failed
-export async function exportFinanceBatch(page, { ranges, waitMs, fallbackDir, log, onEvent = () => {}, startMs = 120000 }) {
-  const k = financeKit(page, log);
-  if (!(await k.openHist())) throw new CrawlError("点「导出历史记录」后没看到「已导出报告」");
+// 多个文件一起申请、一起等（负责人 12-17：财务多段、联盟多个订单类型）：按顺序逐个提交，每提交一个就在导出记录里
+// 认领最上面新冒出来的文件名（后申请的在最上面），全部提交完再一起等生成，哪个好了先下哪个。
+// k：openHist / closeHist / scope；items：[{ label, target, submit() }]，submit 返回 false = 不用导出（如 0 单）
+// onEvent(item, kind, info)：kind = submitted / skipped / saved / failed
+async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent = () => {}, startMs = 120000 }) {
+  if (!(await k.openHist())) throw new CrawlError("打不开导出记录");
   const known = await stableNames(k.hist, { timeoutMs: 8000 }); // 已经有的 + 已认领的文件名
   await k.closeHist();
-  // ① 逐段提交并认领文件名
-  for (const r of ranges) {
+  // ① 逐个提交并认领文件名
+  for (const it of items) {
     let claimed = null;
-    for (let attempt = 1; attempt <= 2 && !claimed; attempt++) {
+    for (let attempt = 1; attempt <= 2 && !claimed && !it.skipped; attempt++) {
       try {
-        if (attempt === 2) { log(`${r.from} ~ ${r.to} 提交 ${Math.round(startMs / 1000)} 秒后记录里还没有新文件，重新提交一次`); await sleep(30000); }
-        await k.submit(r.from, r.to);
+        if (attempt === 2) { log(`${it.label} 提交 ${Math.round(startMs / 1000)} 秒后记录里还没有新文件，重新提交一次`); await sleep(30000); }
+        if ((await it.submit()) === false) { it.skipped = true; break; }
         const t0 = Date.now();
         while (!claimed && Date.now() - t0 < startMs) {
           await humanGate(page, log);
@@ -475,37 +475,42 @@ export async function exportFinanceBatch(page, { ranges, waitMs, fallbackDir, lo
           else await sleep(3000);
         }
         await k.closeHist();
-      } catch (e) { r.error = String(e.message).split("\n")[0]; await k.closeHist().catch(() => {}); break; }
+      } catch (e) { it.error = String(e.message).split("\n")[0]; await k.closeHist().catch(() => {}); break; }
     }
-    if (claimed) { known.add(claimed); r.name = claimed; onEvent(r, "submitted", claimed); }
-    else { r.error ??= "点了导出后记录里一直没出现新文件（重新提交过一次也没有），导出可能没成功"; onEvent(r, "failed", r.error); }
+    if (it.skipped) onEvent(it, "skipped");
+    else if (claimed) { known.add(claimed); it.name = claimed; onEvent(it, "submitted", claimed); }
+    else { it.error ??= "点了导出后记录里一直没出现新文件（重新提交过一次也没有），导出可能没成功"; onEvent(it, "failed", it.error); }
   }
   // ② 一起等，谁好了先下谁
+  const pending = () => items.filter((x) => x.name && !x.result && !x.error);
   const t0 = Date.now();
   let lastReopen = Date.now(), lastMsg = 0;
-  while (ranges.some((r) => r.name && !r.result && !r.error) && Date.now() - t0 < waitMs) {
+  while (pending().length && Date.now() - t0 < waitMs) {
     if (await humanGate(page, log)) lastReopen = 0;
     if (Date.now() - lastReopen > 30000) { lastReopen = Date.now(); await k.closeHist(); }
     const sc = await k.scope();
     if (sc) {
-      for (const r of ranges.filter((x) => x.name && !x.result && !x.error)) {
+      for (const it of pending()) {
         const { rows } = await historyRows(sc).catch(() => ({ rows: [] }));
-        const row = rows.find((x) => x.name === r.name);
+        const row = rows.find((x) => x.name === it.name);
         if (!row?.ready) continue;
-        try { r.result = { ...(await download(page, row, r.target, { fallbackDir, log })), exported: r.name }; onEvent(r, "saved", r.result); }
-        catch (e) { r.error = String(e.message).split("\n")[0]; onEvent(r, "failed", r.error); }
+        try { it.result = { ...(await download(page, row, it.target, { fallbackDir, log })), exported: it.name }; onEvent(it, "saved", it.result); }
+        catch (e) { it.error = String(e.message).split("\n")[0]; onEvent(it, "failed", it.error); }
       }
-      if (Date.now() - lastMsg > 30000) {
-        lastMsg = Date.now();
-        const wait = ranges.filter((x) => x.name && !x.result && !x.error);
-        if (wait.length) log(`等 ${wait.length} 个文件生成：${wait.map((x) => `${x.from.slice(2).replace(/-/g, "")}-${x.to.slice(2).replace(/-/g, "")}=${x.name}`).join("，")}`);
-      }
+      if (Date.now() - lastMsg > 30000 && pending().length) { lastMsg = Date.now(); log(`等 ${pending().length} 个文件生成：${pending().map((x) => `${x.label}=${x.name}`).join("，")}`); }
     }
     await sleep(3000);
   }
-  for (const r of ranges.filter((x) => x.name && !x.result && !x.error)) { r.error = `等了 ${Math.round(waitMs / 60000)} 分钟，${r.name} 还没生成好`; onEvent(r, "failed", r.error); }
+  for (const it of pending()) { it.error = `等了 ${Math.round(waitMs / 60000)} 分钟，${it.name} 还没生成好`; onEvent(it, "failed", it.error); }
   await k.closeHist().catch(() => {});
-  return ranges;
+  return items;
+}
+
+// 财务多段：ranges [{ from, to, target, ... }]
+export async function exportFinanceBatch(page, { ranges, waitMs, fallbackDir, log, onEvent }) {
+  const k = financeKit(page, log);
+  for (const r of ranges) { r.label = `${r.from}~${r.to}`; r.submit = () => k.submit(r.from, r.to); }
+  return batchExport(page, k, ranges, { waitMs, fallbackDir, log, onEvent });
 }
 
 // ── 联盟订单：联盟订单 → 导出订单 → 逐个订单类型（达人订单 / 联盟服务商订单）→ 订单创建时间 = 上月整月 → Excel → 导出 → 导出记录里等新文件 → 下载
@@ -531,46 +536,63 @@ export async function affiliateTypes(page, { url, log }) {
   await sleep(800);
   return types;
 }
-export async function exportAffiliate(page, { url, type, from, to, target, waitMs, fallbackDir, log }) {
-  const openHist = async () => {
+function affiliateKit(page, log) {
+  const k = { hist: null };
+  k.openHist = async () => {
     if (!(await layer(page, /^已导出/, { timeoutMs: 800 }))) await clickFirst([btn(page, /导出记录/), txt(page, "导出记录")], "导出记录");
-    return layer(page, /^已导出/, { timeoutMs: 10000 });
+    return (k.hist = await layer(page, /^已导出/, { timeoutMs: 10000 }));
   };
-  const closeHist = async () => { await page.keyboard.press("Escape").catch(() => {}); await sleep(800); const l = await layer(page, /^已导出/, { timeoutMs: 500 }); if (l) await l.locator("[aria-label*=close i], [class*=close i]").first().click({ timeout: 3000 }).catch(() => {}); await sleep(500); };
+  k.scope = async () => (k.hist && (await k.hist.isVisible().catch(() => false)) ? k.hist : await k.openHist());
+  k.closeHist = async () => { await page.keyboard.press("Escape").catch(() => {}); await sleep(800); const l = await layer(page, /^已导出/, { timeoutMs: 500 }); if (l) await l.locator("[aria-label*=close i], [class*=close i]").first().click({ timeout: 3000 }).catch(() => {}); await sleep(500); k.hist = null; };
+  // 提交一种订单类型的导出；0 单返回 false（不导出）
+  k.submit = async (type, from, to, it = {}) => {
+    await page.keyboard.press("Escape").catch(() => {});
+    await clickFirst([btn(page, /^导出订单$/), txt(page, "导出订单")], "导出订单");
+    const dr = await layer(page, "导出订单");
+    if (!dr) throw new CrawlError("点「导出订单」后没看到「导出订单」抽屉");
+    await clickFirst([dr.getByText(type, { exact: true }).filter({ visible: true })], `订单类型「${type}」`);
+    await sleep(1000);
+    // 开始/结束日期框只读，日历选日期后时间默认 00:00:00 / 23:59:59，点「确定」
+    const ai = await rangeInputs(dr, "订单创建时间");
+    if (!ai) throw new CrawlError("找不到「订单创建时间」的开始/结束日期框");
+    await pickRange(page, ai[0], from, to, async () => `${await ai[0].inputValue()} ${await ai[1].inputValue()}`);
+    await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
+    await sleep(2000);
+    const count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
+    it.count = count;
+    log(`${type} ${from} ~ ${to}：导出订单数量 ${count ?? "?"}`);
+    if (count === "0") { await clickFirst([btn(dr, /^取消$/)], "取消").catch(() => page.keyboard.press("Escape")); return false; }
+    const pre = await toastList(page);
+    await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
+    await sleep(2000);
+    await logNewToasts(page, pre, log);
+    await sleep(1000);
+    return true;
+  };
+  return k;
+}
+
+export async function exportAffiliate(page, { url, type, from, to, target, waitMs, fallbackDir, log }) {
+  const k = affiliateKit(page, log);
   await open(page, url, log);
-  let hist = await openHist();
-  if (!hist) throw new CrawlError("点「导出记录」后没看到「已导出」列表");
-  const before = await stableNames(hist);
-  await closeHist();
-  let count;
-  const submit = async () => {
-  await clickFirst([btn(page, /^导出订单$/), txt(page, "导出订单")], "导出订单");
-  const dr = await layer(page, "导出订单");
-  if (!dr) throw new CrawlError("点「导出订单」后没看到「导出订单」抽屉");
-  await clickFirst([dr.getByText(type, { exact: true }).filter({ visible: true })], `订单类型「${type}」`);
-  await sleep(1000);
-  // 开始/结束日期框只读，日历选日期后时间默认 00:00:00 / 23:59:59，点「确定」
-  const ai = await rangeInputs(dr, "订单创建时间");
-  if (!ai) throw new CrawlError("找不到「订单创建时间」的开始/结束日期框");
-  await pickRange(page, ai[0], from, to, async () => `${await ai[0].inputValue()} ${await ai[1].inputValue()}`);
-  await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
-  await sleep(2000);
-  count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
-  log(`${type} ${from} ~ ${to}：导出订单数量 ${count ?? "?"}`);
-  if (count === "0") { await clickFirst([btn(dr, /^取消$/)], "取消").catch(() => page.keyboard.press("Escape")); return false; }
-  const pre = await toastList(page);
-  await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
-  await sleep(2000);
-  await logNewToasts(page, pre, log);
-  await sleep(1000);
-  return true;
-  };
-  if (!(await submit())) return { file: null, rows: 0, skipped: "0 单，没有导出" };
-  const { row } = await waitNewFile(async () => hist && (await hist.isVisible().catch(() => false)) ? hist : (hist = await openHist()), before, {
-    timeoutMs: waitMs, log, gate: () => humanGate(page, log), reopen: async () => { await closeHist(); hist = await openHist(); },
-    restart: async () => { await closeHist(); await sleep(30000); await page.keyboard.press("Escape").catch(() => {}); await submit(); hist = await openHist(); },
+  if (!(await k.openHist())) throw new CrawlError("点「导出记录」后没看到「已导出」列表");
+  const before = await stableNames(k.hist);
+  await k.closeHist();
+  const it = {};
+  if (!(await k.submit(type, from, to, it))) return { file: null, rows: 0, skipped: "0 单，没有导出" };
+  const { row } = await waitNewFile(k.scope, before, {
+    timeoutMs: waitMs, log, gate: () => humanGate(page, log), reopen: async () => { await k.closeHist(); await k.openHist(); },
+    restart: async () => { await k.closeHist(); await sleep(30000); await k.submit(type, from, to, it); await k.openHist(); },
   });
   const r = await download(page, row, target, { fallbackDir, log });
-  await closeHist();
-  return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
+  await k.closeHist();
+  return { ...r, rows: it.count ? Number(it.count.replace(/,/g, "")) : null, exported: row.name };
+}
+
+// 联盟多个订单类型一起申请：items [{ type, from, to, target, ... }]
+export async function exportAffiliateBatch(page, { url, items, waitMs, fallbackDir, log, onEvent }) {
+  const k = affiliateKit(page, log);
+  await open(page, url, log);
+  for (const it of items) { it.label = it.type; it.submit = () => k.submit(it.type, it.from, it.to, it); }
+  return batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent });
 }
