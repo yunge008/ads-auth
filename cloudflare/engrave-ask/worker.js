@@ -10,7 +10,7 @@
 // 变量（wrangler.toml [vars]）：TOKEN_URL、FEISHU_SS、LOG_SHEET、TPL_SHEET、MAX_CONV、MAX_AGE_H、ALLOW_SEND
 // 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
 //   ENGRAVE_ASK_KEY（= Lovable 库 engrave_ask_settings.ask_key）、FEISHU_APP_SECRET、FEISHU_BOT_WEBHOOK、TEST_KEY（可选，手动测试用）；FEISHU_APP_ID 在 wrangler.toml [vars]（1217.646）
-import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace } from "./logic.js";
+import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace, convFail } from "./logic.js";
 
 const TT = "https://open-api.tiktokglobalshop.com";
 const FS = "https://open.feishu.cn/open-apis";
@@ -206,7 +206,7 @@ async function tick(env) {
     else {
       const c = await tts(shop, "POST", "/customer_service/202309/conversations", {}, { buyer_user_id: a.buyer_uid });
       conv = c.data?.conversation_id ?? "";
-      if (c.code !== 0 || !conv) { state = "失败"; reason = `建会话 ${c.code} ${c.message}`.slice(0, 200); }
+      if (c.code !== 0 || !conv) ({ state, reason } = convFail(c.code, c.message)); // 45109003 → 跳过·不可发起，不算本轮错误（1217.672）
       else {
         // 窗口 = 下单前 3 天至今（Q2 默认），倒序翻页直到早于窗口，最多 3 页
         const since = Number(a.create_time) - 3 * 86400;

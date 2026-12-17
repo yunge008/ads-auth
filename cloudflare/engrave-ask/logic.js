@@ -42,7 +42,7 @@ const liveLines = (o) => (o.line_items ?? []).filter((li) => li.display_status !
 
 /** 判定一张订单（不含聊天检查）。
  *  返回 null = 不是刻字单（不登记）；否则 { state, reason, groups, skus, msg }：
- *   state = "queue"（待查聊天）| "跳过·不在试点" | "跳过·有留言" | "跳过·有备注" | "跳过·话术未填"
+ *   state = "queue"（待查聊天）| "跳过·不在试点" | "跳过·有留言" | "跳过·有备注" | "跳过·话术未填"（查聊天后另有「跳过·客户已发消息」「跳过·不可发起」，见 worker.js）
  *  tpl: Map<"站点|产品组|刻字面(或 *)", {one, multi}>；试点 = 话术表里出现的组（话术可以先空着，只登记时照样排队）。
  *  同组刻字件数 > 1 且填了「多件话术」→ 用多件话术（负责人 12-15：多件要问清各件颜色 / 长度对应的内容）。 */
 export function judgeOrder(o, site, tpl) {
@@ -82,6 +82,15 @@ export function buyerSpoke(messages, sinceSec) {
     return { at: Number(m.create_time), type: t, text: textOf(m).slice(0, 120) };
   }
   return null;
+}
+
+/** 建会话失败的归类。平台按买家条件拒绝发起会话（45109003「did not meet the criteria for initiating conversations」）
+ *  是这一单的永久结果，不是系统故障：记「跳过·不可发起」，不算本轮错误、不发飞书提醒（12-17 起 PH 两单遇到）。
+ *  其他错误码仍算「失败」。返回 { state, reason }。 */
+export const CONV_REFUSED = new Set([45109003]);
+export function convFail(code, message) {
+  if (CONV_REFUSED.has(code)) return { state: "跳过·不可发起", reason: `平台不允许对该买家发起会话（${code}）` };
+  return { state: "失败", reason: `建会话 ${code} ${message}`.slice(0, 200) };
 }
 
 export function textOf(m) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { skuGroup, normKey, normFace, judgeOrder, buyerSpoke } from "./logic.js";
+import { skuGroup, normKey, normFace, judgeOrder, buyerSpoke, convFail } from "./logic.js";
 assert.deepEqual(skuGroup("AR807-2-2K+Bc8"), { key: "807", face: "正反面" });
 assert.deepEqual(skuGroup("AR333-B-K+B4"), { key: "333", face: "正面" });
 assert.deepEqual(skuGroup("AR183-B-K+AR333-B-K+B4"), { key: "183+333", face: "正面" });
@@ -37,4 +37,8 @@ assert.equal(buyerSpoke([{ create_time: 2000, type: "BUYER_ENTER_FROM_ORDER", se
 assert.equal(buyerSpoke([{ create_time: 500, type: "TEXT", sender: { role: "BUYER" }, content: '{"content":"old"}' }], since), null);
 assert.equal(buyerSpoke([{ create_time: 1500, type: "TEXT", sender: { role: "BUYER" }, content: '{"content":"Name: Ana"}' }], since).text, "Name: Ana");
 assert.equal(buyerSpoke([{ create_time: 1500, type: "ORDER_CARD", sender: { role: "BUYER" } }], since).type, "ORDER_CARD");
+// 建会话被平台按买家条件拒绝（45109003）→ 跳过·不可发起；其他码仍是失败
+assert.deepEqual(convFail(45109003, "Unable to create a conversation as you did not meet the criteria for initiating conversations."), { state: "跳过·不可发起", reason: "平台不允许对该买家发起会话（45109003）" });
+assert.equal(convFail(36004004, "access token expired").state, "失败");
+assert.equal(convFail(null, "HTTP 500").reason, "建会话 null HTTP 500");
 console.log("logic ok");
