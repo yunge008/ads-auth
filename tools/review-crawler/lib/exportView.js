@@ -31,11 +31,23 @@ export function table(headers, rows, { indent = "  ", gap = 2 } = {}) {
   return [line(headers.map((h) => c.dim(h))), ...rows.map((r) => line(r))];
 }
 
-// 输出：同时写日志文件（纯文本）
+// 输出：同时写日志文件（纯文本）。
+// 底部固定区（footer，1217.662）：终端里把进度矩阵钉在最下面，新日志行打在它上面，每秒刷新一次（执行中的秒数会走）
 export function makeOut(logFile) {
   const ts = () => { const d = new Date(), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
-  const write = (s) => { console.log(s); fs.appendFileSync(logFile, plain(s) + "\n"); };
+  const tty = !!process.stdout.isTTY;
+  let footer = null, drawn = 0, timer = null;
+  const rowsOf = (lines) => { const cols = process.stdout.columns || 200; return lines.reduce((n, l) => n + Math.max(1, Math.ceil(dw(l) / cols)), 0); };
+  const erase = () => { if (drawn) { process.stdout.write(`\x1b[${drawn}F\x1b[0J`); drawn = 0; } };
+  const draw = () => { if (!footer) return; const ls = footer(); process.stdout.write(ls.join("\n") + "\n"); drawn = rowsOf(ls); };
+  const write = (s) => { erase(); console.log(s); fs.appendFileSync(logFile, plain(s) + "\n"); draw(); };
   return {
+    // fn() 返回要钉在底部的行；传 null 收起（收起时不留痕迹，最后的矩阵由调用方正常打印一次进日志）
+    setFooter: (fn) => {
+      if (!tty) return;
+      erase(); footer = fn; clearInterval(timer); timer = null;
+      if (fn) { draw(); timer = setInterval(() => { erase(); draw(); }, 1000); timer.unref?.(); }
+    },
     line: write,
     blank: () => write(""),
     // 过程提示：灰色、带时间、缩进
@@ -45,6 +57,40 @@ export function makeOut(logFile) {
     sub: (title) => write(`  ${c.bold(title)}`),
   };
 }
+
+// ── 进度矩阵（负责人 12-17：行 = 站点，列 = 订单表、财务表1、财务表2、联盟表1、联盟表2、联盟表3（如有）；状态 执行中（秒数）/ 失败 / 成功）
+const md = (s) => s.slice(5).replace("-", ""); // 2026-12-01 → 1201
+const shortType = (t) => String(t).replace(/订单$/, "");
+function cell(t, now) {
+  if (!t) return c.dim("—");
+  const yr = t.from && t.to && t.from.slice(0, 4) !== t.to.slice(0, 4); // 跨年时带上年份
+  const label = t.kind === "affiliate" ? shortType(t.type) : yr ? `${t.from.slice(2).replace(/-/g, "")}-${t.to.slice(2).replace(/-/g, "")}` : `${md(t.from)}-${md(t.to)}`;
+  const st = t.state === "run" ? c.cyan(`执行中 ${t.t0 ? Math.round((now - t.t0) / 1000) : 0}秒`)
+    : t.state === "ok" ? c.green("成功")
+      : t.state === "fail" ? c.red("失败")
+        : t.state === "exists" ? c.green("成功·已有")
+          : t.state === "skip" ? c.dim(t.msg && /0 单/.test(t.msg) ? "成功·0单" : "跳过")
+            : c.white("待执行");
+  return `${c.dim(label)} ${st}`;
+}
+// sites：[{ site, tasks, err }]；返回对齐好的行
+export function matrix(sites, { now = Date.now(), indent = "  " } = {}) {
+  const by = (s, k) => (s.tasks || []).filter((t) => t.kind === k);
+  const nO = Math.max(1, ...sites.map((s) => by(s, "orders").length));
+  const nF = Math.max(1, ...sites.map((s) => by(s, "finance").length));
+  const nA = Math.max(1, ...sites.map((s) => by(s, "affiliate").length));
+  const heads = ["站点", ...Array.from({ length: nO }, (_, i) => (nO > 1 ? `订单表${i + 1}` : "订单表")), ...Array.from({ length: nF }, (_, i) => `财务表${i + 1}`), ...Array.from({ length: nA }, (_, i) => `联盟表${i + 1}`)];
+  const rows = sites.map((s) => {
+    if (s.err && !s.tasks?.length) return [c.bold(s.site), c.red(`失败：${String(s.err).slice(0, 40)}`)];
+    const col = (k, n) => Array.from({ length: n }, (_, i) => cell(by(s, k)[i], now));
+    return [c.bold(s.site), ...col("orders", nO), ...col("finance", nF), ...col("affiliate", nA)];
+  });
+  return table(heads, rows, { indent, gap: 3 });
+}
+export const tally = (tasks) => {
+  const n = (f) => tasks.filter(f).length;
+  return `${c.cyan(`执行中 ${n((t) => t.state === "run")}`)}  ${c.green(`成功 ${n((t) => ["ok", "exists"].includes(t.state) || (t.state === "skip" && /0 单/.test(t.msg || "")))}`)}  ${c.red(`失败 ${n((t) => t.state === "fail")}`)}  ${c.dim(`待执行 ${n((t) => t.state === "todo")}`)}`;
+};
 
 // 状态文字（固定宽度，便于对齐）
 export const status = {

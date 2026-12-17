@@ -17,7 +17,7 @@ import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
 import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
 import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, setTabMode, exportFinanceBatch, exportAffiliateBatch } from "./lib/exportUi.js";
-import { c, pad, table, status, coverage, makeOut } from "./lib/exportView.js";
+import { c, pad, table, status, coverage, makeOut, matrix, tally } from "./lib/exportView.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -121,14 +121,21 @@ function printSite(st, zsName, today, jobs, tasks) {
   out.sub("已有数据");
   for (const l of table(["类型", "覆盖"], coverage(site, Object.fromEntries(only.map((k) => [k, dirs[k]]))), { indent: "    " }).slice(1)) out.line(l);
   if (jobs.finInfo) out.line(c.dim(`    ${jobs.finInfo}`));
-  out.sub(`计划下载（${tasks.filter((t) => t.state === "todo").length} 个要下，${tasks.filter((t) => t.state === "exists").length} 个已存在）`);
-  const rows = tasks.map((t, i) => [c.dim(String(i + 1)), names[t.kind], `${t.from} ~ ${t.to}`, fileText(t), stateText(t)]);
-  for (const n of jobs.superseded || []) rows.push([c.dim("-"), "财务", c.dim("（旧的未满月文件）"), c.yellow(n), status.del()]);
-  for (const l of table(["#", "类型", "日期段", "文件", "状态"], rows, { indent: "    " })) out.line(l);
-  if (jobs.superseded?.length) out.line(c.dim("    待删除的文件：本站点财务新文件都成功（或已存在）后才删"));
+  // 要下的文件放到最后的矩阵里（1217.662）；这里只列完整文件名，方便对照
+  const todo = tasks.filter((t) => t.state === "todo");
+  out.sub(`计划下载（${todo.length} 个要下，${tasks.filter((t) => t.state === "exists").length} 个已存在）${todo.length ? `：${todo.map((t) => c.white(t.file)).join(c.dim("、"))}` : ""}`);
+  if (jobs.superseded?.length) out.line(`    ${c.yellow("待删除")} ${jobs.superseded.join("、")}${c.dim("（本站点财务新文件都成功或已存在后才删）")}`);
   const why = [...new Set(tasks.filter((t) => t.state === "fail" && t.msg).map((t) => `${names[t.kind]}：${t.msg}`))];
   for (const w of why) out.line(c.red(`    ✗ ${w}`));
 }
+
+// 进度矩阵：行 = 站点，列 = 订单表 / 财务表1、2… / 联盟表1、2…（负责人 12-17）
+function printMatrix(title, rows) {
+  out.head(title);
+  for (const l of matrix(rows)) out.line(l);
+  out.line(`  ${tally(rows.flatMap((r) => r.tasks || []))}`);
+}
+const planRows = [];
 
 if (planOnly) {
   const today = oTo && oTo > localDay() ? oTo : localDay();
@@ -136,9 +143,11 @@ if (planOnly) {
   for (const st of stores) {
     let jobs;
     try { jobs = plan(st, today); } catch (e) { out.head(String(st.site).toUpperCase()); out.line(c.red(`    ${e.message}`)); continue; }
-    printSite(st, null, today, jobs, toTasks(st, jobs, defaultTypes()));
+    const tasks = toTasks(st, jobs, defaultTypes());
+    printSite(st, null, today, jobs, tasks);
+    planRows.push({ site: String(st.site).toUpperCase(), tasks });
   }
-  out.blank();
+  printMatrix("计划", planRows);
   finish(0);
 } else {
   await run();
@@ -157,6 +166,7 @@ async function run() {
   const limitMin = Math.max(10, Number(ex.total_timeout_min || 240));
   setTimeout(async () => { out.line(c.red(`超过 ${limitMin} 分钟仍未结束，强制退出（exports.total_timeout_min）`)); await Promise.race([restore().catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]); process.exit(1); }, limitMin * 60_000).unref();
   const all = []; // 所有任务（汇总用）
+  let liveRowsAll = null; // 矩阵的行（按 config 里的站点顺序）
   const siteFail = []; // 整个站点没跑成：{ site, msg }
   const deletions = []; // { site, file, ok, msg }
   const siteOf = new WeakMap(); // 页面 → 站点（滑动验证提醒用）
@@ -321,6 +331,7 @@ async function run() {
         const fileOf = (t) => c.bold(c.white(t.file));
         out.line(`    ${w.tag} 财务 ${fin.length} 段一起申请：${fin.map((t) => fileOf(t)).join("、")}`);
         const t0 = Date.now();
+        for (const t of fin) { t.state = "run"; t.t0 = t0; }
         for (let attempt = 1; attempt <= 2; attempt++) {
           const left = fin.filter((t) => !t.done);
           if (!left.length) break;
@@ -353,6 +364,7 @@ async function run() {
       const affiliateBatch = async (w, aff) => {
         out.line(`    ${w.tag} 联盟 ${aff.length} 种订单类型一起申请：${aff.map((t) => t.type).join("、")}`);
         const t0 = Date.now();
+        for (const t of aff) { t.state = "run"; t.t0 = t0; }
         for (let attempt = 1; attempt <= 2; attempt++) {
           const left = aff.filter((t) => !t.done);
           if (!left.length) break;
@@ -424,6 +436,10 @@ async function run() {
     }
     const ready = workers.filter((w) => !w.err);
     for (const G of groupList) { G.left = ready.filter((w) => w.G === G).length; if (!G.left) await G.close(); }
+    const liveRows = () => stores.map((st) => workers.find((w) => w.st === st)).filter(Boolean).map((w) => ({ site: w.site, tasks: w.tasks, err: w.err }));
+    liveRowsAll = liveRows;
+    printMatrix("计划", liveRows());
+    out.setFooter(() => ["", c.bold(c.cyan(`━━ 进度 ${new Date().toLocaleTimeString()} ━━`)), ...matrix(liveRows()), `  ${tally(liveRows().flatMap((r) => r.tasks || []))}`]);
     out.blank();
     out.sub(`进度${n > 1 && ready.length > 1 ? `（${ready.length} 个站点，最多 ${n} 个同时跑；${useWindows ? "同一紫鸟店铺的站点各开一个窗口" : "同一紫鸟店铺的站点在同一窗口的不同页签里，点页面时轮流切到前面"}；别最小化紫鸟窗口、别用其他窗口整个盖住它）` : ""}`);
 
@@ -471,8 +487,8 @@ async function run() {
             if (aff.length > 1) { await affiliateBatch(w, aff); financeOpened = false; if (t.done) continue; }
           }
           out.line(head);
-          t.state = "run";
-          const t0 = Date.now();
+          t.state = "run"; t.t0 = Date.now();
+          const t0 = t.t0;
           const fn = () => t.kind === "orders" ? exportOrders(w.page, { url: u.orders, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
             : t.kind === "finance" ? exportFinance(w.page, { from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
               : exportAffiliate(w.page, { url: u.affiliate, type: t.type, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note });
@@ -531,22 +547,23 @@ async function run() {
     siteFail.push({ site: "-", msg: e.message });
     out.line(c.red(`  出错：${e.message}`));
   }
-  summary(all, siteFail, deletions);
+  summary(all, siteFail, deletions, liveRowsAll?.());
   await restore();
   const bad = all.filter((t) => t.state === "fail").length + siteFail.length + deletions.filter((d) => d.ok === false).length;
   finish(bad ? 1 : 0);
 }
 
-function summary(all, siteFail, deletions) {
-  out.head("汇总");
-  const rows = all.map((t) => [t.site, names[t.kind], `${t.from} ~ ${t.to}`, fileText(t), stateText(t), c.dim(t.state === "fail" ? "见下方" : t.msg || "")]);
-  for (const d of deletions) rows.push([d.site, "财务", c.dim("（旧的未满月文件）"), c.dim(d.file), d.ok ? status.deleted() : d.ok === false ? c.red("✗ 删除失败") : status.kept(), c.dim(d.ok === null ? "财务没全部成功" : d.msg || "")]);
-  for (const f of siteFail) rows.push([f.site, "-", "-", c.dim("（整个站点没跑）"), status.fail(), c.dim("见下方")]);
-  if (rows.length) for (const l of table(["站点", "类型", "日期段", "文件", "状态", "说明"], rows, { indent: "  " })) out.line(l);
-  const n = (s) => all.filter((t) => t.state === s).length;
+function summary(all, siteFail, deletions, rows) {
+  out.setFooter(null);
+  for (const t of all) if (t.state === "run") { t.state = "fail"; t.msg ??= "没跑完（被中断）"; }
+  printMatrix("汇总", rows || [...new Set(all.map((t) => t.site))].map((site) => ({ site, tasks: all.filter((t) => t.site === site) })));
+  const okNew = all.filter((t) => t.state === "ok");
+  if (okNew.length) { out.blank(); out.sub(c.green(`新下载 ${okNew.length} 个`)); for (const t of okNew) out.line(`    ${c.green(t.file)}  ${c.dim(t.msg || "")}`); }
+  if (deletions.length) {
+    out.blank(); out.sub("旧的未满月文件");
+    for (const d of deletions) out.line(`    ${d.ok ? status.deleted() : d.ok === false ? c.red("✗ 删除失败") : status.kept()}  ${c.dim(d.file)}  ${c.dim(d.ok === null ? "财务没全部成功，先保留" : d.msg || "")}`);
+  }
   const failed = all.filter((t) => t.state === "fail");
-  out.blank();
-  out.line(`  ${c.green(`新下载 ${n("ok")}`)}  ${c.dim(`已存在 ${n("exists")}`)}  ${c.dim(`跳过 ${n("skip")}`)}  ${failed.length + siteFail.length ? c.red(`失败 ${failed.length + siteFail.length}`) : c.dim("失败 0")}`);
   if (failed.length || siteFail.length) {
     out.blank();
     out.sub(c.red("失败明细"));
