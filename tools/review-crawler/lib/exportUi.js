@@ -85,17 +85,28 @@ export async function stableNames(scope, { timeoutMs = 20000 } = {}) {
 }
 
 // 等新文件生成：before 里没有的文件名、「下载」可点。getScope() 每次重新取弹层（reopen 用于定时关开记录，让列表刷新）
-export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, reopenEvery = 30000 }) {
+// restart：点了导出但 startMs 内记录里一行新的都没有（导出没成功），就重新提交一次；再没有就直接报错，不干等 wait_min
+export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, reopenEvery = 30000, restart, startMs = 120000 }) {
   const t0 = Date.now();
-  let lastReopen = t0, lastMsg = 0;
+  let lastReopen = t0, lastMsg = 0, sawFresh = false, tStart = t0, restarted = false;
   while (Date.now() - t0 < timeoutMs) {
     const scope = await getScope();
     if (scope) {
       const { rows } = await historyRows(scope).catch(() => ({ rows: [] }));
       const fresh = rows.filter((r) => !before.has(r.name));
+      if (fresh.length) sawFresh = true;
       const ready = fresh.find((r) => r.ready);
       if (ready) return { scope, row: ready };
       if (Date.now() - lastMsg > 30000) { lastMsg = Date.now(); log(fresh.length ? `文件生成中：${fresh[0].text}` : "等新文件出现在导出记录里"); }
+    }
+    if (!sawFresh && Date.now() - tStart > startMs) {
+      if (restart && !restarted) {
+        log(`点了导出 ${Math.round(startMs / 1000)} 秒，记录里还没有新文件，重新提交一次导出`);
+        restarted = true; tStart = Date.now();
+        await restart();
+        continue;
+      }
+      throw new CrawlError(`点了导出后记录里一直没出现新文件（${restarted ? "重新提交过一次也没有" : "没有重试"}），导出可能没成功`);
     }
     if (reopen && Date.now() - lastReopen > reopenEvery) { lastReopen = Date.now(); await reopen().catch(() => {}); }
     await sleep(3000);
@@ -125,6 +136,7 @@ export async function download(page, row, target, { fallbackDir, log, timeoutMs 
     const tmp = `${out}.part`;
     await dl.saveAs(tmp);
     fs.renameSync(tmp, out);
+    await dl.delete().catch(() => {}); // 删掉浏览器下载列表里那个 GUID 名、无扩展名的临时副本
     return { file: out, via: "下载事件", original: dl.suggestedFilename() };
   }
   if (!fallbackDir) throw new CrawlError("点了「下载」但没收到下载事件（紫鸟里下载可能走了浏览器自己的下载目录：在 config.exports.browser_download_dir 填紫鸟的下载目录后重试）");
@@ -166,8 +178,22 @@ export async function open(page, url, log) {
 const btn = (scope, name) => scope.getByRole("button", { name }).filter({ visible: true });
 const txt = (scope, s) => scope.getByText(s, { exact: true }).filter({ visible: true });
 async function clickFirst(cands, what) {
-  for (const c of cands) if (await c.count().catch(() => 0)) { await c.first().click({ timeout: 10000 }); return; }
+  for (const c of cands) if (await c.count().catch(() => 0)) {
+    try { await c.first().click({ timeout: 10000 }); return; }
+    catch (e) {
+      // 常见原因：被引导气泡 / 浮层挡住。强制点一次，还不行就报出是哪个按钮
+      try { await c.first().click({ timeout: 5000, force: true }); return; }
+      catch { throw new CrawlError(`点「${what}」失败（可能被弹窗挡住）：${String(e.message).split("\n")[0]}`); }
+    }
+  }
   throw new CrawlError(`找不到「${what}」`);
+}
+
+// 页面上提示条（toast）的文字，导出后记到日志里，便于看「导出过于频繁」之类的提示
+async function toastText(page) {
+  return page.evaluate(() => [...document.querySelectorAll('[class*="toast" i], [class*="message-notice" i], [class*="notification" i], [role="alert"]')]
+    .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
+    .map((el) => (el.innerText || "").trim()).filter(Boolean).join(" / ").slice(0, 200)).catch(() => "");
 }
 
 // 在 scope 里找「label 那一行」的两个日期输入框（开始、结束）
@@ -279,10 +305,14 @@ export async function evidence(page, dir, tag) {
 
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
 export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
-  await open(page, url, log);
-  // 默认落在「待发货」页签，要先切「全部」
-  await clickFirst([page.getByRole("tab", { name: /^全部/ }).filter({ visible: true })], "全部（订单页签）");
-  await sleep(3000);
+  // 默认落在「待发货」页签：直接用 tab=all 打开「全部」（12-17 实测可用），没切过去再点页签
+  const ua = new URL(url); ua.searchParams.set("tab", "all");
+  await open(page, ua.toString(), log);
+  await sleep(2000);
+  if (!/tab=all/.test(page.url()) && !(await page.getByRole("tab", { name: /^全部/, selected: true }).filter({ visible: true }).count())) {
+    await clickFirst([page.getByRole("tab", { name: /^全部/ }).filter({ visible: true })], "全部（订单页签）");
+    await sleep(3000);
+  }
   if (!/tab=all/.test(page.url()) && !(await page.getByRole("tab", { name: /^全部/, selected: true }).filter({ visible: true }).count())) throw new CrawlError("没切到「全部」页签");
   await clickFirst([btn(page, /^筛选/), txt(page, /^筛选(\s*\(\d+\))?$/)], "筛选");
   const drawer = await layer(page, "筛选项");
@@ -308,7 +338,12 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
   await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
   if (scope && count && scope.replace(/,/g, "") !== count.replace(/,/g, "")) log(`⚠️ 导出范围 ${scope} 单 ≠ 筛选结果 ${count} 单`);
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
-  const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, { timeoutMs: waitMs, log });
+  await sleep(1500);
+  { const t = await toastText(page); if (t) log(`提示：${t}`); }
+  const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
+    timeoutMs: waitMs, log,
+    restart: async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); const t = await toastText(page); if (t) log(`提示：${t}`); },
+  });
   const r = await download(page, row, target, { fallbackDir, log });
   await clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape"));
   return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
@@ -332,22 +367,28 @@ export async function exportFinance(page, { from, to, target, waitMs, fallbackDi
   if (!hist) throw new CrawlError("点「导出历史记录」后没看到「已导出报告」");
   const before = await stableNames(hist, { timeoutMs: 8000 });
   await closeHist();
-  await clickFirst([btn(page, /^导出$/)], "导出");
-  const pop = await layer(page, /请选择导出的时间范围/);
-  if (!pop) throw new CrawlError("点「导出」后没看到「请选择导出的时间范围」");
-  // 气泡里不是输入框，是写着「开始时间 - 结束时间」的框，点它出日历；选好后框里显示 DD/MM/YYYY - DD/MM/YYYY
-  await pickRange(page, pop.getByText(/^开始时间$/).filter({ visible: true }).first(), from, to, () => pop.innerText());
-  // 气泡里的按钮：取消 + 确认（文字未核验），点不是「取消」的最后一个
-  const btns = pop.locator("button:visible");
-  let clicked = false;
-  for (let i = (await btns.count()) - 1; i >= 0; i--) {
-    const t = (await btns.nth(i).innerText().catch(() => "")).trim();
-    if (!/取消/.test(t)) { await btns.nth(i).click({ timeout: 10000 }); clicked = true; break; }
-  }
-  if (!clicked) throw new CrawlError("时间范围气泡里找不到确认按钮");
-  await sleep(3000);
-  const { row } = await waitNewFile(async () => hist && (await hist.count()) ? hist : (hist = await openHist()), before, {
+  const submit = async () => {
+    await clickFirst([btn(page, /^导出$/)], "导出");
+    const pop = await layer(page, /请选择导出的时间范围/);
+    if (!pop) throw new CrawlError("点「导出」后没看到「请选择导出的时间范围」");
+    // 气泡里不是输入框，是写着「开始时间 - 结束时间」的框，点它出日历；选好后框里显示 DD/MM/YYYY - DD/MM/YYYY
+    // 上一次选过的范围会留在框里（不再显示「开始时间」），这时点日期框本身
+    const trig = pop.getByText(/^开始时间$/).filter({ visible: true });
+    await pickRange(page, (await trig.count()) ? trig.first() : pop.getByText(/\d{2}\/\d{2}\/\d{4}/).filter({ visible: true }).first(), from, to, () => pop.innerText());
+    // 气泡里的按钮：取消 + 导出（12-17 实测），点「导出」
+    const ok = pop.getByRole("button", { name: /^导出$/ }).filter({ visible: true });
+    if (!(await ok.count())) throw new CrawlError("时间范围气泡里找不到「导出」按钮");
+    await ok.first().click({ timeout: 10000 });
+    await sleep(2000);
+    const t = await toastText(page); if (t) log(`提示：${t}`);
+    if (await pop.isVisible().catch(() => false)) log(`⚠️ 点了「导出」气泡还在：${(await pop.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)}`);
+    await page.keyboard.press("Escape").catch(() => {});
+    await sleep(1000);
+  };
+  await submit();
+  const { row } = await waitNewFile(async () => hist && (await hist.isVisible().catch(() => false)) ? hist : (hist = await openHist()), before, {
     timeoutMs: waitMs, log, reopen: async () => { await closeHist(); hist = await openHist(); },
+    restart: async () => { await closeHist(); await sleep(30000); await submit(); hist = await openHist(); },
   });
   const r = await download(page, row, target, { fallbackDir, log });
   await closeHist();
@@ -388,6 +429,8 @@ export async function exportAffiliate(page, { url, type, from, to, target, waitM
   if (!hist) throw new CrawlError("点「导出记录」后没看到「已导出」列表");
   const before = await stableNames(hist);
   await closeHist();
+  let count;
+  const submit = async () => {
   await clickFirst([btn(page, /^导出订单$/), txt(page, "导出订单")], "导出订单");
   const dr = await layer(page, "导出订单");
   if (!dr) throw new CrawlError("点「导出订单」后没看到「导出订单」抽屉");
@@ -399,13 +442,19 @@ export async function exportAffiliate(page, { url, type, from, to, target, waitM
   await pickRange(page, ai[0], from, to, async () => `${await ai[0].inputValue()} ${await ai[1].inputValue()}`);
   await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
   await sleep(2000);
-  const count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
+  count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
   log(`${type} ${from} ~ ${to}：导出订单数量 ${count ?? "?"}`);
-  if (count === "0") { await clickFirst([btn(dr, /^取消$/)], "取消").catch(() => page.keyboard.press("Escape")); return { file: null, rows: 0, skipped: "0 单，没有导出" }; }
+  if (count === "0") { await clickFirst([btn(dr, /^取消$/)], "取消").catch(() => page.keyboard.press("Escape")); return false; }
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
-  await sleep(3000);
-  const { row } = await waitNewFile(async () => hist && (await hist.count()) ? hist : (hist = await openHist()), before, {
+  await sleep(2000);
+  const t = await toastText(page); if (t) log(`提示：${t}`);
+  await sleep(1000);
+  return true;
+  };
+  if (!(await submit())) return { file: null, rows: 0, skipped: "0 单，没有导出" };
+  const { row } = await waitNewFile(async () => hist && (await hist.isVisible().catch(() => false)) ? hist : (hist = await openHist()), before, {
     timeoutMs: waitMs, log, reopen: async () => { await closeHist(); hist = await openHist(); },
+    restart: async () => { await closeHist(); await sleep(30000); await page.keyboard.press("Escape").catch(() => {}); await submit(); hist = await openHist(); },
   });
   const r = await download(page, row, target, { fallbackDir, log });
   await closeHist();
