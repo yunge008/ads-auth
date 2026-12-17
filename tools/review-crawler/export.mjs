@@ -101,6 +101,15 @@ const out = makeOut(logFile);
 const sec = (ms) => `${Math.round(ms / 1000)} 秒`;
 const defaultTypes = () => (Array.isArray(ex.affiliate_types) && ex.affiliate_types.length ? ex.affiliate_types : ["达人订单", "联盟服务商订单"]);
 
+// 0 单记录（1217.670，负责人 12-17：0 单的执行完记下来，下次不用再跑）：联盟订单某月某类型导出数量为 0 时没有文件，
+// 记到 export-zero.json（文件名 → 核对日期，本机，不进仓库），计划时视为「成功·0单」，不再打开紫鸟去查；--force 重查
+const zeroFile = path.join(here, "export-zero.json");
+const zero = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(zeroFile, "utf8")); } catch { return {}; } })()));
+const markZero = (t) => {
+  zero.set(t.file, localDay());
+  try { fs.writeFileSync(zeroFile, JSON.stringify(Object.fromEntries(zero), null, 1)); } catch (e) { out.warn(`写 0 单记录失败：${e.message}`); }
+};
+
 // jobs → 逐个文件的任务（联盟按订单类型展开；类型先按 config / 默认两种，进页面读到后再对一遍）
 function toTasks(st, jobs, types) {
   const site = String(st.site).toUpperCase();
@@ -113,7 +122,11 @@ function toTasks(st, jobs, types) {
       }
     } else tasks.push({ site, kind: j.kind, from: j.from, to: j.to, target: j.target, file: path.basename(j.target) });
   }
-  for (const t of tasks) t.state = fs.existsSync(t.target) && !force ? "exists" : "todo";
+  for (const t of tasks) {
+    t.state = fs.existsSync(t.target) && !force ? "exists" : "todo";
+    const z = zero.get(t.file);
+    if (t.state === "todo" && z && !force) { t.state = "skip"; t.msg = `0 单（${z} 已核过，不再导出；--force 重查）`; }
+  }
   if (!urls(st).affiliate) for (const t of tasks) if (t.kind === "affiliate") { t.state = "fail"; t.msg = "config 里这个店铺没填 affiliate_url（联盟订单页地址，含 shop_id）"; }
   return tasks;
 }
@@ -408,7 +421,7 @@ async function run() {
               onEvent: (it, kind, info) => {
                 const t = it.t;
                 if (kind === "submitted") out.line(`    ${w.tag} ${c.dim("已申请")} ${t.file} ${c.dim(`→ 记录里的 ${info}`)}`);
-                else if (kind === "skipped") { t.state = "skip"; t.done = true; t.msg = "0 单，没有导出"; out.line(`    ${w.tag} ${status.skip()}  ${c.dim(t.file)}  ${c.dim(t.msg)}`); }
+                else if (kind === "skipped") { t.state = "skip"; t.done = true; t.msg = "0 单，没有导出"; markZero(t); out.line(`    ${w.tag} ${status.skip()}  ${c.dim(t.file)}  ${c.dim(t.msg)}`); }
                 else if (kind === "saved") {
                   t.state = "ok"; t.done = true; t.secs = Math.round((Date.now() - t0) / 1000);
                   if (info.file !== t.target) t.file = path.basename(info.file);
@@ -570,7 +583,7 @@ async function run() {
               t.state = "ok";
               if (r.file !== t.target) { t.file = path.basename(r.file); }
               t.msg = `${r.rows != null ? `${r.rows} 单 · ` : ""}${t.secs} 秒${r.via && r.via !== "下载事件" ? ` · 经${r.via}` : ""}`;
-            } else { t.state = "skip"; t.msg = r.skipped; }
+            } else { t.state = "skip"; t.msg = r.skipped; if (/0 单/.test(r.skipped || "")) markZero(t); }
             out.line(`    ${w.tag} ${t.state === "ok" ? status.ok() : status.skip()}  ${t.state === "ok" ? c.green(t.file) : c.dim(t.file)}  ${c.dim(t.msg)}`);
           } catch (e) {
             const pic = await evidence(w.page, logDir, `export-${w.site}-${t.kind}`);
