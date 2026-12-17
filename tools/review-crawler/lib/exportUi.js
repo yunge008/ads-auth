@@ -348,18 +348,29 @@ function rangeShown(text, from, to) {
 }
 
 // 点 trigger 打开日历 → 点开始日 → 点结束日 → 确认 → 用 readBack() 读回核对
-async function pickRange(page, trigger, from, to, readBack) {
+// 返回实际选上的结束日。结束日是今天且灰着（美国、墨西哥等时区还没到这一天）就退一天（负责人 12-17：返回到上一天截止即可）
+const prevDay = (iso) => { const t = new Date(`${iso}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+const localToday = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+async function pickRange(page, trigger, from, to, readBack, log = () => {}) {
   await trigger.click({ timeout: 10000 });
   await sleep(1000);
-  for (const iso of [from, to]) {
+  for (const [k, iso] of [["from", from], ["to", to]]) {
     const [y, m, d] = iso.split("-").map(Number);
-    const r = await pickDay(page, y, m, d);
+    let r = await pickDay(page, y, m, d);
+    if (r !== "ok" && k === "to" && /不可选/.test(r) && iso >= localToday() && prevDay(iso) >= from) {
+      const p = prevDay(iso);
+      r = await pickDay(page, ...p.split("-").map(Number));
+      if (r === "ok") { log(`${iso} 在这个站点还选不了（当地还没到这一天），结束日改成 ${p}`); to = p; }
+    }
     if (r !== "ok") throw new CrawlError(`日历上选不了 ${iso}：${r}`);
   }
   await confirmPicker(page);
   const shown = await readBack().catch(() => "");
   if (!rangeShown(shown, from, to)) throw new CrawlError(`日期没设上：想选 ${from} ~ ${to}，页面上是「${String(shown).replace(/\s+/g, " ").slice(0, 80) || "空"}」`);
+  return to;
 }
+// 结束日退了一天时，文件名里的结束日跟着改
+export const retarget = (target, to, to2) => (to2 && to2 !== to ? target.replace(`${to.slice(2).replace(/-/g, "")}.xlsx`, `${to2.slice(2).replace(/-/g, "")}.xlsx`) : target);
 
 // 出错时留证据：截图 + 当前弹层 HTML
 export async function evidence(page, dir, tag) { return front(page, () => evidence1(page, dir, tag)); }
@@ -376,7 +387,8 @@ async function evidence1(page, dir, tag) {
 
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
 export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
-  const { dr, before, count } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
+  const { dr, before, count, to: to2 } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
+  target = retarget(target, to, to2);
   const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
     timeoutMs: waitMs, log, gate: () => humanGate(page, log),
     restart: () => front(page, async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); }),
@@ -385,7 +397,7 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
   await front(page, () => clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape")));
   return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
 }
-async function ordersSubmit(page, { url, from, to, log }) {
+async function ordersSubmit(page, { url, from, to: to0, log }) {
   // 默认落在「待发货」页签：直接用 tab=all 打开「全部」（12-17 实测可用），没切过去再点页签
   const ua = new URL(url); ua.searchParams.set("tab", "all");
   await open(page, ua.toString(), log);
@@ -401,7 +413,7 @@ async function ordersSubmit(page, { url, from, to, log }) {
   if (!/订单创建时间/.test(await drawer.innerText())) throw new CrawlError("筛选项第一行不是「订单创建时间」，请先在页面上手动改回");
   const oi = await rangeInputs(drawer, "订单创建时间");
   if (!oi) throw new CrawlError("找不到「订单创建时间」的自/至日期框");
-  await pickRange(page, oi[0], from, to, async () => `${await oi[0].inputValue()} ${await oi[1].inputValue()}`);
+  const to = await pickRange(page, oi[0], from, to0, async () => `${await oi[0].inputValue()} ${await oi[1].inputValue()}`, log);
   if (await drawer.isVisible().catch(() => false)) await clickFirst([btn(drawer, /^应用$/), txt(drawer, "应用")], "应用");
   await sleep(4000);
   const body = await page.locator("body").innerText();
@@ -422,35 +434,62 @@ async function ordersSubmit(page, { url, from, to, log }) {
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
   await sleep(1500);
   await logNewToasts(page, pre0, log);
-  return { dr, before, count };
+  return { dr, before, count, to };
 }
 
 // ── 财务表：财务 → 结算单 → 按订单查看 → 导出 → 选时间范围 → 确认 → 导出历史记录里等新文件 → 下载
 export async function financeReady(page, { url, log }) { return front(page, () => financeReady1(page, { url, log })); }
 async function financeReady1(page, { url, log }) {
   await open(page, url, log);
+  // 两种页面：大多数站点是「结算单 → 按订单查看」；PHL 是「交易」页（已结算 / 待结算，右上「导出」「导出历史记录」，负责人 12-17 截图）
+  const t0 = Date.now();
+  let kind = null;
+  while (!kind && Date.now() - t0 < 20000) {
+    if (await page.getByRole("tab", { name: "结算单" }).filter({ visible: true }).count() || await txt(page, "结算单").count()) kind = "结算单";
+    else if (await txt(page, "已结算").count() && await btn(page, /导出历史记录/).count()) kind = "交易";
+    else await sleep(1000);
+  }
+  if (kind === "交易") {
+    log("财务页是「交易」页（已结算 / 待结算），直接在「已结算」下导出");
+    const tab = page.getByRole("tab", { name: "已结算" }).filter({ visible: true }); // 只点页签，不点表格里状态列的「已结算」
+    if (await tab.count()) { await tab.first().click({ timeout: 10000 }).catch(() => {}); await sleep(1500); }
+    return;
+  }
   await clickFirst([page.getByRole("tab", { name: "结算单" }).filter({ visible: true }), txt(page, "结算单")], "结算单");
   await sleep(2000);
   await clickFirst([txt(page, "按订单查看")], "按订单查看");
   await sleep(2000);
+}
+// 页面上现在看得到的弹层标题（出错时写进原因，方便对照截图）
+async function visibleLayers(page) {
+  return page.evaluate(() => {
+    const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 250 && b.height > 80 && cs.visibility !== "hidden" && cs.display !== "none"; };
+    return [...document.querySelectorAll('[role=dialog], [class*="popover" i], [class*="modal" i], [class*="drawer" i]')].filter(vis)
+      .map((el) => el.innerText.replace(/\s+/g, " ").slice(0, 60)).filter(Boolean).slice(0, 3).join(" | ");
+  }).catch(() => "");
 }
 // 财务页上的操作：导出历史记录（「已导出报告」，最新的排最上面）开/关、提交一段日期的导出
 function financeKit(page, log) {
   const k = { hist: null };
   k.openHist = async () => {
     await clickFirst([btn(page, /导出历史记录/), txt(page, "导出历史记录")], "导出历史记录");
-    return (k.hist = await layer(page, "已导出报告", { timeoutMs: 10000 }));
+    return (k.hist = (await layer(page, "已导出报告", { timeoutMs: 10000 })) || (await layer(page, /^(导出历史记录|导出记录|已导出.*)$/, { timeoutMs: 5000 })));
   };
   k.scope = async () => (k.hist && (await k.hist.isVisible().catch(() => false)) ? k.hist : await k.openHist());
   k.closeHist = async () => { await page.keyboard.press("Escape").catch(() => {}); await sleep(800); if (await layer(page, "已导出报告", { timeoutMs: 500 })) { await clickFirst([btn(page, /导出历史记录/)], "导出历史记录").catch(() => {}); await sleep(800); } k.hist = null; };
   k.submit = async (from, to) => {
     await clickFirst([btn(page, /^导出$/)], "导出");
-    const pop = await layer(page, /请选择导出的时间范围/);
-    if (!pop) throw new CrawlError("点「导出」后没看到「请选择导出的时间范围」");
+    const pop = (await layer(page, /请选择导出的时间范围/, { timeoutMs: 10000 })) || (await layer(page, /时间范围|结算日期|选择日期/, { timeoutMs: 5000 }));
+    if (!pop) throw new CrawlError(`点「导出」后没看到选时间范围的弹窗（页面上的弹层：${(await visibleLayers(page)) || "没有"}）`);
     // 气泡里不是输入框，是写着「开始时间 - 结束时间」的框，点它出日历；选好后框里显示 DD/MM/YYYY - DD/MM/YYYY
     // 上一次选过的范围会留在框里（不再显示「开始时间」），这时点日期框本身
     const trig = pop.getByText(/^开始时间$/).filter({ visible: true });
-    await pickRange(page, (await trig.count()) ? trig.first() : pop.getByText(/\d{2}\/\d{2}\/\d{4}/).filter({ visible: true }).first(), from, to, () => pop.innerText());
+    const shown = pop.getByText(/\d{2}\/\d{2}\/\d{4}/).filter({ visible: true });
+    const inp = pop.locator("input").filter({ visible: true });
+    const t = (await trig.count()) ? trig.first() : (await shown.count()) ? shown.first() : (await inp.count()) ? inp.first() : null;
+    if (!t) throw new CrawlError(`时间范围弹窗里找不到日期框：${(await pop.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 100)}`);
+    const readBack = async () => `${await pop.innerText()} ${(await inp.evaluateAll((xs) => xs.map((x) => x.value).join(" ")).catch(() => ""))}`;
+    const to2 = await pickRange(page, t, from, to, readBack, log);
     // 气泡里的按钮：取消 + 导出（12-17 实测），点「导出」
     const ok = pop.getByRole("button", { name: /^导出$/ }).filter({ visible: true });
     if (!(await ok.count())) throw new CrawlError("时间范围气泡里找不到「导出」按钮");
@@ -461,6 +500,7 @@ function financeKit(page, log) {
     if (await pop.isVisible().catch(() => false)) log(`⚠️ 点了「导出」气泡还在：${(await pop.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)}`);
     await page.keyboard.press("Escape").catch(() => {});
     await sleep(1000);
+    return to2;
   };
   for (const m of ["openHist", "closeHist", "submit"]) { const f = k[m]; k[m] = (...a) => front(page, () => f(...a)); }
   return k;
@@ -471,7 +511,7 @@ export async function exportFinance(page, { from, to, target, waitMs, fallbackDi
   if (!(await k.openHist())) throw new CrawlError("点「导出历史记录」后没看到「已导出报告」");
   const before = await stableNames(k.hist, { timeoutMs: 8000 });
   await k.closeHist();
-  await k.submit(from, to);
+  target = retarget(target, to, await k.submit(from, to));
   const { row } = await waitNewFile(k.scope, before, {
     timeoutMs: waitMs, log, gate: () => humanGate(page, log), reopen: async () => { await k.closeHist(); await k.openHist(); },
     restart: async () => { await k.closeHist(); await sleep(30000); await k.submit(from, to); await k.openHist(); },
@@ -540,7 +580,7 @@ async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent =
 // 财务多段：ranges [{ from, to, target, ... }]
 export async function exportFinanceBatch(page, { ranges, waitMs, fallbackDir, log, onEvent }) {
   const k = financeKit(page, log);
-  for (const r of ranges) { r.label = `${r.from}~${r.to}`; r.submit = () => k.submit(r.from, r.to); }
+  for (const r of ranges) { r.label = `${r.from}~${r.to}`; r.submit = async () => { r.target = retarget(r.target, r.to, await k.submit(r.from, r.to)); }; }
   return batchExport(page, k, ranges, { waitMs, fallbackDir, log, onEvent });
 }
 

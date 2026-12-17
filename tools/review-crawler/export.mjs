@@ -480,7 +480,7 @@ async function run() {
             if (await w.ensure()) financeOpened = false;
             if (t.kind === "finance" && !financeOpened) {
               try { await financeReady(w.page, { url: u.finance, log: note }); financeOpened = true; }
-              catch (e) { throw new Error(`打开结算单页失败：${e.message}`); }
+              catch (e) { throw new Error(`打开财务页失败：${e.message}`); }
             }
             let r;
             for (let attempt = 1; ; attempt++) {
@@ -515,7 +515,9 @@ async function run() {
         if (sup.length) {
           const fin = tasks.filter((x) => x.kind === "finance");
           if (fin.every((x) => x.state === "ok" || x.state === "exists")) {
+            const fresh = new Set(fin.map((x) => x.file)); // 结束日退了一天时，新文件可能跟旧文件同名，不能删
             for (const nm of sup) {
+              if (fresh.has(nm)) continue;
               try { fs.unlinkSync(path.join(dirs.finance, nm)); deletions.push({ site: w.site, file: nm, ok: true }); out.line(`    ${w.tag} ${status.deleted()}  ${c.dim(nm)}`); }
               catch (e) { deletions.push({ site: w.site, file: nm, ok: false, msg: e.message }); out.line(`    ${w.tag} ${c.red("✗ 删除失败")}  ${nm}  ${c.red(e.message)}`); }
             }
