@@ -44,7 +44,7 @@ if (month && !/^\d{4}-\d{2}$/.test(month)) { console.error(`--month 要写成 YY
 const force = flag("--force"), planOnly = flag("--plan");
 const dirs = { orders: ex.orders_dir, finance: ex.finance_dir, affiliate: ex.affiliate_dir };
 for (const k of only) if (!dirs[k]) { console.error(`config.json 的 "exports" 里没填 ${k}_dir（${k === "orders" ? "订单" : k === "finance" ? "财务" : "联盟订单"}表存放目录）`); process.exit(2); }
-const waitMs = Math.max(1, Number(ex.wait_min || 15)) * 60_000;
+const waitMs = Math.max(1, Number(ex.wait_min || 60)) * 60_000; // 默认 60 分钟（1217.661，原 15）：大站点生成要几十分钟
 const fallbackDir = ex.browser_download_dir || null;
 // 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
 const staggerMs = Math.max(0, Number(ex.parallel_stagger_sec ?? 15)) * 1000;
@@ -208,7 +208,7 @@ async function run() {
             await zSerial(() => zn.close(zs)); await pause(5000);
             was = await attach(); was = false;
           }
-          if (!G.opened) { G.wasOpen = was; if (was) zlog(`店铺「${g.name}」本来就开着，直接在里面开新页签，跑完不关它`); }
+          if (!G.opened) { G.wasOpen = was; if (was) zlog(`店铺「${g.name}」本来就开着，直接在里面开新页签，这个店铺的站点全做完后关掉`); }
           G.gen++;
           // 紫鸟刚打开店铺时会自己开关标签（启动页、IP 检测页），等它稳定再开我们的页签
           if (!G.wasOpen) await settle(G.context, { log: zlog }).catch(() => {});
@@ -301,8 +301,8 @@ async function run() {
       };
       G.close = async () => {
         if (G.closed) return; G.closed = true;
-        if (G.opened && !keepOpen && !G.wasOpen) await zSerial(() => zn.close(zs));
-        else for (const p of G.created) if (!keepOpen) await p.close().catch(() => {}); // 本来开着的店铺只关我们开的页签
+        // 这个店铺的站点全做完就关掉它的紫鸟窗口（负责人 12-17：完成的站点就关闭紫鸟窗口；本来就开着的也关）
+        if (G.opened && !keepOpen) await zSerial(() => zn.close(zs));
         if (G.browser) await G.browser.close().catch(() => {}); // 只断开连接，不关浏览器
       };
       return G;
@@ -490,7 +490,7 @@ async function run() {
                 const m1 = String(e1.message).split("\n")[0];
                 if (isPageClosed(e1)) { out.warn(`${w.site} 标签页被紫鸟关掉了，换个标签重做这个文件`); await w.ensure(); }
                 else if (await humanGate(w.page, note)) note("验证过了，这个文件从头再做一次"); // 有滑动验证：等人处理完重做；等超时会直接报错
-                else if (attempt === 1) note(`出错了（${m1}），重新打开页面再做一次`); // 负责人 12-17：过了滑动验证后页面状态不对，重试即可
+                else if (attempt === 1 && !/^等了 \d+ 分钟|一直没出现新文件/.test(m1)) note(`出错了（${m1}），重新打开页面再做一次`); // 等生成超时的不重做，免得再导出一遍 // 负责人 12-17：过了滑动验证后页面状态不对，重试即可
                 else throw e1;
                 if (t.kind === "finance") await financeReady(w.page, { url: u.finance, log: note });
               }

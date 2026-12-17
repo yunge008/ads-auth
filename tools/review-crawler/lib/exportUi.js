@@ -137,30 +137,22 @@ export async function stableNames(scope, { timeoutMs = 20000 } = {}) {
 }
 
 // 等新文件生成：before 里没有的文件名、「下载」可点。getScope() 每次重新取弹层（reopen 用于定时关开记录，让列表刷新）
-// restart：点了导出但 startMs 内记录里一行新的都没有（导出没成功），就重新提交一次；再没有就直接报错，不干等 wait_min
+// 只提交一次，一直等到 timeoutMs（wait_min）；不再中途重新提交（1217.661）。restart / startMs 参数保留但不用
 export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, reopenEvery = 30000, restart, startMs = 120000, gate }) {
   const t0 = Date.now();
-  let lastReopen = t0, lastMsg = 0, sawFresh = false, tStart = t0, restarted = false;
+  let lastReopen = t0, lastMsg = 0;
   while (Date.now() - t0 < timeoutMs) {
-    if (gate && (await gate())) { lastReopen = 0; tStart = Date.now(); } // 等人过验证的时间不算进「导出后多久没出新文件」
+    if (gate && (await gate())) lastReopen = 0;
     const scope = await getScope();
     if (scope) {
       const { rows } = await historyRows(scope).catch(() => ({ rows: [] }));
       const fresh = rows.filter((r) => !before.has(r.name));
-      if (fresh.length) sawFresh = true;
       const ready = fresh.find((r) => r.ready);
       if (ready) return { scope, row: ready };
-      if (Date.now() - lastMsg > 30000) { lastMsg = Date.now(); log(fresh.length ? `文件生成中：${fresh[0].text}` : "等新文件出现在导出记录里"); }
+      const mins = Math.floor((Date.now() - t0) / 60000);
+      if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(fresh.length ? `文件生成中（已等 ${mins} 分钟）：${fresh[0].text}` : `等新文件出现在导出记录里（已等 ${mins} 分钟）`); }
     }
-    if (!sawFresh && Date.now() - tStart > startMs) {
-      if (restart && !restarted) {
-        log(`点了导出 ${Math.round(startMs / 1000)} 秒，记录里还没有新文件，重新提交一次导出`);
-        restarted = true; tStart = Date.now();
-        await restart();
-        continue;
-      }
-      throw new CrawlError(`点了导出后记录里一直没出现新文件（${restarted ? "重新提交过一次也没有" : "没有重试"}），导出可能没成功`);
-    }
+    // 不再「120 秒没出新文件就重新提交」（负责人 12-17：大站点导出要很久，不能每 120 秒导出一次）：只提交一次，一直等到 wait_min
     if (reopen && Date.now() - lastReopen > reopenEvery) { lastReopen = Date.now(); await reopen().catch(() => {}); }
     await sleep(3000);
   }
@@ -525,19 +517,20 @@ export async function exportFinance(page, { from, to, target, waitMs, fallbackDi
 // 认领最上面新冒出来的文件名（后申请的在最上面），全部提交完再一起等生成，哪个好了先下哪个。
 // k：openHist / closeHist / scope；items：[{ label, target, submit() }]，submit 返回 false = 不用导出（如 0 单）
 // onEvent(item, kind, info)：kind = submitted / skipped / saved / failed
-async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent = () => {}, startMs = 120000 }) {
+async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent = () => {}, claimMs = waitMs }) {
   if (!(await k.openHist())) throw new CrawlError("打不开导出记录");
   const known = await stableNames(k.hist, { timeoutMs: 8000 }); // 已经有的 + 已认领的文件名
   await k.closeHist();
   // ① 逐个提交并认领文件名
   for (const it of items) {
     let claimed = null;
-    for (let attempt = 1; attempt <= 2 && !claimed && !it.skipped; attempt++) {
+    for (let attempt = 1; attempt <= 1 && !claimed && !it.skipped; attempt++) { // 只提交一次，不重新提交（负责人 12-17）
       try {
-        if (attempt === 2) { log(`${it.label} 提交 ${Math.round(startMs / 1000)} 秒后记录里还没有新文件，重新提交一次`); await sleep(30000); }
         if ((await it.submit()) === false) { it.skipped = true; break; }
         const t0 = Date.now();
-        while (!claimed && Date.now() - t0 < startMs) {
+        let lastMsg = Date.now();
+        while (!claimed && Date.now() - t0 < claimMs) {
+          if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`${it.label} 已提交 ${Math.floor((Date.now() - t0) / 60000)} 分钟，还在等记录里出现新文件`); }
           await humanGate(page, log);
           const sc = await k.scope();
           const { names } = sc ? await historyRows(sc).catch(() => ({ names: [] })) : { names: [] };
@@ -550,7 +543,7 @@ async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent =
     }
     if (it.skipped) onEvent(it, "skipped");
     else if (claimed) { known.add(claimed); it.name = claimed; onEvent(it, "submitted", claimed); }
-    else { it.error ??= "点了导出后记录里一直没出现新文件（重新提交过一次也没有），导出可能没成功"; onEvent(it, "failed", it.error); }
+    else { it.error ??= `点了导出后等了 ${Math.round(claimMs / 60000)} 分钟，记录里一直没出现新文件，导出可能没成功`; onEvent(it, "failed", it.error); }
   }
   // ② 一起等，谁好了先下谁
   const pending = () => items.filter((x) => x.name && !x.result && !x.error);

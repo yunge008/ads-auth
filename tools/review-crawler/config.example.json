@@ -34,7 +34,7 @@
     "affiliate_dir": "D:\\OneDrive\\...\\0. 月度数据存档\\5. 联盟订单",
     "finance_from": "",
     "browser_download_dir": "",
-    "wait_min": 15,
+    "wait_min": 60,
     "site_gap_sec": [10, 30],
     "parallel": 0,
     "parallel_stagger_sec": 15,
