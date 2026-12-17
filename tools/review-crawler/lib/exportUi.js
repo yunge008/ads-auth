@@ -289,30 +289,81 @@ async function rangeInputs(scope, label) {
 // 头部 .X-picker-header 里两个 .X-picker-header-label（「2026年」「12月」），左右各两个翻页图标（« ‹ … › »），
 // 日期格 .X-picker-cell-in-view，不可选的带 -disabled。返回 "ok" 或失败原因。
 async function pickDay(page, y, m, d) {
+  // 1217.668（US 订单页「翻页次数超限」）加固：①页面上同时有别的日历时，只认最后弹出的那个弹层里的日历头；
+  // ②年月从日历头整段文字里认（4 位数 = 年，「N月」/ 英文月份 / 1～12 = 月，不依赖两个 label 的先后）；
+  // ③翻页按钮按位置找（日历头中线左边 = 往前，右边 = 往后；离中线远的是「跳一年」），用鼠标事件点（svg 图标没有 .click()）；
+  // ④每点一次核对年月有没有变，没变就换下一个候选按钮，都不动就报出日历头文字和按钮，便于对照
   return page.evaluate(async ({ y, m, d }) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+    const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
     const sleep = (t) => new Promise((r) => setTimeout(r, t));
-    const P = ["p-", "core-", "arco-"].find((p) => [...document.querySelectorAll(`.${p}picker-header`)].some(vis));
-    if (!P) return "没看到日历";
-    for (let step = 0; step < 80; step++) {
-      const ps = [...document.querySelectorAll(`.${P}picker-header`)].filter(vis).map((h) => {
-        const l = [...h.querySelectorAll(`.${P}picker-header-label`)].map((x) => parseInt(x.textContent, 10));
-        return { h, y: l[0], m: l[1], body: h.parentElement.querySelector(`.${P}picker-body`) };
-      });
-      if (!ps.length || ps.some((p) => !p.y || !p.m)) return "日历头读不出年月";
+    const fire = (el) => { for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+    const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const popOf = (el) => { let top = null; for (let x = el; x && x !== document.body; x = x.parentElement) { const ps = getComputedStyle(x).position; if (ps === "absolute" || ps === "fixed") top = x; } return top || document.body; };
+    const ymOf = (h) => {
+      const labels = [...h.querySelectorAll('[class*="header-label"], [class*="header-view"] > *, [class*="header-title"]')].filter(vis).map((x) => x.textContent.trim());
+      const t = (labels.length ? labels.join(" ") : h.innerText).replace(/\s+/g, " ");
+      const Y = Number((t.match(/\b(\d{4})\b|(\d{4})\s*年/) || []).slice(1).find(Boolean));
+      let M = Number((t.match(/(\d{1,2})\s*月/) || [])[1]);
+      if (!M) { const w = (t.toLowerCase().match(/jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec/) || [])[0]; if (w) M = MON[w]; }
+      if (!M) M = Number((t.replace(String(Y), " ").match(/\b(\d{1,2})\b/) || [])[1]);
+      return { y: Y, m: M >= 1 && M <= 12 ? M : NaN, text: t.slice(0, 40) };
+    };
+    const headsNow = () => {
+      const hs = [...document.querySelectorAll('[class*="picker-header"]')].filter((h) => vis(h) && /(^|\s)[\w-]*picker-header(\s|$)/.test(String(h.className.baseVal ?? h.className)));
+      if (!hs.length) return [];
+      const pop = popOf(hs[hs.length - 1]); // 最后弹出的日历
+      return [...new Set(hs)].filter((h) => popOf(h) === pop).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    };
+    const navs = (h) => {
+      const lab = [...h.querySelectorAll('[class*="header-label"], [class*="header-view"], [class*="header-title"]')];
+      const inLab = (el) => lab.some((l) => l.contains(el));
+      const raw = [...h.querySelectorAll('button, [role=button], [class*="prev"], [class*="next"], [class*="icon"], [class*="arrow"], svg')].filter((el) => vis(el) && !inLab(el));
+      const els = [...new Set(raw.map((el) => el.closest('button, [role=button], [class*="prev"], [class*="next"]') && h.contains(el.closest('button, [role=button], [class*="prev"], [class*="next"]')) ? el.closest('button, [role=button], [class*="prev"], [class*="next"]') : el))]
+        .filter((el, _, a) => !a.some((o) => o !== el && el.contains(o) && !/button|prev|next/i.test(el.tagName + el.className))) // 只留最外层可点的
+        .filter((el) => !/hidden|disabled/i.test(String(el.className.baseVal ?? el.className)));
+      const hb = h.getBoundingClientRect(), mid = hb.left + hb.width / 2;
+      const cx = (el) => { const b = el.getBoundingClientRect(); return b.left + b.width / 2; };
+      const left = els.filter((el) => cx(el) < mid).sort((a, b) => cx(a) - cx(b)); // [« ‹]
+      const right = els.filter((el) => cx(el) >= mid).sort((a, b) => cx(a) - cx(b)); // [› »]
+      return { left, right };
+    };
+    const desc = (el) => `${el.tagName.toLowerCase()}.${String(el.className.baseVal ?? el.className).split(/\s+/).slice(0, 2).join(".")}`;
+    let stuck = 0, tried = 0;
+    for (let step = 0; step < 60; step++) {
+      const hs = headsNow();
+      if (!hs.length) return "没看到日历";
+      const ps = hs.map((h) => ({ h, ...ymOf(h) }));
+      if (ps.some((p) => !p.y || !p.m)) return `日历头读不出年月（${ps.map((p) => `「${p.text}」`).join("、")}）`;
       const hit = ps.find((p) => p.y === y && p.m === m);
       if (hit) {
-        const c = [...hit.body.querySelectorAll(`.${P}picker-cell-in-view`)].find((c) => parseInt(c.textContent, 10) === d);
+        // 日期格：优先 title="YYYY-MM-DD"，其次本月格（in-view，不含上下月补位的格子）
+        const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const box = popOf(hit.h);
+        const panel = (() => { for (let el = hit.h.parentElement; el && el !== box.parentElement; el = el.parentElement) if (el.querySelector('[class*="cell"]')) return el; return box; })();
+        const cells = [...panel.querySelectorAll('[class*="cell"]')].filter(vis);
+        const c = cells.find((x) => x.getAttribute("title") === iso)
+          || cells.find((x) => /in-view/.test(x.className) && parseInt(x.textContent, 10) === d)
+          || cells.find((x) => !/prev|next|other|outside|last-month|next-month/i.test(x.className) && x.textContent.trim() === String(d));
         if (!c) return "日历里没有这一天";
-        if (/disabled/.test(c.className)) return "这一天不可选（灰色）";
-        c.click(); await sleep(300 + Math.random() * 400); return "ok";
+        if (/disabled/.test(c.className) || c.getAttribute("aria-disabled") === "true") return "这一天不可选（灰色）";
+        fire(c.querySelector('[class*="inner"], div') || c); await sleep(300 + Math.random() * 400); return "ok";
       }
       const first = ps[0], last = ps[ps.length - 1], tgt = y * 12 + m, lo = first.y * 12 + first.m, hi = last.y * 12 + last.m;
-      const icons = tgt < lo ? [...first.h.children] : [...last.h.children];
-      const n = icons.length;
-      const i = tgt < lo ? (lo - tgt >= 12 ? 0 : 1) : (tgt - hi >= 12 ? n - 1 : n - 2);
-      if (!icons[i] || /icon-hidden/.test(icons[i].className)) return "翻页按钮不可用";
-      icons[i].click(); await sleep(180 + Math.random() * 320);
+      const back = tgt < lo;
+      const { left, right } = navs(back ? first.h : last.h);
+      const side = back ? left : right;
+      if (!side.length) return `翻页按钮找不到（日历头「${(back ? first : last).text}」）`;
+      const far = back ? lo - tgt >= 12 : tgt - hi >= 12;
+      // 候选顺序：跳一年 / 跳一月，点了不动就轮到下一个
+      const order = back ? (far ? [side[0], side.at(-1)] : [side.at(-1), side[0]]) : (far ? [side.at(-1), side[0]] : [side[0], side.at(-1)]);
+      const btn = order[Math.min(tried, order.length - 1)];
+      const before = `${first.y}-${first.m}`;
+      fire(btn); await sleep(220 + Math.random() * 320);
+      const nowH = headsNow(); const now = nowH.length ? ymOf(nowH[0]) : {};
+      if (`${now.y}-${now.m}` === before) {
+        stuck++; tried++;
+        if (stuck >= 4) return `翻页点了没反应（日历头「${first.text}」，按钮 ${side.map(desc).join(" / ")}）`;
+      } else { stuck = 0; tried = 0; }
     }
     return "翻页次数超限";
   }, { y, m, d });
