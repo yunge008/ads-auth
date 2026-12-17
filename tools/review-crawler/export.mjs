@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
-import { pageDay } from "./lib/crawl.js";
+import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
 import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
 import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence } from "./lib/exportUi.js";
 
@@ -126,28 +126,46 @@ async function run() {
       const zs = zStores.find((x) => x.browserName === g.name);
       if (!zs) { for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), kind: "-", ok: false, msg: `紫鸟里找不到店铺「${g.name}」（node crawl.mjs --list-stores 看准确名称）` }); log(g.name, results.at(-1).msg); continue; }
       let browser = null, page = null;
-      // 上一次运行（如 Ctrl+C 中断）留下的店铺窗口会在重新打开时被紫鸟关掉，连上的页面随即失效：先关一次再开，页面失效时重连
+      // 紫鸟打开店铺后会自己开关标签页（启动页、IP 检测页），刚新开的标签可能马上被关（12-17 MY 实测）。
+      // 取标签和评价采集同一套：①直接新开 ②等紫鸟标签稳定 8 秒再新开 ③借用紫鸟自己的标签；浏览器断开才重开店铺
+      let context = null;
       const connect = async () => {
         if (browser) await browser.close().catch(() => {});
         const port = await zn.open(zs);
         browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
-        const context = browser.contexts()[0] ?? (await browser.newContext());
-        page = await context.newPage();
-        await page.bringToFront().catch(() => {});
-        await new Promise((r) => setTimeout(r, 3000));
-        if (page.isClosed()) throw new Error("店铺窗口打开后页面马上被关闭");
+        context = browser.contexts()[0] ?? (await browser.newContext());
+        page = null;
+      };
+      const pickPage = async (slog) => {
+        for (let i = 1; i <= 3; i++) {
+          if (i >= 2) await settle(context, { log: slog });
+          let pg;
+          if (i < 3) pg = await context.newPage().catch(() => null);
+          else {
+            const open = context.pages().filter((p) => !p.isClosed());
+            pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await context.newPage().catch(() => null);
+            if (pg) slog(`借用紫鸟自己的标签：${pg.url().split("?")[0] || "空白页"}`);
+          }
+          if (!pg) continue;
+          await pg.bringToFront().catch(() => {});
+          await new Promise((r) => setTimeout(r, 3000));
+          if (!pg.isClosed()) return pg;
+          slog(`新开的标签被紫鸟关掉了（第 ${i} 次），换一种方式再取`);
+        }
+        throw new Error("店铺窗口里取不到可用的标签页（新开的标签都被紫鸟关掉）");
       };
       const ensurePage = async (slog) => {
         if (page && !page.isClosed() && browser?.isConnected()) return false;
-        slog("店铺页面被关闭了，重新打开店铺");
-        await connect();
+        if (!browser?.isConnected()) { slog("店铺窗口断开了，重新打开店铺"); await connect(); }
+        page = await pickPage(slog);
         return true;
       };
       try {
         log(g.name, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
         await zn.close(zs);
-        await new Promise((r) => setTimeout(r, 3000));
-        try { await connect(); } catch (e1) { log(g.name, `第一次打开失败（${String(e1.message).split("\n")[0]}），10 秒后再试`); await new Promise((r) => setTimeout(r, 10000)); await connect(); }
+        await new Promise((r) => setTimeout(r, 5000));
+        await connect();
+        page = await pickPage((m) => log(g.name, m));
       } catch (e) {
         for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), kind: "-", ok: false, msg: `打开紫鸟店铺失败：${e.message}` });
         log(g.name, results.at(-1).msg);
@@ -176,7 +194,15 @@ async function run() {
             const t0 = Date.now();
             try {
               await ensurePage(slog);
-              const r = await fn();
+              let r;
+              try { r = await fn(); }
+              catch (e1) {
+                if (!isPageClosed(e1)) throw e1;
+                slog("标签页被紫鸟关掉了，换个标签重做这个文件");
+                await ensurePage(slog);
+                if (j.kind === "finance") await financeReady(page, { url: u.finance, log: slog });
+                r = await fn();
+              }
               const msg = r.file ? `已保存 ${path.basename(r.file)}${r.rows != null ? `（${r.rows} 单）` : ""}，${Math.round((Date.now() - t0) / 1000)} 秒` : r.skipped;
               results.push({ site, kind: names[j.kind], ok: true, range: `${j.from} ~ ${j.to}`, msg });
               slog(`${tag}：${msg}${r.via && r.via !== "下载事件" ? `（经${r.via}）` : ""}`);
