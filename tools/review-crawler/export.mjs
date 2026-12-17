@@ -180,12 +180,29 @@ async function run() {
     onStart: (pg, mins) => { process.stdout.write("\x07"); out.warn(`${siteOf.get(pg) ?? ""} 遇到滑动验证：请到紫鸟里该站点的窗口手动拖完${mins ? `（已等 ${mins} 分钟）` : ""}，最多等 ${captchaMin} 分钟，过了会自动继续`, "  "); },
   });
   out.line(c.dim(`开始 ${new Date().toLocaleString()} · 站点 ${stores.map((s) => String(s.site).toUpperCase()).join("、")} · 类型 ${only.map((k) => names[k]).join("、")} · 每个文件最多等 ${waitMs / 60000} 分钟 · 最多 ${parallel} 个站点同时跑（所有店铺合计） · 滑动验证最多等 ${captchaMin} 分钟`));
+  // 按需启动（1217.666 修复，上轮遗漏：原来一开始就打开所有紫鸟店铺，包括没有待执行文件的）：先按本机日期列计划、打印矩阵，
+  // 只打开有「待执行」文件的站点所在的紫鸟店铺；计划里全是已有 / 跳过的站点和店铺不打开
+  const today0 = localDay();
+  const pre = new Map();
+  for (const st of stores) {
+    try { const jobs = plan(st, today0); const tasks = toTasks(st, jobs, defaultTypes()); pre.set(st, { jobs, tasks }); printSite(st, st.ziniao_store, today0, jobs, tasks); }
+    catch (e) { pre.set(st, { err: String(e.message).split("\n")[0] }); out.head(String(st.site).toUpperCase()); out.line(c.red(`    ${e.message}`)); }
+  }
+  const preRow = (st) => ({ site: String(st.site).toUpperCase(), tasks: pre.get(st).tasks || [], err: pre.get(st).err });
+  printMatrix(`计划（按本机日期 ${today0}；开紫鸟后按各店铺页面时区的今天再核一次）`, stores.map(preRow));
+  const need = stores.filter((st) => pre.get(st).tasks?.some((t) => t.state === "todo"));
+  const idle = stores.filter((st) => !need.includes(st));
+  for (const st of idle) { all.push(...(pre.get(st).tasks || [])); if (pre.get(st).err) siteFail.push({ site: String(st.site).toUpperCase(), msg: pre.get(st).err }); }
+  liveRowsAll = () => stores.map(preRow);
+  const needStores = [...new Set(need.map((st) => st.ziniao_store))];
+  if (!need.length) { out.line(c.green("  没有要下载的文件，不启动紫鸟")); summary(all, siteFail, deletions, stores.map(preRow)); finish(siteFail.length || all.some((t) => t.state === "fail") ? 1 : 0); return; }
+  out.line(`  ${c.bold("只启动这些紫鸟店铺")}：${needStores.map((n) => `${n}（${need.filter((st) => st.ziniao_store === n).map((st) => String(st.site).toUpperCase()).join("、")}）`).join("；")}${idle.length ? c.dim(`；不用开：${idle.map((st) => String(st.site).toUpperCase()).join("、")}（没有待执行的文件）`) : ""}`);
   try {
     closedNormal = cfg.ziniao.close_normal !== false ? await zn.closeNormal(zlog) : false;
     await zn.start(zlog);
     const zStores = await zn.list();
     const groups = [];
-    for (const st of stores) { const g = groups.find((x) => x.name === st.ziniao_store); if (g) g.stores.push(st); else groups.push({ name: st.ziniao_store, stores: [st] }); }
+    for (const st of need) { const g = groups.find((x) => x.name === st.ziniao_store); if (g) g.stores.push(st); else groups.push({ name: st.ziniao_store, stores: [st] }); }
     const n = parallel;
     const pause = (ms) => new Promise((r) => setTimeout(r, ms));
     // 计数信号量：take() 拿不到就排队（先来先得），give() 归还
@@ -444,11 +461,11 @@ async function run() {
         all.push(...w.tasks);
       } catch (e) { w.err = String(e.message).split("\n")[0]; siteFail.push({ site: w.site, msg: w.err }); }
     });
-    // 计划表按 config 里的店铺顺序打印
+    // 店铺页面时区的今天和本机日期不同时，计划会变（例：本机已过零点、站点当地还是昨天），重新打印这个站点
     for (const G of groupList) for (const st of G.g.stores) {
       const w = workers.find((x) => x.st === st);
       if (w.err) { out.head(w.site); out.line(c.red(`    ${w.err}`)); continue; }
-      printSite(w.st, G.g.name, w.today, w.jobs, w.tasks);
+      if (w.today !== today0) { out.warn(`${w.site} 店铺页面今天是 ${w.today}（本机 ${today0}），按页面日期重新列计划`, "  "); printSite(w.st, G.g.name, w.today, w.jobs, w.tasks); }
     }
     const ready = workers.filter((w) => !w.err);
     // 每个站点拆成 订单 / 财务 / 联盟 三条线（lane），各用一个页签；准备阶段打开的订单页留给该站点第一条开始的线用
@@ -476,9 +493,8 @@ async function run() {
     }
     lanes.sort((a, b) => a.idx - b.idx); // 先排每个站点的第一条线（用上准备阶段的页签），再第二、第三条
     for (const G of groupList) { G.left = lanes.filter((L) => L.G === G).length; G.sem = sema(tabsCap); if (!G.left) await G.close(); }
-    const liveRows = () => stores.map((st) => workers.find((w) => w.st === st)).filter(Boolean).map((w) => ({ site: w.site, tasks: w.tasks, err: w.err }));
+    const liveRows = () => stores.map((st) => { const w = workers.find((x) => x.st === st); return w ? { site: w.site, tasks: w.tasks, err: w.err } : preRow(st); });
     liveRowsAll = liveRows;
-    printMatrix("计划", liveRows());
     out.setFooter(() => ["", c.bold(c.cyan(`━━ 进度 ${new Date().toLocaleTimeString()} ━━`)), ...matrix(liveRows()), `  ${tally(liveRows().flatMap((r) => r.tasks || []))}`]);
     out.blank();
     out.sub(`进度${lanes.length > 1 ? `（${ready.length} 个站点 ${lanes.length} 个任务；每个紫鸟店铺最多 ${tabsCap} 个任务同时跑${parallelSet > 0 ? `，所有店铺合计最多 ${parallelSet} 个` : ""}，开始时间随机错开 ${laneGap[0]}～${laneGap[1]} 秒；${useWindows ? "同一紫鸟店铺的站点各开一个窗口" : "同一紫鸟店铺的任务在同一窗口的不同页签里，点页面时轮流切到前面"}；别最小化紫鸟窗口、别用其他窗口整个盖住它）` : ""}`);
