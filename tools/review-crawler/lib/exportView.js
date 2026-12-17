@@ -32,7 +32,7 @@ export function table(headers, rows, { indent = "  ", gap = 2 } = {}) {
 }
 
 // 输出：同时写日志文件（纯文本）。
-// 底部固定区（footer，1217.662）：终端里把进度矩阵钉在最下面，新日志行打在它上面，每秒刷新一次（执行中的秒数会走）
+// 底部固定区（footer，1217.662）：终端里把进度矩阵钉在最下面，新日志行打在它上面，每 5 秒刷新一次（1217.664 起，原每秒）；有新日志时也会顺带刷新
 export function makeOut(logFile) {
   const ts = () => { const d = new Date(), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
   const tty = !!process.stdout.isTTY;
@@ -46,7 +46,7 @@ export function makeOut(logFile) {
     setFooter: (fn) => {
       if (!tty) return;
       erase(); footer = fn; clearInterval(timer); timer = null;
-      if (fn) { draw(); timer = setInterval(() => { erase(); draw(); }, 1000); timer.unref?.(); }
+      if (fn) { draw(); timer = setInterval(() => { erase(); draw(); }, 5000); /* 每 5 秒（负责人 12-17） */ timer.unref?.(); }
     },
     line: write,
     blank: () => write(""),
