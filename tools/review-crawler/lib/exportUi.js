@@ -557,8 +557,8 @@ async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent =
     }
     if (it.skipped) onEvent(it, "skipped");
     else if (claimed) { known.add(claimed); it.name = claimed; onEvent(it, "submitted", claimed); }
-    if (it !== items.at(-1)) await sleep(rnd(4000, 12000)); // 两次提交之间随机隔几秒
     else { it.error ??= `点了导出后等了 ${Math.round(claimMs / 60000)} 分钟，记录里一直没出现新文件，导出可能没成功`; onEvent(it, "failed", it.error); }
+    if (it !== items.at(-1)) await sleep(rnd(4000, 12000)); // 两次提交之间随机隔几秒（1217.667 修：1217.665 把这行插在 if/else 中间，最后一项被误判失败）
   }
   // ② 一起等，谁好了先下谁
   const pending = () => items.filter((x) => x.name && !x.result && !x.error);
