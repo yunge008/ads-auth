@@ -116,7 +116,7 @@ async function readRangeOnce(
       lastMsg = `网络错误 ${(e as Error).message}`;
     }
     if (json && json.code === 0) return (json.data?.valueRange?.values as unknown[][]) ?? [];
-    if (json) lastMsg = json.msg ?? `code ${json.code}`;
+    if (json) lastMsg = json.msg ? `${json.msg}（code ${json.code}）` : `code ${json.code}`;
     const transient = !json || isTransientFeishuError(json.code, lastMsg);
     if (!transient || attempt === MAX_ATTEMPTS) break;
     await new Promise((r) => setTimeout(r, Math.min(8000, 1000 * 2 ** (attempt - 1))));
@@ -124,10 +124,12 @@ async function readRangeOnce(
   throw new Error(`读取 ${range} 失败: ${lastMsg}`);
 }
 
-function isTransientFeishuError(code: number | undefined, msg: string): boolean {
+export function isTransientFeishuError(code: number | undefined, msg: string): boolean {
   // 99991400 = 请求频率超限；90235 等 data not ready 类按 msg 识别（不同接口 code 不统一）
   if (code === 99991400) return true;
-  return /not ready|retry later|too many|frequen|timeout|internal error|busy/i.test(msg);
+  // 「check app tenant fail」：飞书侧校验应用-租户关系偶发失败。12-17 06:00 UTC 建联表 U 列刷新（Lovable）
+  // 9 张表并发分块读，只有 rXXQMG!A1003:D2002 一块报这个，5 分钟后 GitHub 同代码同表 73 次调用全成功 → 按瞬时错误退避重试（1217.660）
+  return /not ready|retry later|too many|frequen|timeout|internal error|busy|check app tenant/i.test(msg);
 }
 
 

@@ -141,7 +141,20 @@ async function tick(env) {
     await bot(env, cfg, "feishu", "刻字询问：飞书 token 失败", [String(e)]);
     return { error: String(e) };
   }
-  const tpl = await loadTpl(env, cfg);
+  // 话术表读不到（飞书报错等）不能让整轮中断：有旧缓存就沿用并记错，没有就记 runlog + 提醒后结束本轮（1217.660）
+  const errs = [];
+  let tpl;
+  try {
+    tpl = await loadTpl(env, cfg);
+  } catch (e) {
+    errs.push(`读话术表：${String(e)}`);
+    if (cfg.tpl) tpl = JSON.parse(cfg.tpl.v);
+    else {
+      await bot(env, cfg, "tick", "刻字询问：本轮有错误", errs);
+      await env.DB.prepare("insert or replace into runlog (at, seen, queued, done, logged, err) values (?1,0,0,0,0,?2)").bind(t0, errs.join(" | ").slice(0, 1000)).run();
+      return { error: errs[0] };
+    }
+  }
   if (tpl.mode === "关闭") return { mode: tpl.mode };
   const tplMap = new Map(tpl.list.map(([site, key, face, one, multi]) => [`${site}|${key}|${face}`, { one, multi }]));
 
@@ -156,7 +169,7 @@ async function tick(env) {
   const last = Number(cfg.last_ok?.v ?? 0);
   const ge = Math.min(t0 - 600, Math.max(last - 120, t0 - 3600));
   const maxAge = Number(env.MAX_AGE_H ?? 24) * 3600;
-  const ins = [], logRows = [], errs = [];
+  const ins = [], logRows = [];
   let seen = 0;
   for (const shop of shops) {
     let page_token = "";
@@ -276,4 +289,4 @@ export default {
     return new Response(JSON.stringify(out, null, 1), { headers: { "content-type": "application/json; charset=utf-8" } });
   },
 };
-export { textOf, fsToken, fs };
+export { textOf, fsToken, fs, tick };
