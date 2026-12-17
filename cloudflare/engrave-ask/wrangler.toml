@@ -14,6 +14,7 @@ LOG_SHEET = "dQmad"   # 刻字询问记录
 MAX_CONV = "6"        # 每轮最多查几单对话
 MAX_AGE_H = "24"      # 只看 24 小时内下的单
 ALLOW_SEND = "0"      # 硬闸：负责人看过只登记结果后改 "1"，且话术表 B1 = 发送 才真发
+FEISHU_APP_ID = "cli_a975d09f47789cc4"   # 与 Lovable 同一个飞书应用（非密钥，1217.646 起放这里，面板里别再单独配）
 
 [[d1_databases]]
 binding = "DB"
@@ -22,7 +23,7 @@ database_id = "2215d19f-5280-457c-ab3c-1057cdaf688d"
 
 # 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
 #   ENGRAVE_ASK_KEY = Lovable 库 select ask_key from public.engrave_ask_settings;
-#   FEISHU_APP_ID / FEISHU_APP_SECRET = 与 Lovable 同一个飞书应用
+#   FEISHU_APP_SECRET = 与 Lovable 同一个飞书应用（FEISHU_APP_ID 已在上方 [vars]，面板里别再单独配；面板若有同名 Secret，下次部署前删掉，否则同名冲突）
 #   ⚠️ 全部按 Secret 配（不要配成 Variable）：脚本重新部署会用本文件的 [vars] 覆盖面板里的明文变量（1215.627 部署丢了面板里的 FEISHU_APP_ID → 12-15 17:25 起飞书 token 10003 停跑）
 #   FEISHU_BOT_WEBHOOK = 报错提醒群机器人
 #   TEST_KEY（可选）= 手动测试 ?key=…&run=status|tick|tokens
