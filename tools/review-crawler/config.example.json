@@ -35,10 +35,7 @@
     "finance_from": "",
     "browser_download_dir": "",
     "wait_min": 15,
-    "site_gap_sec": [10, 30],
-    "orders_date_format": "YYYY-MM-DD",
-    "finance_date_format": "DD/MM/YYYY",
-    "affiliate_date_format": "YYYY/M/D HH:mm:ss"
+    "site_gap_sec": [10, 30]
   },
   "stores": [
     { "site": "PH", "ziniao_store": "紫鸟里的店铺名", "url": "https://seller-ph.tiktok.com/product/rating?shop_region=PH", "orders_from": "2026-08-01", "affiliate_url": "联盟订单页地址（含 shop_id）" },

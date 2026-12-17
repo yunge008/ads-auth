@@ -1,6 +1,7 @@
 // 手动批量下载（export.mjs）的页面操作：在紫鸟店铺浏览器里点 Seller Center / 联盟中心的「导出」，等文件生成后下载。
 // 页面元素按负责人 12-17 录屏（订单下载 / 财务表 / 联盟订单，马来站中文界面）写的，都按「看得见的文字」找，不依赖 class 名。
-// ⚠️ 未在真实店铺上跑过：日期输入格式、弹层结构、下载事件在紫鸟（connectOverCDP）里是否触发，都要第一次试跑核对。
+// 1217.647：12-17 在负责人 Chrome（MY 店）里实测页面结构：三处日期框都是只读的日历（订单/财务 p-picker，联盟 core-picker），
+// 不能打字，改为在日历里翻月点日期 + 点「确认/确定」，再读回框里的日期核对；订单先切「全部」页签。下载事件仍待紫鸟里核对。
 // 每一步失败都会把截图和当前弹层的 HTML 存到 logs/，便于照着改。
 import fs from "node:fs";
 import path from "node:path";
@@ -158,6 +159,8 @@ export async function open(page, url, log) {
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   if (/login|passport|account\/register/i.test(page.url())) throw new CrawlError(`跳到了登录页（${page.url().split("?")[0]}）：请在紫鸟里手动登录一次该店铺`);
   await sleep(2000);
+  // 新手引导气泡（「我知道了」）会挡住点击，先关掉
+  for (const b of await page.getByRole("button", { name: /^我知道了$/ }).filter({ visible: true }).all().catch(() => [])) await b.click({ timeout: 3000 }).catch(() => {});
 }
 
 const btn = (scope, name) => scope.getByRole("button", { name }).filter({ visible: true });
@@ -165,17 +168,6 @@ const txt = (scope, s) => scope.getByText(s, { exact: true }).filter({ visible: 
 async function clickFirst(cands, what) {
   for (const c of cands) if (await c.count().catch(() => 0)) { await c.first().click({ timeout: 10000 }); return; }
   throw new CrawlError(`找不到「${what}」`);
-}
-
-// 往日期输入框里键入；返回输入框最终的值
-async function typeInto(input, value) {
-  await input.click({ timeout: 10000 });
-  await input.press("ControlOrMeta+A").catch(() => {});
-  await input.press("Backspace").catch(() => {});
-  await input.pressSequentially(value, { delay: 30 });
-  await input.press("Enter").catch(() => {});
-  await sleep(500);
-  return input.inputValue().catch(() => "");
 }
 
 // 在 scope 里找「label 那一行」的两个日期输入框（开始、结束）
@@ -201,28 +193,76 @@ async function rangeInputs(scope, label) {
   return [scope.locator(`[data-zexp-in="${id}0"]`), scope.locator(`[data-zexp-in="${id}1"]`)];
 }
 
-// 日期弹出的日历上有「确定 / 确认」就点一下（只点日历里的，不点外层弹层的按钮）
-async function confirmPicker(page, outer) {
-  const outerId = outer ? await outer.getAttribute("data-zexp-layer").catch(() => null) : null;
-  const cand = page.locator(`button:visible`).filter({ hasText: /^\s*(确定|确认|OK)\s*$/ });
-  const n = await cand.count().catch(() => 0);
-  for (let i = n - 1; i >= 0; i--) {
-    const b = cand.nth(i);
-    const inOuter = outerId ? await b.evaluate((el, id) => !!el.closest(`[data-zexp-layer="${id}"]`), outerId).catch(() => false) : false;
-    if (!inOuter) { await b.click({ timeout: 3000 }).catch(() => {}); await sleep(500); return true; }
-  }
-  return false;
+// 在当前打开的日历里翻到 y 年 m 月并点 d 日。日历是 TikTok 的 Pulse 组件（class 前缀 p- / core-，同一套结构）：
+// 头部 .X-picker-header 里两个 .X-picker-header-label（「2026年」「12月」），左右各两个翻页图标（« ‹ … › »），
+// 日期格 .X-picker-cell-in-view，不可选的带 -disabled。返回 "ok" 或失败原因。
+async function pickDay(page, y, m, d) {
+  return page.evaluate(async ({ y, m, d }) => {
+    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+    const sleep = (t) => new Promise((r) => setTimeout(r, t));
+    const P = ["p-", "core-", "arco-"].find((p) => [...document.querySelectorAll(`.${p}picker-header`)].some(vis));
+    if (!P) return "没看到日历";
+    for (let step = 0; step < 80; step++) {
+      const ps = [...document.querySelectorAll(`.${P}picker-header`)].filter(vis).map((h) => {
+        const l = [...h.querySelectorAll(`.${P}picker-header-label`)].map((x) => parseInt(x.textContent, 10));
+        return { h, y: l[0], m: l[1], body: h.parentElement.querySelector(`.${P}picker-body`) };
+      });
+      if (!ps.length || ps.some((p) => !p.y || !p.m)) return "日历头读不出年月";
+      const hit = ps.find((p) => p.y === y && p.m === m);
+      if (hit) {
+        const c = [...hit.body.querySelectorAll(`.${P}picker-cell-in-view`)].find((c) => parseInt(c.textContent, 10) === d);
+        if (!c) return "日历里没有这一天";
+        if (/disabled/.test(c.className)) return "这一天不可选（灰色）";
+        c.click(); await sleep(400); return "ok";
+      }
+      const first = ps[0], last = ps[ps.length - 1], tgt = y * 12 + m, lo = first.y * 12 + first.m, hi = last.y * 12 + last.m;
+      const icons = tgt < lo ? [...first.h.children] : [...last.h.children];
+      const n = icons.length;
+      const i = tgt < lo ? (lo - tgt >= 12 ? 0 : 1) : (tgt - hi >= 12 ? n - 1 : n - 2);
+      if (!icons[i] || /icon-hidden/.test(icons[i].className)) return "翻页按钮不可用";
+      icons[i].click(); await sleep(200);
+    }
+    return "翻页次数超限";
+  }, { y, m, d });
 }
 
-async function setRange(page, scope, label, a, b, outer) {
-  const ins = await rangeInputs(scope, label);
-  if (!ins) throw new CrawlError(`找不到「${label || "日期"}」的开始/结束输入框`);
-  const v1 = await typeInto(ins[0], a);
-  const v2 = await typeInto(ins[1], b);
-  await confirmPicker(page, outer);
-  const v = [await ins[0].inputValue().catch(() => v1), await ins[1].inputValue().catch(() => v2)];
-  const norm = (s) => (String(s).match(/\d+/g) || []).map(Number).join(","); // 2026/11/1 与 2026/11/01 视为相同
-  if (norm(v[0]) !== norm(a) || norm(v[1]) !== norm(b)) throw new CrawlError(`日期没设上：想填 ${a} ~ ${b}，页面上是 ${v[0] || "空"} ~ ${v[1] || "空"}（日期格式可能不对，改 config.exports 里对应的 *_date_format）`);
+// 日历里有「确认 / 确定」就点（只点日历内的，不点外层弹层的「导出」等按钮）
+async function confirmPicker(page) {
+  await page.evaluate(() => {
+    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+    const b = [...document.querySelectorAll("button")].filter(vis).find((b) => /^(确认|确定|OK)$/.test(b.innerText.trim()) && (() => {
+      for (let el = b.parentElement, k = 0; el && k < 8; el = el.parentElement, k++) if (el.querySelector('[class*="picker-header"]')) return true;
+      return false;
+    })());
+    if (b) b.click();
+  }).catch(() => {});
+  await sleep(1000);
+}
+
+// 读回的文字里依次能找到开始、结束日期（年月日 / 日月年 / 月日年 三种顺序都认）
+function rangeShown(text, from, to) {
+  const nums = (String(text).match(/\d+/g) || []).map(Number);
+  const at = (start, iso) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    for (let i = start; i + 2 < nums.length; i++) for (const p of [[y, m, d], [d, m, y], [m, d, y]]) if (nums[i] === p[0] && nums[i + 1] === p[1] && nums[i + 2] === p[2]) return i + 3;
+    return -1;
+  };
+  const k = at(0, from);
+  return k >= 0 && at(k, to) >= 0;
+}
+
+// 点 trigger 打开日历 → 点开始日 → 点结束日 → 确认 → 用 readBack() 读回核对
+async function pickRange(page, trigger, from, to, readBack) {
+  await trigger.click({ timeout: 10000 });
+  await sleep(1000);
+  for (const iso of [from, to]) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const r = await pickDay(page, y, m, d);
+    if (r !== "ok") throw new CrawlError(`日历上选不了 ${iso}：${r}`);
+  }
+  await confirmPicker(page);
+  const shown = await readBack().catch(() => "");
+  if (!rangeShown(shown, from, to)) throw new CrawlError(`日期没设上：想选 ${from} ~ ${to}，页面上是「${String(shown).replace(/\s+/g, " ").slice(0, 80) || "空"}」`);
 }
 
 // 出错时留证据：截图 + 当前弹层 HTML
@@ -238,13 +278,19 @@ export async function evidence(page, dir, tag) {
 }
 
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
-export async function exportOrders(page, { url, from, to, target, fmt = "YYYY-MM-DD", waitMs, fallbackDir, log }) {
+export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
   await open(page, url, log);
+  // 默认落在「待发货」页签，要先切「全部」
+  await clickFirst([page.getByRole("tab", { name: /^全部/ }).filter({ visible: true })], "全部（订单页签）");
+  await sleep(3000);
+  if (!/tab=all/.test(page.url()) && !(await page.getByRole("tab", { name: /^全部/, selected: true }).filter({ visible: true }).count())) throw new CrawlError("没切到「全部」页签");
   await clickFirst([btn(page, /^筛选/), txt(page, /^筛选(\s*\(\d+\))?$/)], "筛选");
   const drawer = await layer(page, "筛选项");
   if (!drawer) throw new CrawlError("点「筛选」后没看到「筛选项」抽屉");
   if (!/订单创建时间/.test(await drawer.innerText())) throw new CrawlError("筛选项第一行不是「订单创建时间」，请先在页面上手动改回");
-  await setRange(page, drawer, "订单创建时间", fmtDate(from, fmt), fmtDate(to, fmt), drawer);
+  const oi = await rangeInputs(drawer, "订单创建时间");
+  if (!oi) throw new CrawlError("找不到「订单创建时间」的自/至日期框");
+  await pickRange(page, oi[0], from, to, async () => `${await oi[0].inputValue()} ${await oi[1].inputValue()}`);
   if (await drawer.isVisible().catch(() => false)) await clickFirst([btn(drawer, /^应用$/), txt(drawer, "应用")], "应用");
   await sleep(4000);
   const body = await page.locator("body").innerText();
@@ -276,7 +322,7 @@ export async function financeReady(page, { url, log }) {
   await clickFirst([txt(page, "按订单查看")], "按订单查看");
   await sleep(2000);
 }
-export async function exportFinance(page, { from, to, target, fmt = "DD/MM/YYYY", waitMs, fallbackDir, log }) {
+export async function exportFinance(page, { from, to, target, waitMs, fallbackDir, log }) {
   const openHist = async () => {
     await clickFirst([btn(page, /导出历史记录/), txt(page, "导出历史记录")], "导出历史记录");
     return layer(page, "已导出报告", { timeoutMs: 10000 });
@@ -289,7 +335,8 @@ export async function exportFinance(page, { from, to, target, fmt = "DD/MM/YYYY"
   await clickFirst([btn(page, /^导出$/)], "导出");
   const pop = await layer(page, /请选择导出的时间范围/);
   if (!pop) throw new CrawlError("点「导出」后没看到「请选择导出的时间范围」");
-  await setRange(page, pop, null, fmtDate(from, fmt), fmtDate(to, fmt), pop);
+  // 气泡里不是输入框，是写着「开始时间 - 结束时间」的框，点它出日历；选好后框里显示 DD/MM/YYYY - DD/MM/YYYY
+  await pickRange(page, pop.getByText(/^开始时间$/).filter({ visible: true }).first(), from, to, () => pop.innerText());
   // 气泡里的按钮：取消 + 确认（文字未核验），点不是「取消」的最后一个
   const btns = pop.locator("button:visible");
   let clicked = false;
@@ -319,7 +366,8 @@ export async function affiliateTypes(page, { url, log }) {
     for (let el = head; el && el !== root.parentElement; el = el.parentElement) {
       const radios = [...el.querySelectorAll('input[type=radio], [role=radio], [class*="radio" i]')].filter(vis);
       if (radios.length >= 2) {
-        const labels = radios.map((r) => (r.closest("label") || r.parentElement)?.innerText?.trim()).filter((s) => s && s.length < 20);
+        // 只取单个选项的文字（整组 radio-group 的文字含换行，要排除）
+        const labels = radios.map((r) => (r.closest("label") || r.parentElement)?.innerText?.trim()).filter((s) => s && s.length < 20 && !/\n/.test(s));
         return [...new Set(labels)];
       }
     }
@@ -329,7 +377,7 @@ export async function affiliateTypes(page, { url, log }) {
   await sleep(800);
   return types;
 }
-export async function exportAffiliate(page, { url, type, from, to, target, fmt = "YYYY/M/D HH:mm:ss", waitMs, fallbackDir, log }) {
+export async function exportAffiliate(page, { url, type, from, to, target, waitMs, fallbackDir, log }) {
   const openHist = async () => {
     if (!(await layer(page, /^已导出/, { timeoutMs: 800 }))) await clickFirst([btn(page, /导出记录/), txt(page, "导出记录")], "导出记录");
     return layer(page, /^已导出/, { timeoutMs: 10000 });
@@ -345,7 +393,10 @@ export async function exportAffiliate(page, { url, type, from, to, target, fmt =
   if (!dr) throw new CrawlError("点「导出订单」后没看到「导出订单」抽屉");
   await clickFirst([dr.getByText(type, { exact: true }).filter({ visible: true })], `订单类型「${type}」`);
   await sleep(1000);
-  await setRange(page, dr, "订单创建时间", fmtDate(from, fmt, "00:00:00"), fmtDate(to, fmt, "23:59:59"), dr);
+  // 开始/结束日期框只读，日历选日期后时间默认 00:00:00 / 23:59:59，点「确定」
+  const ai = await rangeInputs(dr, "订单创建时间");
+  if (!ai) throw new CrawlError("找不到「订单创建时间」的开始/结束日期框");
+  await pickRange(page, ai[0], from, to, async () => `${await ai[0].inputValue()} ${await ai[1].inputValue()}`);
   await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
   await sleep(2000);
   const count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
