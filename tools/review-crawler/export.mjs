@@ -16,7 +16,7 @@ import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
 import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
-import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, exportFinanceBatch, exportAffiliateBatch } from "./lib/exportUi.js";
+import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, setTabMode, exportFinanceBatch, exportAffiliateBatch } from "./lib/exportUi.js";
 import { c, pad, table, status, coverage, makeOut } from "./lib/exportView.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +48,7 @@ const waitMs = Math.max(1, Number(ex.wait_min || 15)) * 60_000;
 const fallbackDir = ex.browser_download_dir || null;
 // 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
 const staggerMs = Math.max(0, Number(ex.parallel_stagger_sec ?? 15)) * 1000;
+const useWindows = ex.parallel_windows === true; // 默认同一紫鸟店铺用同一窗口的多个页签（负责人 12-17）；true = 每站点一个独立窗口
 const winSize = Array.isArray(ex.window_size) && ex.window_size.length === 2 ? ex.window_size.map(Number) : [1400, 900];
 // 滑动验证：等人来拖，最多几分钟（负责人 12-17：不报错，最多等 30 分钟）
 const captchaMin = Math.max(1, Number(ex.captcha_wait_min ?? 30));
@@ -179,13 +180,13 @@ async function run() {
     // ── 每个紫鸟店铺一个连接（负责人 12-17：PH TH VN MY SG 在同一个紫鸟店铺里一起跑，其他店铺各开自己的紫鸟店铺同时跑）
     // 第一个要用它的站点开始时才打开；店铺里所有站点做完就关
     const makeGroup = (g, zs) => {
-      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, left: 0, closed: false };
+      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, used: new Set(), left: 0, closed: false };
       const multi = n > 1 && g.stores.length > 1;
       G.connect = () => (G.connecting ??= (async () => {
         try {
           if (G.failed) throw G.failed;
           if (G.browser) await G.browser.close().catch(() => {});
-          if (!G.opened) { zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${multi ? `，店铺里每个站点一个窗口` : ""}）`); await zSerial(() => zn.close(zs)); await pause(5000); }
+          if (!G.opened) { zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${multi ? useWindows ? `，店铺里每个站点一个窗口` : `，同一窗口里每个站点一个页签` : ""}）`); await zSerial(() => zn.close(zs)); await pause(5000); }
           const port = await zSerial(() => zn.open(zs));
           G.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
           G.context = G.browser.contexts()[0] ?? (await G.browser.newContext());
@@ -222,7 +223,7 @@ async function run() {
           let pg;
           if (i < 3) pg = await G.context.newPage().catch(() => null);
           else {
-            const open = G.context.pages().filter((p) => !p.isClosed());
+            const open = G.context.pages().filter((p) => !p.isClosed() && !G.used.has(p));
             pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await G.context.newPage().catch(() => null);
             if (pg) note(`借用紫鸟自己的标签：${pg.url().split("?")[0] || "空白页"}`);
           }
@@ -238,15 +239,17 @@ async function run() {
         const prev = G.winLock; let done; G.winLock = new Promise((r) => (done = r));
         await prev;
         try {
-          if (multi) {
+          if (multi && useWindows) {
             for (let i = 1; i <= 2; i++) {
               const pg = await newWindow(slot).catch((e) => { note(`开新窗口失败：${String(e.message).split("\n")[0]}`); return null; });
               if (pg) { await pause(3000); if (!pg.isClosed()) return pg; note(`新窗口被紫鸟关掉了（第 ${i} 次）`); }
               await settle(G.context, { log: note }).catch(() => {});
             }
-            if (!G.warnedTab) { G.warnedTab = true; out.warn(`店铺「${g.name}」开不了独立窗口，改用同一窗口的页签并行：后台页签可能卡住，卡住的文件会报超时，可用 --parallel 1 重跑`, "  "); }
+            if (!G.warnedTab) { G.warnedTab = true; out.warn(`店铺「${g.name}」开不了独立窗口，改用同一窗口的页签`, "  "); }
           }
-          return await pickTab(note);
+          const pg = await pickTab(note);
+          G.used.add(pg);
+          return pg;
         } finally { done(); }
       };
       G.close = async () => {
@@ -257,6 +260,7 @@ async function run() {
       return G;
     };
 
+    setTabMode(n > 1 && !useWindows); // 同一窗口多页签：点页面的步骤轮流切到前台做
     const groupList = [];
     for (const g of groups) {
       const zs = zStores.find((x) => x.browserName === g.name);
@@ -373,7 +377,7 @@ async function run() {
     const ready = workers.filter((w) => !w.err);
     for (const G of groupList) { G.left = ready.filter((w) => w.G === G).length; if (!G.left) await G.close(); }
     out.blank();
-    out.sub(`进度${n > 1 && ready.length > 1 ? `（${ready.length} 个站点，最多 ${n} 个同时跑；同一紫鸟店铺的站点各开一个窗口，别最小化、别用其他窗口整个盖住它们）` : ""}`);
+    out.sub(`进度${n > 1 && ready.length > 1 ? `（${ready.length} 个站点，最多 ${n} 个同时跑；${useWindows ? "同一紫鸟店铺的站点各开一个窗口" : "同一紫鸟店铺的站点在同一窗口的不同页签里，点页面时轮流切到前面"}；别最小化紫鸟窗口、别用其他窗口整个盖住它）` : ""}`);
 
     // ② 下载：每个站点内部按顺序（订单 → 财务 → 联盟），站点之间并行（所有店铺合计最多 parallel 个）
     await pool(ready, n, async (w, j) => {
@@ -435,8 +439,10 @@ async function run() {
               try { r = await fn(); break; }
               catch (e1) {
                 if (attempt >= 3) throw e1;
-                if (isPageClosed(e1)) { out.warn(`${w.site} 标签页被紫鸟关掉了，换个窗口重做这个文件`); await w.ensure(); }
+                const m1 = String(e1.message).split("\n")[0];
+                if (isPageClosed(e1)) { out.warn(`${w.site} 标签页被紫鸟关掉了，换个标签重做这个文件`); await w.ensure(); }
                 else if (await humanGate(w.page, note)) note("验证过了，这个文件从头再做一次"); // 有滑动验证：等人处理完重做；等超时会直接报错
+                else if (attempt === 1) note(`出错了（${m1}），重新打开页面再做一次`); // 负责人 12-17：过了滑动验证后页面状态不对，重试即可
                 else throw e1;
                 if (t.kind === "finance") await financeReady(w.page, { url: u.finance, log: note });
               }

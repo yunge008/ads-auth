@@ -9,6 +9,24 @@ import { CrawlError } from "./crawl.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ── 同一个紫鸟店铺里几个站点用同一窗口的不同页签并行（负责人 12-17）：后台页签浏览器不渲染，点击会卡住，
+// 所以要点页面的步骤轮流来——先把自己的页签切到前面再点，点完让给别的页签；等文件生成（只读页面）时不占前台
+let tabMode = false;
+export function setTabMode(on) { tabMode = !!on; }
+const fronts = new WeakMap(); // 浏览器上下文 → { holder, q }
+export async function front(page, fn) {
+  if (!tabMode || !page) return fn();
+  const ctx = page.context();
+  let st = fronts.get(ctx);
+  if (!st) fronts.set(ctx, (st = { holder: null, q: Promise.resolve() }));
+  if (st.holder === page) return fn(); // 自己已经在前台（嵌套调用）
+  const prev = st.q; let done; st.q = new Promise((r) => (done = r));
+  await prev;
+  st.holder = page;
+  try { await page.bringToFront().catch(() => {}); await sleep(600); return await fn(); }
+  finally { st.holder = null; done(); }
+}
+
 // ── 滑动验证：等人来处理（负责人 12-17：遇到滑动条等人处理，不报错，最多等 30 分钟）
 // 只认看得见的验证弹层（和评价采集 crawl.mjs 同一口径；页面常驻的 secsdk 安全脚本不算）
 export async function hasCaptcha(page) {
@@ -25,6 +43,9 @@ export function setHumanGate(o) { Object.assign(gateCfg, o); }
 // 有验证就把窗口切到前面、提醒，等它消失（最多 waitMs）；没有验证立即返回 false，等到通过返回 true，超时抛错
 export async function humanGate(page, log) {
   if (!(await hasCaptcha(page))) return false;
+  return front(page, () => humanWait(page, log)); // 等人时这个页签一直在前台
+}
+async function humanWait(page, log) {
   const t0 = Date.now();
   await page.bringToFront().catch(() => {});
   gateCfg.onStart?.(page);
@@ -149,11 +170,13 @@ export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, re
 // 点「下载」并存到 target（扩展名跟实际文件走）。下载事件没来时，可从紫鸟默认下载目录（exports.browser_download_dir）捞
 let dirLock = Promise.resolve();
 export async function download(page, row, target, opts) {
-  // 用下载目录捞文件时按「最新文件」认领，并行的几个站点要排队，免得拿错别的站点的文件
-  if (!opts.fallbackDir) return download1(page, row, target, opts);
-  const prev = dirLock; let done; dirLock = new Promise((r) => (done = r));
-  await prev;
-  try { return await download1(page, row, target, opts); } finally { done(); }
+  return front(page, async () => {
+    // 用下载目录捞文件时按「最新文件」认领，并行的几个站点要排队，免得拿错别的站点的文件
+    if (!opts.fallbackDir) return download1(page, row, target, opts);
+    const prev = dirLock; let done; dirLock = new Promise((r) => (done = r));
+    await prev;
+    try { return await download1(page, row, target, opts); } finally { done(); }
+  });
 }
 async function download1(page, row, target, { fallbackDir, log, timeoutMs = 120000 }) {
   const context = page.context();
@@ -200,7 +223,8 @@ async function download1(page, row, target, { fallbackDir, log, timeoutMs = 1200
 }
 
 // 打开页面；跳到登录页就报错（和评价采集同一口径）
-export async function open(page, url, log) {
+export async function open(page, url, log) { return front(page, () => open1(page, url, log)); }
+async function open1(page, url, log) {
   for (let i = 1; i <= 3; i++) {
     try { await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90000 }); break; }
     catch (e) {
@@ -338,7 +362,8 @@ async function pickRange(page, trigger, from, to, readBack) {
 }
 
 // 出错时留证据：截图 + 当前弹层 HTML
-export async function evidence(page, dir, tag) {
+export async function evidence(page, dir, tag) { return front(page, () => evidence1(page, dir, tag)); }
+async function evidence1(page, dir, tag) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     const base = path.join(dir, `${tag}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
@@ -351,6 +376,16 @@ export async function evidence(page, dir, tag) {
 
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
 export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
+  const { dr, before, count } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
+  const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
+    timeoutMs: waitMs, log, gate: () => humanGate(page, log),
+    restart: () => front(page, async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); }),
+  });
+  const r = await download(page, row, target, { fallbackDir, log });
+  await front(page, () => clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape")));
+  return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
+}
+async function ordersSubmit(page, { url, from, to, log }) {
   // 默认落在「待发货」页签：直接用 tab=all 打开「全部」（12-17 实测可用），没切过去再点页签
   const ua = new URL(url); ua.searchParams.set("tab", "all");
   await open(page, ua.toString(), log);
@@ -387,17 +422,12 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
   await sleep(1500);
   await logNewToasts(page, pre0, log);
-  const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
-    timeoutMs: waitMs, log, gate: () => humanGate(page, log),
-    restart: async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); },
-  });
-  const r = await download(page, row, target, { fallbackDir, log });
-  await clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape"));
-  return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
+  return { dr, before, count };
 }
 
 // ── 财务表：财务 → 结算单 → 按订单查看 → 导出 → 选时间范围 → 确认 → 导出历史记录里等新文件 → 下载
-export async function financeReady(page, { url, log }) {
+export async function financeReady(page, { url, log }) { return front(page, () => financeReady1(page, { url, log })); }
+async function financeReady1(page, { url, log }) {
   await open(page, url, log);
   await clickFirst([page.getByRole("tab", { name: "结算单" }).filter({ visible: true }), txt(page, "结算单")], "结算单");
   await sleep(2000);
@@ -432,6 +462,7 @@ function financeKit(page, log) {
     await page.keyboard.press("Escape").catch(() => {});
     await sleep(1000);
   };
+  for (const m of ["openHist", "closeHist", "submit"]) { const f = k[m]; k[m] = (...a) => front(page, () => f(...a)); }
   return k;
 }
 
@@ -514,7 +545,8 @@ export async function exportFinanceBatch(page, { ranges, waitMs, fallbackDir, lo
 }
 
 // ── 联盟订单：联盟订单 → 导出订单 → 逐个订单类型（达人订单 / 联盟服务商订单）→ 订单创建时间 = 上月整月 → Excel → 导出 → 导出记录里等新文件 → 下载
-export async function affiliateTypes(page, { url, log }) {
+export async function affiliateTypes(page, { url, log }) { return front(page, () => affiliateTypes1(page, { url, log })); }
+async function affiliateTypes1(page, { url, log }) {
   await open(page, url, log);
   await clickFirst([btn(page, /^导出订单$/), txt(page, "导出订单")], "导出订单");
   const dr = await layer(page, "导出订单");
@@ -569,6 +601,7 @@ function affiliateKit(page, log) {
     await sleep(1000);
     return true;
   };
+  for (const m of ["openHist", "closeHist", "submit"]) { const f = k[m]; k[m] = (...a) => front(page, () => f(...a)); }
   return k;
 }
 
