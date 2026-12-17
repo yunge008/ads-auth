@@ -126,13 +126,28 @@ async function run() {
       const zs = zStores.find((x) => x.browserName === g.name);
       if (!zs) { for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), kind: "-", ok: false, msg: `紫鸟里找不到店铺「${g.name}」（node crawl.mjs --list-stores 看准确名称）` }); log(g.name, results.at(-1).msg); continue; }
       let browser = null, page = null;
-      try {
-        log(g.name, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
+      // 上一次运行（如 Ctrl+C 中断）留下的店铺窗口会在重新打开时被紫鸟关掉，连上的页面随即失效：先关一次再开，页面失效时重连
+      const connect = async () => {
+        if (browser) await browser.close().catch(() => {});
         const port = await zn.open(zs);
         browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
         const context = browser.contexts()[0] ?? (await browser.newContext());
         page = await context.newPage();
         await page.bringToFront().catch(() => {});
+        await new Promise((r) => setTimeout(r, 3000));
+        if (page.isClosed()) throw new Error("店铺窗口打开后页面马上被关闭");
+      };
+      const ensurePage = async (slog) => {
+        if (page && !page.isClosed() && browser?.isConnected()) return false;
+        slog("店铺页面被关闭了，重新打开店铺");
+        await connect();
+        return true;
+      };
+      try {
+        log(g.name, `打开紫鸟店铺「${g.name}」（${g.stores.length} 个站点）`);
+        await zn.close(zs);
+        await new Promise((r) => setTimeout(r, 3000));
+        try { await connect(); } catch (e1) { log(g.name, `第一次打开失败（${String(e1.message).split("\n")[0]}），10 秒后再试`); await new Promise((r) => setTimeout(r, 10000)); await connect(); }
       } catch (e) {
         for (const st of g.stores) results.push({ site: String(st.site).toUpperCase(), kind: "-", ok: false, msg: `打开紫鸟店铺失败：${e.message}` });
         log(g.name, results.at(-1).msg);
@@ -147,6 +162,7 @@ async function run() {
         const u = urls(st);
         let today, jobs;
         try {
+          await ensurePage(slog);
           await page.goto(u.orders, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
           today = await pageDay(page, 0).catch(() => localDay());
           jobs = plan(st, today);
@@ -159,6 +175,7 @@ async function run() {
             if (target && fs.existsSync(target) && !force) { results.push({ site, kind: names[j.kind], ok: true, range: `${j.from} ~ ${j.to}`, msg: `已存在，跳过：${path.basename(target)}` }); slog(results.at(-1).msg); return; }
             const t0 = Date.now();
             try {
+              await ensurePage(slog);
               const r = await fn();
               const msg = r.file ? `已保存 ${path.basename(r.file)}${r.rows != null ? `（${r.rows} 单）` : ""}，${Math.round((Date.now() - t0) / 1000)} 秒` : r.skipped;
               results.push({ site, kind: names[j.kind], ok: true, range: `${j.from} ~ ${j.to}`, msg });
@@ -174,6 +191,7 @@ async function run() {
             await step(() => exportOrders(page, { url: u.orders, from: j.from, to: j.to, target: j.target, waitMs, fallbackDir, log: slog }), j.target);
           } else if (j.kind === "finance") {
             if (fs.existsSync(j.target) && !force) { await step(null, j.target); continue; }
+            if (await ensurePage(slog).catch(() => false)) financeOpened = false;
             if (!financeOpened) {
               try { await financeReady(page, { url: u.finance, log: slog }); financeOpened = true; }
               catch (e) { results.push({ site, kind: "财务", ok: false, range: `${j.from} ~ ${j.to}`, msg: `打开结算单页失败：${e.message}` }); slog(results.at(-1).msg); await evidence(page, logDir, `export-${site}-finance`); continue; }
@@ -182,6 +200,7 @@ async function run() {
           } else if (j.kind === "affiliate") {
             if (!u.affiliate) { results.push({ site, kind: "联盟", ok: false, range: `${j.from} ~ ${j.to}`, msg: "config 里这个店铺没填 affiliate_url（联盟订单页地址，含 shop_id），跳过" }); slog(results.at(-1).msg); continue; }
             if (!affTypes) {
+              await ensurePage(slog).catch(() => {});
               affTypes = Array.isArray(ex.affiliate_types) && ex.affiliate_types.length ? ex.affiliate_types : await affiliateTypes(page, { url: u.affiliate, log: slog }).catch((e) => { slog(`读订单类型失败：${e.message}`); return []; });
               if (!affTypes.length) { affTypes = ["达人订单", "联盟服务商订单"]; slog("页面上没读到订单类型，按录屏里的两种：达人订单、联盟服务商订单"); }
               else slog(`订单类型：${affTypes.join("、")}`);
