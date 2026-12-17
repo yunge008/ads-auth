@@ -5,13 +5,26 @@ import { financePlan, ordersRange, lastMonth, parseRangeFile, financeName, order
 
 const r = (p) => p.ranges.map((x) => `${x.from}~${x.to}`);
 
-test("财务：负责人文件夹现状（到 11-18 截断）→ 补 11 月整月 + 12 月至今", () => {
+test("财务：负责人文件夹现状（10-01~11-18 截断）→ 重下 10-11 月整月 + 12 月至今，删截断文件", () => {
   const files = ["MY 财务 260801-260930.xlsx", "MY 财务 261001-261118.xlsx", "MY 订单 260101-261203.xlsx", "PH2 财务 261001-261231.xlsx"];
   const p = financePlan({ files, site: "MY", today: "2026-12-17" });
-  assert.deepEqual(r(p), ["2026-11-01~2026-11-30", "2026-12-01~2026-12-17"]);
-  assert.equal(p.coveredUntil, "2026-10-31");
+  assert.deepEqual(r(p), ["2026-10-01~2026-11-30", "2026-12-01~2026-12-17"]);
+  assert.equal(p.coveredUntil, "2026-09-30");
   assert.deepEqual(p.gaps, []);
+  assert.deepEqual(p.superseded, ["MY 财务 261001-261118.xlsx"]);
   assert.equal(p.ranges[1].partial, true);
+});
+
+test("财务：同月再跑——本月至今的旧截断文件被替换；同名文件不删", () => {
+  const files = ["MY 财务 261001-261130.xlsx", "MY 财务 261201-261217.xlsx"];
+  const p = financePlan({ files, site: "MY", today: "2026-12-20" });
+  assert.deepEqual(r(p), ["2026-12-01~2026-12-20"]);
+  assert.deepEqual(p.superseded, ["MY 财务 261201-261217.xlsx"]);
+  const q = financePlan({ files, site: "MY", today: "2026-12-17" });
+  assert.deepEqual(r(q), ["2026-12-01~2026-12-17"]);
+  assert.deepEqual(q.superseded, []);
+  // 只有截断文件：从它所在月起
+  assert.deepEqual(r(financePlan({ files: ["SG 财务 261001-261118.xlsx"], site: "SG", today: "2026-12-17" })), ["2026-10-01~2026-11-30", "2026-12-01~2026-12-17"]);
 });
 
 test("财务：站点名精确匹配，PH 不认 PH2/PHL 的文件", () => {

@@ -72,7 +72,8 @@ function plan(st, today) {
     const start = fFrom || st.finance_from || ex.finance_from || st.orders_from || ex.orders_from;
     const p = financePlan({ files: fFrom ? [] : files, site, today, start, maxMonths: ex.finance_months_max || 3, maxDays: 90 });
     jobs.push(...p.ranges.map((r) => ({ kind: "finance", ...r, target: path.join(dirs.finance, financeName(site, r.from, r.to)) })));
-    jobs.finInfo = `财务已有整月覆盖至 ${p.coveredUntil ?? "（目录里没有该站点文件，从 " + (start || today.slice(0, 4) + "-01-01") + " 所在月起）"}${p.gaps.length ? `；更早缺 ${p.gaps.join("、")}（不自动补，要补用 --finance-from）` : ""}`;
+    jobs.finInfo = `财务整月文件覆盖至 ${p.coveredUntil ?? "（没有整月文件，从 " + p.ranges[0].from + " 起）"}${p.gaps.length ? `；更早缺 ${p.gaps.join("、")}（不自动补，要补用 --finance-from）` : ""}`;
+    jobs.superseded = ex.finance_delete_superseded === false ? [] : p.superseded;
   }
   if (only.includes("affiliate")) {
     // --month 指定某月：取「该月下一个月」的上一个整月 = 该月
@@ -91,6 +92,7 @@ if (planOnly) {
     let jobs;
     try { jobs = plan(st, today); } catch (e) { console.log(`[${site}] ${e.message}`); continue; }
     if (jobs.finInfo) console.log(`[${site}] ${jobs.finInfo}`);
+    for (const n of jobs.superseded || []) console.log(`[${site}] 财务新文件全部下载成功后删除旧截断文件：${n}`);
     for (const j of jobs) {
       const t = j.kind === "affiliate" ? `${path.join(dirs.affiliate, affiliateName(site, j.month, "{订单类型}"))}${urls(st).affiliate ? "" : "（⚠️ 没填 affiliate_url，会跳过）"}` : `${j.target}${fs.existsSync(j.target) && !force ? "（已存在，跳过）" : ""}`;
       console.log(`[${site}] ${names[j.kind]} ${j.from} ~ ${j.to} → ${t}`);
@@ -189,6 +191,17 @@ async function run() {
               await step(() => exportAffiliate(page, { url: u.affiliate, type, from: j.from, to: j.to, target, fmt: ex.affiliate_date_format, waitMs, fallbackDir, log: slog }), target);
             }
           }
+        }
+        // 财务新文件全部成功（含已存在跳过）后，删除被完整覆盖的旧截断文件（负责人 12-17：重叠的旧文件直接删除）
+        if (jobs.superseded?.length) {
+          const fin = results.filter((x) => x.site === site && x.kind === "财务");
+          const need = jobs.filter((x) => x.kind === "finance").length;
+          if (fin.length === need && fin.every((x) => x.ok)) {
+            for (const n of jobs.superseded) {
+              try { fs.unlinkSync(path.join(dirs.finance, n)); results.push({ site, kind: "财务", ok: true, msg: `已删除旧截断文件 ${n}` }); slog(results.at(-1).msg); }
+              catch (e) { results.push({ site, kind: "财务", ok: false, msg: `删除旧文件 ${n} 失败：${e.message}` }); slog(results.at(-1).msg); }
+            }
+          } else slog(`财务没有全部下载成功，旧截断文件保留：${jobs.superseded.join("、")}`);
         }
       }
       if (!flag("--keep-open")) await zn.close(zs);

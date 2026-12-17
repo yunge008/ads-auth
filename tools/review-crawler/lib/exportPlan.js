@@ -41,15 +41,18 @@ export function ordersRange({ today, siteFrom, from, to }) {
   return { from: start, to: end };
 }
 
-// 财务表要下载哪些段（平台一次最多 90 天）：
-// 1) 看目录里该站点已有的财务文件，找出「整月都被覆盖」的月份；从最近一个整月覆盖的月份的下一个月开始补
-//    （例：已有 261001-261118 → 10 月整月覆盖、11 月只到 18 日不算 → 从 11 月起）；目录里没有该站点文件就从 start 所在月起
+// 财务表要下载哪些段（平台一次最多 90 天）—— 负责人 12-17 定：
+// 1) 只认「结束日是月底」的已有文件（整月文件）；结束日不是月底的是截断文件（如 261001-261118），不算覆盖，会被重新下载替换
+//    → 从「整月文件连续覆盖到的最后一个月」的下个月起重下（例：260801-260930 + 261001-261118 → 从 10 月起）
+//    目录里一个整月文件都没有：有截断文件就从最早截断文件所在月起，没有文件就从 start 所在月起
 // 2) 到上个月底为止的整月，按 2～3 个月一段（每段 ≤ maxMonths 个月且 ≤ maxDays 天，如 7～9 月 92 天只能 2 个月一段）
 // 3) 本月 1 日 ~ 今天单独一个文件
-// 返回 { ranges:[{from,to,partial}], coveredUntil, gaps:[未补的更早缺口月 YYYY-MM] }
+// 4) superseded：被本次新文件完整覆盖的截断文件（本次新文件全部下载成功后由 export.mjs 删除；与本次目标同名的不算）
+// 返回 { ranges:[{from,to,partial}], coveredUntil, gaps:[更早缺的整月 YYYY-MM，不自动补], superseded:[文件名] }
 export function financePlan({ files = [], site, today, start, maxMonths = 3, maxDays = 90 }) {
-  const have = files.map((n) => parseRangeFile(n, site, "财务")).filter(Boolean);
-  const covered = (from, to) => { // [from,to] 是否被已有文件的并集覆盖
+  const all = files.map((n) => parseRangeFile(n, site, "财务")).filter(Boolean);
+  const have = all.filter((r) => isMonthEnd(r.to));
+  const covered = (from, to) => { // [from,to] 是否被整月文件的并集覆盖
     let cur = from;
     for (const r of [...have].sort((a, b) => (a.from < b.from ? -1 : 1))) {
       if (r.from > cur) break;
@@ -67,8 +70,9 @@ export function financePlan({ files = [], site, today, start, maxMonths = 3, max
     if (lastFull) {
       for (let m = first; m < lastFull; m = nextMonth(m)) if (!covered(m, monthEnd(m))) gaps.push(m.slice(0, 7));
       begin = nextMonth(lastFull);
-    } else begin = first; // 有文件但没有一个整月覆盖：从最早文件所在月起
-  } else begin = monthStart(start || `${today.slice(0, 4)}-01-01`);
+    } else begin = first;
+  } else if (all.length) begin = monthStart(all.map((r) => r.from).sort()[0]);
+  else begin = monthStart(start || `${today.slice(0, 4)}-01-01`);
   if (begin > today) begin = curMonth;
   const ranges = [];
   let m = begin;
@@ -79,7 +83,9 @@ export function financePlan({ files = [], site, today, start, maxMonths = 3, max
     m = nextMonth(end);
   }
   ranges.push({ from: curMonth, to: today, partial: !isMonthEnd(today) });
-  return { ranges, coveredUntil: lastFull ? monthEnd(lastFull) : null, gaps };
+  const targets = new Set(ranges.map((r) => financeName(site, r.from, r.to)));
+  const superseded = all.filter((r) => !isMonthEnd(r.to) && r.from >= begin && r.to <= today && !targets.has(r.name)).map((r) => r.name);
+  return { ranges, coveredUntil: lastFull ? monthEnd(lastFull) : null, gaps, superseded };
 }
 
 // 联盟订单：上一个整月
