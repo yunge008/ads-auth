@@ -10,7 +10,7 @@
 // 变量（wrangler.toml [vars]）：TOKEN_URL、FEISHU_SS、LOG_SHEET、TPL_SHEET、MAX_CONV、MAX_AGE_H、ALLOW_SEND
 // 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
 //   ENGRAVE_ASK_KEY（= Lovable 库 engrave_ask_settings.ask_key）、FEISHU_APP_SECRET、FEISHU_BOT_WEBHOOK、TEST_KEY（可选，手动测试用）；FEISHU_APP_ID 在 wrangler.toml [vars]（1217.646）
-import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace, convFail } from "./logic.js";
+import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace, convFail, lateRound, lateRows, parseHours, hhmm, sgtDay, deadlineOf } from "./logic.js";
 
 const TT = "https://open-api.tiktokglobalshop.com";
 const FS = "https://open.feishu.cn/open-apis";
@@ -163,6 +163,10 @@ async function tick(env) {
     try { shops = await pullTokens(env); } catch (e) { await cfgSet(env, "pull_fail", String(e)).run(); await bot(env, cfg, "pull", "刻字询问：取店铺令牌失败", [String(e)]); }
   }
   if (!shops?.length) return { error: "无店铺令牌" };
+  // 令牌里可能有只给临期预警用的店（1217.673）：刻字询问只查 ASK_SITES 里的站点（未设 = 全部）
+  const askSites = String(env.ASK_SITES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (askSites.length) shops = shops.filter((s) => askSites.includes(s.site));
+  if (!shops.length) return { error: "ASK_SITES 内无店铺令牌" };
   const shopOf = new Map(shops.map((s) => [String(s.shop_id), s]));
 
   // ① 查单：update_time ≥ max(上次成功 − 2 分钟, 现在 − 1 小时)，至少回看 10 分钟
@@ -263,6 +267,110 @@ async function tick(env) {
   return { mode: tpl.mode, seen, candidates: ins.length, checked: upd.length, logged: logRows.length, errs };
 }
 
+// ───────────── 未发货自动取消临期预警（1217.673）─────────────
+// 新加坡 LATE_AM（默认 08:05）早晨预警：各店 AWAITING_SHIPMENT 单里距自动取消 < B1 小时（默认 30）；
+// 新加坡 LATE_PM（默认 12:05）最后预警：复查早晨那批，仍 AWAITING_SHIPMENT 且 < B2 小时（默认 26）。
+// 写飞书 FEISHU_SS 里的 sheet「未发货临期预警」（没有就自动新建），每轮覆盖：第 1–2 行设置与本次结果，第 4 行表头，第 5 行起明细（最急在前）。
+// 不碰 Lovable 数据库：用 D1 里 07:45 取的令牌。跑预警的那一分钟不跑刻字询问（下一分钟回看 10 分钟补上）。
+const LATE_TITLE = "未发货临期预警";
+const LATE_HEAD = ["站点", "订单号", "剩余小时", "自动取消时间", "最晚发货时间", "下单时间", "SKU"];
+
+async function lateSheet(env, cfg) {
+  const d = await fs(env, cfg, "GET", `/sheets/v3/spreadsheets/${env.FEISHU_SS}/sheets/query`);
+  const hit = (d?.sheets ?? []).find((x) => x.title === LATE_TITLE);
+  if (hit) return hit.sheet_id;
+  const a = await fs(env, cfg, "POST", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/sheets_batch_update`,
+    { requests: [{ addSheet: { properties: { title: LATE_TITLE } } }] });
+  const sid = a?.replies?.[0]?.addSheet?.properties?.sheetId;
+  if (!sid) throw new Error("新建 sheet 未返回 sheetId");
+  await fs(env, cfg, "PUT", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values`,
+    { valueRange: { range: `${sid}!A1:B2`, values: [["早晨预警（小时）", 30], ["中午最后预警（小时）", 26]] } });
+  return sid;
+}
+
+/** 按店查 AWAITING_SHIPMENT（下单时间从早到晚，每页 100，最多 maxPages 页）。
+ *  自动取消时间大致 = 下单时间 + 固定天数，所以某一页所有单都还剩 ≥ hours + 24 小时，后面更晚下的单就不用再翻（省请求和 CPU）。 */
+async function awaitingOrders(shop, maxPages, errs, t0, hours) {
+  const out = [];
+  let page_token = "";
+  for (let p = 0; p < maxPages; p++) {
+    const r = await tts(shop, "POST", "/order/202309/orders/search",
+      { page_size: "100", sort_field: "create_time", sort_order: "ASC", ...(page_token ? { page_token } : {}) }, { order_status: "AWAITING_SHIPMENT" });
+    if (r.code !== 0) { errs.push(`${shop.site} orders/search ${r.code} ${r.message}`); break; }
+    const os = r.data?.orders ?? [];
+    out.push(...os);
+    page_token = r.data?.next_page_token ?? "";
+    const lefts = os.map((o) => deadlineOf(o)).filter(Boolean).map((d) => (d.at - t0) / 3600);
+    if (page_token && lefts.length && Math.min(...lefts) >= hours + 24) { page_token = null; break; }
+    if (!page_token) { page_token = null; break; }
+  }
+  if (page_token) errs.push(`${shop.site} 待发货超过 ${maxPages * 100} 单，只看了最早下的 ${maxPages * 100} 单`);
+  return out;
+}
+
+async function late(env, round) {
+  const cfg = await cfgAll(env);
+  const t0 = now(), day = sgtDay(t0);
+  let st = {};
+  try { st = JSON.parse(cfg.late?.v ?? "{}"); } catch { /* 旧值作废 */ }
+  if (st.day !== day) st = { day, rows: st.rows ?? 0 };
+  const tryK = round === "am" ? "amTry" : "pmTry";
+  st[tryK] = (st[tryK] ?? 0) + 1;
+  await cfgSet(env, "late", JSON.stringify(st)).run(); // 先记次数：出错时每轮最多试 3 次
+  const errs = [];
+  try {
+    const shops = cfg.shops ? JSON.parse(cfg.shops.v) : [];
+    if (!shops.length) throw new Error("D1 无店铺令牌");
+    const sid = await lateSheet(env, cfg);
+    const set = await fs(env, cfg, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${sid}!B1:B2`)}?valueRenderOption=ToString`);
+    const xAm = parseHours(set?.valueRange?.values?.[0]?.[0], 30), xPm = parseHours(set?.valueRange?.values?.[1]?.[0], 26);
+    const hours = round === "am" ? xAm : xPm;
+    let rows = [], noDeadline = 0, scope = "";
+    const take = (orders, shop) => { const r = lateRows(orders, t0, hours, shop.site, shop.shop_id); rows.push(...r.rows); noDeadline += r.noDeadline; };
+    if (round === "pm" && Array.isArray(st.batch)) {
+      // 复查早晨那批：按店分组，每 50 单查一次详情
+      scope = `早晨 ${st.batch.length} 单中仍未发货 `;
+      const byShop = new Map();
+      for (const b of st.batch) byShop.set(b.shop_id, [...(byShop.get(b.shop_id) ?? []), b.order_id]);
+      for (const [shopId, ids] of byShop) {
+        const shop = shops.find((s) => String(s.shop_id) === shopId);
+        if (!shop) { errs.push(`店铺 ${shopId} 无令牌，${ids.length} 单未复查`); continue; }
+        for (let i = 0; i < ids.length; i += 50) {
+          const r = await tts(shop, "GET", "/order/202309/orders", { ids: ids.slice(i, i + 50).join(",") });
+          if (r.code !== 0) { errs.push(`${shop.site} orders ${r.code} ${r.message}`); continue; }
+          take(r.data?.orders ?? [], shop);
+        }
+      }
+    } else {
+      // 早晨轮，或中午没有早晨批次时重新查。免费版每次运行最多 50 个外部请求：店多时每店少翻几页
+      const maxPages = Math.max(1, Math.min(10, Math.floor(40 / shops.length)));
+      for (const shop of shops) take(await awaitingOrders(shop, maxPages, errs, t0, hours), shop);
+    }
+    rows.sort((a, b) => a.at - b.at);
+    if (round === "am") st.batch = rows.map((r) => ({ order_id: r.order_id, shop_id: r.shop_id }));
+
+    const name = round === "am" ? `早晨预警 < ${xAm} 小时` : `最后预警 < ${xPm} 小时`;
+    const status = `${sgt(t0)} ${name}：${scope}${rows.length} 单` + (noDeadline ? `；${noDeadline} 单无自动取消时间未列` : "") + (errs.length ? `；有错误：${errs.join(" | ").slice(0, 300)}` : "");
+    const body = [LATE_HEAD, ...rows.map((r) => [r.site, `'${r.order_id}`, r.left, sgt(r.at), sgt(r.rts), sgt(r.create_time), r.skus])];
+    const n = Math.max(body.length, (st.rows ?? 0) + 1); // 覆盖：比上次短就把多出来的行清空
+    while (body.length < n) body.push(LATE_HEAD.map(() => ""));
+    await fs(env, cfg, "POST", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values_batch_update`, {
+      valueRanges: [
+        { range: `${sid}!D1:D1`, values: [[status]] },
+        { range: `${sid}!A4:G${3 + n}`, values: body },
+      ],
+    });
+    st.rows = rows.length;
+    st[round] = "done";
+    await cfgSet(env, "late", JSON.stringify(st)).run();
+    if (errs.length) await bot(env, cfg, "late", "未发货临期预警：有错误", errs.slice(0, 8));
+    return { round, hours, rows: rows.length, noDeadline, errs };
+  } catch (e) {
+    await bot(env, cfg, "late", "未发货临期预警：失败", [`${round} 第 ${st[tryK]} 次：${String(e)}`]);
+    return { round, error: String(e) };
+  }
+}
+
 export default {
   async scheduled(event, env, ctx) {
     // 账户免费额度只剩 1 个 cron（共 5 个），拉令牌并进每分钟触发：UTC 23:45 = 新加坡 07:45 那一分钟先拉令牌再跑
@@ -270,10 +378,18 @@ export default {
     const pull = t.getUTCHours() === 23 && t.getUTCMinutes() === 45;
     ctx.waitUntil((async () => {
       if (pull) await pullTokens(env).catch(async (e) => bot(env, await cfgAll(env), "pull", "刻字询问：每日取令牌失败", [String(e)]));
+      // 临期预警到点（且当天该轮未完成）就这一分钟只跑预警，不跑刻字询问（各自外部请求都不超免费版 50 个上限）
+      if (!pull) {
+        const st = await env.DB.prepare("select v from cfg where k = 'late'").first().catch(() => null);
+        let o = null;
+        try { o = JSON.parse(st?.v ?? "null"); } catch { /* 忽略 */ }
+        const round = lateRound(Math.floor(event.scheduledTime / 1000), hhmm(env.LATE_AM, 485), hhmm(env.LATE_PM, 725), o);
+        if (round) { await late(env, round); return; }
+      }
       await tick(env);
     })());
   },
-  // 手动：GET /?key=TEST_KEY&run=tokens|tick|status（没设 TEST_KEY 就禁用）
+  // 手动：GET /?key=TEST_KEY&run=tokens|tick|status|late[&round=pm]（没设 TEST_KEY 就禁用；run=late 会覆盖飞书预警 sheet、改当天批次）
   async fetch(req, env) {
     const u = new URL(req.url);
     if (!env.TEST_KEY || u.searchParams.get("key") !== env.TEST_KEY) return new Response("ok");
@@ -281,6 +397,7 @@ export default {
     let out;
     if (run === "tokens") out = (await pullTokens(env)).map((s) => ({ site: s.site, shop_id: s.shop_id, access_expires_at: s.access_expires_at }));
     else if (run === "tick") out = await tick(env);
+    else if (run === "late") out = await late(env, u.searchParams.get("round") === "pm" ? "pm" : "am");
     else {
       const { results: byState } = await env.DB.prepare("select state, count(*) n from ask group by state").all();
       const { results: runs } = await env.DB.prepare("select * from runlog order by at desc limit 10").all();
@@ -289,4 +406,4 @@ export default {
     return new Response(JSON.stringify(out, null, 1), { headers: { "content-type": "application/json; charset=utf-8" } });
   },
 };
-export { textOf, fsToken, fs, tick };
+export { textOf, fsToken, fs, tick, late };

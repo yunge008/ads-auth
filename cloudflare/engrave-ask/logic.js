@@ -104,3 +104,63 @@ export function textOf(m) {
 
 /** 新加坡时间文本 */
 export const sgt = (sec) => (sec ? new Date(Number(sec) * 1000 + 8 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : "");
+
+// ───────────── 未发货自动取消临期预警（1217.673，负责人 12-17）─────────────
+// 两轮：新加坡 08:05 早晨预警（剩余 < B1 小时，默认 30）；12:05 复查早晨那批，仍未发货且剩余 < B2 小时（默认 26）做最后预警。
+// 自动取消时间 = 订单上 cancel_order_sla_time（平台给的自动取消时间）与 shipping_due_time（此前未进入 AWAITING_COLLECTION 即自动取消）中较早的一个；
+// 两个都没有的单不估算，只计数。
+
+/** 新加坡日期 "YYYY-MM-DD" 与当天分钟数 */
+export const sgtDay = (sec) => new Date(Number(sec) * 1000 + 8 * 3600e3).toISOString().slice(0, 10);
+export const sgtMin = (sec) => { const d = new Date(Number(sec) * 1000 + 8 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+/** "08:05" → 485；格式不对返回 dflt */
+export const hhmm = (s, dflt) => { const m = String(s ?? "").match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : dflt; };
+
+/** 预警小时数：表格单元格 → 正数；空 / 非数字 / ≤0 返回 dflt */
+export function parseHours(v, dflt) {
+  const n = Number(String(v ?? "").replace(/[^\d.]/g, ""));
+  return String(v ?? "").trim() && Number.isFinite(n) && n > 0 ? n : dflt;
+}
+
+/** 这一分钟该跑哪一轮："am" | "pm" | null。st = D1 cfg.late（{day, amTry, pmTry, am, pm}），每轮最多试 3 次，成功记 "done"。
+ *  到了中午还没跑早晨轮（如早上 Worker 没触发）→ 直接跑中午轮（中午轮没有早晨批次时自己重新查单）。 */
+export function lateRound(nowSec, amMin, pmMin, st) {
+  const day = sgtDay(nowSec), m = sgtMin(nowSec);
+  const s = st?.day === day ? st : { day };
+  if (m >= pmMin) return s.pm !== "done" && (s.pmTry ?? 0) < 3 ? "pm" : null;
+  if (m >= amMin) return s.am !== "done" && (s.amTry ?? 0) < 3 ? "am" : null;
+  return null;
+}
+
+/** 订单的自动取消时间 { at, field }；两个字段都没有返回 null */
+export function deadlineOf(o) {
+  const c = [["cancel_order_sla_time", Number(o.cancel_order_sla_time)], ["shipping_due_time", Number(o.shipping_due_time)]].filter(([, v]) => v > 0);
+  if (!c.length) return null;
+  const [field, at] = c.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return { at, field };
+}
+
+/** 有效行的卖家 SKU × 件数，如 "AR807-1-2K+Bc8×2, AR141" */
+export function skuText(o) {
+  const n = new Map();
+  for (const li of liveLines(o)) n.set(li.seller_sku ?? "?", (n.get(li.seller_sku ?? "?") ?? 0) + Number(li.quantity ?? 1));
+  return [...n].map(([s, q]) => (q > 1 ? `${s}×${q}` : s)).join(", ");
+}
+
+/** 选出 AWAITING_SHIPMENT 且距自动取消 < hours 小时（已过时间也列，剩余为负）的单，按自动取消时间从早到晚排。
+ *  返回 { rows: [{ order_id, shop_id, site, left, at, field, rts, create_time, skus }], noDeadline: 没有取消时间字段的单数 } */
+export function lateRows(orders, nowSec, hours, site, shopId) {
+  const rows = [];
+  let noDeadline = 0;
+  for (const o of orders ?? []) {
+    if (o.status !== "AWAITING_SHIPMENT") continue;
+    const d = deadlineOf(o);
+    if (!d) { noDeadline++; continue; }
+    const left = (d.at - nowSec) / 3600;
+    if (left >= hours) continue;
+    rows.push({ order_id: String(o.id), shop_id: String(shopId ?? ""), site, left: Math.round(left * 10) / 10, at: d.at, field: d.field,
+      rts: Number(o.rts_sla_time) || 0, create_time: Number(o.create_time) || 0, skus: skuText(o) });
+  }
+  rows.sort((a, b) => a.at - b.at);
+  return { rows, noDeadline };
+}
