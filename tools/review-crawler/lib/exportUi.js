@@ -8,6 +8,8 @@ import path from "node:path";
 import { CrawlError } from "./crawl.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 随机间隔（1217.665，负责人 12-17：操作要有随机性，降低触发滑动验证的可能）
+export const rnd = (a, b) => Math.round(a + Math.random() * Math.max(0, b - a));
 
 // ── 同一个紫鸟店铺里几个站点用同一窗口的不同页签并行（负责人 12-17）：后台页签浏览器不渲染，点击会卡住，
 // 所以要点页面的步骤轮流来——先把自己的页签切到前面再点，点完让给别的页签；等文件生成（只读页面）时不占前台
@@ -141,6 +143,7 @@ export async function stableNames(scope, { timeoutMs = 20000 } = {}) {
 export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, reopenEvery = 30000, restart, startMs = 120000, gate }) {
   const t0 = Date.now();
   let lastReopen = t0, lastMsg = 0;
+  let every = rnd(reopenEvery * 0.75, reopenEvery * 1.5); // 每次刷新的间隔随机
   while (Date.now() - t0 < timeoutMs) {
     if (gate && (await gate())) lastReopen = 0;
     const scope = await getScope();
@@ -153,8 +156,8 @@ export async function waitNewFile(getScope, before, { timeoutMs, log, reopen, re
       if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(fresh.length ? `文件生成中（已等 ${mins} 分钟）：${fresh[0].text}` : `等新文件出现在导出记录里（已等 ${mins} 分钟）`); }
     }
     // 不再「120 秒没出新文件就重新提交」（负责人 12-17：大站点导出要很久，不能每 120 秒导出一次）：只提交一次，一直等到 wait_min
-    if (reopen && Date.now() - lastReopen > reopenEvery) { lastReopen = Date.now(); await reopen().catch(() => {}); }
-    await sleep(3000);
+    if (reopen && Date.now() - lastReopen > every) { lastReopen = Date.now(); every = rnd(reopenEvery * 0.75, reopenEvery * 1.5); await reopen().catch(() => {}); }
+    await sleep(rnd(2500, 5000));
   }
   throw new CrawlError(`等了 ${Math.round(timeoutMs / 60000)} 分钟，导出记录里没有出现可下载的新文件`);
 }
@@ -237,6 +240,7 @@ const btn = (scope, name) => scope.getByRole("button", { name }).filter({ visibl
 const txt = (scope, s) => scope.getByText(s, { exact: true }).filter({ visible: true });
 async function clickFirst(cands, what) {
   for (const c of cands) if (await c.count().catch(() => 0)) {
+    await sleep(rnd(250, 900)); // 点之前随机停一下
     try { await c.first().click({ timeout: 10000 }); return; }
     catch (e) {
       // 常见原因：被引导气泡 / 浮层挡住。强制点一次，还不行就报出是哪个按钮
@@ -301,14 +305,14 @@ async function pickDay(page, y, m, d) {
         const c = [...hit.body.querySelectorAll(`.${P}picker-cell-in-view`)].find((c) => parseInt(c.textContent, 10) === d);
         if (!c) return "日历里没有这一天";
         if (/disabled/.test(c.className)) return "这一天不可选（灰色）";
-        c.click(); await sleep(400); return "ok";
+        c.click(); await sleep(300 + Math.random() * 400); return "ok";
       }
       const first = ps[0], last = ps[ps.length - 1], tgt = y * 12 + m, lo = first.y * 12 + first.m, hi = last.y * 12 + last.m;
       const icons = tgt < lo ? [...first.h.children] : [...last.h.children];
       const n = icons.length;
       const i = tgt < lo ? (lo - tgt >= 12 ? 0 : 1) : (tgt - hi >= 12 ? n - 1 : n - 2);
       if (!icons[i] || /icon-hidden/.test(icons[i].className)) return "翻页按钮不可用";
-      icons[i].click(); await sleep(200);
+      icons[i].click(); await sleep(180 + Math.random() * 320);
     }
     return "翻页次数超限";
   }, { y, m, d });
@@ -381,8 +385,18 @@ async function evidence1(page, dir, tag) {
 export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
   const { dr, before, count, to: to2 } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
   target = retarget(target, to, to2);
-  const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
+  const { row, scope: sc } = await waitNewFile(async () => (await dr.isVisible().catch(() => false)) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
     timeoutMs: waitMs, log, gate: () => humanGate(page, log),
+    // 1217.665（B3）：订单等待时也定时关开「导出订单」抽屉让记录刷新（财务、联盟一直这样做）；间隔 45～90 秒随机。
+    // 抽屉关不掉就不点，免得点到抽屉里的「导出」再提交一次
+    reopenEvery: 60000,
+    reopen: () => front(page, async () => {
+      const d = await layer(page, "导出订单", { timeoutMs: 1500 });
+      if (d) { await clickFirst([btn(d, /^关闭$/), d.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape")); await sleep(rnd(800, 1600)); }
+      if (await layer(page, "导出订单", { timeoutMs: 800 })) return;
+      await clickFirst([btn(page, /^导出$/)], "导出（重新打开看记录）");
+      await layer(page, "导出订单", { timeoutMs: 8000 });
+    }),
     restart: () => front(page, async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); }),
   });
   const r = await download(page, row, target, { fallbackDir, log });
@@ -536,22 +550,23 @@ async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent =
           const { names } = sc ? await historyRows(sc).catch(() => ({ names: [] })) : { names: [] };
           const fresh = names.filter((x) => !known.has(x)); // 页面顺序 = 新的在上（「导出中」的行也算）
           if (fresh.length) { claimed = fresh[0]; if (fresh.length > 1) log(`⚠️ 记录里一下多了 ${fresh.length} 个新文件，按「最新在最上面」认领 ${claimed}`); }
-          else await sleep(3000);
+          else await sleep(rnd(2500, 5000));
         }
         await k.closeHist();
       } catch (e) { it.error = String(e.message).split("\n")[0]; await k.closeHist().catch(() => {}); break; }
     }
     if (it.skipped) onEvent(it, "skipped");
     else if (claimed) { known.add(claimed); it.name = claimed; onEvent(it, "submitted", claimed); }
+    if (it !== items.at(-1)) await sleep(rnd(4000, 12000)); // 两次提交之间随机隔几秒
     else { it.error ??= `点了导出后等了 ${Math.round(claimMs / 60000)} 分钟，记录里一直没出现新文件，导出可能没成功`; onEvent(it, "failed", it.error); }
   }
   // ② 一起等，谁好了先下谁
   const pending = () => items.filter((x) => x.name && !x.result && !x.error);
   const t0 = Date.now();
-  let lastReopen = Date.now(), lastMsg = 0;
+  let lastReopen = Date.now(), lastMsg = 0, every = rnd(30000, 60000);
   while (pending().length && Date.now() - t0 < waitMs) {
     if (await humanGate(page, log)) lastReopen = 0;
-    if (Date.now() - lastReopen > 30000) { lastReopen = Date.now(); await k.closeHist(); }
+    if (Date.now() - lastReopen > every) { lastReopen = Date.now(); every = rnd(30000, 60000); await k.closeHist(); }
     const sc = await k.scope();
     if (sc) {
       for (const it of pending()) {
@@ -563,7 +578,7 @@ async function batchExport(page, k, items, { waitMs, fallbackDir, log, onEvent =
       }
       if (Date.now() - lastMsg > 30000 && pending().length) { lastMsg = Date.now(); log(`等 ${pending().length} 个文件生成：${pending().map((x) => `${x.label}=${x.name}`).join("，")}`); }
     }
-    await sleep(3000);
+    await sleep(rnd(2500, 5000));
   }
   for (const it of pending()) { it.error = `等了 ${Math.round(waitMs / 60000)} 分钟，${it.name} 还没生成好`; onEvent(it, "failed", it.error); }
   await k.closeHist().catch(() => {});

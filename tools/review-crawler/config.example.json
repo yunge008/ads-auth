@@ -38,6 +38,9 @@
     "site_gap_sec": [10, 30],
     "parallel": 0,
     "parallel_stagger_sec": 15,
+    "tabs_per_store": 6,
+    "lane_gap_sec": [8, 25],
+    "total_timeout_min": 360,
     "window_size": [1400, 900],
     "captcha_wait_min": 30
   },
