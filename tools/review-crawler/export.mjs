@@ -48,6 +48,7 @@ const waitMs = Math.max(1, Number(ex.wait_min || 15)) * 60_000;
 const fallbackDir = ex.browser_download_dir || null;
 // 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
 const staggerMs = Math.max(0, Number(ex.parallel_stagger_sec ?? 15)) * 1000;
+const keepOpen = flag("--keep-open") || ex.keep_open === true; // 跑完不关店铺、不退出自动化模式（下次直接接着用，免得反复开关触发风控）
 const useWindows = ex.parallel_windows === true; // 默认同一紫鸟店铺用同一窗口的多个页签（负责人 12-17）；true = 每站点一个独立窗口
 const winSize = Array.isArray(ex.window_size) && ex.window_size.length === 2 ? ex.window_size.map(Number) : [1400, 900];
 // 滑动验证：等人来拖，最多几分钟（负责人 12-17：不报错，最多等 30 分钟）
@@ -148,7 +149,7 @@ async function run() {
   const zlog = (m) => out.note(`紫鸟：${m}`, "  ");
   let closedNormal = false, restored = false;
   const restore = async () => {
-    if (restored || (!closedNormal && !flag("--reopen")) || cfg.ziniao.reopen_after === false || flag("--keep-open")) return;
+    if (restored || (!closedNormal && !flag("--reopen")) || cfg.ziniao.reopen_after === false || keepOpen) return;
     restored = true;
     await zn.exitWebdriver(zlog);
     zn.openNormal(zlog);
@@ -180,19 +181,37 @@ async function run() {
     // ── 每个紫鸟店铺一个连接（负责人 12-17：PH TH VN MY SG 在同一个紫鸟店铺里一起跑，其他店铺各开自己的紫鸟店铺同时跑）
     // 第一个要用它的站点开始时才打开；店铺里所有站点做完就关
     const makeGroup = (g, zs) => {
-      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, used: new Set(), left: 0, closed: false };
+      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, used: new Set(), created: new Set(), wasOpen: false, left: 0, closed: false };
       const multi = n > 1 && g.stores.length > 1;
       G.connect = () => (G.connecting ??= (async () => {
         try {
           if (G.failed) throw G.failed;
           if (G.browser) await G.browser.close().catch(() => {});
-          if (!G.opened) { zlog(`打开店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${multi ? useWindows ? `，店铺里每个站点一个窗口` : `，同一窗口里每个站点一个页签` : ""}）`); await zSerial(() => zn.close(zs)); await pause(5000); }
-          const port = await zSerial(() => zn.open(zs));
-          G.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
-          G.context = G.browser.contexts()[0] ?? (await G.browser.newContext());
+          // 负责人 12-17：店铺窗口已经开着就不关不重开（反复开关容易触发风控滑动），直接连上、在里面开新页签；
+          // 只有连不上时才关掉重开一次
+          if (!G.opened) zlog(`连接店铺「${g.name}」（${g.stores.map((s) => s.site).join("、")}${multi ? useWindows ? `，店铺里每个站点一个窗口` : `，同一窗口里每个站点一个页签` : ""}）`);
+          const attach = async () => {
+            const t0 = Date.now();
+            const port = await zSerial(() => zn.open(zs)); // 已开着的店铺：紫鸟直接返回它的调试端口（⚠️ 未在紫鸟上核验）
+            G.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
+            G.context = G.browser.contexts()[0] ?? (await G.browser.newContext());
+            // 判断是不是本来就开着：连上时已有正常网页（不是紫鸟自己的启动页 / 检测页），或紫鸟几秒内就返回了端口
+            const urls0 = G.context.pages().map((p) => p.url());
+            return urls0.some((u) => /^https?:/.test(u) && !/ziniao|superbrowser/i.test(u)) || Date.now() - t0 < 3000;
+          };
+          let was;
+          try { was = await attach(); }
+          catch (e) {
+            if (G.opened) throw e;
+            zlog(`连不上店铺「${g.name}」（${String(e.message).split("\n")[0]}），关掉重开一次`);
+            if (G.browser) await G.browser.close().catch(() => {});
+            await zSerial(() => zn.close(zs)); await pause(5000);
+            was = await attach(); was = false;
+          }
+          if (!G.opened) { G.wasOpen = was; if (was) zlog(`店铺「${g.name}」本来就开着，直接在里面开新页签，跑完不关它`); }
           G.gen++;
-          // 紫鸟打开店铺后会自己开关标签（启动页、IP 检测页），等它稳定再开我们的窗口
-          await settle(G.context, { log: zlog }).catch(() => {});
+          // 紫鸟刚打开店铺时会自己开关标签（启动页、IP 检测页），等它稳定再开我们的页签
+          if (!G.wasOpen) await settle(G.context, { log: zlog }).catch(() => {});
         } catch (e) {
           if (!G.opened) G.failed = new Error(`打开紫鸟店铺「${g.name}」失败：${String(e.message).split("\n")[0]}`);
           throw G.failed || e;
@@ -211,6 +230,7 @@ async function run() {
             if (!pg) await pause(500);
           }
           if (!pg) throw new Error("新窗口开了但连不上");
+          G.created.add(pg);
           const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId });
           await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => {});
           await cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 20 + slot * 60, top: 10 + slot * 40, width: winSize[0], height: winSize[1] } }).catch(() => {});
@@ -221,7 +241,7 @@ async function run() {
         for (let i = 1; i <= 3; i++) {
           if (i >= 2) await settle(G.context, { log: note });
           let pg;
-          if (i < 3) pg = await G.context.newPage().catch(() => null);
+          if (i < 3) { pg = await G.context.newPage().catch(() => null); if (pg) G.created.add(pg); }
           else {
             const open = G.context.pages().filter((p) => !p.isClosed() && !G.used.has(p));
             pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await G.context.newPage().catch(() => null);
@@ -254,8 +274,9 @@ async function run() {
       };
       G.close = async () => {
         if (G.closed) return; G.closed = true;
-        if (G.opened && !flag("--keep-open")) await zSerial(() => zn.close(zs));
-        if (G.browser) await G.browser.close().catch(() => {});
+        if (G.opened && !keepOpen && !G.wasOpen) await zSerial(() => zn.close(zs));
+        else for (const p of G.created) if (!keepOpen) await p.close().catch(() => {}); // 本来开着的店铺只关我们开的页签
+        if (G.browser) await G.browser.close().catch(() => {}); // 只断开连接，不关浏览器
       };
       return G;
     };
