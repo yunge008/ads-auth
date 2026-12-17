@@ -319,7 +319,7 @@ async function pickDay(page, y, m, d) {
       const inLab = (el) => lab.some((l) => l.contains(el));
       const raw = [...h.querySelectorAll('button, [role=button], [class*="prev"], [class*="next"], [class*="icon"], [class*="arrow"], svg')].filter((el) => vis(el) && !inLab(el));
       const els = [...new Set(raw.map((el) => el.closest('button, [role=button], [class*="prev"], [class*="next"]') && h.contains(el.closest('button, [role=button], [class*="prev"], [class*="next"]')) ? el.closest('button, [role=button], [class*="prev"], [class*="next"]') : el))]
-        .filter((el, _, a) => !a.some((o) => o !== el && el.contains(o) && !/button|prev|next/i.test(el.tagName + el.className))) // 只留最外层可点的
+        .filter((el, _, a) => !a.some((o) => o !== el && o.contains(el))) // 只留最外层（如 div.header-icon，不要它里面的 svg）
         .filter((el) => !/hidden|disabled/i.test(String(el.className.baseVal ?? el.className)));
       const hb = h.getBoundingClientRect(), mid = hb.left + hb.width / 2;
       const cx = (el) => { const b = el.getBoundingClientRect(); return b.left + b.width / 2; };
