@@ -74,3 +74,10 @@ test("联盟订单：上一个整月；文件名照现有命名", () => {
   assert.equal(ordersName("PH", "2026-08-01", "2026-12-03"), "PH 订单 260801-261203.xlsx");
   assert.equal(financeName("TH", "2026-11-01", "2026-11-30"), "TH 财务 261101-261130.xlsx");
 });
+
+test("财务：整月文件已下好、旧截断文件还在（上次漏删）→ 本次也删掉旧截断文件", () => {
+  const files = ["MY 财务 260801-260930.xlsx", "MY 财务 261001-261118.xlsx", "MY 财务 261001-261130.xlsx"];
+  const p = financePlan({ files, site: "MY", today: "2026-12-17" });
+  assert.deepEqual(r(p), ["2026-12-01~2026-12-17"]);
+  assert.deepEqual(p.superseded, ["MY 财务 261001-261118.xlsx"]);
+});

@@ -189,11 +189,15 @@ async function clickFirst(cands, what) {
   throw new CrawlError(`找不到「${what}」`);
 }
 
-// 页面上提示条（toast）的文字，导出后记到日志里，便于看「导出过于频繁」之类的提示
-async function toastText(page) {
+// 页面上提示条（toast）的文字：点导出前先记一份，点完只把新冒出来的记进日志（页面常驻的公告条不算）
+async function toastList(page) {
   return page.evaluate(() => [...document.querySelectorAll('[class*="toast" i], [class*="message-notice" i], [class*="notification" i], [role="alert"]')]
     .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
-    .map((el) => (el.innerText || "").trim()).filter(Boolean).join(" / ").slice(0, 200)).catch(() => "");
+    .map((el) => (el.innerText || "").trim().replace(/\s+/g, " ")).filter(Boolean)).catch(() => []);
+}
+async function logNewToasts(page, pre, log) {
+  const now = [...new Set(await toastList(page))].filter((x) => !pre.includes(x) && !/在线支持回复/.test(x));
+  if (now.length) log(`页面提示：${now.join(" / ").slice(0, 200)}`);
 }
 
 // 在 scope 里找「label 那一行」的两个日期输入框（开始、结束）
@@ -337,12 +341,13 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
   await clickFirst([dr.getByText(/^筛选出的订单/).filter({ visible: true })], "筛选出的订单");
   await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
   if (scope && count && scope.replace(/,/g, "") !== count.replace(/,/g, "")) log(`⚠️ 导出范围 ${scope} 单 ≠ 筛选结果 ${count} 单`);
+  const pre0 = await toastList(page);
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
   await sleep(1500);
-  { const t = await toastText(page); if (t) log(`提示：${t}`); }
+  await logNewToasts(page, pre0, log);
   const { row, scope: sc } = await waitNewFile(async () => (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
     timeoutMs: waitMs, log,
-    restart: async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); const t = await toastText(page); if (t) log(`提示：${t}`); },
+    restart: async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); },
   });
   const r = await download(page, row, target, { fallbackDir, log });
   await clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape"));
@@ -378,9 +383,10 @@ export async function exportFinance(page, { from, to, target, waitMs, fallbackDi
     // 气泡里的按钮：取消 + 导出（12-17 实测），点「导出」
     const ok = pop.getByRole("button", { name: /^导出$/ }).filter({ visible: true });
     if (!(await ok.count())) throw new CrawlError("时间范围气泡里找不到「导出」按钮");
+    const pre = await toastList(page);
     await ok.first().click({ timeout: 10000 });
     await sleep(2000);
-    const t = await toastText(page); if (t) log(`提示：${t}`);
+    await logNewToasts(page, pre, log);
     if (await pop.isVisible().catch(() => false)) log(`⚠️ 点了「导出」气泡还在：${(await pop.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)}`);
     await page.keyboard.press("Escape").catch(() => {});
     await sleep(1000);
@@ -445,9 +451,10 @@ export async function exportAffiliate(page, { url, type, from, to, target, waitM
   count = (/导出订单数量[:：]\s*([\d,]+)/.exec(await dr.innerText()) || [])[1];
   log(`${type} ${from} ~ ${to}：导出订单数量 ${count ?? "?"}`);
   if (count === "0") { await clickFirst([btn(dr, /^取消$/)], "取消").catch(() => page.keyboard.press("Escape")); return false; }
+  const pre = await toastList(page);
   await clickFirst([btn(dr, /^导出$/)], "导出（抽屉里）");
   await sleep(2000);
-  const t = await toastText(page); if (t) log(`提示：${t}`);
+  await logNewToasts(page, pre, log);
   await sleep(1000);
   return true;
   };

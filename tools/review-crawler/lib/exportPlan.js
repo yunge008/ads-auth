@@ -84,7 +84,8 @@ export function financePlan({ files = [], site, today, start, maxMonths = 3, max
   }
   ranges.push({ from: curMonth, to: today, partial: !isMonthEnd(today) });
   const targets = new Set(ranges.map((r) => financeName(site, r.from, r.to)));
-  const superseded = all.filter((r) => !isMonthEnd(r.to) && r.from >= begin && r.to <= today && !targets.has(r.name)).map((r) => r.name);
+  // 截断文件：落在本次新下载范围里，或已被现有整月文件完整覆盖（例：261001-261130 已在，261001-261118 就该删；1217.651 补上后一种）
+  const superseded = all.filter((r) => !isMonthEnd(r.to) && !targets.has(r.name) && ((r.from >= begin && r.to <= today) || covered(r.from, r.to))).map((r) => r.name);
   return { ranges, coveredUntil: lastFull ? monthEnd(lastFull) : null, gaps, superseded };
 }
 
