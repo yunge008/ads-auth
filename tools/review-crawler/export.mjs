@@ -181,7 +181,7 @@ async function run() {
     // ── 每个紫鸟店铺一个连接（负责人 12-17：PH TH VN MY SG 在同一个紫鸟店铺里一起跑，其他店铺各开自己的紫鸟店铺同时跑）
     // 第一个要用它的站点开始时才打开；店铺里所有站点做完就关
     const makeGroup = (g, zs) => {
-      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, used: new Set(), created: new Set(), wasOpen: false, left: 0, closed: false };
+      const G = { g, zs, browser: null, context: null, gen: 0, connecting: null, opened: false, failed: null, winLock: Promise.resolve(), warnedTab: false, used: new Set(), created: new Set(), borrowed: new Set(), wasOpen: false, left: 0, closed: false };
       const multi = n > 1 && g.stores.length > 1;
       G.connect = () => (G.connecting ??= (async () => {
         try {
@@ -220,10 +220,10 @@ async function run() {
       // ── 取页面：店铺里有几个站点并行时，每个站点一个独立窗口（同一窗口里的后台页签会被浏览器暂停渲染，点击会卡住），错开摆放
       // 新窗口开不出来 / 被紫鸟关掉时，退回和评价采集同一套取标签办法（①新开 ②等 8 秒再新开 ③借紫鸟自己的标签）
       const targetIdOf = async (p) => { const s = await G.context.newCDPSession(p); try { return (await s.send("Target.getTargetInfo")).targetInfo.targetId; } finally { await s.detach().catch(() => {}); } };
-      const newWindow = async (slot) => {
+      const newWindow = async (slot, url = "about:blank") => {
         const cdp = await G.browser.newBrowserCDPSession();
         try {
-          const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
+          const { targetId } = await cdp.send("Target.createTarget", { url, newWindow: true });
           let pg = null;
           for (let k = 0; k < 30 && !pg; k++) {
             for (const p of G.context.pages()) if (!p.isClosed() && (await targetIdOf(p).catch(() => null)) === targetId) { pg = p; break; }
@@ -237,37 +237,64 @@ async function run() {
           return pg;
         } finally { await cdp.detach().catch(() => {}); }
       };
-      const pickTab = async (note) => {
-        for (let i = 1; i <= 3; i++) {
-          if (i >= 2) await settle(G.context, { log: note });
-          let pg;
-          if (i < 3) { pg = await G.context.newPage().catch(() => null); if (pg) G.created.add(pg); }
-          else {
+      // 新页签直接带真网址打开（about:blank 空白页可能被紫鸟的网址管控关掉，⚠️ 推测，未核验）：
+      // ① CDP 带网址新建页签 ② 在店铺已有的网页里 window.open（同一窗口，和人点链接开新页签一样）③ 等紫鸟标签稳定再试 ④ 借用没人在用的已有标签
+      const byTarget = async (targetId) => {
+        for (let k = 0; k < 30; k++) {
+          for (const p of G.context.pages()) if (!p.isClosed() && (await targetIdOf(p).catch(() => null)) === targetId) return p;
+          await pause(500);
+        }
+        return null;
+      };
+      const createTab = async (url) => {
+        const cdp = await G.browser.newBrowserCDPSession();
+        try { const { targetId } = await cdp.send("Target.createTarget", { url }); return await byTarget(targetId); }
+        finally { await cdp.detach().catch(() => {}); }
+      };
+      const openFromPage = async (url) => {
+        const src = G.context.pages().find((p) => !p.isClosed() && /^https?:/.test(p.url()));
+        if (!src) return null;
+        const wait = G.context.waitForEvent("page", { timeout: 15000 }).catch(() => null);
+        const ok = await src.evaluate((u) => !!window.open(u, "_blank"), url).catch(() => false);
+        return ok ? await wait : null;
+      };
+      const tabsNow = () => { const ps = G.context.pages().filter((p) => !p.isClosed()); return `${ps.length} 个：${ps.map((p) => p.url().split("?")[0].slice(0, 60) || "空白页").join("，")}`; };
+      const pickTab = async (note, url) => {
+        const ways = [
+          ["带网址新建页签", () => createTab(url)],
+          ["在已有网页里开新页签", () => openFromPage(url)],
+          ["等紫鸟标签稳定后带网址新建页签", async () => { await settle(G.context, { log: note }); return createTab(url); }],
+          ["借用没人在用的已有标签", async () => {
             const open = G.context.pages().filter((p) => !p.isClosed() && !G.used.has(p));
-            pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || await G.context.newPage().catch(() => null);
-            if (pg) note(`借用紫鸟自己的标签：${pg.url().split("?")[0] || "空白页"}`);
-          }
-          if (!pg) continue;
+            const pg = open.find((p) => /^https?:/.test(p.url())) || open[0] || null;
+            if (pg) { note(`借用紫鸟已有的标签：${pg.url().split("?")[0] || "空白页"}`); G.borrowed.add(pg); }
+            return pg;
+          }],
+        ];
+        for (const [how, fn] of ways) {
+          const pg = await fn().catch((e) => { note(`${how}失败：${String(e.message).split("\n")[0].slice(0, 100)}`); return null; });
+          if (!pg) { note(`${how}：没拿到页签（店铺里现在 ${tabsNow()}）`); continue; }
+          if (!G.borrowed.has(pg)) G.created.add(pg);
           await pg.bringToFront().catch(() => {});
           await pause(3000);
-          if (!pg.isClosed()) return pg;
-          note(`新开的标签被紫鸟关掉了（第 ${i} 次），换一种方式再取`);
+          if (!pg.isClosed()) { note(`${how}成功（店铺里现在 ${tabsNow()}）`); return pg; }
+          note(`${how}：页签 3 秒内没了（店铺里现在 ${tabsNow()}），换下一种`);
         }
-        throw new Error("店铺窗口里取不到可用的标签页（新开的标签都被紫鸟关掉）");
+        throw new Error("店铺窗口里取不到可用的标签页（新开的页签都没留住）");
       };
-      G.getPage = async (slot, note) => {
+      G.getPage = async (slot, note, url) => {
         const prev = G.winLock; let done; G.winLock = new Promise((r) => (done = r));
         await prev;
         try {
           if (multi && useWindows) {
             for (let i = 1; i <= 2; i++) {
-              const pg = await newWindow(slot).catch((e) => { note(`开新窗口失败：${String(e.message).split("\n")[0]}`); return null; });
+              const pg = await newWindow(slot, url).catch((e) => { note(`开新窗口失败：${String(e.message).split("\n")[0]}`); return null; });
               if (pg) { await pause(3000); if (!pg.isClosed()) return pg; note(`新窗口被紫鸟关掉了（第 ${i} 次）`); }
               await settle(G.context, { log: note }).catch(() => {});
             }
             if (!G.warnedTab) { G.warnedTab = true; out.warn(`店铺「${g.name}」开不了独立窗口，改用同一窗口的页签`, "  "); }
           }
-          const pg = await pickTab(note);
+          const pg = await pickTab(note, url);
           G.used.add(pg);
           return pg;
         } finally { done(); }
@@ -367,7 +394,7 @@ async function run() {
       w.ensure = async () => {
         if (w.page && !w.page.isClosed() && G.browser?.isConnected() && w.gen === G.gen) return false;
         if (!G.browser?.isConnected()) { if (G.opened) w.note("店铺窗口断开了，重新打开店铺"); await G.connect(); }
-        w.page = await G.getPage(slot % 8, w.note); w.gen = G.gen; siteOf.set(w.page, site);
+        w.page = await G.getPage(slot % 8, w.note, w.u.orders); w.gen = G.gen; siteOf.set(w.page, site);
         return true;
       };
       return w;
