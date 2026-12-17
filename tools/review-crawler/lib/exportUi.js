@@ -432,6 +432,37 @@ async function evidence1(page, dir, tag) {
   } catch { return null; }
 }
 
+// 打开订单页的「导出订单」抽屉。多数站点是写着「导出」的按钮；US 是「找到 N 个订单」那一行右边只有图标的下载按钮（负责人 12-17 截图，1217.671）：
+// 先找写着「导出」的，没有就在那一行的纯图标按钮里试——图标名 / aria-label 像下载、导出的先试，其余从右往左（「…更多」放最后），
+// 点一个看「导出订单」抽屉出没出来，没出来按 Esc 换下一个（刷新、排序这类按钮点了无害）
+async function openOrderExport(page, log = () => {}) {
+  const named = btn(page, /^导出$/);
+  if (await named.count().catch(() => 0)) { await clickFirst([named], "导出"); return layer(page, "导出订单"); }
+  const keys = await page.evaluate(() => {
+    const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
+    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    const cnt = [...document.querySelectorAll("body *")].find((el) => vis(el) && /找到\s*[\d,]+\s*个订单/.test(own(el) || ""));
+    const iconBtns = (root) => [...root.querySelectorAll('button, [role=button], [class*="button" i], [class*="btn" i]')]
+      .filter((b) => vis(b) && b.querySelector("svg") && !(b.innerText || "").trim())
+      .filter((b, _, a) => !a.some((o) => o !== b && o.contains(b)));
+    let row = cnt, bs = [];
+    for (let k = 0; row && row !== document.body && k < 8; k++, row = row.parentElement) { bs = iconBtns(row); if (bs.length >= 2) break; }
+    if (!bs.length) return [];
+    const name = (b) => `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${[...b.querySelectorAll("svg, use, path")].map((x) => `${x.getAttribute("class") || ""} ${x.getAttribute("href") || x.getAttribute("xlink:href") || ""}`).join(" ")}`;
+    const x = (b) => b.getBoundingClientRect().left;
+    const score = (b) => (/download|export|导出|下载/i.test(name(b)) ? 0 : /more|ellipsis|dots/i.test(name(b)) ? 2 : 1);
+    return bs.sort((a, b) => score(a) - score(b) || x(b) - x(a)).map((b, i) => { const k = `IB${Date.now()}${i}`; b.setAttribute("data-zexp-ib", k); return { k, name: name(b).replace(/\s+/g, " ").trim().slice(0, 60) }; });
+  }).catch(() => []);
+  for (const { k, name } of keys) {
+    await sleep(rnd(300, 900));
+    await page.locator(`[data-zexp-ib="${k}"]`).first().click({ timeout: 8000 }).catch(() => {});
+    const dr = await layer(page, "导出订单", { timeoutMs: 4000 });
+    if (dr) { log(`导出是图标按钮（${name || "无名称"}）`); return dr; }
+    await page.keyboard.press("Escape").catch(() => {}); await sleep(rnd(600, 1200));
+  }
+  return null;
+}
+
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
 export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
   const { dr, before, count, to: to2 } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
@@ -445,8 +476,7 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
       const d = await layer(page, "导出订单", { timeoutMs: 1500 });
       if (d) { await clickFirst([btn(d, /^关闭$/), d.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape")); await sleep(rnd(800, 1600)); }
       if (await layer(page, "导出订单", { timeoutMs: 800 })) return;
-      await clickFirst([btn(page, /^导出$/)], "导出（重新打开看记录）");
-      await layer(page, "导出订单", { timeoutMs: 8000 });
+      await openOrderExport(page, log);
     }),
     restart: () => front(page, async () => { const d = (await dr.count()) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }); if (!d) throw new CrawlError("重试导出时「导出订单」抽屉已关闭"); const pre = await toastList(page); await clickFirst([btn(d, /^导出$/)], "导出（抽屉里，重试）"); await sleep(1500); await logNewToasts(page, pre, log); }),
   });
@@ -479,9 +509,8 @@ async function ordersSubmit(page, { url, from, to: to0, log }) {
     && [fmtDate(to, "DD/MM/YYYY"), fmtDate(to, "MM/DD/YYYY"), fmtDate(to, "YYYY-MM-DD"), fmtDate(to, "YYYY/MM/DD")].some((s) => body.includes(s));
   if (!shown) throw new CrawlError(`点「应用」后页面上没显示 ${from} ~ ${to} 的筛选条件`);
   log(`筛选 ${from} ~ ${to}：找到 ${count ?? "?"} 个订单`);
-  await clickFirst([btn(page, /^导出$/)], "导出");
-  const dr = await layer(page, "导出订单");
-  if (!dr) throw new CrawlError("点「导出」后没看到「导出订单」抽屉");
+  const dr = await openOrderExport(page, log);
+  if (!dr) throw new CrawlError("打不开「导出订单」抽屉（没有写着「导出」的按钮，工具栏的图标按钮也都不是）");
   const before = await stableNames(dr, { timeoutMs: 10000 });
   const scope = (/筛选出的订单\s*\((\d[\d,]*)/.exec(await dr.innerText()) || [])[1];
   await clickFirst([dr.getByText(/^筛选出的订单/).filter({ visible: true })], "筛选出的订单");
