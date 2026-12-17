@@ -5,8 +5,9 @@
 //   ["xinpin","chanpin"]   新品推广 / 产品推广计划 统计（负责人已改回公式，job `xinpin-calc-hourly` 不再使用）
 // 目标表 / 数据表只从 Edge Function 环境变量取（XINPIN_DATA_SPREADSHEET / XINPIN_TARGET_SPREADSHEET），
 // cron 身份不接受请求体里的表链接，避免被改成写源表。
-// 失败发飞书机器人（FEISHU_BOT_WEBHOOK），不静默。
+// 失败发飞书机器人（FEISHU_BOT_WEBHOOK）：连续失败满 6 轮（≈半天）才发，之后每再满 6 轮发一次；单次偶发失败只记 gmv_max_sync_state（负责人 12-17）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { XINPIN_U_ALERT_EVERY, failStreak, shouldAlert, streakNote } from "@/lib/fail-streak";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -89,14 +90,19 @@ export const Route = createFileRoute("/api/public/hooks/xinpin-calc-cron")({
           clearTimeout(timer);
         }
 
+        const stateId = `xinpin_calc_${tables.join("_")}`;
+        const { data: prev } = await admin.from("gmv_max_sync_state").select("note").eq("id", stateId).maybeSingle();
+        const streak = failStreak(prev?.note, ok);
         await admin.from("gmv_max_sync_state").upsert({
-          id: `xinpin_calc_${tables.join("_")}`,
+          id: stateId,
           last_synced_at: new Date().toISOString(),
-          note: `${ok ? "成功" : "失败"} ${summary}`.slice(0, 2000),
+          note: streakNote(streak, summary),
         });
-        // 每 10 分钟跑一次，失败提醒同一小时内只发一次，避免刷屏
-        if (!ok && new Date().getUTCMinutes() < 10) {
-          await postFeishuBot("建联表「其他同事已建联」刷新失败", [summary, "每 10 分钟自动重试；本小时内不再重复提醒"]);
+        if (shouldAlert(streak)) {
+          await postFeishuBot("建联表「其他同事已建联」刷新连续失败", [
+            `已连续失败 ${streak} 轮（每小时一轮），最近一次：${summary}`,
+            `下一轮继续自动重试；再连续失败 ${XINPIN_U_ALERT_EVERY} 轮才会再提醒`,
+          ]);
         }
         return new Response(JSON.stringify({ ok, summary }), {
           status: ok ? 200 : 500,
