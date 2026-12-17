@@ -9,7 +9,7 @@
 // 绑定：D1 `DB`（schema.sql）
 // 变量（wrangler.toml [vars]）：TOKEN_URL、FEISHU_SS、LOG_SHEET、TPL_SHEET、MAX_CONV、MAX_AGE_H、ALLOW_SEND
 // 密钥（Cloudflare 后台 → Workers → engrave-ask → Settings → Variables and Secrets）：
-//   ENGRAVE_ASK_KEY（= Lovable 库 engrave_ask_settings.ask_key）、FEISHU_APP_ID、FEISHU_APP_SECRET、FEISHU_BOT_WEBHOOK、TEST_KEY（可选，手动测试用）
+//   ENGRAVE_ASK_KEY（= Lovable 库 engrave_ask_settings.ask_key）、FEISHU_APP_SECRET、FEISHU_BOT_WEBHOOK、TEST_KEY（可选，手动测试用）；FEISHU_APP_ID 在 wrangler.toml [vars]（1217.646）
 import { judgeOrder, buyerSpoke, textOf, sgt, normKey, normFace } from "./logic.js";
 
 const TT = "https://open-api.tiktokglobalshop.com";
@@ -54,25 +54,43 @@ async function tts(shop, method, path, query = {}, body) {
 }
 
 // ───────────── 飞书 ─────────────
-async function fsToken(env, cfg) {
+// token 缓存：cfg.fs_token.v = JSON {t, exp}，exp = 取到时 now + 返回的 expire（剩余秒数）。
+// 飞书在旧 token 剩余不到 30 分钟前再次请求会返回同一个旧 token（与 Lovable 共用同一应用，旧 token 可能是 Lovable 取的），
+// 所以不能一律按 1.5 小时算（12-17 05:11 UTC 取到 03:41 发的旧 token，05:41 过期后每轮 99991663）。提前 5 分钟换。
+const FS_TOKEN_BAD = new Set([99991661, 99991663, 99991677]); // 缺 token / token 无效 / token 过期
+async function fsToken(env, cfg, force = false) {
   const c = cfg.fs_token;
-  if (c && c.at > now() - 5400) return c.v; // 有效 2 小时，用 1.5 小时
+  if (!force && c) {
+    let o = null;
+    try { o = JSON.parse(c.v); } catch { /* 旧格式（纯 token 字符串）：不知道到期时间，重新取 */ }
+    if (o?.t && Number(o.exp) > now() + 300) return o.t;
+  }
   const r = await fetch(`${FS}/auth/v3/tenant_access_token/internal`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ app_id: env.FEISHU_APP_ID, app_secret: env.FEISHU_APP_SECRET }),
   });
   const j = await r.json();
   if (j.code !== 0) throw new Error(`飞书 token：${j.code} ${j.msg}`);
-  await cfgSet(env, "fs_token", j.tenant_access_token).run();
-  cfg.fs_token = { v: j.tenant_access_token, at: now() };
+  const v = JSON.stringify({ t: j.tenant_access_token, exp: now() + (Number(j.expire) > 0 ? Number(j.expire) : 600) });
+  await cfgSet(env, "fs_token", v).run();
+  cfg.fs_token = { v, at: now() };
   return j.tenant_access_token;
 }
-async function fs(tok, method, path, body) {
+async function fsOnce(tok, method, path, body) {
   const r = await fetch(FS + path, {
     method, headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${tok}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
+  return r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
+}
+/** 飞书接口：token 无效（99991661/99991663/99991677）时清缓存、强制重取一次 token 再重试一次。 */
+async function fs(env, cfg, method, path, body) {
+  let j = await fsOnce(await fsToken(env, cfg), method, path, body);
+  if (FS_TOKEN_BAD.has(j.code)) {
+    await env.DB.prepare("delete from cfg where k = 'fs_token'").run();
+    delete cfg.fs_token;
+    j = await fsOnce(await fsToken(env, cfg, true), method, path, body);
+  }
   if (j.code !== 0) throw new Error(`飞书 ${path.split("?")[0]}：${j.code} ${j.msg}`);
   return j.data;
 }
@@ -88,9 +106,9 @@ async function bot(env, cfg, kind, title, lines) {
 }
 
 /** 话术表：B1 = 模式；第 4 行起 A 站点 B 产品组 C 刻字面（空 = 任意面）D 产品类型 E 刻字约束 F 话术（1 件）G 话术（多件）。10 分钟读一次，缓存在 D1。 */
-async function loadTpl(env, cfg, tok) {
+async function loadTpl(env, cfg) {
   if (cfg.tpl && cfg.tpl.at > now() - 600) return JSON.parse(cfg.tpl.v);
-  const d = await fs(tok, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${env.TPL_SHEET}!A1:G300`)}?valueRenderOption=ToString`);
+  const d = await fs(env, cfg, "GET", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values/${encodeURIComponent(`${env.TPL_SHEET}!A1:G300`)}?valueRenderOption=ToString`);
   const rows = d?.valueRange?.values ?? [];
   const mode = String(rows[0]?.[1] ?? "").trim() || "只登记";
   const list = [];
@@ -117,14 +135,13 @@ async function pullTokens(env) {
 async function tick(env) {
   const cfg = await cfgAll(env);
   const t0 = now();
-  let tok;
   try {
-    tok = await fsToken(env, cfg);
+    await fsToken(env, cfg);
   } catch (e) {
     await bot(env, cfg, "feishu", "刻字询问：飞书 token 失败", [String(e)]);
     return { error: String(e) };
   }
-  const tpl = await loadTpl(env, cfg, tok);
+  const tpl = await loadTpl(env, cfg);
   if (tpl.mode === "关闭") return { mode: tpl.mode };
   const tplMap = new Map(tpl.list.map(([site, key, face, one, multi]) => [`${site}|${key}|${face}`, { one, multi }]));
 
@@ -214,7 +231,7 @@ async function tick(env) {
       logRows.push([sgt(a.done_at || a.first_at), a.site, `'${a.order_id}`, sgt(a.create_time), a.skus, a.groups, a.state, a.reason ?? "", a.conv_id ? `'${a.conv_id}` : "", a.msg ?? ""]);
     }
     try {
-      await fs(tok, "POST", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values_append?insertDataOption=INSERT_ROWS`,
+      await fs(env, cfg, "POST", `/sheets/v2/spreadsheets/${env.FEISHU_SS}/values_append?insertDataOption=INSERT_ROWS`,
         { valueRange: { range: `${env.LOG_SHEET}!A1:J${logRows.length}`, values: logRows } });
       await env.DB.batch(fresh.map((a) => env.DB.prepare("update ask set logged = 1 where order_id = ?1").bind(a.order_id)));
     } catch (e) {
@@ -259,4 +276,4 @@ export default {
     return new Response(JSON.stringify(out, null, 1), { headers: { "content-type": "application/json; charset=utf-8" } });
   },
 };
-export { textOf };
+export { textOf, fsToken, fs };
