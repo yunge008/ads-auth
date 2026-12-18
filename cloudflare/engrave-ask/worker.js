@@ -33,7 +33,22 @@ async function hmac(secret, text) {
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(text));
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+/** TikTok 偶发的 HTTP 5xx / 36009003 Internal error / 网络错误：瞬时错误 */
+export const isTransient = (r) => r.code === 36009003 || (r.code === null && /HTTP 5\d\d|network|fetch|timed? ?out|connection/i.test(String(r.message)));
+const TRANSIENT_TXT = /HTTP 5\d\d|36009003|network|fetch failed|timed? ?out|connection/i;
+
+/** 瞬时错误隔 1 秒、3 秒原样重试 2 次；发消息（POST …/messages）不重试，避免重复发送 */
 async function tts(shop, method, path, query = {}, body) {
+  const noRetry = method === "POST" && /\/messages$/.test(path);
+  let r;
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, i === 1 ? 1000 : 3000));
+    r = await ttsOnce(shop, method, path, query, body);
+    if (noRetry || !isTransient(r)) break;
+  }
+  return r;
+}
+async function ttsOnce(shop, method, path, query = {}, body) {
   const bodyText = body === undefined ? "" : JSON.stringify(body);
   const q = { ...query, app_key: shop.app_key, timestamp: String(now()) };
   if (shop.shop_cipher) q.shop_cipher = shop.shop_cipher;
@@ -266,8 +281,15 @@ async function tick(env) {
   if (tokenBad && !(cfg.pull_fail && cfg.pull_fail.at > now() - 3600)) {
     try { await pullTokens(env); } catch (e) { await cfgSet(env, "pull_fail", String(e)).run(); }
   }
-  if (!errs.length) await cfgSet(env, "last_ok", t0).run();
-  else await bot(env, cfg, "tick", "刻字询问：本轮有错误", errs.slice(0, 8));
+  if (!errs.length) {
+    await cfgSet(env, "last_ok", t0).run();
+    if (cfg.tick_transient) await env.DB.prepare("delete from cfg where k='tick_transient'").run();
+  } else if (errs.every((e) => TRANSIENT_TXT.test(e))) {
+    // 全是 TikTok 瞬时错误：last_ok 不前移，下一分钟会回看这段；连续 3 轮（重试后仍失败）才提醒
+    const n = Number(cfg.tick_transient?.v ?? 0) + 1;
+    await cfgSet(env, "tick_transient", String(n)).run();
+    if (n >= 3) await bot(env, cfg, "tick", `刻字询问：TikTok 接口连续 ${n} 分钟出错`, errs.slice(0, 8));
+  } else await bot(env, cfg, "tick", "刻字询问：本轮有错误", errs.slice(0, 8));
   await env.DB.prepare("insert or replace into runlog (at, seen, queued, done, logged, err) values (?1,?2,?3,?4,?5,?6)")
     .bind(t0, seen, ins.length, upd.length, logRows.length, errs.join(" | ").slice(0, 1000)).run();
   return { mode: tpl.mode, seen, candidates: ins.length, checked: upd.length, logged: logRows.length, errs };
