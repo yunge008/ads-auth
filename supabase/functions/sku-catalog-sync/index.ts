@@ -107,7 +107,7 @@ async function actionApi() {
           const prev = existing.get(`${site}|${s.id}`);
           rows.push({
             country: site, sku_id: String(s.id), shop_id: shop.shop_id, product_id: String(p.id), product_name: p.title ?? null,
-            seller_sku: s.seller_sku ?? "", variant: prev?.variant ?? null, product_status: p.status ?? null, sku_order: i,
+            seller_sku: s.seller_sku ?? "", variant: prev?.detail_at ? prev.variant ?? null : null, // 只沿用接口详情取到的变体（1218.696：防沿用被飞书值覆盖的变体） product_status: p.status ?? null, sku_order: i,
             product_update_time: p.update_time ?? null, first_seen: prev?.first_seen ?? today, api_seen_at: now, updated_at: now,
           });
         });
@@ -274,7 +274,9 @@ async function actionCompare() {
 
   // 7) 写回库：飞书行号 / 比对结果 / 人工修正与处理；源表独有的行（PHL 等）也存进来
   const now = new Date().toISOString();
-  const patch: Record<string, unknown>[] = [];
+  // 两组字段不同，分开写：同一批 upsert 里缺的列会被写成 null（1218.696）
+  const patch: Record<string, unknown>[] = []; // 只改飞书侧字段
+  const patchSheetOnly: Record<string, unknown>[] = []; // 接口从未见过的飞书行，整行写入
   for (const r of rows) {
     if (r.verdict.kind === "dup") continue;
     const k = keep.get(r.key);
@@ -284,8 +286,14 @@ async function actionCompare() {
         country: r.api.country, sku_id: r.api.sku_id, product_id: r.api.product_id, f_row: r.sheet?.row ?? null,
         f_seen_at: r.sheet ? now : null, sku_override: k?.override || r.sheet?.override || null, decision: k?.decision || null, ...base, updated_at: now,
       });
-    } else if (r.sheet && r.sheet.sku_id) {
+    } else if (r.sheet && r.sheet.sku_id && catBy.get(r.key)?.api_seen_at) {
+      // 接口见过的行（如该站点这次列表失败）只更新飞书侧字段，不用飞书值覆盖接口列（1218.696）
       patch.push({
+        country: r.sheet.country, sku_id: r.sheet.sku_id, product_id: catBy.get(r.key)!.product_id, f_row: r.sheet.row, f_seen_at: now,
+        sku_override: k?.override || r.sheet.override || null, decision: k?.decision || null, ...base, updated_at: now,
+      });
+    } else if (r.sheet && r.sheet.sku_id) {
+      patchSheetOnly.push({
         country: r.sheet.country, sku_id: r.sheet.sku_id, product_id: r.sheet.product_id, product_name: r.sheet.product_name,
         seller_sku: r.sheet.seller_sku, variant: r.sheet.variant, f_row: r.sheet.row, f_seen_at: now,
         sku_override: k?.override || r.sheet.override || null, decision: k?.decision || null, ...base, updated_at: now,
@@ -293,6 +301,7 @@ async function actionCompare() {
     }
   }
   await upsertChunks(patch);
+  await upsertChunks(patchSheetOnly);
 
   // 8) 新 PID：接口今天第一次出现、源表还没有（首次运行不提示，只报数）
   const firstRun = !state.initialized;
