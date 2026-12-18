@@ -3848,6 +3848,9 @@ export type Database = {
           fulfillment_status: string | null
           last_run: string | null
           last_seen_at: string
+          note: string | null
+          note_at: string | null
+          note_by: string | null
           order_id: string | null
           product_id: string | null
           product_title: string | null
@@ -3876,6 +3879,9 @@ export type Database = {
           fulfillment_status?: string | null
           last_run?: string | null
           last_seen_at?: string
+          note?: string | null
+          note_at?: string | null
+          note_by?: string | null
           order_id?: string | null
           product_id?: string | null
           product_title?: string | null
@@ -3903,6 +3909,9 @@ export type Database = {
           fulfillment_status?: string | null
           last_run?: string | null
           last_seen_at?: string
+          note?: string | null
+          note_at?: string | null
+          note_by?: string | null
           order_id?: string | null
           product_id?: string | null
           product_title?: string | null
@@ -5794,6 +5803,10 @@ export type Database = {
         Returns: undefined
       }
       sample_creator_gmv: { Args: { p_handles: string[] }; Returns: Json }
+      sample_note_set: {
+        Args: { p_by: string; p_ids: string[]; p_note: string; p_shop: string }
+        Returns: number
+      }
       swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
       verify_gmv_cron_key: { Args: { _key: string }; Returns: boolean }
     }
