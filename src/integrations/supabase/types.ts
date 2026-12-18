@@ -3836,6 +3836,155 @@ export type Database = {
         }
         Relationships: []
       }
+      sample_applications: {
+        Row: {
+          application_id: string
+          approve_deadline: string | null
+          created_at: string | null
+          creator_handle: string | null
+          creator_nickname: string | null
+          creator_open_id: string | null
+          first_seen_at: string
+          fulfillment_status: string | null
+          last_run: string | null
+          last_seen_at: string
+          order_id: string | null
+          product_id: string | null
+          product_title: string | null
+          review_result: string | null
+          review_via: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          row: Json | null
+          shipment_deadline: string | null
+          shop_id: string
+          sku_id: string | null
+          sku_name: string | null
+          status: string
+          status_time: string | null
+          tracking_number: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          application_id: string
+          approve_deadline?: string | null
+          created_at?: string | null
+          creator_handle?: string | null
+          creator_nickname?: string | null
+          creator_open_id?: string | null
+          first_seen_at?: string
+          fulfillment_status?: string | null
+          last_run?: string | null
+          last_seen_at?: string
+          order_id?: string | null
+          product_id?: string | null
+          product_title?: string | null
+          review_result?: string | null
+          review_via?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          row?: Json | null
+          shipment_deadline?: string | null
+          shop_id: string
+          sku_id?: string | null
+          sku_name?: string | null
+          status: string
+          status_time?: string | null
+          tracking_number?: string | null
+        }
+        Update: {
+          application_id?: string
+          approve_deadline?: string | null
+          created_at?: string | null
+          creator_handle?: string | null
+          creator_nickname?: string | null
+          creator_open_id?: string | null
+          first_seen_at?: string
+          fulfillment_status?: string | null
+          last_run?: string | null
+          last_seen_at?: string
+          order_id?: string | null
+          product_id?: string | null
+          product_title?: string | null
+          review_result?: string | null
+          review_via?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          row?: Json | null
+          shipment_deadline?: string | null
+          shop_id?: string
+          sku_id?: string | null
+          sku_name?: string | null
+          status?: string
+          status_time?: string | null
+          tracking_number?: string | null
+        }
+        Relationships: []
+      }
+      sample_review_cache: {
+        Row: {
+          columns: NonNullable<Json>
+          errors: NonNullable<Json>
+          fetched_at: string | null
+          last_attempt_at: string | null
+          last_error: string | null
+          lock_until: string | null
+          missing_currencies: NonNullable<Json>
+          next_cursor: Json | null
+          next_errors: Json | null
+          next_missing: Json | null
+          next_run: string | null
+          next_updated_at: string | null
+          shop_id: string
+          source: string | null
+          track_at: string | null
+          track_cursor: Json | null
+          track_error: string | null
+          track_since: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          columns?: NonNullable<Json>
+          errors?: NonNullable<Json>
+          fetched_at?: string | null
+          last_attempt_at?: string | null
+          last_error?: string | null
+          lock_until?: string | null
+          missing_currencies?: NonNullable<Json>
+          next_cursor?: Json | null
+          next_errors?: Json | null
+          next_missing?: Json | null
+          next_run?: string | null
+          next_updated_at?: string | null
+          shop_id: string
+          source?: string | null
+          track_at?: string | null
+          track_cursor?: Json | null
+          track_error?: string | null
+          track_since?: number | null
+        }
+        Update: {
+          columns?: NonNullable<Json>
+          errors?: NonNullable<Json>
+          fetched_at?: string | null
+          last_attempt_at?: string | null
+          last_error?: string | null
+          lock_until?: string | null
+          missing_currencies?: NonNullable<Json>
+          next_cursor?: Json | null
+          next_errors?: Json | null
+          next_missing?: Json | null
+          next_run?: string | null
+          next_updated_at?: string | null
+          shop_id?: string
+          source?: string | null
+          track_at?: string | null
+          track_cursor?: Json | null
+          track_error?: string | null
+          track_since?: number | null
+        }
+        Relationships: []
+      }
       sea_inv_plan_items: {
         Row: {
           advisory: boolean
@@ -5608,6 +5757,43 @@ export type Database = {
         Returns: Json
       }
       review_texts_upsert: { Args: { p_rows: Json }; Returns: number }
+      sample_apps_set_status: {
+        Args: { p_items: Json; p_shop: string }
+        Returns: number
+      }
+      sample_apps_stale: {
+        Args: { p_run: string; p_shop: string }
+        Returns: string[]
+      }
+      sample_apps_track: {
+        Args: { p_items: Json; p_shop: string }
+        Returns: number
+      }
+      sample_cache_append: {
+        Args: {
+          p_columns: Json
+          p_cursor: Json
+          p_errors: Json
+          p_missing: Json
+          p_reset: boolean
+          p_rows: Json
+          p_run: string
+          p_shop: string
+        }
+        Returns: boolean
+      }
+      sample_cache_claim: {
+        Args: { p_shop: string }
+        Returns: {
+          next_cursor: Json
+          next_run: string
+        }[]
+      }
+      sample_cache_fail: {
+        Args: { p_error: string; p_shop: string }
+        Returns: undefined
+      }
+      sample_creator_gmv: { Args: { p_handles: string[] }; Returns: Json }
       swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
       verify_gmv_cron_key: { Args: { _key: string }; Returns: boolean }
     }
