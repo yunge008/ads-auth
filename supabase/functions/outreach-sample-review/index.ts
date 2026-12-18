@@ -100,12 +100,16 @@ Deno.serve(async (req) => {
         results.push(r.code === 0 ? { application_id: id, ok: true } : { application_id: id, ok: false, error: `code=${r.code} ${r.message}` });
       }
       const okItems = items.filter((it) => results.find((r) => r.application_id === String(it.application_id))?.ok);
-      // 1218.682：记批样记录（操作人 + 时间），申样审核缓存据此把已通过的单留着显示；表未建（SQL 未跑）时不影响批样
+      // 1218.685：批样 = 改申样单状态列（sample_applications，一单一行）+ 记操作人、时间；表未建（SQL 未跑）时不影响批样
       if (okItems.length) {
-        const { error } = await admin().from("sample_review_log").upsert(
-          okItems.map((it) => ({ application_id: String(it.application_id), shop_id: shop.shop_id, result: "APPROVED", operator: acc.name, reviewed_at: new Date().toISOString() })),
+        const now = new Date().toISOString();
+        const { error } = await admin().from("sample_applications").upsert(
+          okItems.map((it) => ({
+            application_id: String(it.application_id), shop_id: shop.shop_id, status: "AWAITING_SHIPMENT", status_time: now,
+            review_result: "APPROVED", reviewed_by: acc.name, reviewed_at: now, review_via: "网页",
+          })),
           { onConflict: "application_id" });
-        if (error) console.error("sample_review_log", error.message);
+        if (error) console.error("sample_applications", error.message);
       }
       let reg: Awaited<ReturnType<typeof register>> | null = null, registerError = "";
       if (okItems.length) {

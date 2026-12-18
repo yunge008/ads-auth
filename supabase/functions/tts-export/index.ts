@@ -8,7 +8,7 @@
 //   products   最新商品信息（在售），列名 = 后台「批量编辑-全部信息」模板固定列（不含起拍价、商品属性），最右加「活动价」（来自 activity_id 指定的活动）
 //   affiliate  月度联盟订单（按下单时间），SKU 级；前端按 group 字段拆成「达人」「服务商」两张表
 //   samples    待审申样 + 审核建议（推荐批准 / 待审核 / 不批准），只读，不调审样接口
-//   samples_cache_get / _drop / _step  申样审核服务器缓存（1218.679）：读 / 批样后去掉 / 定时预拉一步（允许 cron）
+//   samples_cache_get / _step  申样审核（1218.679；1218.685 申样单落库 sample_applications）：读 / 定时预拉一步（允许 cron）
 //   samples_creator_gmv  申样审核「出单 7/30 天」：按用户名汇总达人出单 GMV（1218.680）
 //   sync       每日增量入库（part=orders|finance）：订单按 update_time、结算单按 statement_time 增量拉，原文写入
 //              tts_orders / tts_finance_statements / tts_finance_tx，进度写 tts_sync_state。允许 cron（x-cron-key）调用。
@@ -740,7 +740,8 @@ type SampleApp = {
 };
 /** 接口申样单状态 → 发样历史里的状态；不在表里的（待审 / 拒绝 / 撤回 / 卖家未发货取消）不算发样 */
 const API_SAMPLE_ST: Record<string, string> = {
-  APPROVED: "已批待发", SHIPPED: "已寄出", CONTENT_PENDING: "拍摄中", COMPLETED: "已出素材",
+  // 1218.685：接口文档里已批待发是 AWAITING_SHIPMENT（上轮遗漏：只认 APPROVED，可能把已批待发的单漏出发样历史）；APPROVED 保留兼容
+  APPROVED: "已批待发", AWAITING_SHIPMENT: "已批待发", SHIPPED: "已寄出", CONTENT_PENDING: "拍摄中", COMPLETED: "已出素材",
   UNFULFILL_CANCELLED: "未出素材", UNFULFILLABLE_CANCELLED: "无法履约",
 };
 const skuKey = (v: string) => v.toLowerCase().replace(/[\s_]/g, "");
@@ -934,7 +935,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
           .sort((p, q) => Math.abs(Date.parse(p.d) - Date.parse(day)) - Math.abs(Date.parse(q.d) - Date.parse(day)))[0];
         if (hit) { hit.src = "两边"; hit.api = st; continue; }
         e.items.push({ d: day, sku, staff: "", vid: "", post: "", st, src: "接口" });
-        if (x.status !== "APPROVED") {
+        if (x.status !== "APPROVED" && x.status !== "AWAITING_SHIPMENT") {
           e.api++;
           if (day > e.act) { e.act = day; e.actType = "发样 · 接口（BD 未登记）"; }
         }
@@ -995,6 +996,33 @@ async function cacheAppend(shopId: string, run: string, reset: boolean, c: Chunk
 }
 const fatalSampleErr = (c: Chunk) => c.errors.find((e) => e.startsWith("sample_applications"));
 
+/** 1218.685：读完一份待审后，库里仍是待审、但这次没读到的单（TikTok 后台审了 / 过期 / 达人撤回）按 ID 回查真实状态写回。
+ *  失败只记日志：这些单仍是 PENDING，下一次读完再查。返回回查条数。 */
+async function resolveStale(shop: Shop, run: string): Promise<number> {
+  const { data, error } = await admin().rpc("sample_apps_stale", { p_shop: shop.shop_id, p_run: run });
+  if (error) { console.error("sample_apps_stale", error.message); return 0; }
+  const ids = ((data ?? []) as unknown[]).map((x) => String(typeof x === "object" && x ? Object.values(x as object)[0] : x)).filter(Boolean);
+  const items: { id: string; status: string; t: number | null }[] = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const r = await ttsCall<{ sample_applications?: SampleApp[] }>({
+      accessToken: shop.access_token, shopCipher: shop.shop_cipher, method: "POST", path: "/affiliate_seller/202508/sample_applications/search",
+      query: { page_size: 50 }, body: { application_ids: part },
+    });
+    if (r.code !== 0) { console.error("sample stale search", apiErr("sample_applications/search", r)); break; }
+    const got = new Map((r.data?.sample_applications ?? []).map((x) => [x.id ?? "", x]));
+    for (const id of part) {
+      const x = got.get(id);
+      items.push({ id, status: x?.status || "NOT_FOUND", t: x?.update_time ?? null });
+    }
+    await new Promise((res) => setTimeout(res, 120));
+  }
+  if (!items.length) return 0;
+  const { error: e2 } = await admin().rpc("sample_apps_set_status", { p_shop: shop.shop_id, p_items: items });
+  if (e2) console.error("sample_apps_set_status", e2.message);
+  return items.length;
+}
+
 /** 定时一步：挑今天（新加坡日期）还没读完的店，最多 3 家并行各读一片 */
 async function samplesCacheStep(): Promise<Record<string, unknown>> {
   const run = `cron:${sgtDate()}`;
@@ -1030,8 +1058,9 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
       const chunk = await exportSamples(shop, { status: "PENDING", cursor: cont ? row.next_cursor : undefined }, Date.now());
       const fatal = fatalSampleErr(chunk);
       if (fatal) { await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: fatal }); results[site] = `fail: ${fatal.slice(0, 120)}`; return; }
-      await cacheAppend(shop.shop_id, run, !cont, chunk);
-      results[site] = `${chunk.progress.done}/${chunk.progress.total ?? "?"}${chunk.next_cursor ? "" : " done"}`;
+      const ok = await cacheAppend(shop.shop_id, run, !cont, chunk);
+      const stale = ok && !chunk.next_cursor ? await resolveStale(shop, run) : 0;
+      results[site] = `${chunk.progress.done}/${chunk.progress.total ?? "?"}${chunk.next_cursor ? "" : " done"}${stale ? ` stale ${stale}` : ""}`;
     } catch (e) {
       const msg = (e as Error).message;
       await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: msg });
@@ -1393,19 +1422,28 @@ Deno.serve(async (req) => {
     // 页面打开：since = 本浏览器缓存的读取时间，服务器没有更新的就不回传数据
     if (kind === "samples_cache_get") {
       const sid = String(b.shop_id ?? "");
-      const [{ data, error }, { data: logs }] = await Promise.all([
-        admin().from("sample_review_cache").select("columns,rows,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
-        // 1218.682：本系统 3 天内的审核记录（表未建时为空）
-        admin().from("sample_review_log").select("application_id,result,operator,reviewed_at").eq("shop_id", sid)
-          .gte("reviewed_at", new Date(Date.now() - 3 * 86400_000).toISOString()).limit(5000),
+      const recent = new Date(Date.now() - 3 * 86400_000).toISOString();
+      // 1218.685：申样单在 sample_applications（一单一行）；显示 = 待审 + 3 天内离开待审的（已通过 / 已拒绝 / 过期 / 撤回）
+      const [{ data, error }, { data: apps, error: e2 }] = await Promise.all([
+        admin().from("sample_review_cache").select("columns,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
+        admin().from("sample_applications").select("application_id,status,status_time,row,review_result,reviewed_by,reviewed_at,review_via").eq("shop_id", sid)
+          .or(`status.eq.PENDING,reviewed_at.gte.${recent},status_time.gte.${recent}`).order("approve_deadline", { ascending: true, nullsFirst: false }).limit(5000),
       ]);
       if (error) throw new Error(`读申样缓存失败：${error.message}`);
-      const reviews = Object.fromEntries(((logs ?? []) as { application_id: string; result: string; operator: string | null; reviewed_at: string }[])
-        .map((l) => [l.application_id, [l.result, l.operator ?? "", l.reviewed_at]]));
+      if (e2) throw new Error(`读申样单失败：${e2.message}`);
+      type A = { application_id: string; status: string; status_time: string | null; row: Cell[] | null; review_result: string | null; reviewed_by: string | null; reviewed_at: string | null; review_via: string | null };
+      const list = (apps ?? []) as A[];
+      const OTHER: Record<string, string> = { OVERDUE_CANCELLED: "EXPIRED", WITHDRAW_CANCELLED: "WITHDRAWN" };
+      // [结果, 操作人, 时间]：结果 APPROVED / REJECTED / EXPIRED / WITHDRAWN / CANCELLED；TikTok 后台审的操作人 = 「TikTok后台」（接口不给审核人）
+      const reviews = Object.fromEntries(list.filter((a) => a.status !== "PENDING").map((a) => [a.application_id, [
+        a.review_result ?? OTHER[a.status] ?? "CANCELLED",
+        a.reviewed_by || a.review_via || "TikTok后台",
+        a.reviewed_at ?? a.status_time ?? "",
+      ]]));
       if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null, reviews });
       const since = Number(b.since ?? 0);
       if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true, reviews });
-      return json({ ...data, reviews });
+      return json({ ...data, rows: list.filter((a) => Array.isArray(a.row)).map((a) => a.row), reviews });
     }
     // 1218.680：申样审核「出单 7/30 天」列，读达人出单数据（co_daily × co_vid），按用户名汇总
     if (kind === "samples_creator_gmv") {
@@ -1414,14 +1452,6 @@ Deno.serve(async (req) => {
       const { data, error } = await admin().rpc("sample_creator_gmv", { p_handles: handles });
       if (error) throw new Error(`读达人出单失败：${error.message}`);
       return json({ gmv: data ?? {} });
-    }
-    if (kind === "samples_cache_drop") {
-      const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter(Boolean);
-      if (ids.length) {
-        const { error } = await admin().rpc("sample_cache_drop", { p_shop: String(b.shop_id ?? ""), p_ids: ids });
-        if (error) throw new Error(`更新申样缓存失败：${error.message}`);
-      }
-      return json({ ok: true });
     }
     const shop = await loadShop(b.shop_id);
     if (kind === "sync") {
@@ -1441,12 +1471,12 @@ Deno.serve(async (req) => {
         const fatal = fatalSampleErr(c);
         try {
           if (fatal) await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: fatal });
-          else await cacheAppend(shop.shop_id, run, !b.cursor, c);
+          else if (await cacheAppend(shop.shop_id, run, !b.cursor, c) && !c.next_cursor) await resolveStale(shop, run);
         } catch (e) { c.errors.push((e as Error).message); }
       }
       return json(c);
     }
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_drop / samples_cache_step / samples_creator_gmv");
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_step / samples_creator_gmv");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

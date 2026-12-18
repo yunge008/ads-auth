@@ -91,7 +91,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
     setRulesState(r);
     try { localStorage.setItem(RULES_KEY, JSON.stringify(r)); } catch { /* 隐私模式忽略 */ }
   };
-  // 1218.682：本系统审核记录（已通过 / 已拒绝 · 操作人 · 时间），审过的单留在表里
+  // 1218.682 / 1218.685：审核记录（库表 sample_applications：已通过 / 已拒绝 / 过期 / 撤回 · 操作人 · 时间），审过的单留在表里
   const [reviews, setReviews] = React.useState<Record<string, Review>>({});
   const showCache = (id: string) => {
     const c = cached(id);
@@ -144,7 +144,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const navigate = useNavigate();
   const openCo = (h: string) => { jumpToCreatorOrders(h); void navigate({ to: "/creator-orders" }); };
   // 已过期：该达人全部申样单都过了审核截止 → 排最后、单独筛选（负责人 12-16）；排序与其他行相同
-  const isReviewed = (a: { appId: string }) => !!reviews[a.appId] || !!done[a.appId]?.ok;
+  // TikTok 后台读到的「过期」不算已处理，仍归「已过期」（1218.685）
+  const isReviewed = (a: { appId: string }) => (!!reviews[a.appId] && reviews[a.appId][0] !== "EXPIRED") || !!done[a.appId]?.ok;
   // 已处理 = 该达人全部申样单都已在本系统审过（负责人 12-18）：排在待审之后、已过期之前，单独筛选
   const reviewedRows = rows.filter((r) => r.apps.every(isReviewed));
   const expiredRows = rows.filter((r) => !r.apps.every(isReviewed) && r.apps.every((a) => isReviewed(a) || isExpired(a)));
@@ -405,13 +406,19 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
 /** 多张申样单取最后一次审核 */
 const lastReview = (xs: (Review | undefined)[]) => xs.filter((x): x is Review => !!x).sort((a, b) => (a[2] < b[2] ? 1 : -1))[0];
-/** 截止列：全部申样单已审 → 已通过 / 已拒绝 + 副行操作人、时间（新加坡）（负责人 12-18） */
+/** 审核结果 → 文字、颜色（1218.685：TikTok 后台的拒绝 / 过期 / 达人撤回也读回来） */
+const RV_LABEL: Record<string, [string, string]> = {
+  APPROVED: ["已通过", "text-green-700"], REJECTED: ["已拒绝", "text-red-700"],
+  EXPIRED: ["已过期", "text-muted-foreground"], WITHDRAWN: ["达人撤回", "text-muted-foreground"], CANCELLED: ["已取消", "text-muted-foreground"],
+};
+const rvLabel = (rv: Review) => RV_LABEL[rv[0]] ?? RV_LABEL.CANCELLED;
+/** 截止列：全部申样单已审 → 已通过 / 已拒绝 / 已过期 / 达人撤回 + 副行操作人（TikTok 后台审的显示「TikTok后台」）、时间（新加坡）（负责人 12-18） */
 function ReviewedMark({ rv }: { rv?: Review }) {
   if (!rv) return <span className="text-green-700 font-medium">已通过</span>;
-  const rej = rv[0] === "REJECTED";
+  const [text, cls] = rvLabel(rv);
   return (
     <div>
-      <div className={`font-medium ${rej ? "text-red-700" : "text-green-700"}`}>{rej ? "已拒绝" : "已通过"}</div>
+      <div className={`font-medium ${cls}`}>{text}</div>
       <div className="text-muted-foreground tabular-nums">{rv[1] || "—"} {sgTime(rv[2])}</div>
     </div>
   );
@@ -449,7 +456,7 @@ function ApproveCell({ r, done, reviews, busy, picked, multi, onPick, onApprove 
             <span className="w-40 shrink-0 truncate" title={[sku, a.product].filter(Boolean).join("\n")}>{sku}</span>
             {busy.has(a.appId) ? <span className="text-muted-foreground">处理中…</span>
               : res?.ok ? <span className="text-green-700" title={res.row ? `${res.sheet ?? ""} 第 ${res.row} 行` : "未登记建联表"}>✓ {res.row ? `第 ${res.row} 行` : "未登记"}</span>
-              : rv ? <span className={rv[0] === "REJECTED" ? "text-red-700" : "text-green-700"} title={`${rv[1] || "—"} · ${sgTime(rv[2])}`}>{rv[0] === "REJECTED" ? "✗ 已拒绝" : "✓ 已通过"}</span>
+              : rv ? <span className={rvLabel(rv)[1]} title={`${rv[1] || "—"} · ${sgTime(rv[2])}`}>{rv[0] === "APPROVED" ? "✓ " : rv[0] === "REJECTED" ? "✗ " : ""}{rvLabel(rv)[0]}</span>
               : can ? (
                 <Button size="sm" variant="outline" className="h-6 px-2 text-xs border-green-600 text-green-700 hover:bg-green-50" onClick={() => onApprove(a)}
                   aria-label={`批样通过 @${r.username} ${sku}`}>通过</Button>

@@ -18,7 +18,7 @@ type CacheEntry = {
   raws: SampleRaw[]; errors: string[]; fetchedAt: number; complete: boolean;
   /** 诊断：后台未部署新版（没有 USD 列）/ 汇率设置缺少的币种 */
   staleBackend: boolean; missingCurrencies: string[];
-  /** 1218.682：本系统审核记录 申样单 ID → [APPROVED/REJECTED, 操作人, ISO 时间] */
+  /** 1218.682 / 1218.685：审核记录 申样单 ID → [APPROVED/REJECTED/EXPIRED/WITHDRAWN/CANCELLED, 操作人（TikTok 后台审的 =「TikTok后台」）, ISO 时间] */
   reviews?: Record<string, Review>;
 };
 export type Review = [string, string, string];
@@ -66,7 +66,7 @@ export async function pullServerCache(shopId: string, force = false): Promise<bo
   return true;
 }
 
-/** 批样成功后在缓存里标记「已通过 · 操作人 · 时间」（1218.682：负责人要求留着显示，不再删掉）；服务器记录由 outreach-sample-review 写 */
+/** 批样成功后在缓存里标记「已通过 · 操作人 · 时间」（1218.682：负责人要求留着显示，不再删掉）；库里的状态列由 outreach-sample-review 改 */
 export function markReviewed(shopId: string, appIds: string[], result: "APPROVED" | "REJECTED") {
   const e = cached(shopId);
   if (!e || !appIds.length) return;
@@ -98,7 +98,7 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
   entry.complete = true;
   entry.fetchedAt = Date.now();
   persist(shopId, entry);
-  // 1218.682：服务器那份 = 这次读到的 + 3 天内已审核带过来的单；取不到就用这次读到的
+  // 1218.685：服务器那份 = 库表 sample_applications 的待审 + 3 天内离开待审的单；取不到就用这次读到的
   try { await pullServerCache(shopId, true); } catch { /* 忽略 */ }
   return cached(shopId) ?? entry;
 }
