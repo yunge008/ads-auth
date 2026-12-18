@@ -107,7 +107,8 @@ async function actionApi() {
           const prev = existing.get(`${site}|${s.id}`);
           rows.push({
             country: site, sku_id: String(s.id), shop_id: shop.shop_id, product_id: String(p.id), product_name: p.title ?? null,
-            seller_sku: s.seller_sku ?? "", variant: prev?.detail_at ? prev.variant ?? null : null, // 只沿用接口详情取到的变体（1218.696：防沿用被飞书值覆盖的变体） product_status: p.status ?? null, sku_order: i,
+            // 变体只沿用接口详情取到的值（1218.696：防沿用被飞书值覆盖的变体）
+            seller_sku: s.seller_sku ?? "", variant: prev?.detail_at ? prev.variant ?? null : null, product_status: p.status ?? null, sku_order: i,
             product_update_time: p.update_time ?? null, first_seen: prev?.first_seen ?? today, api_seen_at: now, updated_at: now,
           });
         });
