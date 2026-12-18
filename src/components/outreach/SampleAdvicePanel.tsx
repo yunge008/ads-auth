@@ -14,7 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
-  approvableApps, approveSamples, CACHE_MINUTES, cached, dropFromCache, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh,
+  approvableApps, approveSamples, CACHE_HOURS, cached, dropFromCache, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
@@ -110,8 +110,17 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
       toast.error(`读取申样失败：${(e as Error).message}`);
     } finally { setLoading(false); }
   };
-  // 选店：30 分钟内的完整数据直接显示；过期 / 没有 / 上次没读完 → 自动读一次
-  React.useEffect(() => { if (shopId) { showCache(shopId); if (!isFresh(cached(shopId))) void load(shopId, false); } }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 选店（1218.679）：先显示本浏览器缓存 → 取服务器缓存（更新就替换）→ 都超过 1 天 / 没有才自动现读
+  React.useEffect(() => {
+    if (!shopId) return;
+    let off = false;
+    showCache(shopId);
+    void (async () => {
+      try { if (await pullServerCache(shopId) && !off) showCache(shopId); } catch { /* 服务器缓存不可用 → 按本地 / 现读 */ }
+      if (!off && !isFresh(cached(shopId))) void load(shopId, false);
+    })();
+    return () => { off = true; };
+  }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = React.useMemo(() => groupByCreator(raws, rules), [raws, rules]);
   // 已过期：该达人全部申样单都过了审核截止 → 排最后、单独筛选（负责人 12-16）；排序与其他行相同
@@ -182,7 +191,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
           <Button size="sm" variant="outline" disabled={loading || !raws.length} onClick={() => downloadSampleXlsx(raws, rules, shop?.region ?? shopId)}>
             <Download className="h-4 w-4 mr-1" />导出
           </Button>
-          {fetchedAt && <span className="text-xs text-muted-foreground">读取于 {new Date(fetchedAt).toLocaleTimeString()}</span>}
+          {fetchedAt && <span className="text-xs text-muted-foreground">读取于 {new Date(fetchedAt).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>}
           <Popover>
             <PopoverTrigger asChild><Button size="sm" variant="ghost" className="h-8 w-8 p-0"><HelpCircle className="h-4 w-4" /></Button></PopoverTrigger>
             <PopoverContent className="w-96 text-xs space-y-2">
@@ -193,7 +202,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>粉丝、GMV、销量、履约率、带货率：TikTok 接口（GMV 为本币，按「设置 → 汇率设置」折美元；统计窗口以平台为准，未核验是否近 30 天）。</div>
               <div>发样 / 出素材：飞书建联表（同站点池所有同事，PH/PH2/PHL 合并），每晚同步；发样超过 14 天仍无 VID 算「未出素材」。</div>
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
-              <div>改条件立即重新分类，不重新读接口；同一店铺 {CACHE_MINUTES} 分钟内打开 / 切换 / 刷新页面都用本浏览器缓存，不重读接口；点「重新读取」随时重读。</div>
+              <div>改条件立即重新分类，不重新读接口。数据缓存 {CACHE_HOURS} 小时：每天新加坡 07:10–07:58 服务器预拉全部店铺；点「重新读取」现读并更新服务器缓存（其他人打开即看到）。</div>
               <div className="font-medium">截止 · 批样</div>
               <div>批样按 SKU（申样单）：行首勾选 = 该达人全部 SKU；点「通过」后台排队处理，失败在右下角，需手动关闭。</div>
               <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>

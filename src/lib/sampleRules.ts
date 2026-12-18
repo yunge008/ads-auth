@@ -20,13 +20,14 @@ export const DEFAULT_RULES: SampleRules = {
   rejectNotApprovable: true,
   rejectFulfillBelow: { on: true, v: 30 },
   rejectUnfulfilled: { on: true, v: 2 },
-  okFulfill: { on: true, v: 60 },
+  okFulfill: { on: true, v: 85 }, // 1218.679 负责人改：60 → 85
   okNoFulfillPass: true,
-  okGmvUsd: { on: true, v: 100 },
+  okGmvUsd: { on: true, v: 1000 }, // 1218.679：100 → 1000
   okFollowers: { on: false, v: 5000 },
-  okUnits: { on: false, v: 10 },
+  okUnits: { on: true, v: 100 }, // 1218.679：不勾 10 → 勾 100
 };
-export const CACHE_MINUTES = 30;
+/** 缓存有效期（1218.679 负责人：1 天，除非手动重新读取；服务器每天早晨预拉一份） */
+export const CACHE_HOURS = 24;
 
 export type SampleRaw = {
   appId: string; status: string; username: string; nickname: string; ttUid: string; openId: string; avatar: string;

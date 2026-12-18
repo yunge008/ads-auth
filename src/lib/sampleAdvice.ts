@@ -1,5 +1,7 @@
 // 申样审核意见：从 tts-export(kind=samples) 读一次原始数据，在浏览器里按负责人勾选的条件分类。
 // 改条件只重新分类，不重新调 API；同一店铺 30 分钟内的数据直接复用，存本浏览器（刷新页面也不重读），手动「重新读取」随时可用（负责人 12-16）。
+// 1218.679（负责人 12-18）：缓存改 1 天 + 服务器缓存：打开先取服务器那份（每天新加坡 07:10 起预拉，或任何人手动重新读取后的那份），
+// 比本浏览器的新就替换；都超过 1 天才自动现读。手动「重新读取」边读边写服务器缓存，其他人打开即看到。
 //
 // 判定（2026-11-17 负责人要求：多选框勾选才生效，条件之间为「且」）：
 //   ① 任一勾选的「不批准条件」命中 → 不批准
@@ -9,7 +11,7 @@ import * as XLSX from "xlsx";
 import { invokeFn } from "@/lib/api";
 
 export * from "@/lib/sampleRules";
-import { CACHE_MINUTES, classifySample, parse, type Chunk, type SampleCreatorRow, type SampleRaw, type SampleRules } from "@/lib/sampleRules";
+import { CACHE_HOURS, classifySample, parse, type Chunk, type SampleCreatorRow, type SampleRaw, type SampleRules } from "@/lib/sampleRules";
 
 // 同一店铺的原始数据缓存（页面内切换 TAB 不丢）
 type CacheEntry = {
@@ -37,7 +39,25 @@ export function cached(shopId: string): CacheEntry | undefined {
     return e;
   } catch { return undefined; }
 }
-export function isFresh(e?: CacheEntry): boolean { return !!e && e.complete && Date.now() - e.fetchedAt < CACHE_MINUTES * 60_000; }
+export function isFresh(e?: CacheEntry): boolean { return !!e && e.complete && Date.now() - e.fetchedAt < CACHE_HOURS * 3600_000; }
+
+/** 取服务器缓存：比本浏览器的新才回传数据并替换；返回是否替换了 */
+type ServerCache = { fetched_at: string | null; unchanged?: boolean; columns?: string[]; rows?: Chunk["rows"]; errors?: string[]; missing_currencies?: string[] };
+export async function pullServerCache(shopId: string): Promise<boolean> {
+  const local = cached(shopId);
+  const since = local?.complete ? local.fetchedAt : 0;
+  const r = await invokeFn<ServerCache>("tts-export", { kind: "samples_cache_get", shop_id: shopId, since }, { timeout: 60000 });
+  if (!r.fetched_at || r.unchanged || !r.columns || !r.rows) return false;
+  const at = Date.parse(r.fetched_at);
+  if (at <= since) return false;
+  const e: CacheEntry = {
+    raws: parse(r.columns, r.rows), errors: r.errors ?? [], fetchedAt: at, complete: true,
+    staleBackend: !r.columns.includes("达人GMV(USD)"), missingCurrencies: r.missing_currencies ?? [],
+  };
+  cache.set(shopId, e);
+  persist(shopId, e);
+  return true;
+}
 
 /** 批样成功后从缓存去掉这些申样单：刷新页面用缓存时不再显示为待审（本次会话里按钮仍显示 ✓） */
 export function dropFromCache(shopId: string, appIds: string[]) {
@@ -46,6 +66,8 @@ export function dropFromCache(shopId: string, appIds: string[]) {
   const gone = new Set(appIds);
   e.raws = e.raws.filter((r) => !gone.has(r.appId));
   if (e.complete) persist(shopId, e);
+  // 服务器缓存同步去掉（失败不影响：下次预拉 / 重新读取会刷新）
+  void invokeFn("tts-export", { kind: "samples_cache_drop", shop_id: shopId, ids: appIds }).catch(() => undefined);
 }
 
 /** 分片读取，每片读完回调一次（边读边显示） */
@@ -54,8 +76,9 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
   cache.set(shopId, entry);
   let cursor: Record<string, unknown> | null = null;
   let lastKey = "";
+  const cacheRun = `manual:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   do {
-    const c: Chunk = await invokeFn<Chunk>("tts-export", { kind: "samples", shop_id: shopId, cursor }, { timeout: 150000 });
+    const c: Chunk = await invokeFn<Chunk>("tts-export", { kind: "samples", shop_id: shopId, cursor, cache_run: cacheRun }, { timeout: 150000 });
     entry.raws.push(...parse(c.columns, c.rows));
     if (!c.columns.includes("达人GMV(USD)")) entry.staleBackend = true;
     for (const m of c.meta?.missing_currencies ?? []) if (!entry.missingCurrencies.includes(m)) entry.missingCurrencies.push(m);

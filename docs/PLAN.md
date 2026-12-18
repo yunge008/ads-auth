@@ -20,6 +20,7 @@
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
 | `tts-export`、新函数 `outreach-sample-review` | 1215.629 申样审核：归因 BD / 最近互动 / 截止列、MX 站点映射修复、达人表现 429 间隔；批样通过（只允许 APPROVE）+ 登记「建联-自动」（1215.630）；1216.632 每达人加 1 次申样单查询（发样历史接口来源）+ 达人详情悬停 | 页面「申样审核」出现归因 BD 列有值、MX 发样数不再全 0；点一条「通过」后核对 TikTok 状态与「建联-自动」末行 |
+| `tts-export` + SQL `20261218100000_sample_review_cache.sql` + Publish | 1218.679 申样审核服务器缓存 1 天 + 每天新加坡 07:10–07:58 预拉（`samples_cache_get/_drop/_step`，定时身份放行 `samples_cache_step`）；08:40 飞书优先读当天缓存 | 次日 07:58 后 SQL Editor `select shop_id, fetched_at, source, jsonb_array_length(rows), last_error from sample_review_cache;` 全部店铺 fetched_at 为当天；页面打开不再转圈 |
 | `tts-export` + SQL `20261216010000_sample_digest_cron.sql` + Publish | 1216.634 每日 08:40 申样快过期推荐批准飞书（lite 申样、定时身份放行） | 12-17 08:40 群里收到消息，条数与页面一致 |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
 | ~~`tts-p0-probe`~~ | ✅ 1209.594 已按 main 重新部署（工作树文件与 HEAD 一致，sha256 `61b991f3`，含 1206.584 的 `AI_POST_READ` 行；该文件自 `d28573e` 起未再改动），source_sha256 `4d0d51d25ab3b9db9d5df59d82ea68829fa1892e4b3b1a86a013870074980e70`；不带口令 POST `{"action":"ai_get",…}` 返回 401，函数在线 | **待 AI 侧实测**：用只读口令 POST `{"action":"ai_get","method":"POST","path":"/customer_service/202602/sessions/search",...}` 返回 code 0（本环境 secrets 无「AI只读」口令，未实跑；口令在 Claude 侧注入） |
@@ -145,6 +146,7 @@
 
 ## 已完成
 
+- ✅ 2026-12-18 [claude] 1218.679 申样审核缓存 1 天 + 服务器每天 07:10–07:58（新加坡）预拉 + 默认规则改（履约 ≥85%、GMV ≥$1000、销量 ≥100 件勾选）。待 SQL + 部署 `tts-export` + Publish。 | supabase/migrations/20261218100000_sample_review_cache.sql、supabase/functions/tts-export/index.ts、src/routes/api/public/hooks/sample-digest-cron.ts、src/lib/{sampleAdvice,sampleRules}.ts、src/components/outreach/SampleAdvicePanel.tsx
 - ✅ 2026-12-18 [claude] 1218.676 全部表格翻页统一为 `src/components/PageNav.tsx`：首页 · 上一页 · 页码框 / 总页数 · 下一页 · 末页（负责人 12-18 要求）。页码框回车/失焦跳页，超范围夹到首末页，Esc 还原；达人出单首屏未加载完时只能翻到已加载页、末页禁用。覆盖 13 个文件 19 处翻页（执行授权素材+日志、发样统计、评论查看 4 处、评论翻译、数据查阅 2 处、素材成效 3 张表、GMV 归因列表、归因明细/查询/上传记录/审查/未归因走势、达人出单主表+展开行）。纯前端。 | src/components/PageNav.tsx 等
 
 - ✅ 2026-12-13 [codex] 1213.606 定时降频。线上已顺序执行 20261213010000、20261213011000 并回读配置。后者按最新要求覆盖前者的达人调度，新加坡 06:00 每日一轮、08:55 最后续跑。停 GMV MAX 自动监控，建联 U 列 08–21 点整点更新，GMV API 租约内和收尾后停止请求。涉及 supabase/migrations、creator-orders、gmv-api-daily、定时任务及页面说明。首轮真实数据待早晨运行。

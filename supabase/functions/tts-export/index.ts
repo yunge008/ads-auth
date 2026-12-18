@@ -8,6 +8,7 @@
 //   products   最新商品信息（在售），列名 = 后台「批量编辑-全部信息」模板固定列（不含起拍价、商品属性），最右加「活动价」（来自 activity_id 指定的活动）
 //   affiliate  月度联盟订单（按下单时间），SKU 级；前端按 group 字段拆成「达人」「服务商」两张表
 //   samples    待审申样 + 审核建议（推荐批准 / 待审核 / 不批准），只读，不调审样接口
+//   samples_cache_get / _drop / _step  申样审核服务器缓存（1218.679）：读 / 批样后去掉 / 定时预拉一步（允许 cron）
 //   sync       每日增量入库（part=orders|finance）：订单按 update_time、结算单按 statement_time 增量拉，原文写入
 //              tts_orders / tts_finance_statements / tts_finance_tx，进度写 tts_sync_state。允许 cron（x-cron-key）调用。
 //              接口里出现口径表未登记、且金额非 0 的字段 → 记入 tts_sync_state.unknown_fields 并返回 new_unknown（由路由发飞书）。
@@ -977,6 +978,68 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
   };
 }
 
+// ═══ 5b. 申样审核服务器缓存（1218.679）═══════════════════════════════════════
+// 负责人 2026-12-18：缓存 1 天，除非手动「重新读取」；每天新加坡 07:10–07:58 预拉（pg_cron sample-cache-prefetch → 路由
+// sample-digest-cron mode=prefetch → 本函数 samples_cache_step），页面打开直接显示缓存。表与 RPC 见 20261218100000。
+const sgtDate = (ms = Date.now()) => new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+const CACHE_STEP_SHOPS = 3; // 每步并行店铺数（各店铺限速独立）
+
+async function cacheAppend(shopId: string, run: string, reset: boolean, c: Chunk): Promise<boolean> {
+  const { data, error } = await admin().rpc("sample_cache_append", {
+    p_shop: shopId, p_run: run, p_reset: reset, p_columns: c.columns, p_rows: c.rows, p_errors: c.errors,
+    p_missing: (c.meta as { missing_currencies?: string[] } | undefined)?.missing_currencies ?? [], p_cursor: c.next_cursor,
+  });
+  if (error) throw new Error(`写申样缓存失败：${error.message}`);
+  return data === true;
+}
+const fatalSampleErr = (c: Chunk) => c.errors.find((e) => e.startsWith("sample_applications"));
+
+/** 定时一步：挑今天（新加坡日期）还没读完的店，最多 3 家并行各读一片 */
+async function samplesCacheStep(): Promise<Record<string, unknown>> {
+  const run = `cron:${sgtDate()}`;
+  const todayStart = Date.parse(`${sgtDate()}T00:00:00+08:00`);
+  const now = Date.now();
+  const [{ data: shops, error: e1 }, { data: caches, error: e2 }] = await Promise.all([
+    admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code"),
+    admin().from("sample_review_cache").select("shop_id,fetched_at,next_run,next_updated_at,lock_until,last_error,last_attempt_at"),
+  ]);
+  if (e1) throw e1;
+  if (e2) throw new Error(`读申样缓存失败：${e2.message}`);
+  type C = { shop_id: string; fetched_at: string | null; next_run: string | null; next_updated_at: string | null; lock_until: string | null; last_error: string | null; last_attempt_at: string | null };
+  const byShop = new Map(((caches ?? []) as C[]).map((c) => [c.shop_id, c]));
+  const t = (s: string | null) => (s ? Date.parse(s) : 0);
+  const todo = ((shops ?? []) as Shop[]).filter((s) => {
+    const c = byShop.get(s.shop_id);
+    if (!c) return true;
+    if (t(c.fetched_at) >= todayStart) return false; // 今天已读完（定时或手动）
+    if (t(c.lock_until) > now) return false; // 另一步正在读
+    if (c.next_run?.startsWith("manual:") && t(c.next_updated_at) > now - 10 * 60_000) return false; // 页面正在读
+    if (c.last_error && t(c.last_attempt_at) > now - 8 * 60_000) return false; // 刚失败，8 分钟后再试
+    return true;
+  });
+  const results: Record<string, string> = {};
+  await Promise.all(todo.slice(0, CACHE_STEP_SHOPS).map(async (shop) => {
+    const site = siteOfShop(shop) || shop.shop_id;
+    try {
+      const { data: claim, error } = await admin().rpc("sample_cache_claim", { p_shop: shop.shop_id });
+      if (error) throw new Error(`认领失败：${error.message}`);
+      const row = (claim ?? [])[0] as { next_run: string | null; next_cursor: Record<string, unknown> | null } | undefined;
+      if (!row) { results[site] = "locked"; return; }
+      const cont = row.next_run === run && row.next_cursor;
+      const chunk = await exportSamples(shop, { status: "PENDING", cursor: cont ? row.next_cursor : undefined }, Date.now());
+      const fatal = fatalSampleErr(chunk);
+      if (fatal) { await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: fatal }); results[site] = `fail: ${fatal.slice(0, 120)}`; return; }
+      await cacheAppend(shop.shop_id, run, !cont, chunk);
+      results[site] = `${chunk.progress.done}/${chunk.progress.total ?? "?"}${chunk.next_cursor ? "" : " done"}`;
+    } catch (e) {
+      const msg = (e as Error).message;
+      await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: msg });
+      results[site] = `fail: ${msg.slice(0, 120)}`;
+    }
+  }));
+  return { run, pending: todo.length, stepped: results };
+}
+
 // ═══ 6. 每日增量入库（kind=sync）═══════════════════════════════════════════
 // 存接口原文（去空值/0），口径映射放在汇总计算层。首次从 SYNC_FROM 回填，分片续跑；之后每轮只拉增量。
 const SYNC_FROM = "2026-08-01"; // 负责人 2026-11-25：对账用过去三个月
@@ -1308,7 +1371,8 @@ Deno.serve(async (req) => {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const kind = String(b.kind ?? "");
     // 定时身份只放行：每日入库 sync、只读 lite 申样（每日快过期推荐批准飞书，1216.634）
-    const cronOk = kind === "sync" || (kind === "samples" && b.lite === true && (b.status ?? "PENDING") === "PENDING");
+    // 1218.679：申样缓存预拉（samples_cache_step，只读 TikTok + 写缓存表）
+    const cronOk = kind === "sync" || kind === "samples_cache_step" || (kind === "samples" && b.lite === true && (b.status ?? "PENDING") === "PENDING");
     if (!(cronOk && (await cronAuthed(req)))) await requireAdmin(req);
     // 店铺数据导出页的折扣活动 ID（按店铺），存库而非浏览器，换域名/换电脑都带得过去
     if (kind === "activity_get" || kind === "activity_set") {
@@ -1324,6 +1388,25 @@ Deno.serve(async (req) => {
       if (error) throw new Error(`读取折扣活动 ID 失败：${error.message}`);
       return json({ ids: (data?.cursor ?? {}) as Record<string, string> });
     }
+    if (kind === "samples_cache_step") return json(await samplesCacheStep());
+    // 页面打开：since = 本浏览器缓存的读取时间，服务器没有更新的就不回传数据
+    if (kind === "samples_cache_get") {
+      const { data, error } = await admin().from("sample_review_cache").select("columns,rows,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at")
+        .eq("shop_id", String(b.shop_id ?? "")).maybeSingle();
+      if (error) throw new Error(`读申样缓存失败：${error.message}`);
+      if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null });
+      const since = Number(b.since ?? 0);
+      if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true });
+      return json(data);
+    }
+    if (kind === "samples_cache_drop") {
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter(Boolean);
+      if (ids.length) {
+        const { error } = await admin().rpc("sample_cache_drop", { p_shop: String(b.shop_id ?? ""), p_ids: ids });
+        if (error) throw new Error(`更新申样缓存失败：${error.message}`);
+      }
+      return json({ ok: true });
+    }
     const shop = await loadShop(b.shop_id);
     if (kind === "sync") {
       if (b.part === "orders") return json(await syncOrders(shop, started));
@@ -1334,8 +1417,20 @@ Deno.serve(async (req) => {
     if (kind === "finance") return json(await exportFinance(shop, b, started));
     if (kind === "products") return json(await exportProducts(shop, b, started));
     if (kind === "affiliate") return json(await exportAffiliate(shop, b, started));
-    if (kind === "samples") return json(await exportSamples(shop, b, started));
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set");
+    if (kind === "samples") {
+      const c = await exportSamples(shop, b, started);
+      // 页面「重新读取」带 cache_run（只缓存默认的待审 PENDING 全量读取）：边读边写服务器缓存，读完替换
+      const run = String(b.cache_run ?? "");
+      if (run.startsWith("manual:") && !b.lite && String(b.status ?? "PENDING") === "PENDING") {
+        const fatal = fatalSampleErr(c);
+        try {
+          if (fatal) await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: fatal });
+          else await cacheAppend(shop.shop_id, run, !b.cursor, c);
+        } catch (e) { c.errors.push((e as Error).message); }
+      }
+      return json(c);
+    }
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_drop / samples_cache_step");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

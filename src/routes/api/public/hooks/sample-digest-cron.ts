@@ -4,6 +4,9 @@
 // {kind:"samples", lite:true}（只读：申样单 search + 库内建联表 / 归属表，不逐达人调接口）→
 // 用页面同一套判定（src/lib/sampleRules.ts，默认规则 DEFAULT_RULES；页面上改的条件只存浏览器，不影响这里）
 // 取「推荐批准」且审核截止在 48 小时内、平台可审批的申样单，每天发一条（没有也发一句，确认任务在跑）。
+//
+// 1218.679：同一路由兼做申样缓存预拉——body {mode:"prefetch"}（pg_cron sample-cache-prefetch，新加坡 07:10–07:58 每 2 分钟）
+// 转调 tts-export samples_cache_step 一步。飞书汇总优先读当天预拉好的缓存（与页面同一份数据），缺的店才现读 lite。
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -47,6 +50,19 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         });
         const { data: cronKey } = await admin.rpc("get_gmv_cron_secret");
         if (!cronKey) return jsonRes({ error: "missing vault secret gmv_max_cron_secret" }, 500);
+        const fnHeaders = {
+          "Content-Type": "application/json",
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+          "x-cron-key": cronKey as string,
+        };
+        const body = (await request.json().catch(() => ({}))) as { mode?: string };
+        if (body.mode === "prefetch") {
+          const t0 = Date.now();
+          const r = await fetch(`${supabaseUrl}/functions/v1/tts-export`, { method: "POST", headers: fnHeaders, body: JSON.stringify({ kind: "samples_cache_step" }) });
+          const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+          return jsonRes({ elapsed_ms: Date.now() - t0, ok: r.ok, ...j }, r.ok ? 200 : 500);
+        }
         const { data: shopRows, error } = await admin.from("tts_shops").select("shop_id,region,shop_name,app_code");
         if (error) return jsonRes({ error: error.message }, 500);
         const shops = (shopRows ?? []) as Shop[];
@@ -57,18 +73,20 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const errors: string[] = [];
         const sections: { site: string; name: string; lines: string[]; n: number }[] = [];
 
+        // 当天（新加坡日期）读完的缓存直接用
+        const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+        const { data: cacheRows } = await admin.from("sample_review_cache").select("shop_id,columns,rows,fetched_at").gte("fetched_at", `${today}T00:00:00+08:00`);
+        const cache = new Map(((cacheRows ?? []) as { shop_id: string; columns: string[]; rows: Chunk["rows"] }[]).map((c) => [c.shop_id, c]));
+        let fromCache = 0;
         const readShop = async (s: Shop): Promise<SampleRaw[]> => {
+          const hit = cache.get(s.shop_id);
+          if (hit) { fromCache++; return parse(hit.columns, hit.rows); }
           const raws: SampleRaw[] = [];
           let cursor: Record<string, unknown> | null = null;
           for (let page = 0; page < MAX_PAGES; page++) {
             const r = await fetch(`${supabaseUrl}/functions/v1/tts-export`, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                apikey: anonKey,
-                Authorization: `Bearer ${anonKey}`,
-                "x-cron-key": cronKey as string,
-              },
+              headers: fnHeaders,
               body: JSON.stringify({ kind: "samples", shop_id: s.shop_id, lite: true, cursor }),
             });
             const c = (await r.json().catch(() => ({}))) as Chunk & { error?: string };
@@ -123,7 +141,7 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         } catch (e) {
           return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: (e as Error).message }, 500);
         }
-        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, skus: total, errors: errors.length });
+        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: total, errors: errors.length });
       },
     },
   },

@@ -138,9 +138,9 @@
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
 | `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
-| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动；每日 08:40 `sample-digest`（lite，只翻 PENDING 页，1216.634） | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
+| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动；每日 07:10–07:58 `sample-cache-prefetch`（全量，1218.679）；每日 08:40 `sample-digest`（优先读当天缓存，缺的店才 lite 翻 PENDING 页，1216.634） | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
 | `/affiliate_seller/202507/sample_applications/{x}/review` | `outreach-sample-review`（申样审核「批样通过」，1215.629，只允许 APPROVE） | 手动（点「通过」/ 批量） | 每张申样单 1 次，串行，每次请求 ≤50 条 | 低 ⚠️ 限额未核验；写接口超时不重试 |
-| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
+| `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；每日 07:10–07:58 `sample-cache-prefetch`（申样审核预拉，每待审达人 1 次，1218.679）；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing`、`sku-catalog-sync`（1215.621，每晚 23:00 11 店各列全部商品，约 30–40 页） | 手动/定时 | 每页 | ≈2.8/s |
 | `/product/202309/products/{x}` | `sku-catalog-sync`（1215.621，每晚只取「新增」商品的变体，≤60 个）、`tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
@@ -199,6 +199,7 @@
 | 07:00 | `attribution-snapshot-nightly`（job 7，当月） | `0 23 * * *` | 1 次，264 秒 | 无外部 | 只占数据库 |
 | 每月 5 号 07:20 | `attribution-snapshot-nightly-2`（上月，1206.588） | `20 23 4 * *` | 非 5 号不跑 | 无外部 | 只占数据库 |
 | 每月 5 号 08:20 | GMV 上月重抓收尾（1213.609） | `20 0 5 * *` | 非 5 号不跑 | BC | BC 应用桶 |
+| 07:10–07:58 每 2 分钟 | `sample-cache-prefetch`（1218.679，申样审核预拉；今天已读完的店跳过，全部读完后每次只读 2 张小表） | `10-58/2 23 * * *` | 待首跑 | Shop 申样 search + 每待审达人 达人广场 1 次 + 申样历史 1 次（同店串行间隔 120ms，最多 3 店并行） | 各店铺独立；与 06:40 订单入库不同接口，07:00 快照之后 |
 | 08:00–21:00 每小时 | `xinpin-u-10min`（旧名；约 12-21 与 GitHub 并行期结束后停） | `0 0-13 * * *` | 08:00–11:00 已跑 4 次 | 飞书（每轮约 57 读 + 8 复核 + 15 写） | — |
 | 08:05–21:05 每小时 | GitHub Actions `xinpin-u`（Cloudflare Worker 触发，**不经 Lovable 数据库**） | Worker `5 0-13 * * *` | 并行期只比对不写 | 飞书（每轮约 73 次） | — |
 | 08:05 / 12:05 起（每分钟 1 家店，7 店约跑到 08:11 / 12:11） | Cloudflare Worker `engrave-ask` 未发货临期预警（1217.673，1217.674 分店；**不经 Lovable 数据库**；那一分钟不跑刻字询问；错开 08:00 / 12:00 `engrave-followup` 同店同接口） | Worker 每分钟触发内判断（变量 LATE_AM / LATE_PM） | 待部署 | Shop 订单 search（早晨，每店 1–10 页）/ 订单详情（中午，每 50 单 1 次）+ 飞书 4–6 次 | Shop 令牌里各店（现只有 PH） |
@@ -346,7 +347,7 @@
 |---|---|---|
 | 00:35 / 01:35 / 02:35 | `reviews-nightly`（452 秒 + 2 次 ≈8 秒） | 约 23 分钟 |
 | 03:10–04:02 | token 刷新 + `gmv-api-daily` 主窗口 | 约 52 分钟 |
-| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
+| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 07:10–07:58 申样预拉（1218.679，窗口内不加时长）+ 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
 | 09:00–21:00 每小时 | `xinpin-u-10min`（13 次 × 约 6 分钟） | 约 78 分钟 |
 | 23:00 | `feishu-sync-nightly`（330 秒） | 约 11 分钟 |
 | 07:45 | Worker `engrave-ask` 取令牌（`engrave-ask-token` 读 1 次 `tts_shops`，落在 06:00–09:00 窗口内，不加时长） | 0 |
