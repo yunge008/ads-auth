@@ -204,7 +204,7 @@
 | 08:05–21:05 每小时 | GitHub Actions `xinpin-u`（Cloudflare Worker 触发，**不经 Lovable 数据库**） | Worker `5 0-13 * * *` | 并行期只比对不写 | 飞书（每轮约 73 次） | — |
 | 08:05 / 12:05 起（每分钟 1 家店，7 店约跑到 08:11 / 12:11） | Cloudflare Worker `engrave-ask` 未发货临期预警（1217.673，1217.674 分店；**不经 Lovable 数据库**；那一分钟不跑刻字询问；错开 08:00 / 12:00 `engrave-followup` 同店同接口） | Worker 每分钟触发内判断（变量 LATE_AM / LATE_PM） | 待部署 | Shop 订单 search（早晨，每店 1–10 页）/ 订单详情（中午，每 50 单 1 次）+ 飞书 4–6 次 | Shop 令牌里各店（现只有 PH） |
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
-| 08:40 | `sample-digest`（1216.634，申样快过期推荐批准飞书） | `40 0 * * *` | 1 次，估 10–40 秒（11 店 × 每店 1–3 页 `sample_applications/search`，3 店并发、同店串行） | TikTok Shop 申样 search + 飞书机器人 | 各店铺独立 |
+| 08:40 | `sample-digest`（1216.634，申样快过期推荐批准飞书） | `40 0 * * *` | 1 次，估 10–40 秒（11 店 × 每店 1–3 页 `sample_applications/search`，3 店并发、同店串行） | TikTok Shop 申样 search + 飞书机器人 + 飞书表整表覆盖写（1218.691：token、sheets/query、读 1 次、写 1–2 次，达人建联登记表 sheet ZEdQiY） | 各店铺独立 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
 | 全天每分钟 | Cloudflare Worker `engrave-ask`（1215.626，**不经 Lovable 数据库**；07:45 那一分钟先调 `engrave-ask-token` 取令牌，会唤醒数据库，落在早晨窗口） | Worker `* * * * *` | 12-15 部署，待密钥 | Shop 订单查询 PH 1 次/分钟 + 客服对话每单 2–4 次 + 飞书 | Shop PH（与 08:00/12:00/17:00 刻字跟进同店同接口，但每分钟只 1 次查询，不冲突） |
 | 10:20 / 10:40 | GitHub `xinpin-u-monitor` / Worker 反向检查（不经数据库） | — | ⚠️ GitHub schedule 12-14 未触发 | 飞书读 9 次 / GitHub 1 次 | — |
