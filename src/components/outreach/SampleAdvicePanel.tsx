@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
-  approvableApps, approveSamples, CACHE_HOURS, cached, markReviewed, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
+  approvableApps, approveSamples, CACHE_HOURS, cached, markReviewed, saveNote, type Note, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
   type CreatorGmv, fetchCreatorGmv, jumpToCreatorOrders, normHandle,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
@@ -93,9 +93,12 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   };
   // 1218.682 / 1218.685：审核记录（库表 sample_applications：已通过 / 已拒绝 / 过期 / 撤回 · 操作人 · 时间），审过的单留在表里
   const [reviews, setReviews] = React.useState<Record<string, Review>>({});
+  // 1218.690（负责人 12-18）：「理由」列改为可编辑「备注」，存申样单表，寄样跟踪只读显示
+  const [notes, setNotes] = React.useState<Record<string, Note>>({});
   const showCache = (id: string) => {
     const c = cached(id);
     setReviews({ ...(c?.reviews ?? {}) });
+    setNotes({ ...(c?.notes ?? {}) });
     setRaws(c?.raws ?? []); setErrors(c?.errors ?? []); setFetchedAt(c?.complete ? c.fetchedAt : null);
     setDiag({ stale: !!c?.staleBackend, missing: c?.missingCurrencies ?? [] });
     setProg(c ? { done: c.raws.length, total: c.raws.length } : { done: 0, total: null });
@@ -295,7 +298,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "粉丝", "GMV(USD)", CO_COL, "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => (
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", CO_COL, "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "备注", "申样 SKU · 批样"].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap"
                     aria-sort={sort?.k === h ? (sort.asc ? "ascending" : "descending") : SORT_KEYS[h] || h === CO_COL ? "none" : undefined}>
                     <span className="inline-flex items-center gap-1">
@@ -321,7 +324,16 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                       checked={pendingApps(r).length > 0 && pendingApps(r).every((a) => picked.has(a.appId)) ? true : pendingApps(r).some((a) => picked.has(a.appId)) ? "indeterminate" : false}
                       onCheckedChange={(v) => togglePick(pendingApps(r).map((a) => a.appId), v === true)} />
                   </td>
-                  <td className="px-2 py-1.5"><span className={`rounded px-1.5 py-0.5 whitespace-nowrap ${ADVICE_STYLE[r.advice] ?? ""}`}>{r.advice}</span></td>
+                  {/* 分类原因（原「理由」列，1218.690 撤列）：悬停 / 聚焦意见标签查看 */}
+                  <td className="px-2 py-1.5">
+                    <HoverCard openDelay={150}>
+                      <HoverCardTrigger asChild>
+                        <span tabIndex={r.reasons ? 0 : -1} aria-label={r.reasons ? `${r.advice}：${r.reasons}` : r.advice}
+                          className={`rounded px-1.5 py-0.5 whitespace-nowrap ${r.reasons ? "cursor-help" : ""} ${ADVICE_STYLE[r.advice] ?? ""}`}>{r.advice}</span>
+                      </HoverCardTrigger>
+                      {r.reasons && <HoverCardContent align="start" className="w-72 p-2 text-xs">{r.reasons}</HoverCardContent>}
+                    </HoverCard>
+                  </td>
                   <td className={`px-2 py-1.5 ${r.marks.approvable === "fail" ? MARK_STYLE.fail : ""}`}>
                     <div className="flex items-center gap-2 min-w-44">
                       {r.avatar ? <img src={r.avatar} alt="" className="h-7 w-7 rounded-full object-cover" referrerPolicy="no-referrer" /> : <div className="h-7 w-7 rounded-full bg-muted" />}
@@ -370,7 +382,14 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   </td>
                   <td className="px-2 py-1.5">{fmt(r.postRate, 2)}</td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
-                  <td className="px-2 py-1.5 min-w-56 text-muted-foreground">{r.reasons}</td>
+                  <td className="px-2 py-1.5 min-w-56">
+                    <NoteCell key={`${shopId}|${r.appIds[0]}`} label={`@${r.username} 备注`} notes={r.apps.map((a) => notes[a.appId])}
+                      onSave={async (t) => {
+                        const shop = shopId, ids = r.apps.map((a) => a.appId);
+                        const n = await saveNote(shop, ids, t);
+                        if (shop === shopIdRef.current) setNotes((x) => ({ ...x, ...Object.fromEntries(ids.map((id) => [id, n])) }));
+                      }} />
+                  </td>
                   {/* 申样 SKU · 批样：一个申样单一行，SKU 右侧即该 SKU 的批样按钮（负责人 12-16） */}
                   <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} reviews={reviews} busy={busy} picked={picked} multi={r.apps.length > 1}
                     onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
@@ -404,6 +423,36 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
 }
 
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
+
+/** 备注（1218.690）：一行达人的几张申样单共用；失焦或回车保存，Shift+回车换行，Esc 放弃；悬停看最后修改人、时间 */
+function NoteCell({ label, notes, onSave }: { label: string; notes: (Note | undefined)[]; onSave: (t: string) => Promise<void> }) {
+  const has = notes.filter((n): n is Note => !!n);
+  const value = [...new Set(has.map((n) => n[0]).filter(Boolean))].join("；");
+  const last = has.sort((a, b) => (a[2] < b[2] ? 1 : -1))[0];
+  const [t, setT] = React.useState(value);
+  const [st, setSt] = React.useState<"idle" | "saving" | "err">("idle");
+  const skip = React.useRef(false);
+  React.useEffect(() => { setT(value); }, [value]);
+  const commit = async () => {
+    if (skip.current) { skip.current = false; return; }
+    const v = t.trim();
+    if (v === value) { setT(value); return; }
+    setSt("saving");
+    try { await onSave(v); setSt("idle"); } catch (e) { setSt("err"); toast.error(`备注保存失败：${(e as Error).message}`); }
+  };
+  return (
+    <textarea aria-label={label} rows={1} maxLength={500} value={t} disabled={st === "saving"}
+      title={st === "err" ? "保存失败，离开输入框即重试" : last ? `${last[0] ? "" : "已清空 · "}${last[1] || "—"} · ${sgTime(last[2])}` : undefined}
+      onChange={(e) => { setT(e.target.value); if (st === "err") setSt("idle"); }}
+      onBlur={() => void commit()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); }
+        if (e.key === "Escape") { skip.current = true; setT(value); e.currentTarget.blur(); }
+      }}
+      className={`block w-full min-w-52 resize-y rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
+        ${st === "err" ? "border-red-400" : t ? "border-border" : "border-transparent hover:border-border"} ${st === "saving" ? "opacity-60" : ""}`} />
+  );
+}
 /** 多张申样单取最后一次审核 */
 const lastReview = (xs: (Review | undefined)[]) => xs.filter((x): x is Review => !!x).sort((a, b) => (a[2] < b[2] ? 1 : -1))[0];
 /** 审核结果 → 文字、颜色（1218.685：TikTok 后台的拒绝 / 过期 / 达人撤回也读回来） */

@@ -20,8 +20,11 @@ type CacheEntry = {
   staleBackend: boolean; missingCurrencies: string[];
   /** 1218.682 / 1218.685：审核记录 申样单 ID → [APPROVED/REJECTED/EXPIRED/WITHDRAWN/CANCELLED, 操作人（TikTok 后台审的 =「TikTok后台」）, ISO 时间] */
   reviews?: Record<string, Review>;
+  /** 1218.690：申样备注 申样单 ID → [原文（空 = 已清空）, 修改账号, ISO 时间] */
+  notes?: Record<string, Note>;
 };
 export type Review = [string, string, string];
+export type Note = [string, string, string];
 const cache = new Map<string, CacheEntry>();
 const LS_PREFIX = "sample-advice-cache:";
 /** 读完整的一份才存本浏览器；超出容量就只留内存（不影响使用） */
@@ -45,25 +48,47 @@ export function cached(shopId: string): CacheEntry | undefined {
 export function isFresh(e?: CacheEntry): boolean { return !!e && e.complete && Date.now() - e.fetchedAt < CACHE_HOURS * 3600_000; }
 
 /** 取服务器缓存：比本浏览器的新才回传数据并替换；返回是否替换了 */
-type ServerCache = { fetched_at: string | null; unchanged?: boolean; columns?: string[]; rows?: Chunk["rows"]; errors?: string[]; missing_currencies?: string[]; reviews?: Record<string, Review> };
+type ServerCache = { fetched_at: string | null; unchanged?: boolean; columns?: string[]; rows?: Chunk["rows"]; errors?: string[]; missing_currencies?: string[]; reviews?: Record<string, Review>; notes?: Record<string, Note> };
 /** force：现读完后取服务器那份（含已审核带过来的单），不比时间 */
 export async function pullServerCache(shopId: string, force = false): Promise<boolean> {
   const local = cached(shopId);
   const since = local?.complete && !force ? local.fetchedAt : 0;
   const r = await invokeFn<ServerCache>("tts-export", { kind: "samples_cache_get", shop_id: shopId, since }, { timeout: 60000 });
   const reviews = r.reviews ?? {};
+  const notes = r.notes ?? {};
   if (!r.fetched_at || r.unchanged || !r.columns || !r.rows || Date.parse(r.fetched_at) <= since) {
-    // 数据没变也更新审核记录（别人刚批过）
-    if (local && Object.keys(reviews).length) { local.reviews = { ...local.reviews, ...reviews }; if (local.complete) persist(shopId, local); return true; }
+    // 数据没变也更新审核记录、备注（别人刚批过 / 刚写过）
+    if (local && (Object.keys(reviews).length || Object.keys(notes).length)) {
+      local.reviews = { ...local.reviews, ...reviews }; local.notes = mergeNotes(local.notes, notes);
+      if (local.complete) persist(shopId, local);
+      return true;
+    }
     return false;
   }
   const e: CacheEntry = {
     raws: parse(r.columns, r.rows), errors: r.errors ?? [], fetchedAt: Date.parse(r.fetched_at), complete: true,
     staleBackend: !r.columns.includes("达人GMV(USD)"), missingCurrencies: r.missing_currencies ?? [], reviews: { ...local?.reviews, ...reviews },
+    notes: mergeNotes(local?.notes, notes),
   };
   cache.set(shopId, e);
   persist(shopId, e);
   return true;
+}
+
+/** 备注合并：同一张申样单取修改时间较新的那份（服务器那份可能比本机刚存的旧） */
+function mergeNotes(a: Record<string, Note> | undefined, b: Record<string, Note>): Record<string, Note> {
+  const out = { ...a };
+  for (const [id, n] of Object.entries(b)) if (!out[id] || out[id][2] <= n[2]) out[id] = n;
+  return out;
+}
+
+/** 写申样备注（1218.690）：审核页一行达人的几张申样单一起写；成功后更新本机缓存 */
+export async function saveNote(shopId: string, appIds: string[], text: string): Promise<Note> {
+  const r = await invokeFn<{ note: string; by: string; at: string }>("outreach-sample-review", { action: "note", shop_id: shopId, ids: appIds, note: text }, { timeout: 30000 });
+  const n: Note = [r.note, r.by, r.at];
+  const e = cached(shopId);
+  if (e) { e.notes = { ...e.notes, ...Object.fromEntries(appIds.map((id) => [id, n])) }; if (e.complete) persist(shopId, e); }
+  return n;
 }
 
 /** 批样成功后在缓存里标记「已通过 · 操作人 · 时间」（1218.682：负责人要求留着显示，不再删掉）；库里的状态列由 outreach-sample-review 改 */
@@ -77,8 +102,8 @@ export function markReviewed(shopId: string, appIds: string[], result: "APPROVED
 
 /** 分片读取，每片读完回调一次（边读边显示） */
 export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p: { done: number; total: number | null }, errors: string[]) => void): Promise<CacheEntry> {
-  const prevReviews = cached(shopId)?.reviews;
-  const entry: CacheEntry = { raws: [], errors: [], fetchedAt: Date.now(), complete: false, staleBackend: false, missingCurrencies: [], reviews: prevReviews };
+  const prev = cached(shopId);
+  const entry: CacheEntry = { raws: [], errors: [], fetchedAt: Date.now(), complete: false, staleBackend: false, missingCurrencies: [], reviews: prev?.reviews, notes: prev?.notes };
   cache.set(shopId, entry);
   let cursor: Record<string, unknown> | null = null;
   let lastKey = "";

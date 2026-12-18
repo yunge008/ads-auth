@@ -1489,15 +1489,22 @@ Deno.serve(async (req) => {
       const sid = String(b.shop_id ?? "");
       const recent = new Date(Date.now() - 3 * 86400_000).toISOString();
       // 1218.685：申样单在 sample_applications（一单一行）；显示 = 待审 + 3 天内离开待审的（已通过 / 已拒绝 / 过期 / 撤回）
-      const [{ data, error }, { data: apps, error: e2 }] = await Promise.all([
+      // 1218.690：带备注列（note / note_by / note_at）；备注 SQL 未执行时退回不带备注的读法，页面照常
+      const appsQ = (cols: string) => admin().from("sample_applications").select(cols).eq("shop_id", sid)
+        .or(`status.eq.PENDING,reviewed_at.gte.${recent},status_time.gte.${recent}`).order("approve_deadline", { ascending: true, nullsFirst: false }).limit(5000);
+      const BASE = "application_id,status,status_time,row,review_result,reviewed_by,reviewed_at,review_via";
+      const [{ data, error }, withNote] = await Promise.all([
         admin().from("sample_review_cache").select("columns,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
-        admin().from("sample_applications").select("application_id,status,status_time,row,review_result,reviewed_by,reviewed_at,review_via").eq("shop_id", sid)
-          .or(`status.eq.PENDING,reviewed_at.gte.${recent},status_time.gte.${recent}`).order("approve_deadline", { ascending: true, nullsFirst: false }).limit(5000),
+        appsQ(`${BASE},note,note_by,note_at`),
       ]);
+      const { data: apps, error: e2 } = withNote.error && /note/.test(withNote.error.message) ? await appsQ(BASE) : withNote;
       if (error) throw new Error(`读申样缓存失败：${error.message}`);
       if (e2) throw new Error(`读申样单失败：${e2.message}`);
-      type A = { application_id: string; status: string; status_time: string | null; row: Cell[] | null; review_result: string | null; reviewed_by: string | null; reviewed_at: string | null; review_via: string | null };
-      const list = (apps ?? []) as A[];
+      type A = { application_id: string; status: string; status_time: string | null; row: Cell[] | null; review_result: string | null; reviewed_by: string | null; reviewed_at: string | null; review_via: string | null;
+        note?: string | null; note_by?: string | null; note_at?: string | null };
+      const list = (apps ?? []) as unknown as A[];
+      // 备注 [原文, 修改人, 时间]：改过的都回传（含已清空 = 空串），页面按申样单 ID 合并
+      const notes = Object.fromEntries(list.filter((a) => a.note_at).map((a) => [a.application_id, [a.note ?? "", a.note_by ?? "", a.note_at ?? ""]]));
       const OTHER: Record<string, string> = { OVERDUE_CANCELLED: "EXPIRED", WITHDRAW_CANCELLED: "WITHDRAWN" };
       // [结果, 操作人, 时间]：结果 APPROVED / REJECTED / EXPIRED / WITHDRAWN / CANCELLED；TikTok 后台审的操作人 = 「TikTok后台」（接口不给审核人）
       // 只回传本页显示的单（1218.687 起寄样跟踪也往这张表写只有状态、没有显示行的单）
@@ -1506,10 +1513,10 @@ Deno.serve(async (req) => {
         a.reviewed_by || a.review_via || "TikTok后台",
         a.reviewed_at ?? a.status_time ?? "",
       ]]));
-      if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null, reviews });
+      if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null, reviews, notes });
       const since = Number(b.since ?? 0);
-      if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true, reviews });
-      return json({ ...data, rows: list.filter((a) => Array.isArray(a.row)).map((a) => a.row), reviews });
+      if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true, reviews, notes });
+      return json({ ...data, rows: list.filter((a) => Array.isArray(a.row)).map((a) => a.row), reviews, notes });
     }
     // 1218.687：寄样跟踪列表（达人建联页「寄样跟踪」TAB）：已批的单，近 N 天有过动静（申请 / 审核 / 状态变化）
     if (kind === "samples_track_list") {
@@ -1517,17 +1524,19 @@ Deno.serve(async (req) => {
       const since = new Date(Date.now() - days * 86400_000).toISOString();
       const TRACK_ST = ["AWAITING_SHIPMENT", "APPROVED", "SHIPPED", "CONTENT_PENDING", "COMPLETED", "UNFULFILL_CANCELLED", "UNFULFILLABLE_CANCELLED",
         "SELLER_NOT_SHIP_CANCELLED", "OPS_COMPLETED", "OPS_FAILED", "OPS_CANCELLED"];
-      const [{ data, error }, { data: shops }, { data: syncs }] = await Promise.all([
-        admin().from("sample_applications")
-          .select("application_id,shop_id,status,status_time,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via")
-          .in("status", TRACK_ST).or(`created_at.gte.${since},reviewed_at.gte.${since},status_time.gte.${since}`)
-          .order("status_time", { ascending: false, nullsFirst: false }).limit(5000),
+      const trackQ = (cols: string) => admin().from("sample_applications").select(cols)
+        .in("status", TRACK_ST).or(`created_at.gte.${since},reviewed_at.gte.${since},status_time.gte.${since}`)
+        .order("status_time", { ascending: false, nullsFirst: false }).limit(5000);
+      const TRACK_COLS = "application_id,shop_id,status,status_time,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via";
+      const [withNote, { data: shops }, { data: syncs }] = await Promise.all([
+        trackQ(`${TRACK_COLS},note,note_by,note_at`), // 1218.690 申样备注（审核页写，这里只读）；备注 SQL 未执行时退回不带备注
         admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code"),
         admin().from("sample_review_cache").select("shop_id,track_at,track_error"),
       ]);
+      const { data, error } = withNote.error && /note/.test(withNote.error.message) ? await trackQ(TRACK_COLS) : withNote;
       if (error) throw new Error(`读寄样跟踪失败：${error.message}`);
       type R = { shop_id: string; sku_id: string | null; creator_handle: string | null } & Record<string, unknown>;
-      const rows = (data ?? []) as R[];
+      const rows = (data ?? []) as unknown as R[];
       const siteBy = new Map(((shops ?? []) as Shop[]).map((x) => [x.shop_id, siteOfShop(x) || x.shop_name || x.shop_id]));
       const skuIds = [...new Set(rows.map((r) => r.sku_id ?? "").filter(Boolean))];
       const skuMap = new Map<string, string>();

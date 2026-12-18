@@ -5,6 +5,8 @@
 //        A 列负责同事 = 自动、备注 = 网页批样 · 操作账号；预留行用完则补行并平移复制公式）
 //     → { results: [{ application_id, ok, error?, row? }], sheet, register_error? }
 //   飞书写失败不回滚批样（已通过的申样无法撤回），返回 register_error，页面提示手动登记。
+// Body: { action: "note", shop_id, ids: string[], note }（1218.690）：写申样备注（sample_applications.note），审核页一行达人的几张单一起写
+//     → { note, by, at }；不调 TikTok、不写飞书
 import { corsHeaders, getSpreadsheetToken, getTenantAccessToken, listSheets, readRange, writeValues } from "../_shared/feishu.ts";
 import { admin, requireAdmin } from "../_shared/auth.ts";
 import { ttsCall } from "../_shared/tts.ts";
@@ -118,7 +120,18 @@ Deno.serve(async (req) => {
       }
       return json({ site, results, sheet: reg?.sheet ?? null, register_error: registerError || null, style_error: reg?.styleError || null });
     }
-    return bad("action 只能是 approve");
+    if (action === "note") {
+      const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map((x) => String(x ?? "").trim()))];
+      if (!ids.length) bad("没有申样单");
+      if (ids.length > 50) bad("一次最多 50 张申样单");
+      if (ids.some((id) => !/^\d+$/.test(id))) bad("申样单 ID 不合法");
+      const note = String(b.note ?? "").trim();
+      if (note.length > 500) bad("备注最多 500 字");
+      const { error } = await admin().rpc("sample_note_set", { p_shop: shop.shop_id, p_ids: ids, p_note: note, p_by: acc.name });
+      if (error) throw new Error(/sample_note_set|function|column/.test(error.message) ? `备注 SQL 未执行（20261218150000）：${error.message}` : error.message);
+      return json({ note, by: acc.name, at: new Date().toISOString() });
+    }
+    return bad("action 只能是 approve / note");
   } catch (e) {
     const err = e as Error & { status?: number };
     return json({ error: err.message }, err.status ?? 500);

@@ -15,6 +15,8 @@ type Row = {
   sku_id: string | null; sku_name: string | null; merchant_sku: string; order_id: string | null; tracking_number: string | null;
   shipment_deadline: string | null; fulfillment_status: string | null; review_result: string | null; reviewed_by: string | null;
   reviewed_at: string | null; review_via: string | null; owner_bd: string;
+  /** 1218.690 申样备注（申样审核页写，这里只读）；备注 SQL / 函数未更新时没有这三个字段 */
+  note?: string | null; note_by?: string | null; note_at?: string | null;
 };
 type Res = { rows: Row[]; capped: boolean; sync: Record<string, { at: string | null; error: string | null }>; days: number };
 
@@ -91,7 +93,7 @@ export function SampleTrackPanel() {
   const sites = [...new Set(all.map((r) => r.site))].sort();
   const bds = [...new Set(all.map((r) => r.owner_bd || "未归属"))].sort();
   const base = all.filter((r) => (!site || r.site === site) && (!bd || (r.owner_bd || "未归属") === bd)
-    && (!q.trim() || `${r.creator_handle ?? ""} ${r.creator_nickname ?? ""} ${r.merchant_sku} ${r.tracking_number ?? ""} ${r.order_id ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())));
+    && (!q.trim() || `${r.creator_handle ?? ""} ${r.creator_nickname ?? ""} ${r.merchant_sku} ${r.tracking_number ?? ""} ${r.order_id ?? ""} ${r.note ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())));
   const count = (s: string) => base.filter((r) => (s === "需跟进" ? !!alertOf(r) : STAGE[r.status] === s)).length;
   const rows = base
     .filter((r) => !stage || (stage === "需跟进" ? !!alertOf(r) : STAGE[r.status] === stage))
@@ -109,7 +111,7 @@ export function SampleTrackPanel() {
       店铺: r.site, 达人用户名: r.creator_handle ?? "", 达人昵称: r.creator_nickname ?? "", 商家SKU: r.merchant_sku, SKU名称: r.sku_name ?? "",
       商品: r.product_title ?? "", 进度: STAGE[r.status] ?? r.status, 需跟进: alertOf(r), 状态时间: sgTime(r.status_time),
       运单号: r.tracking_number ?? "", 样品订单号: r.order_id ?? "", 发货截止: sgTime(r.shipment_deadline), 履约: FUL[r.fulfillment_status ?? ""] ?? r.fulfillment_status ?? "",
-      批样人: r.reviewed_by || r.review_via || "", 批样时间: sgTime(r.reviewed_at), 归因BD: r.owner_bd, 申请时间: sgTime(r.created_at), 申样单ID: r.application_id,
+      批样人: r.reviewed_by || r.review_via || "", 批样时间: sgTime(r.reviewed_at), 归因BD: r.owner_bd, 备注: r.note ?? "", 申请时间: sgTime(r.created_at), 申样单ID: r.application_id,
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "寄样跟踪");
@@ -129,7 +131,7 @@ export function SampleTrackPanel() {
         <select aria-label="归因 BD" className={sel} value={bd} onChange={(e) => setBd(e.target.value)}>
           <option value="">全部 BD</option>{bds.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <Input aria-label="搜索达人 / SKU / 运单号" placeholder="达人 / SKU / 运单号" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
+        <Input aria-label="搜索达人 / SKU / 运单号 / 备注" placeholder="达人 / SKU / 运单号" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={busy} aria-label="刷新"><RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /></Button>
         <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!rows.length} aria-label="导出"><Download className="h-4 w-4" /></Button>
         <Help text={[
@@ -140,6 +142,7 @@ export function SampleTrackPanel() {
           "履约 = TikTok 判定的出素材结果（评估中 / 已达标 / 不达标 / 超时）",
           "批样人：网页批 = 登录账号；TikTok 后台批 = 「TikTok后台」（接口不给审核人）",
           "归因 BD = 当前归属表，用户名匹配同站点",
+          "备注 = 申样审核页写的备注，这里只读",
         ]} />
         {res && (
           <span className={`text-sm ml-auto tabular-nums ${syncErr.length ? "text-red-700" : "text-muted-foreground"}`}
@@ -161,7 +164,7 @@ export function SampleTrackPanel() {
           <thead className="bg-muted/50 text-left">
             <tr>
               <th className="p-2">店铺</th><th className="p-2">达人</th><th className="p-2">SKU</th><th className="p-2">寄样进度</th>
-              <th className="p-2">履约</th><th className="p-2">批样</th><th className="p-2">归因 BD</th><th className="p-2">申请</th>
+              <th className="p-2">履约</th><th className="p-2">批样</th><th className="p-2">归因 BD</th><th className="p-2">备注</th><th className="p-2">申请</th>
             </tr>
           </thead>
           <tbody>
@@ -193,11 +196,12 @@ export function SampleTrackPanel() {
                     <div className="text-xs text-muted-foreground tabular-nums">{sgTime(r.reviewed_at)}</div>
                   </td>
                   <td className="p-2 whitespace-nowrap">{r.owner_bd || <span className="text-muted-foreground">—</span>}</td>
+                  <td className="p-2 min-w-[8rem] max-w-[16rem] whitespace-pre-wrap break-words text-xs" title={r.note && r.note_at ? `${r.note_by || "—"} · ${sgTime(r.note_at)}` : undefined}>{r.note ?? ""}</td>
                   <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(r.created_at)}</td>
                 </tr>
               );
             })}
-            {!shown.length && <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
+            {!shown.length && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
           </tbody>
         </table>
       </div>
