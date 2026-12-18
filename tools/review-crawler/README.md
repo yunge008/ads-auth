@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File .\install-path.ps1
 
 ## 手动批量下载订单 / 财务 / 联盟订单（export.mjs，只手动运行）
 
-和评价采集共用紫鸟连接与 `config.json`，但**不进计划任务**（`nightly.bat`、`install-task.ps1`、`scheduler.mjs` 都不调用它）。按 `stores` 的顺序逐个店铺打开紫鸟，每个站点依次下载：
+和评价采集共用紫鸟连接与 `config.json`，但**不进计划任务**（`nightly.bat`、`install-task.ps1`、`scheduler.mjs` 都不调用它）。先按本机日期列出计划矩阵，再只打开有待下载文件的紫鸟店铺；所有店铺同时跑，每个站点的订单 / 财务 / 联盟各开一个页签同时下载（细节见下面「运行时屏幕上看到的」）：
 
 | 表 | 日期段 | 页面上的操作 | 存成 |
 |---|---|---|---|
@@ -148,7 +148,7 @@ powershell -ExecutionPolicy Bypass -File .\install-path.ps1
 - 不要和夜里的评价采集同时跑（两边都要用紫鸟的自动化模式）。
 - 日志 `logs\export-时间.log`；某一步失败会存截图和弹层 HTML（`logs\export-站点-类型-时间.png/.html`），把它们发给开发即可对照修改。
 - 跳登录页：该文件记失败，接着下一个。滑动验证见上面「滑动验证」：等人处理，最多 30 分钟。
-- ⚠️ 未在真实店铺上跑过：页面元素按 12-17 马来站录屏（中文界面）写，其他站点（尤其 PH 本土店 `seller-ph.tiktok.com`、US、MX）界面可能不同；紫鸟浏览器里点「下载」能不能被脚本接住（下载事件）也要首次试跑确认，接不住时在 `exports.browser_download_dir` 填紫鸟的下载目录。
+- 实跑情况（12-17～18）：12 个站点（PH TH VN MY SG JP US MX-AR MX-NE MX-SJ PH2 PHL）订单、财务、联盟订单都已在真实紫鸟上下载成功。站点差异已处理：PHL 财务是「交易」页；US 日历头是「月 / 年」、订单导出是下载图标按钮。新站点或页面改版时，失败会留截图和 HTML。点「下载」接不住时，在 `exports.browser_download_dir` 填紫鸟的下载目录。
 
 ## 出错时
 
