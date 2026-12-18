@@ -441,18 +441,28 @@ async function openOrderExport(page, log = () => {}) {
   const keys = await page.evaluate(() => {
     const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
     const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const cnt = [...document.querySelectorAll("body *")].find((el) => vis(el) && /找到\s*[\d,]+\s*个订单/.test(own(el) || ""));
-    const iconBtns = (root) => [...root.querySelectorAll('button, [role=button], [class*="button" i], [class*="btn" i]')]
-      .filter((b) => vis(b) && b.querySelector("svg") && !(b.innerText || "").trim())
-      .filter((b, _, a) => !a.some((o) => o !== b && o.contains(b)));
+    // 「找到 2226 个订单」的数字常在单独的 span 里（1217.672）：取 innerText 能匹配的最小元素，不只看自己的文字
+    const re = /找到\s*[\d,]+\s*个订单/;
+    const cnt = [...document.querySelectorAll("body *")].filter((el) => vis(el) && re.test(el.innerText || "") && (el.innerText || "").length < 200).sort((a, b) => a.innerText.length - b.innerText.length)[0] || null;
+    // 真按钮（button / role=button）优先；class 像按钮的只在它不包着真按钮、也不在真按钮里面时才算（免得把整组按钮的外框当成一个按钮）
+    const iconBtns = (root) => {
+      const ok = (b) => vis(b) && b.querySelector("svg") && !(b.innerText || "").trim();
+      const real = [...root.querySelectorAll("button, [role=button]")].filter(ok);
+      const cls = [...root.querySelectorAll('[class*="button" i], [class*="btn" i]')].filter((b) => ok(b) && !b.matches("button, [role=button]") && !b.querySelector("button, [role=button]") && !b.parentElement?.closest("button, [role=button]"));
+      return [...real, ...cls].filter((b, _, a) => !a.some((o) => o !== b && o.contains(b)));
+    };
     let row = cnt, bs = [];
     for (let k = 0; row && row !== document.body && k < 8; k++, row = row.parentElement) { bs = iconBtns(row); if (bs.length >= 2) break; }
-    if (!bs.length) return [];
+    // 那一行找不到：全页面图标按钮里只试名字像下载 / 导出的
+    if (!bs.length) bs = iconBtns(document.body).filter((b) => /download|export|导出|下载/i.test(`${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.innerHTML.slice(0, 2000)}`));
+    if (!bs.length) return [{ diag: `${cnt ? `找到「${cnt.innerText.trim().slice(0, 30)}」那一行，` : "没找到「找到 N 个订单」，"}附近纯图标按钮 0 个` }];
     const name = (b) => `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${[...b.querySelectorAll("svg, use, path")].map((x) => `${x.getAttribute("class") || ""} ${x.getAttribute("href") || x.getAttribute("xlink:href") || ""}`).join(" ")}`;
     const x = (b) => b.getBoundingClientRect().left;
     const score = (b) => (/download|export|导出|下载/i.test(name(b)) ? 0 : /more|ellipsis|dots/i.test(name(b)) ? 2 : 1);
     return bs.sort((a, b) => score(a) - score(b) || x(b) - x(a)).map((b, i) => { const k = `IB${Date.now()}${i}`; b.setAttribute("data-zexp-ib", k); return { k, name: name(b).replace(/\s+/g, " ").trim().slice(0, 60) }; });
   }).catch(() => []);
+  if (keys[0]?.diag) { log(`找导出按钮：${keys[0].diag}`); return null; }
+  log(`找导出按钮：候选 ${keys.length} 个（${keys.map((x) => x.name || "无名称").join(" / ").slice(0, 200)}）`);
   for (const { k, name } of keys) {
     await sleep(rnd(300, 900));
     await page.locator(`[data-zexp-ib="${k}"]`).first().click({ timeout: 8000 }).catch(() => {});
