@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Card,
@@ -33,8 +34,6 @@ import {
   Upload,
   AlertTriangle,
   Copy,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   HelpCircle,
   X,
@@ -206,15 +205,7 @@ function AuthorizeLogPanel({ refreshKey }: { refreshKey: number }) {
                     <div>
                       第 {(logPage - 1) * LOG_PAGE_SIZE + 1}-{Math.min(logPage * LOG_PAGE_SIZE, logs.length)} / 共 {logs.length} 条
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" variant="outline" className="h-7" disabled={logPage <= 1} onClick={() => setLogPage((p) => Math.max(1, p - 1))}>
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </Button>
-                      <span>{logPage} / {logPageCount}</span>
-                      <Button size="sm" variant="outline" className="h-7" disabled={logPage >= logPageCount} onClick={() => setLogPage((p) => Math.min(logPageCount, p + 1))}>
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
+                    <PageNav page={logPage - 1} pages={logPageCount} onPage={(p) => setLogPage(p + 1)} />
                   </div>
                 )}
               </div>
@@ -1294,20 +1285,12 @@ function AuthorizePage() {
             </Table>
           </div>
           {visibleMaterials.length > pageSize && (
-            <nav aria-label="素材分页" className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
+            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
               <div className="tabular-nums">
                 {(page - 1) * pageSize + 1}-{Math.min(page * pageSize, visibleMaterials.length)} / {visibleMaterials.length}
               </div>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="outline" className="h-7" aria-label="上一页" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </Button>
-                <span className="tabular-nums">{page} / {pageCount}</span>
-                <Button size="sm" variant="outline" className="h-7" aria-label="下一页" disabled={page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </nav>
+              <PageNav label="素材分页" page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
+            </div>
           )}
         </CardContent>
       </Card>

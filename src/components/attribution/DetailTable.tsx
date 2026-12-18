@@ -1,10 +1,9 @@
 // 归因明细下钻表（服务端已按 GMV 降序，前端只做分页）。
 import * as React from "react";
-import { Button } from "@/components/ui/button";
+import { PageNav } from "@/components/PageNav";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import { type DetailRow, MATCH_LABELS, fmtUsd2 } from "@/lib/attributionApi";
 
 const PAGE_SIZE = 20;
@@ -69,9 +68,7 @@ export function DetailTable({ rows, loading, title }: { rows: DetailRow[]; loadi
       </div>
       {rows.length > PAGE_SIZE && (
         <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          <Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="h-3.5 w-3.5" /></Button>
-          <span>{page} / {pageCount}</span>
-          <Button size="sm" variant="outline" className="h-7" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}><ChevronRight className="h-3.5 w-3.5" /></Button>
+          <PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
         </div>
       )}
     </div>

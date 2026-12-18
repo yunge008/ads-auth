@@ -1,5 +1,6 @@
 // Excel 上传归因：多文件选择（文件名「站点 MAX yyyymm.xlsx」）→ 解析预览 → 分批上传 → 归因汇总。
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
+import { PageNav } from "@/components/PageNav";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +14,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileUp, Trash2, Eye, RotateCw, Layers, ChevronLeft, ChevronRight, Eraser, CheckSquare, PlayCircle } from "lucide-react";
+import { FileUp, Trash2, Eye, RotateCw, Layers, Eraser, CheckSquare, PlayCircle } from "lucide-react";
 import { toast } from "sonner";
 import { MultiSelect } from "@/components/MultiSelect";
 import {
@@ -625,15 +626,7 @@ export function UploadView({
                     第 {(historyPage - 1) * HISTORY_PAGE_SIZE + 1}-{Math.min(historyPage * HISTORY_PAGE_SIZE, filteredHistory.length)} / 共 {filteredHistory.length} 条
                     {selectedIds.length ? ` · 已选 ${selectedIds.length} 条（跨页）` : ""}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" className="h-7" disabled={historyPage <= 1} onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}>
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </Button>
-                    <span>{historyPage} / {historyPageCount}</span>
-                    <Button size="sm" variant="outline" className="h-7" disabled={historyPage >= historyPageCount} onClick={() => setHistoryPage((p) => Math.min(historyPageCount, p + 1))}>
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                  <PageNav page={historyPage - 1} pages={historyPageCount} onPage={(p) => setHistoryPage(p + 1)} />
                 </div>
               )}
             </TabsContent>

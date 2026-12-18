@@ -1,9 +1,10 @@
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { RotateCw, ArrowUp, ArrowDown, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { RotateCw, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { HelpTip, Bullets } from "@/components/gmv-max/HelpTip";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
@@ -601,15 +602,9 @@ function ConnectionStatsPage() {
               )}
             </div>
             {pageCount > 1 && (
-              <nav aria-label="回收明细分页" className="flex-none flex items-center justify-end gap-1 px-3 py-1 border-t text-xs">
-                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="上一页" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </Button>
-                <span className="font-mono tabular-nums text-muted-foreground min-w-[4.5rem] text-center" aria-live="polite">{page + 1} / {pageCount}</span>
-                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="下一页" disabled={page >= pageCount - 1} onClick={() => setPage((p) => p + 1)}>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </nav>
+              <div className="flex-none flex items-center justify-end px-3 py-1 border-t">
+                <PageNav compact label="回收明细分页" page={page} pages={pageCount} onPage={setPage} />
+              </div>
             )}
             <div className="flex-none flex items-center gap-2 px-3 py-2 bg-muted/50 border-t text-sm font-semibold">
               <div style={{ flex: `${cols[0].flex} 1 0` }}>合计</div>

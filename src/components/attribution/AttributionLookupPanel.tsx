@@ -7,11 +7,12 @@
 //
 // 只查最新一次月度快照：同一个月重算过多次的话，不去重会同一条数据出好几行。
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Search, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search } from "lucide-react";
 import { toast } from "sonner";
 import { type AttributionLookup, attributionLookup } from "@/lib/attributionApi";
 
@@ -148,15 +149,7 @@ export function AttributionLookupPanel() {
                     <span className="text-xs text-muted-foreground tabular-nums">
                       第 {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} 条 / 共 {total} 条
                     </span>
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" variant="outline" disabled={page <= 1 || loading} onClick={() => void search(lastQ, page - 1)}>
-                        <ChevronLeft className="h-4 w-4" />上一页
-                      </Button>
-                      <span className="text-xs tabular-nums">{page} / {pageCount}</span>
-                      <Button size="sm" variant="outline" disabled={page >= pageCount || loading} onClick={() => void search(lastQ, page + 1)}>
-                        下一页<ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    <PageNav page={page - 1} pages={pageCount} disabled={loading} onPage={(p) => void search(lastQ, p + 1)} />
                   </div>
                 </>
               )}

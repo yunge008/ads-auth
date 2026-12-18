@@ -2,6 +2,7 @@
 // 数据：co_daily（达人出单同步，BC-GMV MAX /gmv_max/report/get/ 素材 × 商品 × 天，USD）→ Edge Function gmv-max-daily → RPC gmv_daily_view。
 // 1201.439 改版：站点 / 素材 / 商品 三个 TAB；站点行展开下钻 广告组 / 达人 / 素材；商品行展开到 VID。
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -245,9 +246,7 @@ function Pager({ page, total, setPage, size = PAGE }: { page: number; total: num
   return (
     <div className="flex items-center justify-end gap-2 px-3 py-1.5 text-xs text-muted-foreground">
       <span>{page * size + 1}–{Math.min(total, (page + 1) * size)} / {fmtInt(total)}</span>
-      <Button size="sm" variant="outline" className="h-6 px-2" disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="上一页">‹</Button>
-      <span>{page + 1}/{pages}</span>
-      <Button size="sm" variant="outline" className="h-6 px-2" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="下一页">›</Button>
+      <PageNav compact page={page} pages={pages} onPage={setPage} />
     </div>
   );
 }

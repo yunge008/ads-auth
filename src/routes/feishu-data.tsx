@@ -1,6 +1,7 @@
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
-import { RefreshCw, ChevronLeft, ChevronRight, Database, RotateCw, CheckCircle2, XCircle, Clock, Loader2, StopCircle } from "lucide-react";
+import { RefreshCw, Database, RotateCw, CheckCircle2, XCircle, Clock, Loader2, StopCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -400,7 +401,7 @@ function usePreview<T>(table: string) {
 
 function PreviewCard({ title, loading, reload, page, count, setPage, children }: { title: string; loading: boolean; reload: () => void; page: number; count: number; setPage: (v: number) => void; children: React.ReactNode }) {
   const pageCount = Math.max(1, Math.ceil(count / 100));
-  return <Card><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div className="border rounded-md overflow-x-auto">{children}</div><div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground"><Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft className="h-3.5 w-3.5" /></Button><span>{page} / {pageCount}</span><Button size="sm" variant="outline" className="h-7" disabled={page >= pageCount} onClick={() => setPage(page + 1)}><ChevronRight className="h-3.5 w-3.5" /></Button></div></CardContent></Card>;
+  return <Card><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div className="border rounded-md overflow-x-auto">{children}</div><div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground"><PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} /></div></CardContent></Card>;
 }
 
 type DailyReportRow = {
@@ -528,9 +529,7 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
           </Table>
         </div>
         <div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          <Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft className="h-3.5 w-3.5" /></Button>
-          <span>{page} / {pageCount}</span>
-          <Button size="sm" variant="outline" className="h-7" disabled={page >= pageCount} onClick={() => setPage(page + 1)}><ChevronRight className="h-3.5 w-3.5" /></Button>
+          <PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
         </div>
       </CardContent>
     </Card>

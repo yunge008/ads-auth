@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
-import { RefreshCw, Languages, ChevronLeft, ChevronRight } from "lucide-react";
+import { RefreshCw, Languages } from "lucide-react";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 import { MultiSelect } from "@/components/MultiSelect";
@@ -189,11 +190,7 @@ function CommentsPage() {
           {visible.length > PAGE_SIZE && (
             <div className="flex items-center justify-between mt-3 text-xs text-muted-foreground">
               <div>第 {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, visible.length)} / 共 {visible.length} 条</div>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="h-3.5 w-3.5" /></Button>
-                <span>{page} / {pageCount}</span>
-                <Button size="sm" variant="outline" className="h-7" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}><ChevronRight className="h-3.5 w-3.5" /></Button>
-              </div>
+              <PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
             </div>
           )}
         </CardContent>

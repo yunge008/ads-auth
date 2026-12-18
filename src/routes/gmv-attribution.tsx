@@ -2,6 +2,7 @@
 // 两栏：左 KPI → 同事表 → 同事月度图（近 12 个月）；右 环形图 → 未归因达人（拉到底，块内滚动）。
 // 数据全部来自每晚 23:30 的归因快照（attribution-upload report），不在前端重算归因。
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -590,11 +591,7 @@ function GmvAttributionPage() {
                     : `共 ${fmtInt(nvAll.length)} 个 · ${fmtMoney(nvAll.reduce((a, r) => a + r.gmv, 0))}`}
                 </span>
                 {listPages > 1 && (
-                  <span className="ml-auto flex items-center gap-1">
-                    <button type="button" aria-label="上一页" disabled={listCur === 0} className="rounded border px-1.5 disabled:opacity-40" onClick={() => setListPage(listCur - 1)}>‹</button>
-                    {listCur + 1}/{listPages}
-                    <button type="button" aria-label="下一页" disabled={listCur >= listPages - 1} className="rounded border px-1.5 disabled:opacity-40" onClick={() => setListPage(listCur + 1)}>›</button>
-                  </span>
+                  <PageNav compact className="ml-auto" page={listCur} pages={listPages} onPage={setListPage} />
                 )}
               </div>
             </div>

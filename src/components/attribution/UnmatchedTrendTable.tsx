@@ -2,9 +2,8 @@
 // 默认按**当月**（也就是所选月份）GMV 降序——补建联要先看这个月谁在花钱，
 // 按 12 个月合计排序会把早就不投的老达人顶到前面。20 行一页。
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RotateCw } from "lucide-react";
 import { toast } from "sonner";
@@ -98,14 +97,9 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
       {!loading && pageCount > 1 ? (
         <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
           <span>
-            第 {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, filtered.length)} 条 · 共 {pageCount} 页
+            第 {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, filtered.length)} 条
           </span>
-          <Button size="sm" variant="outline" className="h-7 px-2" disabled={current <= 1} onClick={() => setPage(current - 1)}>
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </Button>
-          <Button size="sm" variant="outline" className="h-7 px-2" disabled={current >= pageCount} onClick={() => setPage(current + 1)}>
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Button>
+          <PageNav page={current - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
         </div>
       ) : null}
     </div>

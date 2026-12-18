@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { bySiteOrder } from "@/lib/sites";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -1074,25 +1075,7 @@ function CreatorOrdersPage() {
     n > 1 ? (
       <tr key={`${k}/pager`} className="co-child bg-muted/50">
         <td colSpan={COLS.length} className="border-b px-2.5 py-1 text-right text-xs">
-          <button
-            type="button"
-            disabled={p === 0}
-            onClick={() => setSubPage((s) => ({ ...s, [k]: p - 1 }))}
-            className="px-2 text-primary disabled:text-muted-foreground"
-          >
-            ‹ 上一页
-          </button>
-          <span className="px-2 tabular-nums text-muted-foreground">
-            {p + 1} / {n}
-          </span>
-          <button
-            type="button"
-            disabled={p >= n - 1}
-            onClick={() => setSubPage((s) => ({ ...s, [k]: p + 1 }))}
-            className="px-2 text-primary disabled:text-muted-foreground"
-          >
-            下一页 ›
-          </button>
+          <PageNav compact page={p} pages={n} onPage={(x) => setSubPage((s) => ({ ...s, [k]: x }))} />
         </td>
       </tr>
     ) : null;
@@ -1654,27 +1637,13 @@ function CreatorOrdersPage() {
                   className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs text-muted-foreground"
                 >
                   <span>{totalGroups} 行</span>
-                  <span className="ml-auto flex items-center gap-1" aria-label="分页">
-                    <button
-                      type="button"
-                      disabled={cur === 0}
-                      onClick={() => goPage(cur - 1)}
-                      className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
-                    >
-                      ‹ 上一页
-                    </button>
-                    <span className="px-2 tabular-nums">
-                      第 {cur + 1} / {pages} 页
-                    </span>
-                    <button
-                      type="button"
-                      disabled={cur >= pages - 1 || (!!partial && cur >= loadedPages - 1)}
-                      onClick={() => goPage(cur + 1)}
-                      className="h-7 rounded-md border px-2 hover:bg-muted disabled:opacity-40"
-                    >
-                      下一页 ›
-                    </button>
-                  </span>
+                  <PageNav
+                    className="ml-auto"
+                    page={cur}
+                    pages={pages}
+                    limit={partial ? loadedPages - 1 : undefined}
+                    onPage={goPage}
+                  />
                 </div>
               </section>
             </div>

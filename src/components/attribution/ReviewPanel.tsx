@@ -8,12 +8,13 @@
 //   · 判定下拉必须有内容，且冲突双方 + 忽略排最前 —— 九成的判定就是在这三项里选一个；
 //   · 1201.441 起改为表格：主行 = 谁和谁冲突、冲突在 VID 还是达人；点开看候选明细与判定。每页 25 条。
 import * as React from "react";
+import { PageNav } from "@/components/PageNav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
 import { Badge } from "@/components/ui/badge";
-import { RotateCw, Upload, Download, BookUser, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { RotateCw, Upload, Download, BookUser, Check, ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { type ReviewRec, REVIEW_TYPE_LABELS, feishuAction } from "@/lib/attributionApi";
 import { ReviewExcelPanel } from "./ReviewExcelPanel";
@@ -582,9 +583,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
         {visible.length > PAGE_SIZE && (
           <div className="flex items-center justify-end gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
             <span>{(curPage - 1) * PAGE_SIZE + 1}–{Math.min(curPage * PAGE_SIZE, visible.length)} / {visible.length}</span>
-            <Button size="sm" variant="outline" className="h-7" disabled={curPage <= 1} onClick={() => setPage(curPage - 1)} aria-label="上一页"><ChevronLeft className="h-4 w-4" /></Button>
-            <span>{curPage} / {pageCount}</span>
-            <Button size="sm" variant="outline" className="h-7" disabled={curPage >= pageCount} onClick={() => setPage(curPage + 1)} aria-label="下一页"><ChevronRight className="h-4 w-4" /></Button>
+            <PageNav page={curPage - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
           </div>
         )}
       </div>
