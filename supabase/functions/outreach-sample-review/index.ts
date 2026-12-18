@@ -100,6 +100,13 @@ Deno.serve(async (req) => {
         results.push(r.code === 0 ? { application_id: id, ok: true } : { application_id: id, ok: false, error: `code=${r.code} ${r.message}` });
       }
       const okItems = items.filter((it) => results.find((r) => r.application_id === String(it.application_id))?.ok);
+      // 1218.682：记批样记录（操作人 + 时间），申样审核缓存据此把已通过的单留着显示；表未建（SQL 未跑）时不影响批样
+      if (okItems.length) {
+        const { error } = await admin().from("sample_review_log").upsert(
+          okItems.map((it) => ({ application_id: String(it.application_id), shop_id: shop.shop_id, result: "APPROVED", operator: acc.name, reviewed_at: new Date().toISOString() })),
+          { onConflict: "application_id" });
+        if (error) console.error("sample_review_log", error.message);
+      }
       let reg: Awaited<ReturnType<typeof register>> | null = null, registerError = "";
       if (okItems.length) {
         try { reg = await register(site, okItems, acc.name); } catch (e) { registerError = (e as Error).message; }

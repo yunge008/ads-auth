@@ -8,7 +8,7 @@
 //   ② 否则：勾选的「推荐条件」全部满足 → 推荐批准（一个都没勾 → 待审核）
 //   ③ 其余 → 待审核
 import * as XLSX from "xlsx";
-import { invokeFn } from "@/lib/api";
+import { getAdminName, invokeFn } from "@/lib/api";
 
 export * from "@/lib/sampleRules";
 import { CACHE_HOURS, classifySample, parse, type Chunk, type SampleCreatorRow, type SampleRaw, type SampleRules } from "@/lib/sampleRules";
@@ -18,7 +18,10 @@ type CacheEntry = {
   raws: SampleRaw[]; errors: string[]; fetchedAt: number; complete: boolean;
   /** 诊断：后台未部署新版（没有 USD 列）/ 汇率设置缺少的币种 */
   staleBackend: boolean; missingCurrencies: string[];
+  /** 1218.682：本系统审核记录 申样单 ID → [APPROVED/REJECTED, 操作人, ISO 时间] */
+  reviews?: Record<string, Review>;
 };
+export type Review = [string, string, string];
 const cache = new Map<string, CacheEntry>();
 const LS_PREFIX = "sample-advice-cache:";
 /** 读完整的一份才存本浏览器；超出容量就只留内存（不影响使用） */
@@ -42,37 +45,40 @@ export function cached(shopId: string): CacheEntry | undefined {
 export function isFresh(e?: CacheEntry): boolean { return !!e && e.complete && Date.now() - e.fetchedAt < CACHE_HOURS * 3600_000; }
 
 /** 取服务器缓存：比本浏览器的新才回传数据并替换；返回是否替换了 */
-type ServerCache = { fetched_at: string | null; unchanged?: boolean; columns?: string[]; rows?: Chunk["rows"]; errors?: string[]; missing_currencies?: string[] };
-export async function pullServerCache(shopId: string): Promise<boolean> {
+type ServerCache = { fetched_at: string | null; unchanged?: boolean; columns?: string[]; rows?: Chunk["rows"]; errors?: string[]; missing_currencies?: string[]; reviews?: Record<string, Review> };
+/** force：现读完后取服务器那份（含已审核带过来的单），不比时间 */
+export async function pullServerCache(shopId: string, force = false): Promise<boolean> {
   const local = cached(shopId);
-  const since = local?.complete ? local.fetchedAt : 0;
+  const since = local?.complete && !force ? local.fetchedAt : 0;
   const r = await invokeFn<ServerCache>("tts-export", { kind: "samples_cache_get", shop_id: shopId, since }, { timeout: 60000 });
-  if (!r.fetched_at || r.unchanged || !r.columns || !r.rows) return false;
-  const at = Date.parse(r.fetched_at);
-  if (at <= since) return false;
+  const reviews = r.reviews ?? {};
+  if (!r.fetched_at || r.unchanged || !r.columns || !r.rows || Date.parse(r.fetched_at) <= since) {
+    // 数据没变也更新审核记录（别人刚批过）
+    if (local && Object.keys(reviews).length) { local.reviews = { ...local.reviews, ...reviews }; if (local.complete) persist(shopId, local); return true; }
+    return false;
+  }
   const e: CacheEntry = {
-    raws: parse(r.columns, r.rows), errors: r.errors ?? [], fetchedAt: at, complete: true,
-    staleBackend: !r.columns.includes("达人GMV(USD)"), missingCurrencies: r.missing_currencies ?? [],
+    raws: parse(r.columns, r.rows), errors: r.errors ?? [], fetchedAt: Date.parse(r.fetched_at), complete: true,
+    staleBackend: !r.columns.includes("达人GMV(USD)"), missingCurrencies: r.missing_currencies ?? [], reviews: { ...local?.reviews, ...reviews },
   };
   cache.set(shopId, e);
   persist(shopId, e);
   return true;
 }
 
-/** 批样成功后从缓存去掉这些申样单：刷新页面用缓存时不再显示为待审（本次会话里按钮仍显示 ✓） */
-export function dropFromCache(shopId: string, appIds: string[]) {
+/** 批样成功后在缓存里标记「已通过 · 操作人 · 时间」（1218.682：负责人要求留着显示，不再删掉）；服务器记录由 outreach-sample-review 写 */
+export function markReviewed(shopId: string, appIds: string[], result: "APPROVED" | "REJECTED") {
   const e = cached(shopId);
   if (!e || !appIds.length) return;
-  const gone = new Set(appIds);
-  e.raws = e.raws.filter((r) => !gone.has(r.appId));
+  const at = new Date().toISOString(), by = getAdminName();
+  e.reviews = { ...e.reviews, ...Object.fromEntries(appIds.map((id) => [id, [result, by, at] as Review])) };
   if (e.complete) persist(shopId, e);
-  // 服务器缓存同步去掉（失败不影响：下次预拉 / 重新读取会刷新）
-  void invokeFn("tts-export", { kind: "samples_cache_drop", shop_id: shopId, ids: appIds }).catch(() => undefined);
 }
 
 /** 分片读取，每片读完回调一次（边读边显示） */
 export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p: { done: number; total: number | null }, errors: string[]) => void): Promise<CacheEntry> {
-  const entry: CacheEntry = { raws: [], errors: [], fetchedAt: Date.now(), complete: false, staleBackend: false, missingCurrencies: [] };
+  const prevReviews = cached(shopId)?.reviews;
+  const entry: CacheEntry = { raws: [], errors: [], fetchedAt: Date.now(), complete: false, staleBackend: false, missingCurrencies: [], reviews: prevReviews };
   cache.set(shopId, entry);
   let cursor: Record<string, unknown> | null = null;
   let lastKey = "";
@@ -92,7 +98,9 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
   entry.complete = true;
   entry.fetchedAt = Date.now();
   persist(shopId, entry);
-  return entry;
+  // 1218.682：服务器那份 = 这次读到的 + 3 天内已审核带过来的单；取不到就用这次读到的
+  try { await pullServerCache(shopId, true); } catch { /* 忽略 */ }
+  return cached(shopId) ?? entry;
 }
 
 /** 用当前条件把已读取的数据导出 xlsx（不调 API） */

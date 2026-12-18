@@ -1392,13 +1392,20 @@ Deno.serve(async (req) => {
     if (kind === "samples_cache_step") return json(await samplesCacheStep());
     // 页面打开：since = 本浏览器缓存的读取时间，服务器没有更新的就不回传数据
     if (kind === "samples_cache_get") {
-      const { data, error } = await admin().from("sample_review_cache").select("columns,rows,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at")
-        .eq("shop_id", String(b.shop_id ?? "")).maybeSingle();
+      const sid = String(b.shop_id ?? "");
+      const [{ data, error }, { data: logs }] = await Promise.all([
+        admin().from("sample_review_cache").select("columns,rows,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
+        // 1218.682：本系统 3 天内的审核记录（表未建时为空）
+        admin().from("sample_review_log").select("application_id,result,operator,reviewed_at").eq("shop_id", sid)
+          .gte("reviewed_at", new Date(Date.now() - 3 * 86400_000).toISOString()).limit(5000),
+      ]);
       if (error) throw new Error(`读申样缓存失败：${error.message}`);
-      if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null });
+      const reviews = Object.fromEntries(((logs ?? []) as { application_id: string; result: string; operator: string | null; reviewed_at: string }[])
+        .map((l) => [l.application_id, [l.result, l.operator ?? "", l.reviewed_at]]));
+      if (!data?.fetched_at) return json({ fetched_at: null, last_error: data?.last_error ?? null, reviews });
       const since = Number(b.since ?? 0);
-      if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true });
-      return json(data);
+      if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true, reviews });
+      return json({ ...data, reviews });
     }
     // 1218.680：申样审核「出单 7/30 天」列，读达人出单数据（co_daily × co_vid），按用户名汇总
     if (kind === "samples_creator_gmv") {
