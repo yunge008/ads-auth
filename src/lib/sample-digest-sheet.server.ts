@@ -1,6 +1,6 @@
-// 申样快过期明细写飞书表（1218.691）：每轮整表覆盖（表头保留），最急在上；只写 SHEET_TOKEN 里的 SHEET_ID 这一个 sheet。
+// 申样快过期明细写飞书表（1218.691；1218.692 改一行一个达人，SKU 格「已通过：…\n待审批：…」）：每轮整表覆盖（表头保留），最急在上；只写 SHEET_TOKEN 里的 SHEET_ID 这一个 sheet。
 // 表头：表为空 → 写 DEFAULT_HEADER；已有表头 → 按列名对齐（planColumns），对不上的列本轮留空。
-import { planColumns, sheetRows, SHEET_ID, SHEET_TOKEN, type DigestItem } from "./sample-digest";
+import { planColumns, sheetRows, SHEET_ID, SHEET_TOKEN, type CreatorRow } from "./sample-digest";
 
 const FS = "https://open.feishu.cn/open-apis";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -32,7 +32,7 @@ async function fs<T>(tok: string, method: string, path: string, body?: unknown):
 
 const colName = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : colName(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
 
-export async function writeDigestSheet(items: DigestItem[], now: number): Promise<{ rows: number; cleared: number; header: "written" | "kept" }> {
+export async function writeDigestSheet(items: CreatorRow[], now: number): Promise<{ rows: number; cleared: number; header: "written" | "kept" }> {
   const tok = await feishuToken();
   const ss = SHEET_TOKEN, sid = SHEET_ID;
   const q = await fs<{ sheets: { sheet_id: string; grid_properties?: { row_count?: number; column_count?: number } }[] }>(

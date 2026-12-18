@@ -10,12 +10,16 @@
 //
 // 1218.691（负责人 12-18）：群里只报总数 + 各站点数量 + 飞书表链接；逐 SKU 明细每轮整表覆盖写进
 // 达人建联登记表 sheet ZEdQiY（最急在上，src/lib/sample-digest*.ts）。写表失败时群里照旧发逐达人明细兜底。
-// body {dry_run:true}：只读数据、返回将发的正文和将写的行，不发群、不写表。
+// body {dry_run:true}：只读数据、返回将发的卡片和将写的行，不发群、不写表。
+// 1218.692（负责人 12-18）：群消息改交互卡片——一个站点一行（24小时内 / 24–48小时 / 总数，按 SKU 计）+ 底部「去批样」「飞书明细表」
+// 文字链接（卡片被拒时改发富文本 post，同样带链接）；飞书表改一行一个达人，SKU 一格写「已通过：…」换行「待审批：…」。
+// 数据：当天读完的店改读 sample_applications（1218.685 起申样单落这张表，sample_review_cache.rows 已删——上轮遗漏：
+// 1218.685 之后本路由仍读 rows，查询报错后每家店都退回现读 lite）；已通过 = 同达人同店 3 天内批过的单（网页批或 TikTok 后台批）。
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_RULES, groupByCreator, parse, type Chunk, type SampleRaw } from "@/lib/sampleRules";
-import { digestText, planColumns, sheetRows, type DigestItem } from "@/lib/sample-digest";
+import { creatorRows, digestCard, digestPost, planColumns, sheetRows, type ApprovedSku, type DigestItem } from "@/lib/sample-digest";
 import { writeDigestSheet } from "@/lib/sample-digest-sheet.server";
 
 const WITHIN_HOURS = 48;
@@ -28,13 +32,13 @@ const jsonRes = (body: unknown, status = 200) =>
 
 type Shop = { shop_id: string; region: string | null; shop_name: string | null; app_code: string | null };
 
-async function postFeishu(text: string) {
+async function postFeishu(payload: Record<string, unknown>) {
   const url = process.env.FEISHU_BOT_WEBHOOK;
   if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
   const r = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ msg_type: "text", content: { text } }),
+    body: JSON.stringify(payload),
   });
   const j = (await r.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
   const code = j.code ?? j.StatusCode ?? (r.ok ? 0 : r.status);
@@ -78,14 +82,21 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const errors: string[] = [];
         const items: DigestItem[] = [];
 
-        // 当天（新加坡日期）读完的缓存直接用
+        // 当天（新加坡日期）读完的店：待审单直接读 sample_applications（与页面同一份数据）
         const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-        const { data: cacheRows } = await admin.from("sample_review_cache").select("shop_id,columns,rows,fetched_at").gte("fetched_at", `${today}T00:00:00+08:00`);
-        const cache = new Map(((cacheRows ?? []) as { shop_id: string; columns: string[]; rows: Chunk["rows"] }[]).map((c) => [c.shop_id, c]));
+        const { data: cacheRows, error: cacheErr } = await admin.from("sample_review_cache").select("shop_id,columns,fetched_at").gte("fetched_at", `${today}T00:00:00+08:00`);
+        if (cacheErr) errors.push(`读申样读取进度：${cacheErr.message}`);
+        const cache = new Map(((cacheRows ?? []) as { shop_id: string; columns: string[] }[]).map((c) => [c.shop_id, c]));
+        let columns: string[] | null = [...cache.values()].find((c) => c.columns?.length)?.columns ?? null;
         let fromCache = 0;
         const readShop = async (s: Shop): Promise<SampleRaw[]> => {
           const hit = cache.get(s.shop_id);
-          if (hit) { fromCache++; return parse(hit.columns, hit.rows); }
+          if (hit?.columns?.length) {
+            const { data, error: e } = await admin.from("sample_applications").select("row").eq("shop_id", s.shop_id).eq("status", "PENDING")
+              .not("row", "is", null).limit(5000);
+            if (!e) { fromCache++; return parse(hit.columns, ((data ?? []) as { row: Chunk["rows"][number] }[]).map((x) => x.row)); }
+            errors.push(`${siteOf(s)}：读申样单表失败，改为现读（${e.message.slice(0, 80)}）`);
+          }
           const raws: SampleRaw[] = [];
           let cursor: Record<string, unknown> | null = null;
           for (let page = 0; page < MAX_PAGES; page++) {
@@ -96,6 +107,7 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
             });
             const c = (await r.json().catch(() => ({}))) as Chunk & { error?: string };
             if (!r.ok || !c.columns) throw new Error(c.error ?? `HTTP ${r.status}`);
+            columns ??= c.columns;
             raws.push(...parse(c.columns, c.rows));
             if (c.errors?.length) errors.push(`${siteOf(s)}：${c.errors[0]}`);
             cursor = c.next_cursor;
@@ -114,7 +126,8 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
                   for (const a of r.apps) {
                     if (a.approvable === false || a.deadlineTs === null || a.deadlineTs <= now || a.deadlineTs > until) continue;
                     items.push({
-                      site: siteOf(s), shop: s.shop_name ?? s.shop_id, username: r.username, nickname: r.nickname,
+                      site: siteOf(s), shopId: s.shop_id, shop: s.shop_name ?? s.shop_id, creatorKey: r.openId || r.username,
+                      username: r.username, nickname: r.nickname,
                       deadlineTs: a.deadlineTs, gmvUsd: r.gmvUsd, fulfill: r.fulfill, sku: a.merchantSku || a.sku || a.skuId,
                     });
                   }
@@ -126,26 +139,52 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
           }),
         );
 
+        // 已通过：这些达人同店 3 天内批过的单（网页批 review_result=APPROVED；TikTok 后台批 = 状态已批待发）
+        const approved: ApprovedSku[] = [];
+        const shopIds = [...new Set(items.map((x) => x.shopId))];
+        if (shopIds.length) {
+          const since = new Date(Date.now() - 3 * 86400_000).toISOString();
+          const q = (cols: string) => admin.from("sample_applications").select(cols).in("shop_id", shopIds)
+            .or(`and(review_result.eq.APPROVED,reviewed_at.gte.${since}),and(status.in.(AWAITING_SHIPMENT,APPROVED),status_time.gte.${since})`).limit(5000);
+          let res = await q("shop_id,row,creator_open_id,creator_handle,sku_id,sku_name");
+          if (res.error && /creator_|sku_name/.test(res.error.message)) res = await q("shop_id,row,sku_id"); // 20261218140000 未执行时
+          if (res.error) errors.push(`读已通过申样单：${res.error.message.slice(0, 120)}`);
+          type A = { shop_id: string; row: Chunk["rows"][number] | null; creator_open_id?: string | null; creator_handle?: string | null; sku_id?: string | null; sku_name?: string | null };
+          for (const a of (res.data ?? []) as unknown as A[]) {
+            const p = a.row && columns ? parse(columns, [a.row])[0] : null;
+            const creatorKey = p ? p.openId || p.username : a.creator_open_id || a.creator_handle || "";
+            const sku = p ? p.merchantSku || p.sku || p.skuId : a.sku_name || a.sku_id || "";
+            if (creatorKey && sku) approved.push({ shopId: a.shop_id, creatorKey, sku });
+          }
+        }
+        const rows = creatorRows(items, approved);
+
         let sheetError: string | null = null;
         let sheet: Awaited<ReturnType<typeof writeDigestSheet>> | null = null;
+        const input = () => ({ items, rows, withinHours: WITHIN_HOURS, now, errors, sheetError, pageUrl: PAGE_URL });
         if (body.dry_run) {
-          const text = digestText({ items, withinHours: WITHIN_HOURS, now, errors, sheetError: null, pageUrl: PAGE_URL });
           const plan = planColumns([]);
-          return jsonRes({ ok: true, dry_run: true, elapsed_ms: Date.now() - started, text, header: plan.header, rows: sheetRows(items, plan.cols, now), errors });
+          return jsonRes({ ok: true, dry_run: true, elapsed_ms: Date.now() - started, card: digestCard(input()), header: plan.header, rows: sheetRows(rows, plan.cols, now), errors });
         }
-        if (items.length) {
-          try { sheet = await writeDigestSheet(items, now); } catch (e) { sheetError = (e as Error).message; }
-        } else {
-          // 没有到期的也清空上一轮明细，免得表里留着过期的
-          try { sheet = await writeDigestSheet([], now); } catch (e) { errors.push(`清空飞书明细表：${(e as Error).message}`); }
+        // 没有到期的也写（= 清空上一轮明细，免得表里留着过期的）
+        try { sheet = await writeDigestSheet(rows, now); } catch (e) {
+          if (rows.length) sheetError = (e as Error).message;
+          else errors.push(`清空飞书明细表：${(e as Error).message}`);
         }
-        const text = digestText({ items, withinHours: WITHIN_HOURS, now, errors, sheetError, pageUrl: PAGE_URL });
+        let sent: "card" | "post" = "card";
         try {
-          await postFeishu(text);
+          try {
+            await postFeishu({ msg_type: "interactive", card: digestCard(input()) });
+          } catch (e) {
+            console.error("[sample-digest-cron] 卡片发送失败，改发富文本", (e as Error).message);
+            const p = digestPost(input());
+            await postFeishu({ msg_type: "post", content: { post: { zh_cn: p } } });
+            sent = "post";
+          }
         } catch (e) {
           return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: (e as Error).message, sheet, sheet_error: sheetError }, 500);
         }
-        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, sheet, sheet_error: sheetError, errors: errors.length });
+        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, creators: rows.length, approved: approved.length, sent, sheet, sheet_error: sheetError, errors: errors.length });
       },
     },
   },

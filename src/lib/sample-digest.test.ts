@@ -1,67 +1,98 @@
 // 跑法：node --experimental-strip-types src/lib/sample-digest.test.ts
 import assert from "node:assert/strict";
-import { countBySite, DEFAULT_HEADER, digestText, planColumns, sheetRows, SHEET_URL, type DigestItem } from "./sample-digest.ts";
+import {
+  creatorRows, DEFAULT_HEADER, digestCard, digestPost, planColumns, sheetRows, siteCounts, skuCell, SHEET_URL,
+  type ApprovedSku, type DigestItem,
+} from "./sample-digest.ts";
 
 const now = Date.UTC(2026, 11, 18, 10, 47) / 1000; // 新加坡 12-18 18:47
 const h = (x: number) => now + x * 3600;
+const it = (site: string, shopId: string, key: string, deadline: number, sku: string, gmv: number | null = 1000, ful: number | null = 90): DigestItem => ({
+  site, shopId, shop: `ARTPHRO.${site}`, creatorKey: key, username: key, nickname: key.toUpperCase(), deadlineTs: h(deadline), gmvUsd: gmv, fulfill: ful, sku,
+});
 const items: DigestItem[] = [
-  { site: "PH", shop: "ARTPHRO.PH", username: "creator_a", nickname: "A", deadlineTs: h(29), gmvUsd: 14420.4, fulfill: 95.41, sku: "AR1087+AR3124-B+B4" },
-  { site: "PH", shop: "ARTPHRO.PH", username: "creator_a", nickname: "A", deadlineTs: h(29), gmvUsd: 14420.4, fulfill: 95.41, sku: "AR1123-A+B4" },
-  { site: "MX-AR", shop: "ARTPHRO.MX", username: "creator_b", nickname: "", deadlineTs: h(6), gmvUsd: 242, fulfill: 80, sku: "AR402+406" },
-  { site: "JP", shop: "ARTPHRO.JP", username: "creator_c", nickname: "C", deadlineTs: h(47), gmvUsd: null, fulfill: null, sku: "AR339-B21" },
-  { site: "PH", shop: "ARTPHRO.PH", username: "creator_d", nickname: "D", deadlineTs: h(1), gmvUsd: 2311, fulfill: 97.28, sku: "AR356" },
+  it("PH", "s_ph", "creator_a", 29, "AR108", 14420.4, 95.41),
+  it("PH", "s_ph", "creator_a", 30, "AR333", 14420.4, 95.41),
+  it("MX-AR", "s_ar", "creator_b", 6, "AR402+406", 242, 80),
+  it("JP", "s_jp", "creator_c", 47, "AR339-B21", null, null),
+  it("PH", "s_ph", "creator_d", 1, "AR356", 2311, 97.28),
+  it("PH", "s_ph", "creator_d", 20, "AR356"), // 同一 SKU 两张单，格子里只写一次
+];
+const approved: ApprovedSku[] = [
+  { shopId: "s_ph", creatorKey: "creator_a", sku: "AR111" },
+  { shopId: "s_ph", creatorKey: "creator_a", sku: "AR101" },
+  { shopId: "s_ph", creatorKey: "creator_a", sku: "AR108" }, // 与待审批重复不算已通过
+  { shopId: "s_jp", creatorKey: "creator_a", sku: "AR999" }, // 别的店同名达人不挂
 ];
 
-// 各站点数量按站点名排
-assert.deepEqual(countBySite(items), [["JP", 1], ["MX-AR", 1], ["PH", 3]]);
+// 各站点按剩余时间分段（按 SKU 计）：剩 ≤24 小时 / 24–48 小时
+assert.deepEqual(siteCounts(items, now), [
+  { site: "JP", h24: 0, h48: 1, total: 1 },
+  { site: "MX-AR", h24: 1, h48: 0, total: 1 },
+  { site: "PH", h24: 2, h48: 2, total: 4 },
+]);
+// 边界：剩正好 24 小时算「24小时内」
+assert.deepEqual(siteCounts([it("TH", "s", "k", 24, "X")], now)[0], { site: "TH", h24: 1, h48: 0, total: 1 });
 
-// 空表 → 默认表头，需要写表头
+// 一行一个达人，最急在上；SKU 格：已通过一行 + 待审批一行
+const rows = creatorRows(items, approved);
+assert.deepEqual(rows.map((r) => r.username), ["creator_d", "creator_b", "creator_a", "creator_c"]);
+assert.equal(skuCell(rows[2]), "已通过：AR101,AR111\n待审批：AR108,AR333");
+assert.equal(skuCell(rows[0]), "待审批：AR356");
+
+// 空表 → 默认表头
 const empty = planColumns([]);
 assert.equal(empty.writeHeader, true);
 assert.deepEqual(empty.header, DEFAULT_HEADER);
-assert.deepEqual(planColumns(["", "", null]).writeHeader, true);
+const out = sheetRows(rows, empty.cols, now);
+assert.equal(out.length, 4);
+assert.deepEqual(out[0], ["PH", "ARTPHRO.PH", "@creator_d", "CREATOR_D", "2026-12-18 19:47", 1, 2311, 97.28, "待审批：AR356", "2026-12-18 18:47"]);
+assert.deepEqual(out[2].slice(4, 9), ["2026-12-19 23:47", 29, 14420, 95.41, "已通过：AR101,AR111\n待审批：AR108,AR333"]);
+assert.equal(out[3][6], ""); // 无 GMV 留空
+assert.equal(out[3][7], "无");
 
-// 明细：最急在上，一行一个 SKU
-const rows = sheetRows(items, empty.cols, now);
-assert.equal(rows.length, 5);
-assert.deepEqual(rows.map((r) => r[2]), ["@creator_d", "@creator_b", "@creator_a", "@creator_a", "@creator_c"]);
-assert.deepEqual(rows[0], ["PH", "ARTPHRO.PH", "@creator_d", "D", "2026-12-18 19:47", 1, 2311, 97.28, "AR356", "2026-12-18 18:47"]);
-assert.equal(rows[4][6], ""); // 无 GMV 留空
-assert.equal(rows[4][7], "无"); // 无履约率
-
-// 已有表头：按列名对齐，全角括号/空格不影响；不认识的列留空
-const own = planColumns(["截止时间", "站点", "达人账号", "备注", "SKU", "剩余（小时）"]);
-assert.equal(own.writeHeader, false);
-assert.deepEqual(own.cols, ["deadline", "site", "username", null, "sku", "left"]);
-assert.deepEqual(sheetRows(items.slice(4), own.cols, now)[0], ["2026-12-18 19:47", "PH", "@creator_d", "", "AR356", 1]);
-
-// 对不上的表头不写（不覆盖别人的表）
+// 已有表头：按列名对齐，旧版表头「审核截止(新加坡)」也认；不认识的列留空
+const own = planColumns(["审核截止（新加坡）", "站点", "达人账号", "备注", "SKU"]);
+assert.deepEqual(own.cols, ["deadline", "site", "username", null, "sku"]);
 assert.throws(() => planColumns(["订单号", "金额", "日期"]), /表头对不上/);
 
-// 群通知：只有总数 + 各站点数量 + 链接
-const text = digestText({ items, withinHours: 48, now, errors: [], sheetError: null, pageUrl: "https://x/outreach" });
-assert.equal(
-  text,
-  [
-    "📦 申样快过期·推荐批准：5 个 SKU（48 小时内到期，按默认规则）",
-    "JP 1｜MX-AR 1｜PH 3",
-    `明细（最急在上）：${SHEET_URL}`,
-    "",
-    "审核：https://x/outreach（达人建联 → 申样审核）",
-  ].join("\n"),
-);
+// 群卡片：一个站点一行 + 合计 + 底部两个文字链接
+const input = { items, rows, withinHours: 48, now, errors: [], sheetError: null, pageUrl: "https://x/outreach" };
+const card = digestCard(input) as { header: { template: string; title: { content: string } }; elements: Record<string, unknown>[] };
+assert.equal(card.header.title.content, "申样快过期·推荐批准：6 个 SKU · 4 位达人");
+assert.equal(card.header.template, "red"); // 有 24 小时内的
+const cells = (e: Record<string, unknown>) => (e.columns as { elements: { content: string }[] }[]).map((c) => c.elements[0].content);
+const sets = card.elements.filter((e) => e.tag === "column_set");
+assert.deepEqual(sets.map(cells), [
+  ["**站点**", "**24小时内**", "**24–48小时**", "**总数**"],
+  ["JP", "0", "1", "1"],
+  ["MX-AR", "<font color='red'>**1**</font>", "0", "1"],
+  ["PH", "<font color='red'>**2**</font>", "2", "4"],
+  ["**合计**", "<font color='red'>**3**</font>", "**3**", "**6**"],
+]);
+const last = card.elements[card.elements.length - 1] as { content: string };
+assert.equal(last.content, `[去批样](https://x/outreach)　　[飞书明细表](${SHEET_URL})`);
 
-// 写表失败 → 群里兜底发逐达人明细（同一达人多个 SKU 合一行）
-const fb = digestText({ items, withinHours: 48, now, errors: [], sheetError: "飞书 token：99991663 invalid", pageUrl: "https://x/outreach" });
-assert.match(fb, /⚠️ 明细写飞书表失败：飞书 token/);
-assert.match(fb, /【PH · ARTPHRO.PH】3 个/);
-assert.match(fb, /@creator_a（A）｜截止 12-19 23:47（剩 29 小时）｜GMV \$14,420｜履约 95.41%｜AR1087\+AR3124-B\+B4、AR1123-A\+B4/);
-assert.ok(!fb.includes(SHEET_URL));
+// 写表失败 → 卡片里兜底列逐达人明细，不给明细表链接
+const fb = digestCard({ ...input, sheetError: "飞书 token：99991663 invalid" }) as { elements: { tag: string; content?: string }[] };
+const fbText = fb.elements.map((e) => e.content ?? "").join("\n");
+assert.match(fbText, /明细写飞书表失败：飞书 token/);
+assert.match(fbText, /PH｜@creator_a（CREATOR_A）｜截止 12-19 23:47（剩 29 小时）｜GMV \$14,420｜已通过：AR101,AR111；待审批：AR108,AR333/);
+assert.ok(!fbText.includes(SHEET_URL));
 
-// 没有到期的
-assert.equal(
-  digestText({ items: [], withinHours: 48, now, errors: ["MY：HTTP 500"], sheetError: null, pageUrl: "https://x/outreach" }),
-  ["📦 申样快过期·推荐批准：今天没有 48 小时内到期的", "", "⚠️ 读取失败 1 处：", "· MY：HTTP 500", "", "审核：https://x/outreach（达人建联 → 申样审核）"].join("\n"),
-);
+// 卡片被拒时的富文本兜底：同样有文字链接
+const post = digestPost(input);
+assert.equal(post.title, "申样快过期·推荐批准：6 个 SKU · 4 位达人");
+assert.deepEqual(post.content[0], [{ tag: "text", text: "JP　24小时内 0　24–48小时 1　总数 1" }]);
+assert.deepEqual(post.content[post.content.length - 1], [
+  { tag: "a", text: "去批样", href: "https://x/outreach" }, { tag: "text", text: "　　" }, { tag: "a", text: "飞书明细表", href: SHEET_URL },
+]);
+
+// 没有到期的：绿色标题、无表格、只给批样链接
+const none = digestCard({ ...input, items: [], rows: [], errors: ["MY：HTTP 500"] }) as { header: { template: string; title: { content: string } }; elements: { tag: string; content?: string }[] };
+assert.equal(none.header.title.content, "申样快过期·推荐批准：今天没有 48 小时内到期的");
+assert.equal(none.header.template, "green");
+assert.ok(!none.elements.some((e) => e.tag === "column_set"));
+assert.match(none.elements.map((e) => e.content ?? "").join("\n"), /读取失败 1 处[\s\S]*MY：HTTP 500/);
 
 console.log("sample-digest: all pass");
