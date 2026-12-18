@@ -138,7 +138,7 @@
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
 | `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
-| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动；每日 07:10–07:58 `sample-cache-prefetch`（全量，1218.679）；每日 08:40 `sample-digest`（优先读当天缓存，缺的店才 lite 翻 PENDING 页，1216.634） | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
+| `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动；每日 07:10–07:58 `sample-cache-prefetch`（全量，1218.679；读完待审后按 `application_ids` 回查消失的待审单 1218.685、按 `update_time_ge` 增量读全部状态做寄样跟踪 1218.687，首次回看 60 天）；每日 08:40 `sample-digest`（优先读当天缓存，缺的店才 lite 翻 PENDING 页，1216.634） | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
 | `/affiliate_seller/202507/sample_applications/{x}/review` | `outreach-sample-review`（申样审核「批样通过」，1215.629，只允许 APPROVE） | 手动（点「通过」/ 批量） | 每张申样单 1 次，串行，每次请求 ≤50 条 | 低 ⚠️ 限额未核验；写接口超时不重试 |
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；每日 07:10–07:58 `sample-cache-prefetch`（申样审核预拉，每待审达人 1 次，1218.679）；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
@@ -199,7 +199,7 @@
 | 07:00 | `attribution-snapshot-nightly`（job 7，当月） | `0 23 * * *` | 1 次，264 秒 | 无外部 | 只占数据库 |
 | 每月 5 号 07:20 | `attribution-snapshot-nightly-2`（上月，1206.588） | `20 23 4 * *` | 非 5 号不跑 | 无外部 | 只占数据库 |
 | 每月 5 号 08:20 | GMV 上月重抓收尾（1213.609） | `20 0 5 * *` | 非 5 号不跑 | BC | BC 应用桶 |
-| 07:10–07:58 每 2 分钟 | `sample-cache-prefetch`（1218.679，申样审核预拉；今天已读完的店跳过，全部读完后每次只读 2 张小表） | `10-58/2 23 * * *` | 待首跑 | Shop 申样 search + 每待审达人 达人广场 1 次 + 申样历史 1 次（同店串行间隔 120ms，最多 3 店并行） | 各店铺独立；与 06:40 订单入库不同接口，07:00 快照之后 |
+| 07:10–07:58 每 2 分钟 | `sample-cache-prefetch`（1218.679，申样审核预拉；今天已读完的店跳过，全部读完后每次只读 2 张小表；1218.687 待审读完的店接着做寄样跟踪增量（每店每天 1 轮，每页 50 条、间隔 120ms，与待审读取共用每步 3 店上限）） | `10-58/2 23 * * *` | 待首跑 | Shop 申样 search + 每待审达人 达人广场 1 次 + 申样历史 1 次（同店串行间隔 120ms，最多 3 店并行） | 各店铺独立；与 06:40 订单入库不同接口，07:00 快照之后 |
 | 08:00–21:00 每小时 | `xinpin-u-10min`（旧名；约 12-21 与 GitHub 并行期结束后停） | `0 0-13 * * *` | 08:00–11:00 已跑 4 次 | 飞书（每轮约 57 读 + 8 复核 + 15 写） | — |
 | 08:05–21:05 每小时 | GitHub Actions `xinpin-u`（Cloudflare Worker 触发，**不经 Lovable 数据库**） | Worker `5 0-13 * * *` | 并行期只比对不写 | 飞书（每轮约 73 次） | — |
 | 08:05 / 12:05 起（每分钟 1 家店，7 店约跑到 08:11 / 12:11） | Cloudflare Worker `engrave-ask` 未发货临期预警（1217.673，1217.674 分店；**不经 Lovable 数据库**；那一分钟不跑刻字询问；错开 08:00 / 12:00 `engrave-followup` 同店同接口） | Worker 每分钟触发内判断（变量 LATE_AM / LATE_PM） | 待部署 | Shop 订单 search（早晨，每店 1–10 页）/ 订单详情（中午，每 50 单 1 次）+ 飞书 4–6 次 | Shop 令牌里各店（现只有 PH） |

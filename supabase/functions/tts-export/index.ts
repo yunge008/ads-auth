@@ -9,6 +9,7 @@
 //   affiliate  月度联盟订单（按下单时间），SKU 级；前端按 group 字段拆成「达人」「服务商」两张表
 //   samples    待审申样 + 审核建议（推荐批准 / 待审核 / 不批准），只读，不调审样接口
 //   samples_cache_get / _step  申样审核（1218.679；1218.685 申样单落库 sample_applications）：读 / 定时预拉一步（允许 cron）
+//   samples_track_list  寄样跟踪列表（1218.687）
 //   samples_creator_gmv  申样审核「出单 7/30 天」：按用户名汇总达人出单 GMV（1218.680）
 //   sync       每日增量入库（part=orders|finance）：订单按 update_time、结算单按 statement_time 增量拉，原文写入
 //              tts_orders / tts_finance_statements / tts_finance_tx，进度写 tts_sync_state。允许 cron（x-cron-key）调用。
@@ -731,7 +732,7 @@ async function exportAffiliate(shop: Shop, b: Record<string, unknown>, started: 
 // - 商家 SKU：sku_product_map（飞书「SKU匹配表-TK」每晚同步）
 // - GMV 折美元：gmv_exchange_rates（设置 → 汇率设置）
 type SampleApp = {
-  id?: string; status?: string; commission_rate?: string | number; is_approvable?: boolean; disapprovable_reasons?: string[];
+  id?: string; status?: string; shipment_expiration_time?: number; commission_rate?: string | number; is_approvable?: boolean; disapprovable_reasons?: string[];
   fulfillment_status?: string; order_id?: string; tracking_number?: string; partner_name?: string; approve_expiration_time?: number;
   creator?: { creator_open_id?: string; username?: string; nickname?: string; follower_count?: number; avatar_url?: string; gmv?: { amount?: string; currency?: string };
     content_count?: number; fulfillment_percentage?: string | number; ec_video_view?: number };
@@ -1023,19 +1024,65 @@ async function resolveStale(shop: Shop, run: string): Promise<number> {
   return items.length;
 }
 
+// ── 寄样跟踪增量（1218.687）：Search Sample Applications 按 update_time 窗口读全部状态，写 sample_applications 寄样字段 ──
+type TrackCursor = { from: number; to: number; page_token: string; n?: number };
+const TRACK_BACK_DAYS = 60; // 首次回看天数
+async function trackStep(shop: Shop, since: number | null, cur0: TrackCursor | null): Promise<string> {
+  const started = Date.now();
+  const nowS = Math.floor(started / 1000);
+  const cur: TrackCursor = cur0 ?? { from: since ? since - 3600 : nowS - TRACK_BACK_DAYS * 86400, to: nowS, page_token: "", n: 0 };
+  const T = { accessToken: shop.access_token, shopCipher: shop.shop_cipher };
+  let err = "";
+  do {
+    const r = await ttsCall<{ sample_applications?: SampleApp[]; next_page_token?: string }>({
+      ...T, method: "POST", path: "/affiliate_seller/202508/sample_applications/search",
+      query: { page_size: 50, page_token: cur.page_token }, body: { update_time_ge: cur.from, update_time_lt: cur.to },
+    });
+    if (r.code !== 0) { err = apiErr("sample_applications/search(跟踪)", r); break; }
+    const apps = r.data?.sample_applications ?? [];
+    if (apps.length) {
+      const items = apps.map((a) => ({
+        id: a.id ?? "", status: a.status ?? "", t: a.update_time ?? null, ct: a.create_time ?? null,
+        order_id: a.order_id ?? "", tracking_number: a.tracking_number ?? "", ship_dl: a.shipment_expiration_time ?? null,
+        ful: a.fulfillment_status ?? "", oid: a.creator?.creator_open_id ?? "", handle: normHandle(a.creator?.username ?? ""),
+        nick: a.creator?.nickname ?? "", pid: a.product?.id ?? "", title: a.product?.title ?? "", sku_id: a.product?.sku_id ?? "",
+        sku_name: a.product?.sku_name ?? "", appr_dl: a.approve_expiration_time ?? null,
+      }));
+      const { error } = await admin().rpc("sample_apps_track", { p_shop: shop.shop_id, p_items: items });
+      if (error) { err = `写寄样跟踪失败：${error.message}`; break; }
+      cur.n = (cur.n ?? 0) + apps.length;
+    }
+    cur.page_token = r.data?.next_page_token ?? "";
+    await new Promise((res) => setTimeout(res, 120));
+  } while (cur.page_token && Date.now() - started < SOFT_MS);
+  const done = !err && !cur.page_token;
+  const upd = err
+    ? { track_error: err.slice(0, 1000), last_attempt_at: new Date().toISOString(), lock_until: null }
+    : done
+      ? { track_since: cur.to, track_cursor: null, track_at: new Date().toISOString(), track_error: null, lock_until: null }
+      : { track_cursor: cur, track_error: null, lock_until: null };
+  const { error } = await admin().from("sample_review_cache").update(upd).eq("shop_id", shop.shop_id);
+  if (error) return `fail: ${error.message.slice(0, 120)}`;
+  return err ? `fail: ${err.slice(0, 120)}` : `${cur.n ?? 0}${done ? " done" : ""}`;
+}
+
 /** 定时一步：挑今天（新加坡日期）还没读完的店，最多 3 家并行各读一片 */
 async function samplesCacheStep(): Promise<Record<string, unknown>> {
   const run = `cron:${sgtDate()}`;
   const todayStart = Date.parse(`${sgtDate()}T00:00:00+08:00`);
   const now = Date.now();
-  const [{ data: shops, error: e1 }, { data: caches, error: e2 }] = await Promise.all([
+  const [{ data: shops, error: e1 }, { data: caches, error: e2 }, { data: tr, error: e3 }] = await Promise.all([
     admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code"),
     admin().from("sample_review_cache").select("shop_id,fetched_at,next_run,next_updated_at,lock_until,last_error,last_attempt_at"),
+    // 寄样跟踪列（20261218140000）；没跑那份 SQL 时这一查报错 → 只跳过跟踪，不影响待审预拉
+    admin().from("sample_review_cache").select("shop_id,track_at,track_error,track_since,track_cursor"),
   ]);
   if (e1) throw e1;
   if (e2) throw new Error(`读申样缓存失败：${e2.message}`);
-  type C = { shop_id: string; fetched_at: string | null; next_run: string | null; next_updated_at: string | null; lock_until: string | null; last_error: string | null; last_attempt_at: string | null };
+  type C = { shop_id: string; fetched_at: string | null; next_run: string | null; next_updated_at: string | null; lock_until: string | null; last_error: string | null; last_attempt_at: string | null;
+    track_at?: string | null; track_error?: string | null; track_since?: number | null; track_cursor?: TrackCursor | null };
   const byShop = new Map(((caches ?? []) as C[]).map((c) => [c.shop_id, c]));
+  for (const x of (e3 ? [] : tr ?? []) as C[]) { const c = byShop.get(x.shop_id); if (c) Object.assign(c, x); }
   const t = (s: string | null) => (s ? Date.parse(s) : 0);
   const todo = ((shops ?? []) as Shop[]).filter((s) => {
     const c = byShop.get(s.shop_id);
@@ -1046,8 +1093,26 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
     if (c.last_error && t(c.last_attempt_at) > now - 8 * 60_000) return false; // 刚失败，8 分钟后再试
     return true;
   });
+  // 1218.687 寄样跟踪：待审读完后，同一窗口按「最近更新时间」增量刷新全部状态（每店每天一次；新列未建时跳过）
+  const trackReady = !e3;
+  const todoTrack = trackReady ? ((shops ?? []) as Shop[]).filter((s) => {
+    const c = byShop.get(s.shop_id);
+    if (!c || t(c.fetched_at) < todayStart) return false; // 先读待审
+    if (t(c.track_at ?? null) >= todayStart) return false;
+    if (t(c.lock_until) > now) return false;
+    if (c.track_error && t(c.last_attempt_at) > now - 8 * 60_000) return false;
+    return true;
+  }) : [];
   const results: Record<string, string> = {};
-  await Promise.all(todo.slice(0, CACHE_STEP_SHOPS).map(async (shop) => {
+  const trackSlots = Math.max(0, CACHE_STEP_SHOPS - todo.length);
+  const tracks = todoTrack.slice(0, trackSlots).map(async (shop) => {
+    const site = siteOfShop(shop) || shop.shop_id;
+    const { data: claim } = await admin().rpc("sample_cache_claim", { p_shop: shop.shop_id });
+    if (!(claim ?? []).length) { results[`${site}·跟踪`] = "locked"; return; }
+    const c = byShop.get(shop.shop_id)!;
+    results[`${site}·跟踪`] = await trackStep(shop, c.track_since ?? null, c.track_cursor ?? null);
+  });
+  await Promise.all([...tracks, ...todo.slice(0, CACHE_STEP_SHOPS).map(async (shop) => {
     const site = siteOfShop(shop) || shop.shop_id;
     try {
       const { data: claim, error } = await admin().rpc("sample_cache_claim", { p_shop: shop.shop_id });
@@ -1066,8 +1131,8 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
       await admin().rpc("sample_cache_fail", { p_shop: shop.shop_id, p_error: msg });
       results[site] = `fail: ${msg.slice(0, 120)}`;
     }
-  }));
-  return { run, pending: todo.length, stepped: results };
+  })]);
+  return { run, pending: todo.length, tracking: todoTrack.length, stepped: results };
 }
 
 // ═══ 6. 每日增量入库（kind=sync）═══════════════════════════════════════════
@@ -1435,7 +1500,8 @@ Deno.serve(async (req) => {
       const list = (apps ?? []) as A[];
       const OTHER: Record<string, string> = { OVERDUE_CANCELLED: "EXPIRED", WITHDRAW_CANCELLED: "WITHDRAWN" };
       // [结果, 操作人, 时间]：结果 APPROVED / REJECTED / EXPIRED / WITHDRAWN / CANCELLED；TikTok 后台审的操作人 = 「TikTok后台」（接口不给审核人）
-      const reviews = Object.fromEntries(list.filter((a) => a.status !== "PENDING").map((a) => [a.application_id, [
+      // 只回传本页显示的单（1218.687 起寄样跟踪也往这张表写只有状态、没有显示行的单）
+      const reviews = Object.fromEntries(list.filter((a) => a.status !== "PENDING" && Array.isArray(a.row)).map((a) => [a.application_id, [
         a.review_result ?? OTHER[a.status] ?? "CANCELLED",
         a.reviewed_by || a.review_via || "TikTok后台",
         a.reviewed_at ?? a.status_time ?? "",
@@ -1444,6 +1510,53 @@ Deno.serve(async (req) => {
       const since = Number(b.since ?? 0);
       if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true, reviews });
       return json({ ...data, rows: list.filter((a) => Array.isArray(a.row)).map((a) => a.row), reviews });
+    }
+    // 1218.687：寄样跟踪列表（达人建联页「寄样跟踪」TAB）：已批的单，近 N 天有过动静（申请 / 审核 / 状态变化）
+    if (kind === "samples_track_list") {
+      const days = Math.min(180, Math.max(1, Number(b.days ?? 60)));
+      const since = new Date(Date.now() - days * 86400_000).toISOString();
+      const TRACK_ST = ["AWAITING_SHIPMENT", "APPROVED", "SHIPPED", "CONTENT_PENDING", "COMPLETED", "UNFULFILL_CANCELLED", "UNFULFILLABLE_CANCELLED",
+        "SELLER_NOT_SHIP_CANCELLED", "OPS_COMPLETED", "OPS_FAILED", "OPS_CANCELLED"];
+      const [{ data, error }, { data: shops }, { data: syncs }] = await Promise.all([
+        admin().from("sample_applications")
+          .select("application_id,shop_id,status,status_time,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via")
+          .in("status", TRACK_ST).or(`created_at.gte.${since},reviewed_at.gte.${since},status_time.gte.${since}`)
+          .order("status_time", { ascending: false, nullsFirst: false }).limit(5000),
+        admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code"),
+        admin().from("sample_review_cache").select("shop_id,track_at,track_error"),
+      ]);
+      if (error) throw new Error(`读寄样跟踪失败：${error.message}`);
+      type R = { shop_id: string; sku_id: string | null; creator_handle: string | null } & Record<string, unknown>;
+      const rows = (data ?? []) as R[];
+      const siteBy = new Map(((shops ?? []) as Shop[]).map((x) => [x.shop_id, siteOfShop(x) || x.shop_name || x.shop_id]));
+      const skuIds = [...new Set(rows.map((r) => r.sku_id ?? "").filter(Boolean))];
+      const skuMap = new Map<string, string>();
+      for (let i = 0; i < skuIds.length; i += 500) {
+        const { data: m } = await admin().from("sku_product_map").select("sku_id,merchant_sku").in("sku_id", skuIds.slice(i, i + 500));
+        for (const x of (m ?? []) as { sku_id: string; merchant_sku: string }[]) if (x.merchant_sku) skuMap.set(x.sku_id, x.merchant_sku);
+      }
+      // 归因 BD：当前归属表，用户名匹配，同站点池（PH 系 = PH/PH2/PHL）
+      const handles = [...new Set(rows.map((r) => r.creator_handle ?? "").filter(Boolean))];
+      const own = new Map<string, { bd: string; last: string }>();
+      for (let i = 0; i < handles.length; i += 300) {
+        const { data: o } = await admin().from("creator_ownership").select("match_key,owner_bd,country,owner_last_register_date")
+          .eq("key_type", "HANDLE").in("match_key", handles.slice(i, i + 300)).limit(5000);
+        for (const x of (o ?? []) as { match_key: string; owner_bd: string; country: string; owner_last_register_date: string | null }[]) {
+          const pool = x.country.startsWith("PH") ? "PH" : x.country;
+          const k = `${pool}|${x.match_key}`, last = x.owner_last_register_date ?? "";
+          const prev = own.get(k);
+          if (prev && prev.last >= last) continue;
+          own.set(k, { bd: x.owner_bd, last });
+        }
+      }
+      const out = rows.map((r) => {
+        const site = siteBy.get(r.shop_id) ?? r.shop_id;
+        const pool = String(site).startsWith("PH") ? "PH" : site;
+        return { ...r, site, merchant_sku: skuMap.get(r.sku_id ?? "") ?? "", owner_bd: own.get(`${pool}|${r.creator_handle ?? ""}`)?.bd ?? "" };
+      });
+      const sync = Object.fromEntries(((syncs ?? []) as { shop_id: string; track_at: string | null; track_error: string | null }[])
+        .map((x) => [siteBy.get(x.shop_id) ?? x.shop_id, { at: x.track_at, error: x.track_error }]));
+      return json({ rows: out, capped: rows.length >= 5000, sync, days });
     }
     // 1218.680：申样审核「出单 7/30 天」列，读达人出单数据（co_daily × co_vid），按用户名汇总
     if (kind === "samples_creator_gmv") {
@@ -1476,7 +1589,7 @@ Deno.serve(async (req) => {
       }
       return json(c);
     }
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_step / samples_creator_gmv");
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_step / samples_creator_gmv / samples_track_list");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);
