@@ -359,9 +359,11 @@ log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length
   for (const f of failed) log("汇总", `失败 ${f.site}：${f.msg}`);
 }
 queueRetry();
-// 因滑动验证失败的站点：飞书里附一条命令，你在紫鸟里手动过完验证后复制到 PowerShell 运行，只重跑这几个站点（1211 负责人要求；脚本本身不处理验证）
-const capSites = failed.filter((f) => /滑动验证码/.test(f.msg)).map((f) => f.site);
-const capTip = capSites.length ? `\n\n${capSites.join("、")} 是滑动验证导致：在紫鸟里打开该店铺评价页手动过验证，再在 PowerShell 运行（会自动关掉普通紫鸟，跑完再打开）：\ncd "${here}"; node crawl.mjs --reopen --site ${capSites.join(",")}` : "";
+// 因滑动验证 / 跳登录页失败的站点：飞书里附一条命令，你在紫鸟里手动过完验证或登录后复制到任意命令行运行，只重跑这几个站点（1211 负责人要求；1218 加登录页、改用全局命令 review-crawl）
+const manualFix = (re) => failed.filter((f) => re.test(f.msg)).map((f) => f.site);
+const capSites = manualFix(/滑动验证码/), loginSites = manualFix(/登录页/);
+const manSites = [...new Set([...capSites, ...loginSites])];
+const capTip = manSites.length ? `\n\n${[capSites.length ? `${capSites.join("、")} 滑动验证：在紫鸟里打开该店铺评价页手动过验证` : "", loginSites.length ? `${loginSites.join("、")} 跳登录页：在紫鸟里打开该店铺手动登录 Seller Center` : ""].filter(Boolean).join("；")}。然后在任意命令行运行（会自动关掉普通紫鸟，跑完再打开）：\nreview-crawl --reopen --site ${manSites.join(",")}\n（还没装全局命令时：cd "${here}"; node crawl.mjs --reopen --site ${manSites.join(",")}）` : "";
 if (retrySites) await feishu(cfg.feishu_webhook, `【评价自动采集】补跑：成功 ${results.length - failed.length}，失败 ${failed.length}${failed.length ? "\n" + failed.map((f) => `${f.site}：${f.msg}`).join("\n") : ""}\n日志：${logFile}${capTip}`);
 else if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}${fullRun ? "\n这些站点已记下，补跑任务会再试一次" : ""}\n日志：${logFile}${capTip}`);
 await restore();

@@ -28,4 +28,6 @@ Write-Host "已建定时任务「评价自动采集-补跑」：每天 $retryTim
 $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\评价自动采集.bat'
 if (Test-Path $startup) { Remove-Item $startup; Write-Host "已删除旧的开机常驻：$startup" }
 Write-Host "如果还开着标题为「review-crawler scheduler」的窗口，请关掉它（旧的常驻调度）。"
+# 顺带把本目录加进用户 PATH：任意目录的命令行都能运行 review-crawl（1218）
+& (Join-Path $dir 'install-path.ps1')
 Write-Host "立即试跑一次：任务计划程序 → 评价自动采集 → 右键「运行」，或执行  Start-ScheduledTask -TaskName '评价自动采集'"

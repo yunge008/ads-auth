@@ -227,6 +227,8 @@ async function pickProducts(shop: Shop, end: string): Promise<string[]> {
   return [...ids];
 }
 
+// 连接层瞬断（不是接口/数据库返回的业务错误）：error sending request / http2 / connection reset / fetch failed / 超时
+const isTransient = (e: unknown) => /error sending request|http2|connection (error|reset|closed)|ECONNRESET|fetch failed|timed? ?out/i.test(String((e as { message?: string })?.message ?? e));
 type StepResult = { shop: string; done: boolean; idx: number; total: number; calls: number; bf_done: boolean; bf_idx: number; titles_left: number; error?: string };
 async function titlesLeft(key: string): Promise<number> {
   const { count } = await admin().from("review_products").select("product_id", { count: "exact", head: true }).eq("shop_key", key).is("title", null);
@@ -268,7 +270,13 @@ async function stepShop(shop: Shop, started: number): Promise<StepResult> {
     // ① 每晚快照 + 近 7 天出单
     while (!st.done && (st.idx ?? 0) < list.length && Date.now() - started < PRODUCT_START_LIMIT_MS) {
       const pid = list[st.idx!];
-      try { st.calls = (st.calls ?? 0) + await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null, st.snap_d ?? st.end!); } catch (e) { note(pid, e); }
+      // 网络瞬断（12-17 TH：读 review_daily 时 http2 connection error）隔 3 秒重试一次；syncProduct 整段可重复执行（upsert 覆盖、差额按快照重算）
+      for (let attempt = 1; ; attempt++) {
+        try { st.calls = (st.calls ?? 0) + await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null, st.snap_d ?? st.end!); break; } catch (e) {
+          if (attempt < 2 && isTransient(e)) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+          note(pid, e); break;
+        }
+      }
       st.idx = (st.idx ?? 0) + 1;
     }
     const finished = (st.idx ?? 0) >= list.length;
