@@ -192,13 +192,12 @@ export function digestCard(p: DigestInput): Record<string, unknown> {
       elements: [{ tag: "markdown", content, text_align: i === 0 ? "left" : "right" }],
     })),
   });
-  const red = (n: number) => (n ? `<font color='red'>**${n}**</font>` : "0");
   const elements: Record<string, unknown>[] = [];
   if (counts.length) {
     elements.push(
       row(["**站点**", "**24小时内**", "**24–48小时**", "**总数**"], true),
-      ...counts.map((c) => row([c.site, red(c.h24), String(c.h48), String(c.total)])),
-      row(["**合计**", h24 ? `<font color='red'>**${h24}**</font>` : "**0**", `**${p.items.length - h24}**`, `**${p.items.length}**`]),
+      ...counts.map((c) => row([c.site, String(c.h24), String(c.h48), String(c.total)])),
+      row(["**合计**", `**${h24}**`, `**${p.items.length - h24}**`, `**${p.items.length}**`]),
     );
   }
   if (p.sheetError !== null && p.rows.length) {
@@ -219,7 +218,8 @@ export function digestCard(p: DigestInput): Record<string, unknown> {
   });
   return {
     config: { wide_screen_mode: true },
-    header: { template: h24 ? "red" : p.items.length ? "orange" : "green", title: { tag: "plain_text", content: digestTitle(p) } },
+    // 负责人 12-18：卡片不标红，一律绿色
+    header: { template: "green", title: { tag: "plain_text", content: digestTitle(p) } },
     elements,
   };
 }

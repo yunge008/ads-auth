@@ -60,15 +60,15 @@ assert.throws(() => planColumns(["订单号", "金额", "日期"]), /表头对�
 const input = { items, rows, withinHours: 48, now, errors: [], sheetError: null, pageUrl: "https://x/outreach" };
 const card = digestCard(input) as { header: { template: string; title: { content: string } }; elements: Record<string, unknown>[] };
 assert.equal(card.header.title.content, "申样快过期·推荐批准：6 个 SKU · 4 位达人");
-assert.equal(card.header.template, "red"); // 有 24 小时内的
+assert.equal(card.header.template, "green"); // 负责人 12-18：一律绿色
 const cells = (e: Record<string, unknown>) => (e.columns as { elements: { content: string }[] }[]).map((c) => c.elements[0].content);
 const sets = card.elements.filter((e) => e.tag === "column_set");
 assert.deepEqual(sets.map(cells), [
   ["**站点**", "**24小时内**", "**24–48小时**", "**总数**"],
   ["JP", "0", "1", "1"],
-  ["MX-AR", "<font color='red'>**1**</font>", "0", "1"],
-  ["PH", "<font color='red'>**2**</font>", "2", "4"],
-  ["**合计**", "<font color='red'>**3**</font>", "**3**", "**6**"],
+  ["MX-AR", "1", "0", "1"],
+  ["PH", "2", "2", "4"],
+  ["**合计**", "**3**", "**3**", "**6**"],
 ]);
 const last = card.elements[card.elements.length - 1] as { content: string };
 assert.equal(last.content, `[去批样](https://x/outreach)　　[飞书明细表](${SHEET_URL})`);
