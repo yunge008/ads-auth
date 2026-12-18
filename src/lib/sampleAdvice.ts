@@ -126,3 +126,19 @@ export async function approveSamples(shopId: string, apps: SampleRaw[]) {
   }));
   return invokeFn<ApproveResponse>("outreach-sample-review", { action: "approve", shop_id: shopId, items }, { timeout: 150000 });
 }
+
+// ── 出单 7/30 天（1218.680）：按用户名读达人出单数据（co_daily），所有站点，USD ──
+/** [g7 分, g30 分, 订单7, 订单30, 前三站点 [站点, g30分, g7分], 前三 SKU [SKU, g30分, g7分], 站点数, SKU 数] */
+export type CreatorGmv = [number, number, number, number, [string, number, number][], [string, number, number][], number, number];
+export const normHandle = (h: string) => String(h ?? "").trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
+export async function fetchCreatorGmv(handles: string[]): Promise<Record<string, CreatorGmv>> {
+  if (!handles.length) return {};
+  const r = await invokeFn<{ gmv: Record<string, CreatorGmv> }>("tts-export", { kind: "samples_creator_gmv", handles }, { timeout: 60000 });
+  return r.gmv ?? {};
+}
+/** 跳到达人出单「达人」视图并搜索该达人（页面保活组件不在路由匹配内，用 sessionStorage + 事件传参） */
+export const CO_JUMP_KEY = "co-jump";
+export function jumpToCreatorOrders(q: string) {
+  try { sessionStorage.setItem(CO_JUMP_KEY, JSON.stringify({ q, span: "30", t: Date.now() })); } catch { /* 忽略 */ }
+  window.dispatchEvent(new Event(CO_JUMP_KEY));
+}

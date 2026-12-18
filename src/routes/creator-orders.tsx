@@ -9,6 +9,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
 import { MultiSelect } from "@/components/MultiSelect";
+/** 申样审核跳转参数（与 src/lib/sampleAdvice.ts CO_JUMP_KEY 相同） */
+const CO_JUMP_KEY = "co-jump";
 
 export const Route = createFileRoute("/creator-orders")({
   head: () => ({ meta: [{ title: "达人出单日报 - TikTok授权工具" }] }),
@@ -618,6 +620,18 @@ function CreatorOrdersPage() {
   const [setForm, setSetForm] = React.useState({ t_vid: 10, t_cr: 20, own_kw: "artphro" });
   const [progress, setProgress] = React.useState("");
   const [page, setPage] = React.useState(0);
+  // 申样审核「出单 7/30 天」点击跳转（1218.680）：达人视图 + 近 30 天 + 搜索该达人，清掉其他筛选；页面保活时靠事件接收
+  React.useEffect(() => {
+    const take = () => {
+      let j: { q?: string; span?: string; t?: number } | null = null;
+      try { j = JSON.parse(sessionStorage.getItem(CO_JUMP_KEY) ?? "null"); sessionStorage.removeItem(CO_JUMP_KEY); } catch { /* 忽略 */ }
+      if (!j?.q || Date.now() - (j.t ?? 0) > 60_000) return;
+      setTab("data"); setDim("creator"); setSpan(j.span ?? "30"); setSites(null); setAcct([]); setOwner([]); setQ(j.q); setPage(0);
+    };
+    take();
+    window.addEventListener(CO_JUMP_KEY, take);
+    return () => window.removeEventListener(CO_JUMP_KEY, take);
+  }, []);
   const [pageSize, setPageSize] = React.useState(15);
   const tableRef = React.useRef<HTMLElement>(null);
   const theadRef = React.useRef<HTMLTableSectionElement>(null);

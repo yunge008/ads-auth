@@ -12,9 +12,11 @@ import { Bullets, HelpTip } from "@/components/gmv-max/HelpTip";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
+import { useNavigate } from "@tanstack/react-router";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
   approvableApps, approveSamples, CACHE_HOURS, cached, dropFromCache, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
+  type CreatorGmv, fetchCreatorGmv, jumpToCreatorOrders, normHandle,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 
@@ -123,13 +125,25 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   }, [shopId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = React.useMemo(() => groupByCreator(raws, rules), [raws, rules]);
+  // 出单 7/30 天（1218.680）：读完后按本店全部达人用户名取一次达人出单数据
+  const [coGmv, setCoGmv] = React.useState<Record<string, CreatorGmv> | null>(null);
+  const handleKey = React.useMemo(() => [...new Set(raws.map((r) => normHandle(r.username)).filter(Boolean))].sort().join(","), [raws]);
+  React.useEffect(() => {
+    if (loading || !handleKey) return;
+    let off = false;
+    setCoGmv(null);
+    fetchCreatorGmv(handleKey.split(",")).then((g) => { if (!off) setCoGmv(g); }).catch(() => { if (!off) setCoGmv({}); });
+    return () => { off = true; };
+  }, [handleKey, loading]);
+  const navigate = useNavigate();
+  const openCo = (h: string) => { jumpToCreatorOrders(h); void navigate({ to: "/creator-orders" }); };
   // 已过期：该达人全部申样单都过了审核截止 → 排最后、单独筛选（负责人 12-16）；排序与其他行相同
   const expiredRows = rows.filter((r) => r.apps.every(isExpired));
   const live = rows.filter((r) => !r.apps.every(isExpired));
   // 列排序（负责人 12-16）：点表头切换顺序 → 反向 → 取消；空值始终排最后；已过期仍在最后
   const sorter = (list: SampleCreatorRow[]) => {
     if (!sort) return list;
-    const f = SORT_KEYS[sort.k];
+    const f = sort.k === CO_COL ? (r: SampleCreatorRow) => (coGmv ? coGmv[normHandle(r.username)]?.[1] ?? 0 : null) : SORT_KEYS[sort.k];
     return [...list].sort((a, b) => {
       const x = f(a), y = f(b);
       if (x === null && y === null) return 0;
@@ -269,11 +283,11 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "粉丝", "GMV(USD)", "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => (
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", CO_COL, "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "理由", "申样 SKU · 批样"].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap"
-                    aria-sort={sort?.k === h ? (sort.asc ? "ascending" : "descending") : SORT_KEYS[h] ? "none" : undefined}>
+                    aria-sort={sort?.k === h ? (sort.asc ? "ascending" : "descending") : SORT_KEYS[h] || h === CO_COL ? "none" : undefined}>
                     <span className="inline-flex items-center gap-1">
-                      {SORT_KEYS[h] ? (
+                      {SORT_KEYS[h] || h === CO_COL ? (
                         <button type="button" className="inline-flex items-center gap-0.5 hover:text-foreground" onClick={() => clickSort(h)}
                           aria-label={`按${h}排序`}>
                           {h}
@@ -281,6 +295,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                         </button>
                       ) : h}
                       {h === "发样/出素材/未出" && <RegHelp />}
+                      {h === CO_COL && <CoHelp />}
                     </span>
                   </th>
                 ))}
@@ -311,6 +326,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.gmv]}`} title={r.gmvLocal !== null ? `${fmt(r.gmvLocal, 2)} ${r.currency}` : "接口未返回 GMV"}>
                     {r.gmvUsd !== null ? `$${fmt(r.gmvUsd)}` : r.gmvLocal !== null ? <span className="rounded bg-amber-100 px-1 text-amber-800">{fmt(r.gmvLocal)} {r.currency || "本币"}</span> : "—"}
                   </td>
+                  <td className="px-2 py-1.5 whitespace-nowrap"><CoGmvCell g={coGmv ? coGmv[normHandle(r.username)] ?? null : undefined} handle={r.username} onOpen={openCo} /></td>
                   <td className={`px-2 py-1.5 ${MARK_STYLE[r.marks.units]}`}>{fmt(r.units)}</td>
                   <td className={`px-2 py-1.5 ${MARK_STYLE[r.marks.fulfill]}`}>{r.fulfill === null ? "无" : `${r.fulfill}%`}</td>
                   <td className={`px-2 py-1.5 whitespace-nowrap ${MARK_STYLE[r.marks.unfulfilled]}`}>
@@ -321,14 +337,23 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                           {r.apiOnly > 0 && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-800 no-underline" aria-label={`接口发样 ${r.apiOnly} 次，飞书未登记`}>接口+{r.apiOnly}</span>}
                           {/* 副行：归因 BD（无则建联表同事）+ 右侧上次互动日期；都没有则空白（负责人 12-16：不另设归因列） */}
                           {(r.ownerBd || r.regStaff || r.actDate) && (
-                            <div className="font-normal whitespace-nowrap" title={[r.ownerWhy, r.actType && `上次互动 ${r.actDate} ${r.actType}`].filter(Boolean).join("\n") || undefined}>
+                            <div className="font-normal whitespace-nowrap">
                               <span className={r.ownerBd ? "text-foreground" : "text-muted-foreground"}>{r.ownerBd || r.regStaff}</span>
                               {r.actDate && <span className={`ml-1.5 tabular-nums ${r.actType.includes("接口") ? "text-amber-700" : "text-foreground"}`}>{r.actDate.slice(5)}</span>}
                             </div>
                           )}
                         </span>
                       </HoverCardTrigger>
-                      <HoverCardContent align="start" className="w-auto max-w-[800px] p-2"><RegHistory items={r.regItems} /></HoverCardContent>
+                      <HoverCardContent align="start" className="w-auto max-w-[800px] p-2">
+                        {/* 归因依据 + 上次互动并入同一个悬浮窗（负责人 12-18：原副行另有一个小提示，两窗重叠） */}
+                        {(r.ownerWhy || r.actType) && (
+                          <div className="mb-2 border-b px-1 pb-2 text-xs leading-5">
+                            {r.ownerWhy && r.ownerWhy.split("\n").map((l, i) => <div key={i} className={i ? "" : "font-medium"}>{l}</div>)}
+                            {r.actType && <div className="text-muted-foreground">上次互动 {r.actDate} {r.actType}</div>}
+                          </div>
+                        )}
+                        <RegHistory items={r.regItems} />
+                      </HoverCardContent>
                     </HoverCard>
                   </td>
                   <td className="px-2 py-1.5">{fmt(r.postRate, 2)}</td>
@@ -339,7 +364,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={13} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
+              {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -427,6 +452,50 @@ function FailStack({ fails, onClose }: { fails: Fail[]; onClose: (id: string) =>
         </div>
       ))}
     </div>
+  );
+}
+
+const CO_COL = "出单 7/30天";
+const usd = (c: number) => { const v = c / 100; return v >= 10000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v).toLocaleString()}`; };
+function CoHelp() {
+  return (
+    <HelpTip label={CO_COL}>
+      <div className="pb-4"><Bullets items={[
+        "= 达人出单页同一数据 · GMV Max 素材 GMV（USD）· 全部站点",
+        "按达人用户名匹配 · 商品卡不算",
+        "7 天 = 新加坡今天往回 7 天（含今天）· 第二行 = 订单数",
+        "悬停 = GMV 前三站点 / SKU · 点击 → 达人出单（近 30 天）搜该达人",
+      ]} /></div>
+    </HelpTip>
+  );
+}
+/** 出单 7/30 天：g = undefined 读取中 / null 无出单 */
+function CoGmvCell({ g, handle, onOpen }: { g: CreatorGmv | null | undefined; handle: string; onOpen: (h: string) => void }) {
+  if (g === undefined) return <span className="text-muted-foreground">…</span>;
+  if (!g) return <span className="text-muted-foreground">—</span>;
+  const [g7, g30, o7, o30, sites, skus, nSite, nSku] = g;
+  const list = (title: string, xs: [string, number, number][], n: number) => (
+    <table className="tabular-nums">
+      <thead className="text-muted-foreground"><tr>
+        <th className="pr-3 text-left font-medium">{title}{n > 3 ? ` · 前 3 / ${n}` : ""}</th><th className="pr-3 text-right font-medium">7 天</th><th className="text-right font-medium">30 天</th>
+      </tr></thead>
+      <tbody>{xs.map(([k, a30, a7]) => <tr key={k}><td className="pr-3">{k}</td><td className="pr-3 text-right">{usd(a7)}</td><td className="text-right">{usd(a30)}</td></tr>)}</tbody>
+    </table>
+  );
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <button type="button" className="tabular-nums text-left underline decoration-dotted underline-offset-2 hover:text-primary" onClick={() => onOpen(handle)}
+          aria-label={`@${handle} 近 7 天 ${usd(g7)}、近 30 天 ${usd(g30)}，打开达人出单`}>
+          <div>{usd(g7)} <span className="text-muted-foreground">/</span> {usd(g30)}</div>
+          <div className="text-muted-foreground">{o7} / {o30} 单</div>
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent align="start" className="w-auto p-2 text-xs space-y-2">
+        {list("站点", sites, nSite)}
+        {list("SKU", skus, nSku)}
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 

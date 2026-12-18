@@ -9,6 +9,7 @@
 //   affiliate  月度联盟订单（按下单时间），SKU 级；前端按 group 字段拆成「达人」「服务商」两张表
 //   samples    待审申样 + 审核建议（推荐批准 / 待审核 / 不批准），只读，不调审样接口
 //   samples_cache_get / _drop / _step  申样审核服务器缓存（1218.679）：读 / 批样后去掉 / 定时预拉一步（允许 cron）
+//   samples_creator_gmv  申样审核「出单 7/30 天」：按用户名汇总达人出单 GMV（1218.680）
 //   sync       每日增量入库（part=orders|finance）：订单按 update_time、结算单按 statement_time 增量拉，原文写入
 //              tts_orders / tts_finance_statements / tts_finance_tx，进度写 tts_sync_state。允许 cron（x-cron-key）调用。
 //              接口里出现口径表未登记、且金额非 0 的字段 → 记入 tts_sync_state.unknown_fields 并返回 new_unknown（由路由发飞书）。
@@ -1399,6 +1400,14 @@ Deno.serve(async (req) => {
       if (since && Date.parse(data.fetched_at) <= since) return json({ fetched_at: data.fetched_at, unchanged: true });
       return json(data);
     }
+    // 1218.680：申样审核「出单 7/30 天」列，读达人出单数据（co_daily × co_vid），按用户名汇总
+    if (kind === "samples_creator_gmv") {
+      const handles = [...new Set((Array.isArray(b.handles) ? b.handles : []).map((h) => normHandle(String(h))).filter(Boolean))].slice(0, 3000);
+      if (!handles.length) return json({ gmv: {} });
+      const { data, error } = await admin().rpc("sample_creator_gmv", { p_handles: handles });
+      if (error) throw new Error(`读达人出单失败：${error.message}`);
+      return json({ gmv: data ?? {} });
+    }
     if (kind === "samples_cache_drop") {
       const ids = (Array.isArray(b.ids) ? b.ids : []).map(String).filter(Boolean);
       if (ids.length) {
@@ -1430,7 +1439,7 @@ Deno.serve(async (req) => {
       }
       return json(c);
     }
-    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_drop / samples_cache_step");
+    bad("kind 只能是 orders / finance / products / affiliate / samples / sync / activity_get / activity_set / samples_cache_get / samples_cache_drop / samples_cache_step / samples_creator_gmv");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);
