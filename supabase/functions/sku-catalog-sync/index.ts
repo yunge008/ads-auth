@@ -210,12 +210,15 @@ async function actionCompare() {
   const catalog = await loadCatalog();
   const catBy = new Map(catalog.map((r) => [`${r.country}|${r.sku_id}`, r]));
   // 只认最近一次 api 步骤列到的行；某站点那次列表失败时，3 天内见过的仍算在（防误报「接口无」）
-  const lastApi = String(state.last_api_at ?? "");
+  // 时间一律转毫秒比：库返回「…+00:00」、JS 写的是「…Z」，按字符串比会全部判成旧（1218.xxx 修：12-17 首晚比对全部「接口无」）
+  const lastApi = Date.parse(String(state.last_api_at ?? "")) || 0;
   const failedSites = new Set((state.api_failed_sites as string[] | undefined) ?? []);
-  const threeDaysAgo = new Date(Date.now() - 3 * 86400_000).toISOString();
-  const apiRows = catalog.filter((r) =>
-    r.api_seen_at && (r.api_seen_at >= lastApi || (failedSites.has(r.country) && r.api_seen_at >= threeDaysAgo))
-  );
+  const threeDaysAgo = Date.now() - 3 * 86400_000;
+  const apiRows = catalog.filter((r) => {
+    const seen = r.api_seen_at ? Date.parse(r.api_seen_at) : NaN;
+    if (!Number.isFinite(seen)) return false;
+    return seen >= lastApi - 1000 || (failedSites.has(r.country) && seen >= threeDaysAgo);
+  });
   const shops = await loadShops();
   const authorized = new Set(shops.map((s) => siteCode(s.region, s.app_code)));
 
