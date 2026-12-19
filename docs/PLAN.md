@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `tts-export`、新函数 `outreach-sample-review` | 1215.629 申样审核：归因 BD / 最近互动 / 截止列、MX 站点映射修复、达人表现 429 间隔；批样通过（只允许 APPROVE）+ 登记「建联-自动」（1215.630）；1216.632 每达人加 1 次申样单查询（发样历史接口来源）+ 达人详情悬停 | 页面「申样审核」出现归因 BD 列有值、MX 发样数不再全 0；点一条「通过」后核对 TikTok 状态与「建联-自动」末行 |
 | `tts-export`、`outreach-sample-review` + SQL `20261218100000_sample_review_cache.sql`、`20261218110000_sample_creator_gmv.sql`、`20261218130000_sample_applications.sql`、`20261218140000_sample_tracking.sql`（按此顺序；`20261218120000` 已被 130000 取代，不用跑）+ Publish | 1218.679 申样审核服务器缓存 1 天 + 每天新加坡 07:10–07:58 预拉（`samples_cache_get/_drop/_step`，定时身份放行 `samples_cache_step`）；08:40 飞书优先读当天缓存；1218.680 `samples_creator_gmv`（出单 7/30 天列）；1218.685 申样单落库 `sample_applications`（一单一行，批样改状态列 + 操作人；TikTok 后台拒绝 / 过期 / 撤回读完回查），`samples_cache_drop` 去掉；1218.687 寄样跟踪 `samples_track_list` + 预拉增量（`sample_apps_track`），达人建联页「寄样跟踪」TAB | 次日 07:58 后 SQL Editor `select shop_id, fetched_at, source, last_error from sample_review_cache;` + `select shop_id, status, count(*) from sample_applications group by 1,2;` 全部店铺 fetched_at 为当天；页面打开不再转圈 |
-| `tts-export`、`outreach-sample-review` + SQL `20261218150000_sample_notes.sql`（须在 130000 之后） | 1218.690 申样审核「理由」列改为可编辑「备注」（按申样单存，同一达人多个 SKU 写同一条），寄样跟踪只读显示；理由改为悬停「意见」看，导出 xlsx「建议理由」不变 | 申样审核写一条备注 → 刷新仍在；寄样跟踪同一申样单备注列有值 |
+| ~~`tts-export`、`outreach-sample-review` + SQL `20261218150000_sample_notes.sql`~~ | ✅ 1218.690 负责人 12-19 确认 SQL 已跑、两函数已部署（申样审核备注列 / 寄样跟踪只读备注） | 页面写备注刷新仍在 |
 | `tts-export` + SQL `20261216010000_sample_digest_cron.sql` + Publish | 1216.634 每日 08:40 申样快过期推荐批准飞书（lite 申样、定时身份放行） | 12-17 08:40 群里收到消息，条数与页面一致 |
 | ~~全部 41 个 `_shared/auth.ts` 新版~~ | ✅ 1201.405 已全部部署（main 0bf791f）并 Publish | — |
 | ~~`tts-p0-probe`~~ | ✅ 1209.594 已按 main 重新部署（工作树文件与 HEAD 一致，sha256 `61b991f3`，含 1206.584 的 `AI_POST_READ` 行；该文件自 `d28573e` 起未再改动），source_sha256 `4d0d51d25ab3b9db9d5df59d82ea68829fa1892e4b3b1a86a013870074980e70`；不带口令 POST `{"action":"ai_get",…}` 返回 401，函数在线 | **待 AI 侧实测**：用只读口令 POST `{"action":"ai_get","method":"POST","path":"/customer_service/202602/sessions/search",...}` 返回 code 0（本环境 secrets 无「AI只读」口令，未实跑；口令在 Claude 侧注入） |
@@ -149,7 +149,7 @@
 
 ## 已完成
 
-- ✅ 2026-12-18 [claude] 1218.690 申样审核「理由」列 → 可编辑「备注」（负责人 12-18）：存 `sample_applications.note/note_by/note_at`，新 action `outreach-sample-review` `note`；寄样跟踪加只读备注列（搜索、导出含备注）。待推送 + SQL `20261218150000` + 部署两函数。
+- ✅ 2026-12-18 [claude] 1218.690 申样审核「理由」列 → 可编辑「备注」（负责人 12-18）：存 `sample_applications.note/note_by/note_at`，新 action `outreach-sample-review` `note`；寄样跟踪加只读备注列（搜索、导出含备注）。已推送 b0ffadf；负责人 12-19 确认 SQL 已跑、两函数已部署。
 - ✅ 2026-12-18 [claude] 1218.680 申样审核加「出单 7/30 天」列（达人出单数据按用户名汇总，悬停前三站点 / SKU，点击跳达人出单达人视图近 30 天搜该达人）+ 发样列两个悬浮窗合并。待 SQL `20261218110000` + 部署 `tts-export`。 | supabase/migrations/20261218110000_sample_creator_gmv.sql、supabase/functions/tts-export/index.ts、src/lib/sampleAdvice.ts、src/components/outreach/SampleAdvicePanel.tsx、src/routes/creator-orders.tsx
 - ✅ 2026-12-18 [claude] 1218.679 申样审核缓存 1 天 + 服务器每天 07:10–07:58（新加坡）预拉 + 默认规则改（履约 ≥85%、GMV ≥$1000、销量 ≥100 件勾选）。待 SQL + 部署 `tts-export` + Publish。 | supabase/migrations/20261218100000_sample_review_cache.sql、supabase/functions/tts-export/index.ts、src/routes/api/public/hooks/sample-digest-cron.ts、src/lib/{sampleAdvice,sampleRules}.ts、src/components/outreach/SampleAdvicePanel.tsx
 - ✅ 2026-12-18 [claude] 1218.691 申样快过期飞书通知只报各站点数量，明细整表覆盖写飞书 sheet ZEdQiY（最急在上）。待 Publish。 | src/routes/api/public/hooks/sample-digest-cron.ts、src/lib/sample-digest{,.test}.ts、src/lib/sample-digest-sheet.server.ts
