@@ -102,7 +102,7 @@ const noted = digestCard({ ...input, noAuth: ["US"], quietSites: ["TH", "VN"] })
 const noteEl = noted.elements.find((e) => e.tag === "note");
 assert.equal(noteEl?.elements?.[0].content, "未授权申样接口：US　·　无到期：TH、VN");
 assert.ok(!noted.elements.some((e) => (e.content ?? "").includes("读取失败")));
-assert.ok(!digestCard(input).elements.some((e) => (e as { tag: string }).tag === "note"));
+assert.ok(!(digestCard(input) as typeof noted).elements.some((e) => e.tag === "note"));
 const notedPost = digestPost({ ...input, noAuth: ["US"] });
 assert.deepEqual(notedPost.content[notedPost.content.length - 2], [{ tag: "text", text: "未授权申样接口：US" }]);
 

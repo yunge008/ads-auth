@@ -5,6 +5,8 @@
 
 ## 当前计划
 
+✅ Lovable 2026-12-19：修正 sample-digest.test.ts 的卡片返回值类型检查错误；不改业务逻辑，不 Publish，不跑 SQL，不改定时任务。涉及 src/lib/sample-digest.test.ts、src/lib/version.ts、docs/PLAN.md、docs/WORKLOG.md。
+
 1. **自动授权**：每天北京 08:00 pg_cron → `/api/public/hooks/authorize-cron` → 循环执行授权 → 飞书机器人通知（已完成）
 2. **GMV Max 性能优化**：短期索引已落库 ✅；中期 rollup 表、远期月分区待数据再上量后评估
 3. **飞书基础数据自动同步**：每天北京 23:00 pg_cron → `/api/public/hooks/feishu-sync-cron` → 发样及素材统计 / 达人登记 / GMV 目标 / 站点交接 四个同步，早于 23:30 的归因快照（已完成）
