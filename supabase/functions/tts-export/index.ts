@@ -888,7 +888,7 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         const last = x.owner_last_register_date ?? "";
         const cur = own.get(k);
         if (cur && cur.last >= last) continue;
-        const steps = (x.evidence?.steps ?? []).slice(-3);
+        const steps = (x.evidence?.steps ?? []).slice(-1); // 1219：只留最近一次互动（负责人 12-19：不要首次接触）
         own.set(k, { bd: x.owner_bd, why: [`${x.country} · ${x.key_type === "HANDLE" ? "用户名" : "昵称"}匹配`, ...steps].join("\n"), last });
       }
     }

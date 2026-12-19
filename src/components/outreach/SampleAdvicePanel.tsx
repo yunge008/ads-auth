@@ -373,7 +373,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                         {(r.ownerWhy || r.actType) && (
                           <div className="mb-2 border-b px-1 pb-2 text-xs leading-5">
                             {r.ownerWhy && r.ownerWhy.split("\n").map((l, i) => <div key={i} className={i ? "" : "font-medium"}>{l}</div>)}
-                            {r.actType && <div className="text-muted-foreground">上次互动 {r.actDate} {r.actType}</div>}
+                            {/* 归因依据最后一行已是同一天的互动时不重复显示（1219） */}
+                            {r.actType && !(r.ownerWhy && r.actDate && r.ownerWhy.includes(r.actDate)) && <div className="text-muted-foreground">上次互动 {r.actDate} {r.actType}</div>}
                           </div>
                         )}
                         <RegHistory items={r.regItems} />
