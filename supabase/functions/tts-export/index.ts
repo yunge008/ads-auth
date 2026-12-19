@@ -1053,11 +1053,13 @@ async function trackStep(shop: Shop, since: number | null, cur0: TrackCursor | n
       cur.n = (cur.n ?? 0) + apps.length;
     }
     cur.page_token = r.data?.next_page_token ?? "";
-    await new Promise((res) => setTimeout(res, 120));
+    // 1219.699：12-19 PH 首跑连续 429（36009037 QPM），间隔 120ms → 700ms（≤约 85 次/分）
+    await new Promise((res) => setTimeout(res, 700));
   } while (cur.page_token && Date.now() - started < SOFT_MS);
   const done = !err && !cur.page_token;
   const upd = err
-    ? { track_error: err.slice(0, 1000), last_attempt_at: new Date().toISOString(), lock_until: null }
+    // 1219.699：失败也存已读到的页（原来不存 → 每次从第 1 页重读，PH 一直卡在同一处 429）
+    ? { track_error: err.slice(0, 1000), track_cursor: cur.n ? cur : (cur0 ?? null), last_attempt_at: new Date().toISOString(), lock_until: null }
     : done
       ? { track_since: cur.to, track_cursor: null, track_at: new Date().toISOString(), track_error: null, lock_until: null }
       : { track_cursor: cur, track_error: null, lock_until: null };
