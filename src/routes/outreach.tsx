@@ -26,10 +26,7 @@ function OutreachPage() {
   }, []);
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">达人建联</h2>
-        <p className="text-sm text-muted-foreground mt-1">申样审核、达人外联与归属管理。规则见「达人归属与外联保护规则」。</p>
-      </div>
+      <h2 className="sr-only">达人建联</h2>
       <Tabs value={tab} onValueChange={(v) => { setTab(v); setSeen((x) => new Set(x).add(v)); }}>
         <TabsList>
           <TabsTrigger value="samples">申样审核</TabsTrigger>

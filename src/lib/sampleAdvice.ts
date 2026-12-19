@@ -83,11 +83,15 @@ function mergeNotes(a: Record<string, Note> | undefined, b: Record<string, Note>
 }
 
 /** 写申样备注（1218.690）：审核页一行达人的几张申样单一起写；成功后更新本机缓存 */
+export const SAMPLE_NOTE_EVENT = "sample-note-saved";
+export type SampleNoteEvent = { shopId: string; ids: string[]; note: Note };
 export async function saveNote(shopId: string, appIds: string[], text: string): Promise<Note> {
   const r = await invokeFn<{ note: string; by: string; at: string }>("outreach-sample-review", { action: "note", shop_id: shopId, ids: appIds, note: text }, { timeout: 30000 });
   const n: Note = [r.note, r.by, r.at];
   const e = cached(shopId);
   if (e) { e.notes = { ...e.notes, ...Object.fromEntries(appIds.map((id) => [id, n])) }; if (e.complete) persist(shopId, e); }
+  // 1219.708：申样审核 / 寄样跟踪两处共用备注，改一处另一处即时同步（负责人 12-19）
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<SampleNoteEvent>(SAMPLE_NOTE_EVENT, { detail: { shopId, ids: appIds, note: n } }));
   return n;
 }
 

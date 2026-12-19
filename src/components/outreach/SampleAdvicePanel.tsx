@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import type { TtsShop } from "@/lib/ttsApi";
 import {
-  approvableApps, approveSamples, CACHE_HOURS, cached, markReviewed, saveNote, type Note, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
+  approvableApps, approveSamples, CACHE_HOURS, cached, markReviewed, saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent, type Note, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
   type CreatorGmv, fetchCreatorGmv, jumpToCreatorOrders, normHandle,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
@@ -95,6 +95,14 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const [reviews, setReviews] = React.useState<Record<string, Review>>({});
   // 1218.690（负责人 12-18）：「理由」列改为可编辑「备注」，存申样单表，寄样跟踪只读显示
   const [notes, setNotes] = React.useState<Record<string, Note>>({});
+  React.useEffect(() => {
+    const on = (ev: Event) => {
+      const d = (ev as CustomEvent<SampleNoteEvent>).detail;
+      if (d.shopId === shopIdRef.current) setNotes((x) => ({ ...x, ...Object.fromEntries(d.ids.map((id) => [id, d.note])) }));
+    };
+    window.addEventListener(SAMPLE_NOTE_EVENT, on);
+    return () => window.removeEventListener(SAMPLE_NOTE_EVENT, on);
+  }, []);
   const showCache = (id: string) => {
     const c = cached(id);
     setReviews({ ...(c?.reviews ?? {}) });
@@ -426,7 +434,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
 
 /** 备注（1218.690）：一行达人的几张申样单共用；失焦或回车保存，Shift+回车换行，Esc 放弃；悬停看最后修改人、时间 */
-function NoteCell({ label, notes, onSave }: { label: string; notes: (Note | undefined)[]; onSave: (t: string) => Promise<void> }) {
+export function NoteCell({ label, notes, onSave, className = "min-w-52" }: { label: string; notes: (Note | undefined)[]; onSave: (t: string) => Promise<void>; className?: string }) {
   const has = notes.filter((n): n is Note => !!n);
   const value = [...new Set(has.map((n) => n[0]).filter(Boolean))].join("；");
   const last = has.sort((a, b) => (a[2] < b[2] ? 1 : -1))[0];
@@ -450,7 +458,7 @@ function NoteCell({ label, notes, onSave }: { label: string; notes: (Note | unde
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); }
         if (e.key === "Escape") { skip.current = true; setT(value); e.currentTarget.blur(); }
       }}
-      className={`block w-full min-w-52 resize-y rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
+      className={`block w-full ${className} resize-y rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
         ${st === "err" ? "border-red-400" : t ? "border-border" : "border-transparent hover:border-border"} ${st === "saving" ? "opacity-60" : ""}`} />
   );
 }

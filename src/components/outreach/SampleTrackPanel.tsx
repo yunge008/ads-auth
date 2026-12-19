@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageNav } from "@/components/PageNav";
 import { invokeFn } from "@/lib/api";
+import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
+import { NoteCell } from "@/components/outreach/SampleAdvicePanel";
 
 /** 寄样跟踪（1218.687，负责人 12-18 选：达人建联页新开 TAB）：已批申样单的寄送 / 收货 / 出素材进度，方便 BD 跟进 */
 type Row = {
@@ -90,6 +92,15 @@ export function SampleTrackPanel() {
     }
   }
   React.useEffect(() => { void load(); }, [days]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 1219.708 备注可在这里改，和申样审核页同步（负责人 12-19）
+  React.useEffect(() => {
+    const on = (ev: Event) => {
+      const d = (ev as CustomEvent<SampleNoteEvent>).detail, ids = new Set(d.ids);
+      setRes((x) => x && { ...x, rows: x.rows.map((r) => (r.shop_id === d.shopId && ids.has(r.application_id) ? { ...r, note: d.note[0], note_by: d.note[1], note_at: d.note[2] } : r)) });
+    };
+    window.addEventListener(SAMPLE_NOTE_EVENT, on);
+    return () => window.removeEventListener(SAMPLE_NOTE_EVENT, on);
+  }, []);
 
   const all = res?.rows ?? [];
   const sites = [...new Set(all.map((r) => r.site))].sort();
@@ -151,7 +162,7 @@ export function SampleTrackPanel() {
           "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
           "批样：网页批 = 账号名；后台批 = TikTok后台",
           "归因 BD：当前归属表，按用户名、同站点",
-          "备注：申样审核页填写，这里只读",
+          "备注：点格子直接改，回车保存，和申样审核页同步",
         ]} />
         {res && (
           <span className={`text-sm ml-auto tabular-nums ${syncErr.length ? "text-red-700" : "text-muted-foreground"}`}
@@ -209,7 +220,11 @@ export function SampleTrackPanel() {
                     <div className="text-xs text-muted-foreground tabular-nums">{sgTime(r.reviewed_at)}</div>
                   </td>
                   <td className="p-2 whitespace-nowrap">{r.owner_bd || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="p-2 text-xs" title={r.note && r.note_at ? `${r.note ?? ""}\n${r.note_by || "—"} · ${sgTime(r.note_at)}` : undefined}><div className="whitespace-pre-wrap break-words line-clamp-3">{r.note ?? ""}</div></td>
+                  <td className="p-2">
+                    <NoteCell key={r.application_id} className="min-w-0" label={`@${r.creator_handle ?? ""} 备注`}
+                      notes={[r.note_at ? [r.note ?? "", r.note_by ?? "", r.note_at] : undefined]}
+                      onSave={async (t) => { await saveNote(r.shop_id, [r.application_id], t); }} />
+                  </td>
                   <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(r.created_at)}</td>
                 </tr>
               );
