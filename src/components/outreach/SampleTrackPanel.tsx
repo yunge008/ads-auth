@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import * as XLSX from "xlsx";
 import { Download, HelpCircle, RotateCw } from "lucide-react";
 import { toast } from "sonner";
@@ -23,7 +24,6 @@ type Res = { rows: Row[]; capped: boolean; sync: Record<string, { at: string | n
 /** 跟进阈值（天）：收货后多久没出素材、寄出后多久没收货算「需跟进」 */
 const CONTENT_DAYS = 14;
 const SHIP_DAYS = 14;
-const PAGE = 50;
 
 type Stage = "待发货" | "已寄出" | "已收货" | "已出素材" | "未履约" | "已取消";
 const STAGE: Record<string, Stage> = {
@@ -75,6 +75,8 @@ export function SampleTrackPanel() {
   const [bd, setBd] = React.useState("");
   const [q, setQ] = React.useState("");
   const [page, setPage] = React.useState(0);
+  // 1219.704 分页规范（负责人 12-19）：一页 = 整屏放得下的行数，不用下滑
+  const { wrapRef, pageSize: PAGE } = useFitPageSize();
 
   async function load() {
     setBusy(true);
@@ -100,6 +102,7 @@ export function SampleTrackPanel() {
     .sort((a, b) => Number(!!alertOf(b)) - Number(!!alertOf(a)) || (b.status_time ?? "").localeCompare(a.status_time ?? ""));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   React.useEffect(() => { setPage(0); }, [site, stage, bd, q, days]);
+  React.useEffect(() => { setPage((p) => Math.min(p, pages - 1)); }, [pages]);
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
 
   const syncs = Object.entries(res?.sync ?? {});
@@ -159,7 +162,7 @@ export function SampleTrackPanel() {
           </Button>
         ))}
       </div>
-      <div className="overflow-auto border rounded-md">
+      <div ref={wrapRef} className="overflow-auto border rounded-md">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
             <tr>
@@ -173,7 +176,7 @@ export function SampleTrackPanel() {
               const al = alertOf(r);
               const d = daysSince(r.status_time);
               return (
-                <tr key={r.application_id} className="border-t align-top">
+                <tr key={r.application_id} data-row className="border-t align-top">
                   <td className="p-2 whitespace-nowrap">{r.site}</td>
                   <td className="p-2">
                     <div className="font-medium">@{r.creator_handle}</div>
