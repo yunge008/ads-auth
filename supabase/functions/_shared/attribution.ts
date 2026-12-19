@@ -719,7 +719,11 @@ export function resolveOwnership(
         }
         if (e.staff === owner) {
           if (e.date! > (ownerLast ?? "")) ownerLast = e.date;
-          if (until && (!protectedUntil || until > protectedUntil)) protectedUntil = until;
+          if (until && (!protectedUntil || until > protectedUntil)) {
+            protectedUntil = until;
+            // 1219：续期写进判定过程（原来只记首次接触，悬浮窗一直显示首次接触 +90 天；例 JP bibian1201 9-28 → 10-12 回素材，实际保护到 2027-01-10）
+            steps.push(`${e.date} ${e.staff} 再次互动（站点负责人）→ 保护期续到 ${until}`);
+          }
           continue;
         }
         const handedOver = !!opts.handovers?.get(site)?.some((h) => h.fromBd === owner && h.toBd === e.staff && e.date! > h.date);

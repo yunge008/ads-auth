@@ -842,9 +842,10 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         const h = normHandle(x.handle);
         if (!want.has(h) || !x.sample_date) continue;
         const a = hist.get(h) ?? { n: 0, vid: 0, open: 0, last: "", staff: new Set<string>(), items: [], act: "", actType: "", api: 0 };
-        // 最近互动：发样（B 发样日期）或回素材（有 VID 时取 N 视频登记日期，缺则 O 发布日期）
+        // 最近互动 = 归因保护期用的接触日（1219 与引擎同口径）：发样（B 发样日期）或回素材（N 登记日期）；
+        // 不再用 O 发布日期顶替没填的登记日期，接口里 BD 没登记的发样也不算（归因不认，保护期不续）
         if (x.sample_date > a.act) { a.act = x.sample_date; a.actType = `发样 · ${x.staff_name}`; }
-        const back = x.vid ? (x.register_date ?? x.post_date ?? "") : "";
+        const back = x.vid ? (x.register_date ?? "") : "";
         if (back && back >= a.act) { a.act = back; a.actType = `回素材 · ${x.staff_name}`; }
         // 1216.635：建联表一个 VID 一行 → 同一次发样（发样日 + SKU + 同事）合并成一条，VID 列表挂在下面；
         // 次数按发样算（上轮遗漏：原来按行算，一次发样回 3 条素材记成发样 3 / 出素材 3）
@@ -938,7 +939,6 @@ async function exportSamples(shop: Shop, b: Record<string, unknown>, started: nu
         e.items.push({ d: day, sku, staff: "", vid: "", post: "", st, src: "接口" });
         if (x.status !== "APPROVED" && x.status !== "AWAITING_SHIPMENT") {
           e.api++;
-          if (day > e.act) { e.act = day; e.actType = "发样 · 接口（BD 未登记）"; }
         }
       }
       if (e.items.length) hist.set(h, e);

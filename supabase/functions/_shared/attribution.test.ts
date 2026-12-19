@@ -1119,6 +1119,15 @@ Deno.test("resolveOwnership 新口径：非负责人无保护期、负责人保�
   assertEquals(old.owners.map((o) => o.ownerBd), ["林乐欣", "阿木"]);
 });
 
+Deno.test("resolveOwnership 续期写进判定过程（1219，例 JP bibian1201：9-28 发样、10-12 回素材 → 保护到 2027-01-10）", () => {
+  const e = (staff: string, date: string) => ({ staff, date, sheet: "s", rowNumber: 1, display: "bibian1201", country: "JP" });
+  const perms = new Map([["JP", [{ staff: "湘红", country: "JP", start: "2025-06-01", end: null }]]]);
+  const g = new Map([["k", [e("湘红", "2026-09-28"), e("湘红", "2026-10-12")]]]);
+  const { owners } = resolveOwnership2(g, "HANDLE", 90, { perms });
+  const steps = (owners[0].evidence as { steps: string[] }).steps;
+  assertEquals(steps, ["2026-09-28 湘红 首次接触（站点负责人，保护到 2026-12-27）", "2026-10-12 湘红 再次互动（站点负责人）→ 保护期续到 2027-01-10"]);
+});
+
 Deno.test("时间线 离职公共池：何莎莎 PH 负责到 10-15，10-19 李汝华发样即接手（保护期随离职失效）", () => {
   const perms = new Map([["PH", [
     { staff: "何莎莎", country: "PH", start: "2026-09-15", end: "2026-10-15" },
