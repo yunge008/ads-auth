@@ -1,7 +1,7 @@
 // 跑法：node --experimental-strip-types src/lib/sample-digest.test.ts
 import assert from "node:assert/strict";
 import {
-  creatorRows, DEFAULT_HEADER, digestCard, digestPost, planColumns, sheetRows, siteCounts, skuCell, SHEET_URL,
+  creatorRows, DEFAULT_HEADER, digestCard, digestPost, isNoScopeError, planColumns, sheetRows, siteCounts, skuCell, SHEET_URL,
   type ApprovedSku, type DigestItem,
 } from "./sample-digest.ts";
 
@@ -94,5 +94,16 @@ assert.equal(none.header.title.content, "申样快过期·推荐批准：今天�
 assert.equal(none.header.template, "green");
 assert.ok(!none.elements.some((e) => e.tag === "column_set"));
 assert.match(none.elements.map((e) => e.content ?? "").join("\n"), /读取失败 1 处[\s\S]*MY：HTTP 500/);
+
+// 负责人 12-19：没授权的站点不算读取失败，底部一行小字；读到但无到期的站点也列在同一行
+assert.ok(isNoScopeError("sample_applications/search 失败：http=401 code=105005 Access denied. This app has not been granted any access scope"));
+assert.ok(!isNoScopeError("HTTP 500"));
+const noted = digestCard({ ...input, noAuth: ["US"], quietSites: ["TH", "VN"] }) as { elements: { tag: string; content?: string; elements?: { content: string }[] }[] };
+const noteEl = noted.elements.find((e) => e.tag === "note");
+assert.equal(noteEl?.elements?.[0].content, "未授权申样接口：US　·　无到期：TH、VN");
+assert.ok(!noted.elements.some((e) => (e.content ?? "").includes("读取失败")));
+assert.ok(!digestCard(input).elements.some((e) => (e as { tag: string }).tag === "note"));
+const notedPost = digestPost({ ...input, noAuth: ["US"] });
+assert.deepEqual(notedPost.content[notedPost.content.length - 2], [{ tag: "text", text: "未授权申样接口：US" }]);
 
 console.log("sample-digest: all pass");

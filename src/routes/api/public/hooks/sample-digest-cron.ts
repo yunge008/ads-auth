@@ -19,7 +19,8 @@ import { isCronCaller } from "@/lib/cron-caller.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_RULES, groupByCreator, parse, type Chunk, type SampleRaw } from "@/lib/sampleRules";
-import { creatorRows, digestCard, digestPost, planColumns, sheetRows, type ApprovedSku, type DigestItem } from "@/lib/sample-digest";
+import { creatorRows, digestCard, digestPost, isNoScopeError, planColumns, sheetRows, type ApprovedSku, type DigestItem } from "@/lib/sample-digest";
+import { SITE_ORDER } from "@/lib/sites";
 import { writeDigestSheet } from "@/lib/sample-digest-sheet.server";
 
 const WITHIN_HOURS = 48;
@@ -81,6 +82,8 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const until = now + WITHIN_HOURS * 3600;
         const errors: string[] = [];
         const items: DigestItem[] = [];
+        const noAuth = new Set<string>(); // 1219（负责人 12-19）：没授权的站点不报读取失败，只在卡片底部一行小字列出
+        const readOk = new Set<string>();
 
         // 当天（新加坡日期）读完的店：待审单直接读 sample_applications（与页面同一份数据）
         const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -109,7 +112,10 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
             if (!r.ok || !c.columns) throw new Error(c.error ?? `HTTP ${r.status}`);
             columns ??= c.columns;
             raws.push(...parse(c.columns, c.rows));
-            if (c.errors?.length) errors.push(`${siteOf(s)}：${c.errors[0]}`);
+            if (c.errors?.length) {
+              if (isNoScopeError(c.errors[0])) noAuth.add(siteOf(s));
+              else errors.push(`${siteOf(s)}：${c.errors[0]}`);
+            }
             cursor = c.next_cursor;
             if (!cursor) break;
           }
@@ -122,6 +128,7 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
             for (let s = queue.shift(); s; s = queue.shift()) {
               try {
                 const rows = groupByCreator(await readShop(s), DEFAULT_RULES).filter((r) => r.advice === "推荐批准");
+                readOk.add(siteOf(s));
                 for (const r of rows) {
                   for (const a of r.apps) {
                     if (a.approvable === false || a.deadlineTs === null || a.deadlineTs <= now || a.deadlineTs > until) continue;
@@ -133,7 +140,9 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
                   }
                 }
               } catch (e) {
-                errors.push(`${siteOf(s)}：${(e as Error).message}`);
+                const m = (e as Error).message;
+                if (isNoScopeError(m)) noAuth.add(siteOf(s));
+                else errors.push(`${siteOf(s)}：${m}`);
               }
             }
           }),
@@ -161,7 +170,14 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
 
         let sheetError: string | null = null;
         let sheet: Awaited<ReturnType<typeof writeDigestSheet>> | null = null;
-        const input = () => ({ items, rows, withinHours: WITHIN_HOURS, now, errors, sheetError, pageUrl: PAGE_URL });
+        const order = (a: string, b: string) => {
+          const ia = (SITE_ORDER as readonly string[]).indexOf(a), ib = (SITE_ORDER as readonly string[]).indexOf(b);
+          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+        };
+        const dueSites = new Set(items.map((x) => x.site));
+        const noAuthList = [...noAuth].filter((x) => !dueSites.has(x)).sort(order);
+        const quietSites = [...readOk].filter((x) => !dueSites.has(x) && !noAuth.has(x)).sort(order);
+        const input = () => ({ items, rows, withinHours: WITHIN_HOURS, now, errors, sheetError, pageUrl: PAGE_URL, noAuth: noAuthList, quietSites });
         if (body.dry_run) {
           const plan = planColumns([]);
           return jsonRes({ ok: true, dry_run: true, elapsed_ms: Date.now() - started, card: digestCard(input()), header: plan.header, rows: sheetRows(rows, plan.cols, now), errors });
@@ -184,7 +200,7 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         } catch (e) {
           return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: (e as Error).message, sheet, sheet_error: sheetError }, 500);
         }
-        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, creators: rows.length, approved: approved.length, sent, sheet, sheet_error: sheetError, errors: errors.length });
+        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, creators: rows.length, approved: approved.length, sent, sheet, sheet_error: sheetError, errors: errors.length, no_auth: noAuthList, quiet_sites: quietSites });
       },
     },
   },

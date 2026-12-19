@@ -168,7 +168,20 @@ export type DigestInput = {
   errors: string[];
   sheetError: string | null; // null = 明细已写表
   pageUrl: string;
+  noAuth?: string[]; // 应用没开申样接口权限的站点（负责人 12-19：不算读取失败，一行小字带过）
+  quietSites?: string[]; // 读到了、48 小时内没有到期推荐的站点
 };
+
+/** TikTok 105005 = 应用没授权该接口 scope（如 US 应用缺联盟权限）：不当读取失败报 */
+export const isNoScopeError = (msg: string) => /105005|not been granted any access scope/i.test(msg);
+
+/** 卡片底部小字：哪些站点没授权 / 哪些站点读到了但没有到期的 */
+export function siteNote(p: Pick<DigestInput, "noAuth" | "quietSites">): string {
+  const parts: string[] = [];
+  if (p.noAuth?.length) parts.push(`未授权申样接口：${p.noAuth.join("、")}`);
+  if (p.quietSites?.length) parts.push(`无到期：${p.quietSites.join("、")}`);
+  return parts.join("　·　");
+}
 
 export function digestTitle(p: Pick<DigestInput, "items" | "rows" | "withinHours">): string {
   return p.items.length
@@ -212,6 +225,8 @@ export function digestCard(p: DigestInput): Record<string, unknown> {
       content: [`<font color='red'>⚠ 读取失败 ${p.errors.length} 处</font>`, ...p.errors.slice(0, 8).map((e) => `- ${e.slice(0, 160)}`)].join("\n"),
     });
   }
+  const note = siteNote(p);
+  if (note) elements.push({ tag: "note", elements: [{ tag: "plain_text", content: note }] });
   elements.push({ tag: "hr" }, {
     tag: "markdown",
     content: p.rows.length && p.sheetError === null ? `[去批样](${p.pageUrl})　　[飞书明细表](${SHEET_URL})` : `[去批样](${p.pageUrl})`,
@@ -232,6 +247,8 @@ export function digestPost(p: DigestInput): { title: string; content: PostNode[]
     lines.push([{ tag: "text", text: `⚠ 明细写飞书表失败：${p.sheetError.slice(0, 160)}` }], ...legacyLines(p.rows, p.now).slice(0, 80).map((t): PostNode[] => [{ tag: "text", text: t }]));
   }
   if (p.errors.length) lines.push([{ tag: "text", text: `⚠ 读取失败 ${p.errors.length} 处：${p.errors.slice(0, 3).join("；").slice(0, 300)}` }]);
+  const note = siteNote(p);
+  if (note) lines.push([{ tag: "text", text: note }]);
   const links: PostNode[] = [{ tag: "a", text: "去批样", href: p.pageUrl }];
   if (p.rows.length && p.sheetError === null) links.push({ tag: "text", text: "　　" }, { tag: "a", text: "飞书明细表", href: SHEET_URL });
   lines.push(links);
