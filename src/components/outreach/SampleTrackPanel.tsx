@@ -138,14 +138,20 @@ export function SampleTrackPanel() {
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={busy} aria-label="刷新"><RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /></Button>
         <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!rows.length} aria-label="导出"><Download className="h-4 w-4" /></Button>
         <Help text={[
-          "数据 = TikTok 申样单状态 · 每天新加坡 07:10–07:58 按「最近更新」增量刷新",
-          "待发货 → 已寄出（运单号）→ 已收货（达人签收，待出素材）→ 已出素材",
-          `需跟进 = 发货截止 ≤24 小时或已超时 · 寄出 >${SHIP_DAYS} 天未收货 · 收货 >${CONTENT_DAYS} 天未出素材`,
-          "天数从 TikTok 最后一次状态变化算（接口无签收时间）",
-          "履约 = TikTok 判定的出素材结果（评估中 / 已达标 / 不达标 / 超时）",
-          "批样人：网页批 = 登录账号；TikTok 后台批 = 「TikTok后台」（接口不给审核人）",
-          "归因 BD = 当前归属表，用户名匹配同站点",
-          "备注 = 申样审核页写的备注，这里只读",
+          "数据：TikTok 申样单，每天 07:10–07:58 自动更新",
+          "流程：待发货 → 已寄出 → 已收货 → 已出素材",
+          "已收货：达人已签收，还没发视频",
+          "已出素材：达人已发视频",
+          "未履约：收样后没按期发视频，TikTok 已判未履约",
+          "已取消：没发货就取消（超时未发、无法履约等）",
+          `需跟进：发货截止 ≤24 小时或已超时`,
+          `需跟进：寄出 >${SHIP_DAYS} 天未收货`,
+          `需跟进：收货 >${CONTENT_DAYS} 天未出素材`,
+          "天数：距 TikTok 最后一次状态变化（无签收时间）",
+          "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
+          "批样：网页批 = 账号名；后台批 = TikTok后台",
+          "归因 BD：当前归属表，按用户名、同站点",
+          "备注：申样审核页填写，这里只读",
         ]} />
         {res && (
           <span className={`text-sm ml-auto tabular-nums ${syncErr.length ? "text-red-700" : "text-muted-foreground"}`}
@@ -163,7 +169,11 @@ export function SampleTrackPanel() {
         ))}
       </div>
       <div ref={wrapRef} className="overflow-auto border rounded-md">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis">
+          {/* 1219.706 固定列宽：翻页不跳（负责人 12-19） */}
+          <colgroup>
+            {["5%", "15%", "20%", "12%", "7%", "9%", "8%", "16%", "8%"].map((w, i) => <col key={i} style={{ width: w }} />)}
+          </colgroup>
           <thead className="bg-muted/50 text-left">
             <tr>
               <th className="p-2">店铺</th><th className="p-2">达人</th><th className="p-2">SKU</th><th className="p-2">寄样进度</th>
@@ -179,10 +189,10 @@ export function SampleTrackPanel() {
                 <tr key={r.application_id} data-row className="border-t align-top">
                   <td className="p-2 whitespace-nowrap">{r.site}</td>
                   <td className="p-2">
-                    <div className="font-medium">@{r.creator_handle}</div>
-                    {r.creator_nickname && <div className="text-xs text-muted-foreground truncate max-w-[12rem]">{r.creator_nickname}</div>}
+                    <div className="font-medium truncate" title={`@${r.creator_handle ?? ""}`}>@{r.creator_handle}</div>
+                    {r.creator_nickname && <div className="text-xs text-muted-foreground truncate">{r.creator_nickname}</div>}
                   </td>
-                  <td className="p-2 max-w-[14rem]">
+                  <td className="p-2">
                     <div className="truncate" title={[r.merchant_sku, r.sku_name, r.product_title].filter(Boolean).join("\n")}>{r.merchant_sku || r.sku_name || r.sku_id}</div>
                     {r.sku_name && r.merchant_sku && <div className="text-xs text-muted-foreground truncate">{r.sku_name}</div>}
                   </td>
@@ -199,7 +209,7 @@ export function SampleTrackPanel() {
                     <div className="text-xs text-muted-foreground tabular-nums">{sgTime(r.reviewed_at)}</div>
                   </td>
                   <td className="p-2 whitespace-nowrap">{r.owner_bd || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="p-2 min-w-[8rem] max-w-[16rem] whitespace-pre-wrap break-words text-xs" title={r.note && r.note_at ? `${r.note_by || "—"} · ${sgTime(r.note_at)}` : undefined}>{r.note ?? ""}</td>
+                  <td className="p-2 text-xs" title={r.note && r.note_at ? `${r.note ?? ""}\n${r.note_by || "—"} · ${sgTime(r.note_at)}` : undefined}><div className="whitespace-pre-wrap break-words line-clamp-3">{r.note ?? ""}</div></td>
                   <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(r.created_at)}</td>
                 </tr>
               );
