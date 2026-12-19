@@ -71,7 +71,7 @@ export function SampleTrackPanel() {
   const [busy, setBusy] = React.useState(false);
   const [days, setDays] = React.useState("60");
   const [site, setSite] = React.useState("");
-  const [stage, setStage] = React.useState("需跟进");
+  const [stage, setStage] = React.useState(""); // 1219.702 默认「全部」（需跟进排最前）：需跟进为 0 时默认页像没数据
   const [bd, setBd] = React.useState("");
   const [q, setQ] = React.useState("");
   const [page, setPage] = React.useState(0);
@@ -147,7 +147,7 @@ export function SampleTrackPanel() {
         {res && (
           <span className={`text-sm ml-auto tabular-nums ${syncErr.length ? "text-red-700" : "text-muted-foreground"}`}
             title={syncs.map(([k, v]) => `${k} ${v.at ? sgTime(v.at) : "未同步"}${v.error ? ` · ${v.error}` : ""}`).join("\n")}>
-            {oldest ? `更新于 ${sgTime(oldest)}` : "未同步"}{syncErr.length ? ` · ${syncErr.length} 店失败` : ""}{res.capped ? " · 已截到 5,000 条" : ""}
+            {oldest ? `更新于 ${sgTime(oldest)}` : "未同步"}{syncErr.length ? ` · ${syncErr.length} 店失败` : ""}{res.capped ? " · 已截到 20,000 条" : ""}
           </span>
         )}
       </div>

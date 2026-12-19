@@ -1526,9 +1526,20 @@ Deno.serve(async (req) => {
       const since = new Date(Date.now() - days * 86400_000).toISOString();
       const TRACK_ST = ["AWAITING_SHIPMENT", "APPROVED", "SHIPPED", "CONTENT_PENDING", "COMPLETED", "UNFULFILL_CANCELLED", "UNFULFILLABLE_CANCELLED",
         "SELLER_NOT_SHIP_CANCELLED", "OPS_COMPLETED", "OPS_FAILED", "OPS_CANCELLED"];
-      const trackQ = (cols: string) => admin().from("sample_applications").select(cols)
-        .in("status", TRACK_ST).or(`created_at.gte.${since},reviewed_at.gte.${since},status_time.gte.${since}`)
-        .order("status_time", { ascending: false, nullsFirst: false }).limit(5000);
+      // 1219.702：PostgREST 单次最多回 1000 行（.limit(5000) 不生效，12-19 页面「全部 1000」被截断）→ 按 1000 一页翻到底，上限 20000
+      const TRACK_CAP = 20000;
+      const trackQ = async (cols: string) => {
+        const all: unknown[] = [];
+        for (let from = 0; from < TRACK_CAP; from += 1000) {
+          const { data, error } = await admin().from("sample_applications").select(cols)
+            .in("status", TRACK_ST).or(`created_at.gte.${since},reviewed_at.gte.${since},status_time.gte.${since}`)
+            .order("status_time", { ascending: false, nullsFirst: false }).order("application_id").range(from, from + 999);
+          if (error) return { data: null, error };
+          all.push(...(data ?? []));
+          if ((data ?? []).length < 1000) break;
+        }
+        return { data: all, error: null };
+      };
       const TRACK_COLS = "application_id,shop_id,status,status_time,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via";
       const [withNote, { data: shops }, { data: syncs }] = await Promise.all([
         trackQ(`${TRACK_COLS},note,note_by,note_at`), // 1218.690 申样备注（审核页写，这里只读）；备注 SQL 未执行时退回不带备注
@@ -1567,7 +1578,7 @@ Deno.serve(async (req) => {
       });
       const sync = Object.fromEntries(((syncs ?? []) as { shop_id: string; track_at: string | null; track_error: string | null }[])
         .map((x) => [siteBy.get(x.shop_id) ?? x.shop_id, { at: x.track_at, error: x.track_error }]));
-      return json({ rows: out, capped: rows.length >= 5000, sync, days });
+      return json({ rows: out, capped: rows.length >= TRACK_CAP, sync, days });
     }
     // 1218.680：申样审核「出单 7/30 天」列，读达人出单数据（co_daily × co_vid），按用户名汇总
     if (kind === "samples_creator_gmv") {
