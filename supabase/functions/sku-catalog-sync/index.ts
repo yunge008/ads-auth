@@ -29,6 +29,7 @@ type DbRow = {
   country: string; sku_id: string; shop_id: string | null; product_id: string; product_name: string | null; seller_sku: string;
   variant: string | null; product_status: string | null; first_seen: string | null; detail_at: string | null;
   sku_override: string | null; decision: string | null; api_seen_at: string | null;
+  verdict?: string | null; f_row?: number | null;
 };
 
 const sgtToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -47,7 +48,7 @@ async function loadCatalog(): Promise<DbRow[]> {
   const out: DbRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await admin().from("sku_catalog")
-      .select("country,sku_id,shop_id,product_id,product_name,seller_sku,variant,product_status,first_seen,detail_at,sku_override,decision,api_seen_at")
+      .select("country,sku_id,shop_id,product_id,product_name,seller_sku,variant,product_status,first_seen,detail_at,sku_override,decision,api_seen_at,verdict,f_row")
       .order("country").order("sku_id").range(from, from + 999);
     if (error) throw new Error(error.message);
     out.push(...((data ?? []) as DbRow[]));
@@ -278,10 +279,16 @@ async function actionCompare() {
   // 两组字段不同，分开写：同一批 upsert 里缺的列会被写成 null（1218.696）
   const patch: Record<string, unknown>[] = []; // 只改飞书侧字段
   const patchSheetOnly: Record<string, unknown>[] = []; // 接口从未见过的飞书行，整行写入
+  // 只写有变化的行（1220.709：12-19 整批 1.9 万行回写触发 546 资源超限）
+  const changed = (key: string, verdict: string, fRow: number | null, override: string | null, decision: string | null) => {
+    const c = catBy.get(key);
+    return !c || c.verdict !== verdict || (c.f_row ?? null) !== fRow || (c.sku_override ?? null) !== override || (c.decision ?? null) !== decision;
+  };
   for (const r of rows) {
     if (r.verdict.kind === "dup") continue;
     const k = keep.get(r.key);
     const base = { verdict: verdictLabel(r.verdict) };
+    if (!changed(r.key, base.verdict, r.sheet?.row ?? null, k?.override || r.sheet?.override || null, k?.decision || null)) continue;
     if (r.api) {
       patch.push({
         country: r.api.country, sku_id: r.api.sku_id, product_id: r.api.product_id, f_row: r.sheet?.row ?? null,
