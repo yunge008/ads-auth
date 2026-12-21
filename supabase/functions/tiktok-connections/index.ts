@@ -12,7 +12,6 @@ import { admin, checkAdminPasscode } from "../_shared/auth.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await checkAdminPasscode(req, "settings");
     const body = (await req.json().catch(() => ({}))) as {
       op?: string;
       id?: string;
@@ -25,6 +24,9 @@ Deno.serve(async (req) => {
       shop_name?: string;
       active?: boolean;
     };
+    // 1221.712：列表（只读，不含令牌）新建广告组 / 素材授权页也要用；增删改仍只给「设置」
+    const isList = !body.op || body.op === "list";
+    await checkAdminPasscode(req, isList ? ["settings", "gmv-max-create", "home"] : "settings");
 
     if (body.op === "delete") {
       if (!body.id) throw new Error("id 必填");

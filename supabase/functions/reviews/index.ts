@@ -12,7 +12,7 @@
 //     crawl_log（自动采集脚本记每站点结果）/ crawl_runs（数据 → 紫鸟爬取记录）
 //   管理员：reconcile（接口当前累计 vs 本系统累计，逐商品）/ step（手动同步某站点）
 //   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）/ crawl_check（3 天前抓取 vs 接口条数核对）
-import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
+import { admin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
@@ -598,7 +598,7 @@ Deno.serve(async (req) => {
       return json(await rpc("review_alert_scan", { p_commit: true }));
     }
     if (action === "step" || action === "reconcile") {
-      await requireAdmin(req);
+      await verifyPasscode(req, "reviews"); // 1221.712：原仅管理员 → 有「评论查看」权限即可手动同步 / 接口核对
       return json(action === "step" ? await step(b, started) : await reconcile(b));
     }
     const acc = await verifyPasscode(req, "reviews");

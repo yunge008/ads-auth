@@ -851,9 +851,19 @@ Deno.serve(async (req) => {
     const body = (await req.json()) as Record<string, unknown>;
     const action = str(body.action);
     if (cronAuthed && action !== "refresh") throw new Error("cron 只允许调用 refresh");
+    // 1221.712（负责人 12-21）：「归因结果」页用到的读取 + 重新计算，有「GMV 归因」或「归因管理」任一权限即可；
+    // 上传 / 删除 / 明细导出 / 汇率等其余 action 仍只给「归因管理」（管理员默认有）。
+    const RESULT_ACTIONS = new Set(["report", "reports", "unmatched_trend", "novid_creators", "targets", "refresh"]);
     const account = cronAuthed
       ? { name: "cron" }
-      : await verifyPasscode(req, "gmv-attribution-admin");
+      : await verifyPasscode(req, RESULT_ACTIONS.has(action) ? ["gmv-attribution", "gmv-attribution-admin"] : "gmv-attribution-admin");
+    // 只有「GMV 归因」权限的账号：重新计算只许当月（新加坡时间）。历史月重算会按新规则改历史数字，仍只给「归因管理」。
+    if (!cronAuthed && action === "refresh" && "isAdmin" in account && !account.isAdmin && !account.tabs.includes("gmv-attribution-admin")) {
+      const cur = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+      if (str(body.month) !== cur || Array.isArray(body.months)) {
+        throw Object.assign(new Error(`只能重新计算当月（${cur}）；历史月份需「归因管理」权限`), { status: 403 });
+      }
+    }
     const db = admin();
 
     if (action === "create") {

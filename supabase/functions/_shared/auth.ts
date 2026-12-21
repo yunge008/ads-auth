@@ -41,11 +41,12 @@ function forbidden(msg = "无权限访问该功能"): Error & { status: number }
  * - x-admin-name + x-admin-passcode matching one app_accounts row wins first
  *   (name unique; passcode may repeat; plaintext or legacy sha256).
  * - Else env ADMIN_PASSCODE works as rescue root admin.
- * - If requiredTab is supplied, non-admins must have the tab in tab_permissions.
+ * - If requiredTab is supplied, non-admins must have the tab in tab_permissions
+ *   (array = any one of them; 1221.712 起读数据的接口按页面权限放行，见 docs/WORKLOG).
  */
 export async function verifyPasscode(
   req: Request,
-  requiredTab?: string,
+  requiredTab?: string | string[],
 ): Promise<AppAccount> {
   const got = (req.headers.get("x-admin-passcode") ?? "").trim();
   const rawName = (req.headers.get("x-admin-name") ?? "").trim();
@@ -74,8 +75,9 @@ export async function verifyPasscode(
           isAdmin: !!data.is_admin,
           tabs: Array.isArray(data.tab_permissions) ? data.tab_permissions : [],
         };
-        if (requiredTab && !acc.isAdmin && !acc.tabs.includes(requiredTab)) {
-          throw forbidden(`无权限访问 ${requiredTab}`);
+        const need = requiredTab ? (Array.isArray(requiredTab) ? requiredTab : [requiredTab]) : [];
+        if (need.length && !acc.isAdmin && !need.some((t) => acc.tabs.includes(t))) {
+          throw forbidden(`无权限访问 ${need.join(" / ")}`);
         }
         return acc;
       }
@@ -115,7 +117,7 @@ export async function verifyPasscode(
 }
 
 /** Backward-compat: pass-through verify, throws on failure. */
-export async function checkAdminPasscode(req: Request, requiredTab?: string) {
+export async function checkAdminPasscode(req: Request, requiredTab?: string | string[]) {
   await verifyPasscode(req, requiredTab);
 }
 

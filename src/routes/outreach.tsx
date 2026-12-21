@@ -7,7 +7,6 @@ import { SampleAdvicePanel } from "@/components/outreach/SampleAdvicePanel";
 import { CreatorTagsPanel } from "@/components/outreach/CreatorTagsPanel";
 import { TouchesPanel } from "@/components/outreach/TouchesPanel";
 import { SampleTrackPanel } from "@/components/outreach/SampleTrackPanel";
-import { useCurrentAccount } from "@/lib/account";
 
 export const Route = createFileRoute("/outreach")({
   head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
@@ -17,7 +16,6 @@ export const Route = createFileRoute("/outreach")({
 // 达人建联（规则 docs/CREATOR_OWNERSHIP_RULES.md）：申样审核为第一个功能，后续群发/定向、收件箱、达人总表都放这里
 function OutreachPage() {
   const [shops, setShops] = React.useState<TtsShop[]>([]);
-  const account = useCurrentAccount();
   // 访问过的 TAB 保持挂载、只隐藏：切走再回来读取不中断、筛选与批样状态不丢（负责人 12-16）
   const [tab, setTab] = React.useState("samples");
   const [seen, setSeen] = React.useState<Set<string>>(() => new Set(["samples"]));
@@ -32,12 +30,12 @@ function OutreachPage() {
           <TabsTrigger value="samples">申样审核</TabsTrigger>
           <TabsTrigger value="track">寄样跟踪</TabsTrigger>
           <TabsTrigger value="touches">群发记录</TabsTrigger>
-          {account?.isAdmin && <TabsTrigger value="tags">达人标签</TabsTrigger>}
+          <TabsTrigger value="tags">达人标签</TabsTrigger>
         </TabsList>
         {seen.has("samples") && <TabsContent value="samples" forceMount className="data-[state=inactive]:hidden"><SampleAdvicePanel shops={shops} /></TabsContent>}
         {seen.has("track") && <TabsContent value="track" forceMount className="data-[state=inactive]:hidden"><SampleTrackPanel /></TabsContent>}
         {seen.has("touches") && <TabsContent value="touches" forceMount className="data-[state=inactive]:hidden"><TouchesPanel /></TabsContent>}
-        {account?.isAdmin && seen.has("tags") && <TabsContent value="tags" forceMount className="data-[state=inactive]:hidden"><CreatorTagsPanel /></TabsContent>}
+        {seen.has("tags") && <TabsContent value="tags" forceMount className="data-[state=inactive]:hidden"><CreatorTagsPanel /></TabsContent>}
       </Tabs>
     </div>
   );

@@ -8,7 +8,7 @@
 // Body: { action: "note", shop_id, ids: string[], note }（1218.690）：写申样备注（sample_applications.note），审核页一行达人的几张单一起写
 //     → { note, by, at }；不调 TikTok、不写飞书
 import { corsHeaders, getSpreadsheetToken, getTenantAccessToken, listSheets, readRange, writeValues } from "../_shared/feishu.ts";
-import { admin, requireAdmin } from "../_shared/auth.ts";
+import { admin, verifyPasscode } from "../_shared/auth.ts";
 import { ttsCall } from "../_shared/tts.ts";
 import { makeOptionalResolver } from "../_shared/sheetConfig.ts";
 import { buildWrites, colLetter, headerMap, lastDataRow, type RegisterItem, REQUIRED_COLS } from "../_shared/sampleRegister.ts";
@@ -81,7 +81,7 @@ async function register(site: string, items: RegisterItem[], by: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const acc = await requireAdmin(req);
+    const acc = await verifyPasscode(req, "outreach"); // 1221.712：原仅管理员 → 有「达人建联」权限即可批样 / 写备注
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(b.action ?? "");
     const shop = await loadShop(String(b.shop_id ?? "").trim() || bad("shop_id 必填"));

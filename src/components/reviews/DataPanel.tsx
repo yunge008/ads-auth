@@ -125,7 +125,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
             <TableHead>站点</TableHead>
             <TableHead><span className="inline-flex items-center gap-1">抓取表覆盖<Help label="抓取表覆盖说明" text={["星级逐站点逐日选来源", "昨天 · 今天 → 抓取；抓取为 0 才用接口", "前天 · 大前天 → 抓取 ≥ 接口 × 90% 用抓取，否则接口", "4 天前及更早 · 无接口站点 → 抓取", "核对：每晚比 4 天前，差 ≥5 条且 ≥20% 发飞书"]} /></span></TableHead>
             <TableHead>接口同步到</TableHead><TableHead><span className="inline-flex items-center gap-1">出单从<Help label="出单覆盖说明" text={["接口出单最早日期", "每晚快照后自动往前补到 180 天", "补完前留评率只算已有出单的日子"]} /></span></TableHead><TableHead>最近同步</TableHead><TableHead>今晚进度</TableHead><TableHead>错误</TableHead>
-            {meta?.is_admin && <TableHead />}
+            <TableHead />
           </TableRow></TableHeader>
           <TableBody>
             {shops.map(({ key, api, s }) => (
@@ -137,14 +137,14 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
                 <TableCell className="text-xs">{s?.last_run_at?.slice(0, 16).replace("T", " ") ?? "—"}</TableCell>
                 <TableCell className="text-xs">{s?.run_date ? `${s.run_date} ${!s.run_done ? `${s.run_idx}/${s.run_total}` : s.bf_done ? "完成" : `补出单 ${s.bf_idx}/${s.run_total}`}` : "—"}</TableCell>
                 <TableCell className="text-xs text-red-600 max-w-[280px] truncate" title={s?.last_error ?? ""}>{s?.last_error ?? ""}</TableCell>
-                {meta?.is_admin && <TableCell>{api && <SyncButton shop={key} onDone={onChanged} />}</TableCell>}
+                <TableCell>{api && <SyncButton shop={key} onDone={onChanged} />}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
 
-      {meta?.is_admin && <ReconcileCard sites={meta.api_sites} />}
+      {meta && <ReconcileCard sites={meta.api_sites} />}
 
       {!!meta?.uploads.length && (
         <details className="rounded-md border">

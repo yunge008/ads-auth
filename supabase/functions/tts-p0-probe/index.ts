@@ -33,7 +33,7 @@
 // 现已被拦截，需负责人逐条确认后才能加入 TTS_WRITE_ALLOW。write / add_to_tc 中这些步骤会返回拦截信息。
 //
 // 与 `_shared/tiktok.ts`（Business API）完全独立；只读写 tts_shops 一张表。
-import { admin, requireAdmin } from "../_shared/auth.ts";
+import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import {
@@ -1074,6 +1074,11 @@ Deno.serve(async (req) => {
         query: (b.query as Record<string, string>) ?? {}, body: post ? (b.body ?? {}) : undefined, write: false,
       });
       return json({ shop_id: shop.shop_id, region: shop.region, ...step("ai_get", r) });
+    }
+    // 1221.712：店铺列表（不含令牌）达人建联 / 店铺数据导出页也要用，有页面权限即可
+    if (action === "shops") {
+      await verifyPasscode(req, ["outreach", "tts-export", "settings"]);
+      return json({ shops: await listShops() });
     }
     const acc = await requireAdmin(req);
 

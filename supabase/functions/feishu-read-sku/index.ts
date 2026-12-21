@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     // 每晚 feishu-sync-cron 免口令调用（x-cron-key），否则走原口令校验
-    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "material-performance");
+    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "settings"); // 1221.712 收紧：只在设置→数据同步用
     const { sheet_name } = (await req.json().catch(() => ({}))) as {
       sheet_name?: string;
     };

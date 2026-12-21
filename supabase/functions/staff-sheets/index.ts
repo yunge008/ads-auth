@@ -27,7 +27,8 @@ type StaffRow = {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await checkAdminPasscode(req, "settings");
+    // 1221.712：「素材授权」页要读人员表（list）；改人员表（replace）仍只给管理员
+    await checkAdminPasscode(req, ["settings", "home"]);
     const body = (await req.json().catch(() => ({}))) as {
       action?: string;
       staff?: StaffRow[];

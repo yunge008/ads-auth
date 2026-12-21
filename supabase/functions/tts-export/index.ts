@@ -17,8 +17,8 @@
 //
 // 所有 TTS 调用都经 _shared/tts.ts 的只读闸门；本函数只用 GET 和 /search 类 POST。
 // 订单导出另用 Search Returns 补退货件数/退款金额/Return/Refund 标记，用 Get Warehouse List 补仓库名称。
-// 鉴权：requireAdmin（与 tts-p0-probe 一致，仅管理员）。
-import { admin, requireAdmin } from "../_shared/auth.ts";
+// 鉴权：1221.712 起按页面权限（达人建联 / 店铺数据导出），sync 等仍仅管理员。
+import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
@@ -1470,7 +1470,15 @@ Deno.serve(async (req) => {
     // 定时身份只放行：每日入库 sync、只读 lite 申样（每日快过期推荐批准飞书，1216.634）
     // 1218.679：申样缓存预拉（samples_cache_step，只读 TikTok + 写缓存表）
     const cronOk = kind === "sync" || kind === "samples_cache_step" || (kind === "samples" && b.lite === true && (b.status ?? "PENDING") === "PENDING");
-    if (!(cronOk && (await cronAuthed(req)))) await requireAdmin(req);
+    // 1221.712（负责人 12-21）：按页面权限放行——申样 / 寄样跟踪（达人建联页）要「达人建联」，导出与折扣活动要「店铺数据导出」；
+    // 全量入库 sync 与缓存预拉 samples_cache_step 仍只给管理员 / 定时任务
+    const OUTREACH_KINDS = ["samples", "samples_cache_get", "samples_creator_gmv", "samples_track_list"];
+    const EXPORT_KINDS = ["orders", "finance", "products", "affiliate", "activity_get", "activity_set"];
+    if (!(cronOk && (await cronAuthed(req)))) {
+      if (OUTREACH_KINDS.includes(kind)) await verifyPasscode(req, "outreach");
+      else if (EXPORT_KINDS.includes(kind)) await verifyPasscode(req, "tts-export");
+      else await requireAdmin(req);
+    }
     // 店铺数据导出页的折扣活动 ID（按店铺），存库而非浏览器，换域名/换电脑都带得过去
     if (kind === "activity_get" || kind === "activity_set") {
       const key = { shop_id: "_global", kind: "export_activity_ids" };

@@ -351,7 +351,7 @@ async function actionCompare() {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "material-performance");
+    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "settings"); // 1221.712 收紧：会写飞书 SKU 匹配表，原「GMV Max 日报」权限即可调
     const b = (await req.json().catch(() => ({}))) as { action?: string };
     const action = b.action ?? "status";
     if (action === "api") return json(await actionApi());

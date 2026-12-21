@@ -16,7 +16,7 @@
 // 鉴权：口令 + settings tab；cron（x-cron-key）只放行 refresh / build_message / mark_alerted。
 // TikTok 调用一律走 _shared/tiktok.ts 的 ttGet（限速 + 退避）。
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode, requireAdmin, type ConnRow } from "../_shared/auth.ts";
+import { admin, checkAdminPasscode, type ConnRow } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { ttGet } from "../_shared/tiktok.ts";
 import { fetchReport } from "../_shared/gmv-max-report.ts";
@@ -646,7 +646,7 @@ Deno.serve(async (req) => {
         return json(await actionRefresh(body));
       case "auth_check": {
         // 供 Lovable 服务端路由 /api/public/hooks/eco 校验口令（ECO 操作在那边执行）；上面已过 settings 权限校验
-        if (body.admin) await requireAdmin(req);
+        // 1221.712：ECO 两步验证原仅管理员 → 有「余额预警」或「设置」权限即可（上面已校验）
         return json({ ok: true });
       }
       case "debug_eco_ping":

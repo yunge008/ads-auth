@@ -44,7 +44,8 @@ async function enrich(token: string, ids: string[], errs: string[]): Promise<Inf
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await checkAdminPasscode(req, "settings");
+    // 1221.712：素材授权 / 新建广告组页也要读广告户列表（只读）
+    await checkAdminPasscode(req, ["settings", "home", "gmv-max-create"]);
     const { data: conns, error } = await admin()
       .from("tiktok_connections")
       .select("*");

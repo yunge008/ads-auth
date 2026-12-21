@@ -178,7 +178,7 @@ Deno.serve(async (req) => {
     }
 
     if (action === "import_360") {
-      if (!acc.isAdmin) return json({ error: "仅管理员可导入 360 数据" }, 403);
+      // 1221.712：原仅管理员 → 有「达人建联」权限即可导入（上面已校验）
       const rows = Array.isArray(b.rows) ? (b.rows as Record<string, unknown>[]) : [];
       if (!rows.length || rows.length > 5000) throw new Error("rows 每次 1–5,000 行");
       const byName = new Map((await shops()).map((s) => [String(s.shop_name ?? "").trim().toLowerCase(), siteOfShop(s)]));

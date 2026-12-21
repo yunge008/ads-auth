@@ -91,7 +91,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     // 每晚 feishu-sync-cron 免口令调用（x-cron-key，只跑 own_accounts），否则走原口令校验
-    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "material-performance");
+    if (!(await cronAuthed(req))) await checkAdminPasscode(req, ["settings", "gmv-attribution-admin"]); // 1221.712 收紧：原「GMV Max 日报」权限即可触发同步，该页不用
     const { sheets: bodySheets, action } = (await req.json().catch(() => ({}))) as {
       sheets?: { name: string; sheet_name: string }[];
       action?: string;

@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
       const { data: ok } = await admin().rpc("verify_gmv_cron_key", { _key: cronKey });
       if (ok === true) cronAuthed = true;
     }
-    if (!cronAuthed) await checkAdminPasscode(req, "material-performance");
+    if (!cronAuthed) await checkAdminPasscode(req, ["settings", "feishu-data"]); // 1221.712 收紧：只在设置 / 数据查阅页用
     // GMV Max 官方 API 同步尚未上线，明细表曾把数据库写到容量上限（2026-10-12/13）。
     // 定时任务已停，这里再挡住设置页 / 已获取数据查阅页的手动同步。恢复时把 GMV_MAX_SYNC_PAUSED 改回 false。
     if (GMV_MAX_SYNC_PAUSED) {
