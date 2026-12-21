@@ -16,7 +16,7 @@
 // 数据库用量（负责人 12-14 选 Cloudflare 中转）：插件白天只连 Cloudflare Worker `kol-relay`，
 // Worker 每天新加坡 07:40（早晨已唤醒窗口）调一次 relay_sync + 各站点 snapshot，白天不唤醒数据库（登录除外）。
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, verifyPasscode } from "../_shared/auth.ts";
+import { admin, seesAll, verifyPasscode } from "../_shared/auth.ts";
 import { normalizeHandle } from "../_shared/tts.ts";
 import { sitePool } from "../_shared/ownership.ts";
 
@@ -124,33 +124,23 @@ Deno.serve(async (req) => {
 
     if (action === "me") return json({ name: acc.name, is_admin: acc.isAdmin });
 
-    // 群发记录只读查询（第 2 步，Q5=A）：管理员看全部；BD 看自己的 + 自己负责站点（staff_site_permissions 当前有效）的全部记录。
+    // 群发记录只读查询。1221.713（负责人 12-21，**变更**，取代 12-14 Q5=A「BD 看自己 + 负责站点」）：
+    // 一般用户只看自己发的；站长 / 管理员看全部。
     if (action === "touch_list") {
       const from = String(b.from ?? "").slice(0, 10), to = String(b.to ?? "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error("from / to 须为 YYYY-MM-DD");
-      let pools: string[] | null = null;
-      if (!acc.isAdmin) {
-        const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
-        const { data: perms, error: pe } = await db.from("staff_site_permissions").select("country,start_date,end_date").eq("staff_name", acc.name);
-        if (pe) throw pe;
-        pools = [...new Set(((perms ?? []) as { country: string; start_date: string | null; end_date: string | null }[])
-          .filter((p) => (!p.start_date || p.start_date <= today) && (!p.end_date || p.end_date >= today))
-          .map((p) => (p.country.toUpperCase().startsWith("MX") ? "MX" : sitePool(p.country))))];
-      }
+      const ownOnly = !seesAll(acc);
       let q = db.from("outreach_touches")
         .select("site_pool,shop_id,username,bd,kind,source,touched_at,touch_date,content,result,reason")
         .gte("touch_date", from).lte("touch_date", to).order("touched_at", { ascending: false }).limit(2000);
       if (b.site) q = q.eq("site_pool", String(b.site).toUpperCase());
-      if (b.bd) q = q.eq("bd", String(b.bd));
+      if (ownOnly) q = q.eq("bd", acc.name);
+      else if (b.bd) q = q.eq("bd", String(b.bd));
       if (b.result) q = q.eq("result", String(b.result));
       if (b.handle) q = q.ilike("creator_key", `%${normalizeHandle(String(b.handle)).replace(/[%_]/g, "")}%`);
-      if (pools) {
-        const own = `bd.eq.${JSON.stringify(acc.name)}`;
-        q = q.or(pools.length ? `${own},site_pool.in.(${pools.join(",")})` : own);
-      }
       const { data, error: e } = await q;
       if (e) throw e;
-      return json({ rows: data ?? [], capped: (data ?? []).length >= 2000, pools });
+      return json({ rows: data ?? [], capped: (data ?? []).length >= 2000, own_only: ownOnly });
     }
 
     if (action === "snapshot") {
@@ -160,6 +150,9 @@ Deno.serve(async (req) => {
       return json(data);
     }
 
+    if ((action === "tag_add" || action === "tag_remove") && !acc.isAdmin && !relay) {
+      return json({ error: "仅管理员可改达人标签" }, 403);
+    }
     if (action === "tag_add" || action === "tag_remove") {
       const site = await resolveSite(b as { shop_id?: string; site?: string });
       const handle = normalizeHandle(String(b.handle ?? ""));
@@ -178,7 +171,8 @@ Deno.serve(async (req) => {
     }
 
     if (action === "import_360") {
-      // 1221.712：原仅管理员 → 有「达人建联」权限即可导入（上面已校验）
+      // 1221.713：导入会整片覆盖 creator_360，只给管理员（达人标签移到「达人管理」页，只管理员可见）
+      if (!acc.isAdmin) return json({ error: "仅管理员可导入 360 数据" }, 403);
       const rows = Array.isArray(b.rows) ? (b.rows as Record<string, unknown>[]) : [];
       if (!rows.length || rows.length > 5000) throw new Error("rows 每次 1–5,000 行");
       const byName = new Map((await shops()).map((s) => [String(s.shop_name ?? "").trim().toLowerCase(), siteOfShop(s)]));

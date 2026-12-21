@@ -8,6 +8,7 @@ import { RotateCw, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { HelpTip, Bullets } from "@/components/gmv-max/HelpTip";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 
 export const Route = createFileRoute("/connection-stats")({
   head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
@@ -229,6 +230,7 @@ function ConnectionStatsPage() {
 
   React.useEffect(() => { runQuery(); }, [runQuery]);
 
+  const isAdmin = useIsAdmin();
   const doSync = async () => {
     setSyncing(true);
     try {
@@ -434,7 +436,7 @@ function ConnectionStatsPage() {
           </HelpTip>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" disabled={syncing} onClick={doSync}>
+          <Button size="sm" variant="outline" disabled={syncing || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={doSync}>
             <RotateCw className={`h-4 w-4 mr-1.5 ${syncing ? "animate-spin" : ""}`} />同步飞书数据
           </Button>
           <span className="text-xs text-muted-foreground tabular-nums inline-flex items-center gap-1.5">

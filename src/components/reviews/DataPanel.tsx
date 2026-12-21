@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { parseCrawlFile, type CrawlParsed } from "@/lib/reviewCrawl";
 import { reviewsApi, type CrawlRun, type Meta, type Reconcile, type Upload as UploadRec } from "@/lib/reviewsApi";
 import { Help, Pager, useFitRows } from "./shared";
@@ -35,6 +36,7 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
     if (fileRef.current) fileRef.current.value = "";
   };
 
+  const isAdmin = useIsAdmin();
   const upload = async () => {
     try {
       for (const p of parsed) {
@@ -85,9 +87,9 @@ export function DataPanel({ meta, onChanged }: { meta: Meta | null; onChanged: (
       <Card><CardContent className="p-3 grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileRef} id="rv-files" type="file" accept=".xlsx,.xls" multiple className="hidden" onChange={(e) => pick(e.target.files)} />
-          <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={!!busy}><Upload className="h-4 w-4 mr-1" />选择抓取表</Button>
+          <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={!!busy || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}><Upload className="h-4 w-4 mr-1" />选择抓取表</Button>
           <Help label="抓取表格式" text={["文件名：站点 YYMMDD-YYMMDD.xlsx（可带 ALL）", "结束日期写抓取当天的前一天", "星级：按评论日期统计，日期段外不计", "只存有留言或回复的行（原文、中文、回复、订单号、图）", "重复上传：同站点同日期段整段替换，评论 ID 去重", "中文列：表头含「翻译」或「中文」"]} />
-          {parsed.length > 0 && <Button size="sm" onClick={upload} disabled={!!busy}>入库 {parsed.length} 个文件</Button>}
+          {parsed.length > 0 && <Button size="sm" onClick={upload} disabled={!!busy || !isAdmin}>入库 {parsed.length} 个文件</Button>}
           {busy && <span className="text-xs text-muted-foreground">{busy}</span>}
         </div>
         {parsed.length > 0 && (
@@ -272,6 +274,7 @@ function CrawlTip({ label, lines, kind, text, extra }: { label: string; lines: s
 
 /** 手动同步：自动连续调用直到该站点今晚的商品全部跑完（每次 ≤ 约 100 秒）；可停止 */
 function SyncButton({ shop, onDone }: { shop: string; onDone: () => void }) {
+  const isAdmin = useIsAdmin();
   const [busy, setBusy] = React.useState<string | null>(null);
   const stop = React.useRef(false);
   const run = async () => {
@@ -298,10 +301,11 @@ function SyncButton({ shop, onDone }: { shop: string; onDone: () => void }) {
       <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => { stop.current = true; setBusy("停止中…"); }}>停止</Button>
     </span>
   );
-  return <Button size="sm" variant="ghost" onClick={run}>同步</Button>;
+  return <Button size="sm" variant="ghost" onClick={run} disabled={!isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>同步</Button>;
 }
 
 function ReconcileCard({ sites }: { sites: string[] }) {
+  const isAdmin = useIsAdmin();
   const [site, setSite] = React.useState(sites[0] ?? "PH");
   const [pids, setPids] = React.useState("");
   const [res, setRes] = React.useState<Reconcile | null>(null);
@@ -321,7 +325,7 @@ function ReconcileCard({ sites }: { sites: string[] }) {
           {sites.map((s) => <option key={s}>{s}</option>)}
         </select>
         <Input id="rv-rc-pids" placeholder="商品 ID（可空）" value={pids} onChange={(e) => setPids(e.target.value)} className="h-8 w-56 font-mono" />
-        <Button size="sm" onClick={run} disabled={busy}>{busy ? "核对中…" : "核对"}</Button>
+        <Button size="sm" onClick={run} disabled={busy || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>{busy ? "核对中…" : "核对"}</Button>
         {res && <span className="text-xs text-muted-foreground">抓取表到 {res.crawl_until ?? "—"}</span>}
       </div>
       {res && (

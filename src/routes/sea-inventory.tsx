@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Download, Loader2, Play, RefreshCw, Send, Upload } from "lucide-react";
@@ -126,7 +127,8 @@ function PlanPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }
 
   const shopName = (id: string) => { const s = shops.find((x) => x.shop_id === id) ?? ov.shops.find((x) => x.shop_id === id); return s ? `${s.region ?? ""} ${s.shop_name ?? id}` : id; };
   const whName = (code: string) => ov.warehouses.find((w) => w.code === code)?.name ?? code;
-  const editable = plan && ["PENDING", "PARTIAL"].includes(plan.status);
+  const isAdmin = useIsAdmin(); // 1221.713：生成 / 改 / 执行计划、发飞书只给管理员
+  const editable = isAdmin && plan && ["PENDING", "PARTIAL"].includes(plan.status);
 
   // 同步任务在组件外运行（genJob），切换 TAB / 离开页面再回来进度都在；跑完自动载入新计划
   const job = useGenJob();
@@ -209,12 +211,12 @@ function PlanPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }
         </CardContent></Card>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={generate} disabled={!!busy || job.running || notConfigured}><RefreshCw className="h-4 w-4 mr-1" />同步并生成计划</Button>
+        <Button onClick={generate} disabled={!!busy || job.running || notConfigured || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}><RefreshCw className="h-4 w-4 mr-1" />同步并生成计划</Button>
         <select className="h-9 rounded-md border px-2 text-sm" value={planId ?? ""} onChange={(e) => setPlanId(e.target.value || undefined)}>
           {ov.plans.map((p) => <option key={p.id} value={p.id}>{bj(p.created_at)} · {p.source === "CRON" ? "定时" : "手动"} · {PLAN_STATUS[p.status] ?? p.status}</option>)}
           {!ov.plans.length && <option value="">暂无计划</option>}
         </select>
-        <Button variant="outline" onClick={feishu} disabled={!!busy || !plan}><Send className="h-4 w-4 mr-1" />发送到飞书</Button>
+        <Button variant="outline" onClick={feishu} disabled={!!busy || !plan || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}><Send className="h-4 w-4 mr-1" />发送到飞书</Button>
         <Button variant="outline" onClick={exportPlan} disabled={!!busy || !items.length}><Download className="h-4 w-4 mr-1" />导出调整清单</Button>
         {/* 一键改库存：初期隐藏，负责人确认后在 Supabase secrets 设 SEA_INV_EXEC_ENABLED=true 才显示 */}
         {ov.exec_enabled && (
@@ -331,6 +333,7 @@ type MissingGroup = {
 };
 /** 「找不到」清单：listing 挂了海外仓，但仓库库存里没有这个 SKU。TikTok 当前可售 > 0 的有超卖风险，排最前 */
 function MissingTable({ plan, shopName, whName }: { plan: PlanRow; shopName: (id: string) => string; whName: (c: string) => string }) {
+  const isAdmin = useIsAdmin();
   const all = ((plan.summary?.missing_sample as MissingGroup[] | undefined) ?? []);
   const [open, setOpen] = React.useState(false);
   const [onlyRisk, setOnlyRisk] = React.useState(true);
@@ -395,7 +398,7 @@ function MissingTable({ plan, shopName, whName }: { plan: PlanRow; shopName: (id
                             : g.candidates?.length ? g.candidates.map((c) => (
                               <span key={c} className="inline-flex items-center gap-1 mr-2">
                                 <span className="font-mono">{c}</span>
-                                <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => adopt(g, c)}>采用</Button>
+                                <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={!isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={() => adopt(g, c)}>采用</Button>
                               </span>
                             )) : <span className="text-muted-foreground">—</span>}
                         </td>
@@ -591,6 +594,7 @@ function BindMatrix({ ov, whs, reload }: { ov: Overview; whs: SeaWarehouse[]; re
 }
 
 function BindCell({ w, shop, reload }: { w: SeaWarehouse; shop: SeaShop; reload: () => Promise<void> }) {
+  const isAdmin = useIsAdmin();
   const links = w.links.filter((l) => l.shop_id === shop.shop_id);
   const sameRegion = !w.region || !shop.region || w.region.toUpperCase() === shop.region.toUpperCase();
   const [open, setOpen] = React.useState(false);
@@ -621,7 +625,7 @@ function BindCell({ w, shop, reload }: { w: SeaWarehouse; shop: SeaShop; reload:
               ✓ 已配对{links.length > 1 ? ` ×${links.length}` : ""} <span className="font-mono opacity-60">…{links[0].tts_warehouse_id.slice(-6)}</span>
             </button>
           ) : (
-            <button className="rounded-md border border-dashed border-red-300 text-red-600 hover:bg-red-50 px-2 py-1 text-xs">+ 绑定</button>
+            <button className="rounded-md border border-dashed border-red-300 text-red-600 hover:bg-red-50 px-2 py-1 text-xs disabled:opacity-50" disabled={!isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>+ 绑定</button>
           )}
         </PopoverTrigger>
         <PopoverContent className="w-80 text-sm space-y-2">
@@ -629,7 +633,7 @@ function BindCell({ w, shop, reload }: { w: SeaWarehouse; shop: SeaShop; reload:
           {links.map((l) => (
             <div key={l.tts_warehouse_id} className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs">{l.tts_warehouse_id}</span>
-              <Button size="sm" variant="ghost" className="text-red-600" disabled={busy}
+              <Button size="sm" variant="ghost" className="text-red-600" disabled={busy || !isAdmin}
                 onClick={() => save(w.links.filter((x) => !(x.shop_id === shop.shop_id && x.tts_warehouse_id === l.tts_warehouse_id)))}>解绑</Button>
             </div>
           ))}
@@ -652,6 +656,7 @@ type UploadPreview = { file: string; rows: UpGroup["rows"]; notes: string[]; asO
 
 /** 仓库小卡片：库存状态 + API 同步 / 上传覆盖 / 查看；状态与仓库系统设置收在「⋯」里 */
 function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; reload: () => Promise<void> }) {
+  const isAdmin = useIsAdmin();
   const [busy, setBusy] = React.useState(false);
   const [preview, setPreview] = React.useState<UploadPreview | null>(null);
   const [stock, setStock] = React.useState<StockRow[] | null>(null);
@@ -713,7 +718,7 @@ function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; rel
             <PopoverContent className="w-80 text-sm space-y-2">
               <div className="flex items-center gap-2">
                 <span className="w-20 text-muted-foreground">状态</span>
-                <select className="h-8 flex-1 rounded-md border px-2" value={w.status} disabled={busy} onChange={(e) => save({ status: e.target.value as SeaWarehouse["status"] })}>
+                <select className="h-8 flex-1 rounded-md border px-2" value={w.status} disabled={busy || !isAdmin} onChange={(e) => save({ status: e.target.value as SeaWarehouse["status"] })}>
                   {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
               </div>
@@ -721,7 +726,7 @@ function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; rel
                 <div className="flex items-center gap-2">
                   <span className="w-20 text-muted-foreground">系统仓库</span>
                   {provWhs ? (
-                    <select className="h-8 flex-1 min-w-0 rounded-md border px-2 text-xs" value={w.provider_ref ?? ""} disabled={busy} onChange={(e) => save({ provider_ref: e.target.value })}>
+                    <select className="h-8 flex-1 min-w-0 rounded-md border px-2 text-xs" value={w.provider_ref ?? ""} disabled={busy || !isAdmin} onChange={(e) => save({ provider_ref: e.target.value })}>
                       <option value="">选择…</option>
                       {provWhs.map((x) => <option key={x.ref} value={x.ref}>{x.name}{x.code ? `（${x.code}）` : ""}</option>)}
                     </select>
@@ -752,13 +757,13 @@ function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; rel
         {!w.links.length && w.status !== "disabled" && <div className="text-xs text-red-600">未配对店铺，计划不含此仓</div>}
         {w.stock_error && <div className="text-xs text-red-600 line-clamp-2" title={w.stock_error}>⚠ {w.stock_error}</div>}
         <div className="flex items-center gap-1">
-          {hasApi && <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy} onClick={sync}><RefreshCw className="h-3.5 w-3.5 mr-1" />同步</Button>}
+          {hasApi && <Button size="sm" variant="outline" className="h-7 px-2" disabled={busy || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={sync}><RefreshCw className="h-3.5 w-3.5 mr-1" />同步</Button>}
           <label className="inline-flex">
-            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" disabled={busy} onChange={(e) => {
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" disabled={busy || !isAdmin} onChange={(e) => {
               const f = e.target.files?.[0]; e.target.value = "";
               if (f) void onFile(f);
             }} />
-            <span className="inline-flex items-center h-7 px-2 rounded-md border text-xs cursor-pointer hover:bg-muted"><Upload className="h-3.5 w-3.5 mr-1" />上传覆盖</span>
+            <span className={`inline-flex items-center h-7 px-2 rounded-md border text-xs ${isAdmin ? "cursor-pointer hover:bg-muted" : "opacity-50 cursor-not-allowed"}`} title={isAdmin ? undefined : ADMIN_ONLY_TIP}><Upload className="h-3.5 w-3.5 mr-1" />上传覆盖</span>
           </label>
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={async () => {
             if (stock) { setStock(null); return; }
@@ -779,7 +784,7 @@ function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; rel
               </>
             )}
             <div className="flex gap-1">
-              <Button size="sm" className="h-7" disabled={busy || !preview.rows.length || preview.mismatch.length > 0} onClick={doImport}>确认覆盖</Button>
+              <Button size="sm" className="h-7" disabled={busy || !isAdmin || !preview.rows.length || preview.mismatch.length > 0} onClick={doImport}>确认覆盖</Button>
               <Button size="sm" variant="ghost" className="h-7" onClick={() => setPreview(null)}>取消</Button>
             </div>
           </div>
@@ -798,6 +803,7 @@ function StockTile({ w, maxAge, reload }: { w: SeaWarehouse; maxAge: number; rel
 
 // ═══ SKU 映射表 ═════════════════════════════════════════════════════════════
 function MapPanel({ ov }: { ov: Overview }) {
+  const isAdmin = useIsAdmin();
   const [rows, setRows] = React.useState<MapRow[] | null>(null);
   const [q, setQ] = React.useState("");
   const [onlyMulti, setOnlyMulti] = React.useState(true);
@@ -827,7 +833,7 @@ function MapPanel({ ov }: { ov: Overview }) {
         每晚 21:10 自动刷新并比对变化（上次 {bj(ov.settings.map_refreshed_at)}）。
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={refresh} disabled={busy}><RefreshCw className="h-4 w-4 mr-1" />立即刷新映射表</Button>
+        <Button size="sm" onClick={refresh} disabled={busy || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}><RefreshCw className="h-4 w-4 mr-1" />立即刷新映射表</Button>
         <Input className="h-8 w-56" placeholder="搜 SKU" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="flex items-center gap-1 text-sm"><Checkbox checked={onlyMulti} onCheckedChange={(v) => setOnlyMulti(v === true)} />只看多 listing 的 SKU</label>
         <span className="text-sm text-muted-foreground">{groups.length} 个仓库 SKU</span>
@@ -843,7 +849,7 @@ function MapPanel({ ov }: { ov: Overview }) {
                   <span className="font-mono">{r.seller_sku}</span>
                   {r.prev_seller_sku && <Badge variant="outline" className="text-amber-700">原 {r.prev_seller_sku}，{bj(r.changed_at)} 变更</Badge>}
                   <span className="text-muted-foreground">{r.slots.map((s) => `仓 ${s.tts_warehouse_id.slice(-6)}: ${s.qty} 件 / 卖 ${s.sold}`).join("；")}</span>
-                  <Input className="h-6 w-40 text-xs" placeholder="人工指定仓库 SKU" defaultValue={r.wh_sku_override ?? ""}
+                  <Input className="h-6 w-40 text-xs" placeholder="人工指定仓库 SKU" disabled={!isAdmin} defaultValue={r.wh_sku_override ?? ""}
                     onBlur={async (e) => {
                       const v = e.target.value.trim();
                       if (v === (r.wh_sku_override ?? "")) return;
@@ -876,6 +882,7 @@ const FIELDS: Array<[keyof Overview["settings"], string, string]> = [
   ["stock_max_age_hours", "海外仓库存最长有效（小时）", "超过则该仓本次不调整"],
 ];
 function SettingsPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }) {
+  const isAdmin = useIsAdmin();
   const [v, setV] = React.useState<Record<string, string>>(() => Object.fromEntries(FIELDS.map(([k]) => [k, String(ov.settings[k] ?? "")])));
   const [busy, setBusy] = React.useState(false);
   const save = async () => {
@@ -892,7 +899,7 @@ function SettingsPanel({ ov, reload }: { ov: Overview; reload: () => Promise<voi
           <span className="text-muted-foreground text-xs">{hint}</span>
         </div>
       ))}
-      <Button onClick={save} disabled={busy}>保存</Button>
+      <Button onClick={save} disabled={busy || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>保存</Button>
     </CardContent></Card>
   );
 }

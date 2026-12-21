@@ -4,7 +4,7 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, Wallet, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
 
 export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
 
@@ -26,12 +26,16 @@ export type TabDef = {
   icon: LucideIcon;
   group?: NavGroupKey;
   position?: "main" | "bottom";
+  /** 只给管理员（1221.713）：导航只对管理员显示、账号权限里不能勾；后端 ADMIN_ONLY_TABS 同步 */
+  adminOnly?: boolean;
 };
 
 export const TABS: TabDef[] = [
   { key: "outreach", label: "达人建联", to: "/outreach", icon: Handshake, group: "creator" },
   { key: "connection-stats", label: "发样与素材", to: "/connection-stats", icon: Users, group: "creator" },
   { key: "creator-orders", label: "达人出单日报", navLabel: "达人出单", to: "/creator-orders", icon: Flame, group: "creator" },
+  // 1221.713（负责人 12-21）：达人侧只给管理员的维护操作（达人标签 / 导入 360 等）
+  { key: "creator-admin", label: "达人管理", to: "/creator-admin", icon: Tags, group: "creator", adminOnly: true },
   { key: "home", label: "素材授权", to: "/", icon: Zap, group: "gmv-max" },
   // 2026-12-01：素材成效 + 数据查阅·GMV Max 合并为「GMV Max 日报」（读 co_daily），沿用 material-performance 权限键
   { key: "material-performance", label: "GMV Max 日报", to: "/material-performance", icon: TrendingUp, group: "gmv-max" },
@@ -39,19 +43,26 @@ export const TABS: TabDef[] = [
   { key: "gmv-max-monitor", label: "GMV MAX监控规则", navLabel: "监控规则", to: "/gmv-max-monitor", icon: BellRing, group: "gmv-max" },
   { key: "balance-alert", label: "账户余额预警", navLabel: "余额预警", to: "/balance-alert", icon: Wallet, group: "gmv-max" },
   { key: "gmv-attribution", label: "GMV 归因", navLabel: "归因结果", to: "/gmv-attribution", icon: Target, group: "attribution" },
-  { key: "gmv-attribution-admin", label: "GMV 归因·管理", navLabel: "归因管理", to: "/gmv-attribution-admin", icon: Target, group: "attribution" },
+  { key: "gmv-attribution-admin", label: "GMV 归因·管理", navLabel: "归因管理", to: "/gmv-attribution-admin", icon: Target, group: "attribution", adminOnly: true },
   { key: "tts-export", label: "店铺数据导出", navLabel: "数据导出", to: "/tts-export", icon: FileDown, group: "shop" },
   { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText, group: "shop" },
   { key: "sea-inventory", label: "SEA库存监控", navLabel: "SEA 库存", to: "/sea-inventory", icon: Boxes, group: "shop" },
   // 「数据查阅」（feishu-data）不再进导航：两张飞书表预览移到 设置 → 飞书数据；路由保留，旧权限键保留
-  { key: "settings", label: "设置", to: "/settings", icon: Settings, position: "bottom" },
-  { key: "api-test", label: "API测试", to: "/api-test", icon: TerminalSquare, position: "bottom" },
+  { key: "settings", label: "设置", to: "/settings", icon: Settings, position: "bottom", adminOnly: true },
+  { key: "api-test", label: "API测试", to: "/api-test", icon: TerminalSquare, position: "bottom", adminOnly: true },
 ];
 
 // 只作权限、不进导航的键（服务账号用）。key 同样存进 app_accounts.tab_permissions。
 export const PERMISSION_ONLY: { key: string; label: string }[] = [
+  // 1221.713：站长 = 页面权限同一般用户，但看所有同事数据（后端 _shared/auth.ts LEAD_KEY）
+  { key: "site-lead", label: "站长（看所有同事数据）" },
   { key: "kol-relay", label: "插件中转（kol-relay）" },
 ];
+
+export const LEAD_KEY = "site-lead";
+
+/** 给非管理员勾选的页面（去掉只给管理员的）。 */
+export const ASSIGNABLE_TABS = TABS.filter((t) => !t.adminOnly);
 
 export function tabByPath(path: string): TabDef | undefined {
   // longest-prefix match (so /settings/foo matches /settings)

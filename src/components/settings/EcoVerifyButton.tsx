@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { callEcoRoute } from "@/lib/api";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 
 type Status = {
   configured: boolean;
@@ -38,6 +39,7 @@ export function EcoVerifyButton({
   /** 变化时重新读同步状态（父组件刷新完成后递增） */
   reloadKey?: number;
 }) {
+  const isAdmin = useIsAdmin(); // ECO 两步验证只给管理员（1221.713）
   const [status, setStatus] = React.useState<Status | null>(null);
   const [open, setOpen] = React.useState(false);
   const [method, setMethod] = React.useState(1);
@@ -122,7 +124,8 @@ export function EcoVerifyButton({
       <Button
         size="sm"
         variant="outline"
-        disabled={!status?.configured}
+        disabled={!status?.configured || !isAdmin}
+        title={isAdmin ? undefined : ADMIN_ONLY_TIP}
         onClick={() => {
           setOpen(true);
           setRecipient("");

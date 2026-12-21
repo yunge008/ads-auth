@@ -14,6 +14,7 @@ import { Route as ApiTestRouteImport } from './routes/api-test'
 import { Route as BalanceAlertRouteImport } from './routes/balance-alert'
 import { Route as CommentsRouteImport } from './routes/comments'
 import { Route as ConnectionStatsRouteImport } from './routes/connection-stats'
+import { Route as CreatorAdminRouteImport } from './routes/creator-admin'
 import { Route as CreatorOrdersRouteImport } from './routes/creator-orders'
 import { Route as FeishuDataRouteImport } from './routes/feishu-data'
 import { Route as GmvAttributionRouteImport } from './routes/gmv-attribution'
@@ -77,6 +78,11 @@ const CommentsRoute = CommentsRouteImport.update({
 const ConnectionStatsRoute = ConnectionStatsRouteImport.update({
   id: '/connection-stats',
   path: '/connection-stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CreatorAdminRoute = CreatorAdminRouteImport.update({
+  id: '/creator-admin',
+  path: '/creator-admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CreatorOrdersRoute = CreatorOrdersRouteImport.update({
@@ -302,6 +308,7 @@ export interface FileRoutesByFullPath {
   '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
+  '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
   '/gmv-attribution': typeof GmvAttributionRoute
@@ -348,6 +355,7 @@ export interface FileRoutesByTo {
   '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
+  '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
   '/gmv-attribution': typeof GmvAttributionRoute
@@ -395,6 +403,7 @@ export interface FileRoutesById {
   '/balance-alert': typeof BalanceAlertRoute
   '/comments': typeof CommentsRoute
   '/connection-stats': typeof ConnectionStatsRoute
+  '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
   '/gmv-attribution': typeof GmvAttributionRoute
@@ -443,6 +452,7 @@ export interface FileRouteTypes {
     | '/balance-alert'
     | '/comments'
     | '/connection-stats'
+    | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
     | '/gmv-attribution'
@@ -489,6 +499,7 @@ export interface FileRouteTypes {
     | '/balance-alert'
     | '/comments'
     | '/connection-stats'
+    | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
     | '/gmv-attribution'
@@ -535,6 +546,7 @@ export interface FileRouteTypes {
     | '/balance-alert'
     | '/comments'
     | '/connection-stats'
+    | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
     | '/gmv-attribution'
@@ -582,6 +594,7 @@ export interface RootRouteChildren {
   BalanceAlertRoute: typeof BalanceAlertRoute
   CommentsRoute: typeof CommentsRoute
   ConnectionStatsRoute: typeof ConnectionStatsRoute
+  CreatorAdminRoute: typeof CreatorAdminRoute
   CreatorOrdersRoute: typeof CreatorOrdersRoute
   FeishuDataRoute: typeof FeishuDataRoute
   GmvAttributionRoute: typeof GmvAttributionRoute
@@ -658,6 +671,13 @@ declare module '@tanstack/react-router' {
       path: '/connection-stats'
       fullPath: '/connection-stats'
       preLoaderRoute: typeof ConnectionStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/creator-admin': {
+      id: '/creator-admin'
+      path: '/creator-admin'
+      fullPath: '/creator-admin'
+      preLoaderRoute: typeof CreatorAdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/creator-orders': {
@@ -942,6 +962,7 @@ const rootRouteChildren: RootRouteChildren = {
   BalanceAlertRoute: BalanceAlertRoute,
   CommentsRoute: CommentsRoute,
   ConnectionStatsRoute: ConnectionStatsRoute,
+  CreatorAdminRoute: CreatorAdminRoute,
   CreatorOrdersRoute: CreatorOrdersRoute,
   FeishuDataRoute: FeishuDataRoute,
   GmvAttributionRoute: GmvAttributionRoute,

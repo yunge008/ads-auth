@@ -13,7 +13,7 @@ import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, siteShades, type Slice
 import { type AttributionReport, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, novidCreators, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
 import { invokeFn } from "@/lib/api";
-import { hasTab, useCurrentAccount } from "@/lib/account";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 
@@ -258,9 +258,8 @@ function GmvAttributionPage() {
     }
   }, [reps, loading, months, userPicked]);
 
-  // 只有「GMV 归因」权限：只能重算当月（新加坡时间）；历史月要「归因管理」权限（后端同样校验）
-  const account = useCurrentAccount();
-  const canRefresh = hasTab(account, "gmv-attribution-admin") || anchor === new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+  // 重算只给管理员（1221.713，后端同样校验）
+  const canRefresh = useIsAdmin();
   const refresh = async () => {
     attributionView.patch("user", { refreshing: true, refreshStartedAt: Date.now(), refreshSecs: 0, refreshProgress: null });
     try {
@@ -402,7 +401,7 @@ function GmvAttributionPage() {
             {run?.finished_at ? `快照 ${new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "无快照"}
             <Help label="快照说明" text={["来源：每晚 23:30 归因快照（最近 3 个月）", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
           </span>
-          <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading || refreshing || !canRefresh} title={canRefresh ? undefined : "历史月份重算需「归因管理」权限"}>
+          <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading || refreshing || !canRefresh} title={canRefresh ? undefined : ADMIN_ONLY_TIP}>
             <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />{refreshing ? `计算中 ${view.refreshProgress?.total ? `${Math.round(((view.refreshProgress.total - view.refreshProgress.remaining) / view.refreshProgress.total) * 100)}%` : ""}` : "重算"}
           </Button>
         </div>

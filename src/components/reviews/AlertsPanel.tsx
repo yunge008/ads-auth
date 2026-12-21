@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { reviewsApi, type AlertItem, type Meta } from "@/lib/reviewsApi";
 import { f2, Help, ListingLabel, Pager, useFitRows } from "./shared";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 
 /** 差评提示：门槛设置 + 当前低于门槛的链接（每晚同步后，新跌破的合并发一条飞书） */
 export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta: Meta | null; onSaved: () => void; onPick: (pid: string) => void }) {
@@ -27,6 +28,7 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
   }, []);
   React.useEffect(load, [load, ver]);
 
+  const isAdmin = useIsAdmin();
   const save = async () => {
     setSaving(true);
     try {
@@ -49,7 +51,7 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
           <span className="flex items-center gap-1">提示分数<Help label="提示分数说明" text={["累计平均分低于此分 → 每晚同步后发飞书", "内容：站点、SKU、商品 ID、当前分、近 30 天评论 / 差评", "回到此分以上后再跌破，会再提示一次"]} /></span>
           <Input id="rv-thr" type="number" min={1} max={5} step={0.1} value={thr} onChange={(e) => setThr(e.target.value)} className="w-24 tabular-nums" />
         </label>
-        <Button size="sm" onClick={save} disabled={saving || !dirty}>{saving ? "保存中…" : "保存"}</Button>
+        <Button size="sm" onClick={save} disabled={saving || !dirty || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>{saving ? "保存中…" : "保存"}</Button>
         {meta?.settings?.updated_by && <span className="text-xs text-muted-foreground ml-auto">{meta.settings.updated_by} · {meta.settings.updated_at?.slice(0, 16).replace("T", " ")}</span>}
       </CardContent></Card>
 

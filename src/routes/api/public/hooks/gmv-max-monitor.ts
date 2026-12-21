@@ -19,6 +19,11 @@ export const Route = createFileRoute("/api/public/hooks/gmv-max-monitor")({
         const authErr = await checkCoPasscode(db, request, GMM_TAB, "GMV MAX监控规则");
         if (authErr) return jsonRes({ error: authErr }, 401);
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        // 1221.713：手动刷新 / 回补 / 改设置（写库、调 TikTok）只给管理员；查看（compute）按页面权限
+        if (body.action !== "compute") {
+          const adminErr = await checkCoPasscode(db, request, "", "管理员");
+          if (adminErr) return jsonRes({ error: adminErr }, 403);
+        }
         try {
           switch (body.action) {
             case "compute":

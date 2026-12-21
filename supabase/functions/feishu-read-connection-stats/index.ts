@@ -16,7 +16,7 @@ import {
   listSheets,
   readRange,
 } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { admin, requireAdmin } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { cellText, parseDate } from "../_shared/cells.ts";
 import { isSheetEnabled, loadSheetConfig, makeOptionalResolver, staffSheetName } from "../_shared/sheetConfig.ts";
@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
   try {
     // cron 免口令：pg_cron 经服务端路由 /api/public/hooks/feishu-sync-cron 带上 x-cron-key（vault secret）。
     // 本函数只读飞书 + 重建自己库里的 connection_material_registry，不回写飞书。
-    if (!(await cronAuthed(req))) await checkAdminPasscode(req, "connection-stats");
+    if (!(await cronAuthed(req))) await requireAdmin(req); // 1221.713：整表重写飞书同步只给管理员（原「发样与素材」权限即可）
     const db = admin();
 
     const { data: staffRows, error: staffErr } = await db

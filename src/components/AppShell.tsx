@@ -17,7 +17,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const visibleTabs = useMemo(
     () =>
       account
-        ? TABS.filter((t) => account.isAdmin || account.tabs.includes(t.key))
+        ? TABS.filter((t) => hasTab(account, t.key))
         : [],
     [account],
   );

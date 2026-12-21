@@ -1,0 +1,37 @@
+// 三级权限对照（负责人 2026-12-21，1221.713）：一般用户 / 站长 / 管理员。
+// 设置 → 权限对照 TAB 按本表渲染；后端判定在 supabase/functions/_shared/auth.ts（ADMIN_ONLY_TABS / LEAD_KEY / seesAll）
+// 与各函数里的 requireAdmin。改权限时两边一起改，本表就是对照文档。
+// 取值：✓ 可用 · 自己 = 只看自己的数据 · 全部 = 看所有同事 · 灰 = 按钮可见但变灰 · — = 页面不显示
+// 一般用户、站长都要先在账号里勾该页面权限；管理员不用勾。
+
+export type Cell = "✓" | "自己" | "全部" | "灰" | "—";
+export type MatrixRow = { page: string; feature: string; user: Cell; lead: Cell; admin: Cell; note?: string };
+
+export const PERMISSION_MATRIX: MatrixRow[] = [
+  { page: "达人 · 达人建联", feature: "申样审核：查看、批样、写备注", user: "✓", lead: "✓", admin: "✓" },
+  { page: "达人 · 达人建联", feature: "寄样跟踪", user: "✓", lead: "✓", admin: "✓" },
+  { page: "达人 · 达人建联", feature: "群发记录", user: "自己", lead: "全部", admin: "全部", note: "按发送 BD = 账号名" },
+  { page: "达人 · 发样与素材", feature: "发样 / 回收统计", user: "自己", lead: "全部", admin: "全部", note: "按登记同事 = 账号名" },
+  { page: "达人 · 发样与素材", feature: "从飞书同步", user: "灰", lead: "灰", admin: "✓", note: "整表重写" },
+  { page: "达人 · 达人出单", feature: "查看日报、封面 / 视频", user: "全部", lead: "全部", admin: "全部", note: "达人维度，非同事业绩" },
+  { page: "达人 · 达人出单", feature: "各广告户同步、同步自有账号、改爆单门槛", user: "灰", lead: "灰", admin: "✓" },
+  { page: "达人 · 达人管理", feature: "达人标签、导入 360", user: "—", lead: "—", admin: "✓" },
+  { page: "投放 · 素材授权", feature: "读素材、执行授权、回写飞书", user: "✓", lead: "✓", admin: "✓", note: "可选任意 BD" },
+  { page: "投放 · GMV Max 日报", feature: "查看、导出", user: "✓", lead: "✓", admin: "✓" },
+  { page: "投放 · 新建广告组", feature: "建组、从账户复制、Excel 导入", user: "✓", lead: "✓", admin: "✓", note: "会真实建广告组" },
+  { page: "投放 · 监控规则", feature: "查看建议、试算", user: "✓", lead: "✓", admin: "✓" },
+  { page: "投放 · 监控规则", feature: "立即刷新、回补、保存设置", user: "灰", lead: "灰", admin: "✓" },
+  { page: "投放 · 余额预警", feature: "查看、立即刷新余额、充值 / 调拨试算", user: "✓", lead: "✓", admin: "✓" },
+  { page: "投放 · 余额预警", feature: "改阈值、开关账户、发送到飞书、ECO 验证", user: "灰", lead: "灰", admin: "✓" },
+  { page: "业绩 · 归因结果", feature: "合计、站点、类别、未归因达人走势", user: "全部", lead: "全部", admin: "全部" },
+  { page: "业绩 · 归因结果", feature: "同事业绩表、目标、无素材达人", user: "自己", lead: "全部", admin: "全部", note: "一般用户「VID 直接 / 达人 / 未登记 VID」占比只算自己" },
+  { page: "业绩 · 归因结果", feature: "重算", user: "灰", lead: "灰", admin: "✓" },
+  { page: "业绩 · 归因管理", feature: "上传、同步、白名单、审查、回写", user: "—", lead: "—", admin: "✓" },
+  { page: "店铺 · 数据导出", feature: "订单 / 结算 / 联盟订单 / 商品导出", user: "✓", lead: "✓", admin: "✓" },
+  { page: "店铺 · 评论查看", feature: "趋势、链接、评论内容、差评提示", user: "✓", lead: "✓", admin: "✓" },
+  { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓" },
+  { page: "店铺 · SEA 库存", feature: "查看计划 / 仓库 / 映射、导出清单", user: "✓", lead: "✓", admin: "✓" },
+  { page: "店铺 · SEA 库存", feature: "生成 / 改 / 执行计划、发飞书、绑仓、同步 / 上传库存、刷新映射、改参数", user: "灰", lead: "灰", admin: "✓" },
+  { page: "设置", feature: "全部子 TAB（含账号、权限对照）", user: "—", lead: "—", admin: "✓" },
+  { page: "API 测试", feature: "直接调用后台函数", user: "—", lead: "—", admin: "✓" },
+];

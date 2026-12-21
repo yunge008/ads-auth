@@ -54,6 +54,11 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
         const tAuth = Date.now();
         if (authErr) return jsonRes({ error: authErr }, 401);
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        // 1221.713（负责人 12-21）：手动同步 / 补名 / 改门槛 / 同步发布账号表（写库、重运算）只给管理员
+        if (["refresh_step", "names_step", "settings", "own_sync"].includes(String(body.action))) {
+          const adminErr = await checkCoPasscode(db, request, "", "管理员");
+          if (adminErr) return jsonRes({ error: adminErr }, 403);
+        }
         try {
           switch (body.action) {
             case "query": {

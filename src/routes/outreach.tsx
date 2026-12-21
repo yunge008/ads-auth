@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ttsApi, type TtsShop } from "@/lib/ttsApi";
 import { SampleAdvicePanel } from "@/components/outreach/SampleAdvicePanel";
-import { CreatorTagsPanel } from "@/components/outreach/CreatorTagsPanel";
 import { TouchesPanel } from "@/components/outreach/TouchesPanel";
 import { SampleTrackPanel } from "@/components/outreach/SampleTrackPanel";
 
@@ -30,12 +29,10 @@ function OutreachPage() {
           <TabsTrigger value="samples">申样审核</TabsTrigger>
           <TabsTrigger value="track">寄样跟踪</TabsTrigger>
           <TabsTrigger value="touches">群发记录</TabsTrigger>
-          <TabsTrigger value="tags">达人标签</TabsTrigger>
         </TabsList>
         {seen.has("samples") && <TabsContent value="samples" forceMount className="data-[state=inactive]:hidden"><SampleAdvicePanel shops={shops} /></TabsContent>}
         {seen.has("track") && <TabsContent value="track" forceMount className="data-[state=inactive]:hidden"><SampleTrackPanel /></TabsContent>}
         {seen.has("touches") && <TabsContent value="touches" forceMount className="data-[state=inactive]:hidden"><TouchesPanel /></TabsContent>}
-        {seen.has("tags") && <TabsContent value="tags" forceMount className="data-[state=inactive]:hidden"><CreatorTagsPanel /></TabsContent>}
       </Tabs>
     </div>
   );

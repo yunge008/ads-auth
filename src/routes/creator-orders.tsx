@@ -1,6 +1,7 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { bySiteOrder } from "@/lib/sites";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ChevronRight, ExternalLink, Play, RefreshCw } from "lucide-react";
@@ -575,6 +576,7 @@ const DeliveryTag = ({ s }: { s?: string }) => {
 const MEDIA_TTL = 5 * 3600_000;
 
 function CreatorOrdersPage() {
+  const isAdmin = useIsAdmin(); // 1221.713：同步 / 改门槛只给管理员
   const [tab, setTab] = React.useState<"data" | "set" | "help">("data");
   const [dim, setDim] = React.useState<"creator" | "vid" | "sku">("creator");
   const COLS = [...LEAD[dim], ...MET_COLS];
@@ -1700,7 +1702,8 @@ function CreatorOrdersPage() {
             <div>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !isAdmin}
+                title={isAdmin ? undefined : ADMIN_ONLY_TIP}
                 className="h-8 rounded-md bg-primary px-4 text-primary-foreground disabled:opacity-60"
                 onClick={() => {
                   setBusy(true);
@@ -1726,7 +1729,8 @@ function CreatorOrdersPage() {
               </span>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !isAdmin}
+                title={isAdmin ? undefined : ADMIN_ONLY_TIP}
                 className="ml-auto h-8 rounded-md border px-3 hover:bg-muted disabled:opacity-60"
                 onClick={() => {
                   setBusy(true);
@@ -1747,7 +1751,8 @@ function CreatorOrdersPage() {
               <h3 className="font-medium">各广告户同步</h3>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !isAdmin}
+                title={isAdmin ? undefined : ADMIN_ONLY_TIP}
                 className="ml-auto h-8 rounded-md border px-3 hover:bg-muted disabled:opacity-60"
                 onClick={async () => {
                   setBusy(true);

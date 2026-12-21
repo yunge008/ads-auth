@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
@@ -134,6 +135,7 @@ function detail(a: Alert) {
 const safe = (v: unknown) => (typeof v === "string" && /^[=+\-@]/.test(v) ? `'${v}` : v);
 
 function MonitorPage() {
+  const isAdmin = useIsAdmin(); // 1221.713：刷新 / 回补 / 保存只给管理员
   const [tab, setTab] = React.useState<"alerts" | "regroup" | "set" | "help">("alerts");
   const [country, setCountry] = React.useState("MX-AR");
   const [data, setData] = React.useState<Resp | null>(null);
@@ -293,7 +295,7 @@ function MonitorPage() {
             <button type="button" aria-label="重新计算" onClick={() => load()} disabled={loading} className="grid h-7 w-7 place-items-center rounded border hover:bg-muted">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             </button>
-            <button type="button" onClick={runNow} disabled={!!running} className="flex h-7 items-center gap-1 rounded border px-2 hover:bg-muted">
+            <button type="button" onClick={runNow} disabled={!!running || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} className="flex h-7 items-center gap-1 rounded border px-2 hover:bg-muted">
               <Play className="h-3.5 w-3.5" />
               {running || "立即抓取"}
             </button>
@@ -468,10 +470,10 @@ function MonitorPage() {
               </fieldset>
             ))}
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={save} className="h-8 rounded bg-primary px-4 text-primary-foreground">保存</button>
+              <button type="button" onClick={save} disabled={!isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} className="h-8 rounded bg-primary px-4 text-primary-foreground disabled:opacity-60">保存</button>
               <button type="button" onClick={() => { void load(draft).then(() => setTab("alerts")); }} className="h-8 rounded border px-4 hover:bg-muted">试算（不保存）</button>
               <span className="mx-2 border-l" />
-              <button type="button" disabled={!!running} onClick={() => backfill(14)} className="h-8 rounded border px-4 hover:bg-muted">
+              <button type="button" disabled={!!running || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={() => backfill(14)} className="h-8 rounded border px-4 hover:bg-muted">
                 回补近 14 天
               </button>
               <Help text={["已有完整日：" + (data?.data_days?.length ? `${data.data_days[0]} ~ ${data.data_days[data.data_days.length - 1]}（${data.data_days.length} 天）` : "无"), "③④⑦ 需要足够天数", "写入达人出单同一张日表（含换户前旧户）"]} />

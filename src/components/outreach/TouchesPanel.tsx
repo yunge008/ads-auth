@@ -15,7 +15,7 @@ type Touch = {
   site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
   touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null;
 };
-type Res = { rows: Touch[]; capped: boolean; pools: string[] | null };
+type Res = { rows: Touch[]; capped: boolean; own_only?: boolean };
 
 const RESULT: Record<Touch["result"], string> = { sent: "已发", blocked: "跳过", failed: "失败" };
 const RESULT_CLS: Record<Touch["result"], string> = { sent: "text-emerald-700", blocked: "text-muted-foreground", failed: "text-red-600" };
@@ -98,7 +98,7 @@ export function TouchesPanel() {
           "来源 = 插件群发（登录本系统后）· 次日新加坡 07:40 入库",
           "已发 = 发送成功，存话术全文；跳过 / 失败存原因",
           "跳过含：他人归属 · 未回复 2 条 · 冷却期内 · 达人有回复",
-          "BD 可见 = 自己的 + 当前负责站点的全部；管理员全部",
+          "一般用户只看自己发的 · 站长 / 管理员看全部",
           "日期 = 新加坡自然日 · 单次最多 2,000 行",
         ]} />
         {res && (

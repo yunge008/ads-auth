@@ -44,6 +44,9 @@ function forbidden(msg = "无权限访问该功能"): Error & { status: number }
  * - If requiredTab is supplied, non-admins must have the tab in tab_permissions
  *   (array = any one of them; 1221.712 起读数据的接口按页面权限放行，见 docs/WORKLOG).
  */
+/** 只给管理员的页面键（1221.713，负责人 12-21）：与 src/lib/tabs.ts 中 adminOnly 的 TAB 一致。 */
+export const ADMIN_ONLY_TABS = ["settings", "gmv-attribution-admin", "api-test", "creator-admin", "feishu-data", "comments"];
+
 export async function verifyPasscode(
   req: Request,
   requiredTab?: string | string[],
@@ -76,8 +79,10 @@ export async function verifyPasscode(
           tabs: Array.isArray(data.tab_permissions) ? data.tab_permissions : [],
         };
         const need = requiredTab ? (Array.isArray(requiredTab) ? requiredTab : [requiredTab]) : [];
-        if (need.length && !acc.isAdmin && !need.some((t) => acc.tabs.includes(t))) {
-          throw forbidden(`无权限访问 ${need.join(" / ")}`);
+        // 只给管理员的页面（ADMIN_ONLY_TABS）：库里即使勾了这些键，非管理员也不放行
+        const usable = acc.tabs.filter((t) => !ADMIN_ONLY_TABS.includes(t));
+        if (need.length && !acc.isAdmin && !need.some((t) => usable.includes(t))) {
+          throw forbidden(need.every((t) => ADMIN_ONLY_TABS.includes(t)) ? "仅管理员可执行该操作" : `无权限访问 ${need.join(" / ")}`);
         }
         return acc;
       }
@@ -114,6 +119,22 @@ export async function verifyPasscode(
   if (inactive) throw forbidden("账号已停用");
   if (!gotName) throw unauthorized("请输入用户名");
   throw unauthorized("用户名或密码错误");
+}
+
+/**
+ * 三级权限（负责人 2026-12-21，1221.713）：一般用户 / 站长 / 管理员。
+ * 站长 = tab_permissions 里有 LEAD_KEY；与一般用户同样的页面权限，但看得到所有同事的数据；
+ * 不能做管理员才有的维护操作（重算、手动同步、改设置、导入、API 测试）。
+ * 对照表：src/lib/permissionMatrix.ts（设置 → 权限对照）。
+ */
+export const LEAD_KEY = "site-lead";
+export function seesAll(acc: { isAdmin?: boolean; tabs?: string[] } | null | undefined): boolean {
+  return !!acc && (!!acc.isAdmin || (acc.tabs ?? []).includes(LEAD_KEY));
+}
+/** 同事名比较口径（与归因引擎 normalizeName 一致）。 */
+export function sameName(a: unknown, b: unknown): boolean {
+  const n = (s: unknown) => String(s ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  return n(a) !== "" && n(a) === n(b);
 }
 
 /** Backward-compat: pass-through verify, throws on failure. */

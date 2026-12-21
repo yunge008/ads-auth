@@ -25,7 +25,7 @@
 // - BD 日均回收素材 / 剪辑日均产出 都用等效工作日（周一至周五各 1 天、周六 0.5 天、周日 0 天）折算
 import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { admin, seesAll, verifyPasscode } from "../_shared/auth.ts";
 
 type Reg = {
   source_type: "BD" | "EDITOR";
@@ -110,7 +110,7 @@ function skuMatchesAny(sku: string, queryTokens: string[]): boolean {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    await checkAdminPasscode(req, "connection-stats");
+    const acc = await verifyPasscode(req, "connection-stats");
     const body = (await req.json()) as {
       start_date: string;
       end_date: string;
@@ -122,6 +122,9 @@ Deno.serve(async (req) => {
       include_meta?: boolean;
     };
     if (!body.start_date || !body.end_date) throw new Error("start_date / end_date 必填");
+    // 1221.713（负责人 12-21）：一般用户只看自己；站长 / 管理员看全部
+    const ownOnly = !seesAll(acc);
+    if (ownOnly) body.staff_names = [acc.name];
     const groupCountry = !!body.group_country;
     const groupSku = !!body.group_sku;
     // Meta (staff dropdown + full country list) rarely changes and is expensive to scan
@@ -372,7 +375,9 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         countries: countryList,
-        staff: staffList,
+        staff: staffList && ownOnly
+          ? { bd: staffList.bd.filter((n) => n === acc.name), editor: staffList.editor.filter((n) => n === acc.name) }
+          : staffList,
         summary,
         grouped_rows,
         country_pie,

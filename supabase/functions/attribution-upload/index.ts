@@ -33,7 +33,7 @@
 //   registry_matrix {} / targets { month? } / handovers {} → 「数据准备」面板：达人登记矩阵、GMV 目标、站点交接
 //   reconcile { month } → 金额对账：归并层 vs 快照层按内容类型/桶并排，定位数据丢在哪一步
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, verifyPasscode } from "../_shared/auth.ts";
+import { admin, requireAdmin, sameName, seesAll, verifyPasscode } from "../_shared/auth.ts";
 import {
   type AttrInputRow,
   type AttrRowResult,
@@ -851,19 +851,17 @@ Deno.serve(async (req) => {
     const body = (await req.json()) as Record<string, unknown>;
     const action = str(body.action);
     if (cronAuthed && action !== "refresh") throw new Error("cron 只允许调用 refresh");
-    // 1221.712（负责人 12-21）：「归因结果」页用到的读取 + 重新计算，有「GMV 归因」或「归因管理」任一权限即可；
-    // 上传 / 删除 / 明细导出 / 汇率等其余 action 仍只给「归因管理」（管理员默认有）。
-    const RESULT_ACTIONS = new Set(["report", "reports", "unmatched_trend", "novid_creators", "targets", "refresh"]);
+    // 1221.712 / 1221.713（负责人 12-21）：「归因结果」页的读取，有「GMV 归因」或「归因管理」任一权限即可；
+    // 重新计算（refresh）只给管理员（定时任务另走 cron key）；上传 / 删除 / 明细 / 汇率等其余 action 仍只给「归因管理」。
+    const RESULT_ACTIONS = new Set(["report", "reports", "unmatched_trend", "novid_creators", "targets"]);
     const account = cronAuthed
       ? { name: "cron" }
-      : await verifyPasscode(req, RESULT_ACTIONS.has(action) ? ["gmv-attribution", "gmv-attribution-admin"] : "gmv-attribution-admin");
-    // 只有「GMV 归因」权限的账号：重新计算只许当月（新加坡时间）。历史月重算会按新规则改历史数字，仍只给「归因管理」。
-    if (!cronAuthed && action === "refresh" && "isAdmin" in account && !account.isAdmin && !account.tabs.includes("gmv-attribution-admin")) {
-      const cur = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
-      if (str(body.month) !== cur || Array.isArray(body.months)) {
-        throw Object.assign(new Error(`只能重新计算当月（${cur}）；历史月份需「归因管理」权限`), { status: 403 });
-      }
-    }
+      : action === "refresh"
+        ? await requireAdmin(req)
+        : await verifyPasscode(req, RESULT_ACTIONS.has(action) ? ["gmv-attribution", "gmv-attribution-admin"] : "gmv-attribution-admin");
+    // 一般用户（非管理员、非站长）：同事明细只留自己（站点合计、未归因达人照常）
+    const ownOnly = !cronAuthed && "isAdmin" in account && !seesAll(account) ? account.name : null;
+    const json = (data: unknown) => baseJson(ownOnly && RESULT_ACTIONS.has(action) ? scopeToStaff(data, ownOnly) : data);
     const db = admin();
 
     if (action === "create") {
@@ -1948,7 +1946,29 @@ Deno.serve(async (req) => {
   }
 });
 
-function json(data: unknown) {
+/** 一般用户只看自己：summary.staff / reports[m].summary.staff / targets / novid rows 只留本人；其他字段（合计、站点、未归因达人）不动。 */
+function scopeToStaff(data: unknown, me: string): unknown {
+  if (!data || typeof data !== "object") return data;
+  const d = data as Record<string, unknown>;
+  const sum = (x: unknown) => {
+    if (!x || typeof x !== "object") return x;
+    const s = x as Record<string, unknown>;
+    return Array.isArray(s.staff) ? { ...s, staff: (s.staff as { staff_name?: string }[]).filter((r) => sameName(r.staff_name, me)) } : s;
+  };
+  const out: Record<string, unknown> = { ...d };
+  if ("summary" in d) out.summary = sum(d.summary);
+  if (d.reports && typeof d.reports === "object") {
+    out.reports = Object.fromEntries(Object.entries(d.reports as Record<string, Record<string, unknown>>)
+      .map(([m, r]) => [m, r && typeof r === "object" ? { ...r, summary: sum(r.summary) } : r]));
+  }
+  if (Array.isArray(d.targets)) out.targets = (d.targets as { staff_name?: string }[]).filter((r) => sameName(r.staff_name, me));
+  if (Array.isArray(d.rows) && (d.rows as Record<string, unknown>[]).every((r) => "staff" in r)) {
+    out.rows = (d.rows as { staff?: string }[]).filter((r) => sameName(r.staff, me));
+  }
+  return out;
+}
+
+function baseJson(data: unknown) {
   return new Response(JSON.stringify(data), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });

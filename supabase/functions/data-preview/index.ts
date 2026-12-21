@@ -16,10 +16,8 @@ Deno.serve(async (req) => {
     if (!TABLES.has(table)) throw new Error("table 不支持");
     if (table === "advertiser_countries") {
       // 广告户名单只给「数据查阅」或「设置」页权限的人看（1202.450 安全扫描修：原来登录即可读）
-      const acc = await verifyPasscode(req);
-      if (!acc.isAdmin && !acc.tabs.includes("feishu-data") && !acc.tabs.includes("settings")) {
-        throw Object.assign(new Error("无权限访问广告户列表"), { status: 403 });
-      }
+      // 1221.713：「数据查阅」「设置」都只给管理员 → 走统一校验（ADMIN_ONLY_TABS）
+      await verifyPasscode(req, ["feishu-data", "settings"]);
     } else {
       await checkAdminPasscode(req, table === "tiktok_comments" ? "comments" : "feishu-data");
     }

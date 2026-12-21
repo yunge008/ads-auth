@@ -1,5 +1,6 @@
 // Current account store (set on login, cleared on logout).
 import { useSyncExternalStore } from "react";
+import { LEAD_KEY, TABS } from "@/lib/tabs";
 
 export type CurrentAccount = {
   id: string;
@@ -47,5 +48,19 @@ export function useCurrentAccount(): CurrentAccount | null {
 
 export function hasTab(account: CurrentAccount | null, tab: string): boolean {
   if (!account) return false;
-  return account.isAdmin || account.tabs.includes(tab);
+  if (account.isAdmin) return true;
+  if (TABS.find((t) => t.key === tab)?.adminOnly) return false; // 只给管理员的页面（1221.713）
+  return account.tabs.includes(tab);
 }
+
+/** 三级权限（1221.713）：管理员 / 站长 / 一般用户。 */
+export type Role = "admin" | "lead" | "user";
+export function roleOf(account: CurrentAccount | null): Role {
+  if (account?.isAdmin) return "admin";
+  return account?.tabs.includes(LEAD_KEY) ? "lead" : "user";
+}
+export function useIsAdmin(): boolean {
+  return !!useCurrentAccount()?.isAdmin;
+}
+/** 管理员才能点的按钮：非管理员变灰 + 悬停提示。 */
+export const ADMIN_ONLY_TIP = "仅管理员";

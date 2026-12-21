@@ -2,7 +2,7 @@
 // Body: { month: 'YYYY-MM', view?: 'admin'|'user', detail_for?: { staff?: string, role?: 'BD'|'EDITOR', bucket?: 'PRODUCT_CARD'|'UNMATCHED' } }
 // view=user：仅在职同事、同事×站点 < 阈值的格子隐藏且不计 KPI；view=admin：全量（含离职）+ 6 桶明细。
 import { corsHeaders } from "../_shared/feishu.ts";
-import { admin, checkAdminPasscode } from "../_shared/auth.ts";
+import { admin, requireAdmin } from "../_shared/auth.ts";
 import { applyUserView, buildMonthlyReport } from "../_shared/attribution-report.ts";
 
 const DETAIL_CAP = 5000;
@@ -16,7 +16,8 @@ Deno.serve(async (req) => {
       detail_for?: { staff?: string; role?: "BD" | "EDITOR"; bucket?: "PRODUCT_CARD" | "UNMATCHED" };
     };
     const view = body.view === "user" ? "user" : "admin";
-    await checkAdminPasscode(req, view === "user" ? "gmv-attribution" : "gmv-attribution-admin");
+    // 1221.713：现场整月重算（会写别名/审查表）只给管理员；页面已改读快照，view=user 不再对外开放（防一般用户绕过拿到全部同事）
+    await requireAdmin(req);
     if (!body.month) throw new Error("month 必填（YYYY-MM）");
 
     const db = admin();

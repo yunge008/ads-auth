@@ -15,7 +15,7 @@
 //   plan_update {plan_id, items:[{id, selected?, final_qty?}]}
 //   execute {plan_id, item_ids?, confirm:"EXECUTE"}   执行前实时读库存 → Update Inventory（INCREMENTAL）→ 逐条记结果；分片返回 remaining
 //   build_message {plan_id?}          飞书卡片（由服务端路由发送）
-import { admin, verifyPasscode } from "../_shared/auth.ts";
+import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
@@ -739,7 +739,11 @@ Deno.serve(async (req) => {
     const action = String(b.action ?? "overview");
     let who = "cron";
     const isCron = await cronAuthed(req);
-    if (!(isCron && CRON_ACTIONS.has(action))) who = (await verifyPasscode(req, TAB)).name;
+    // 1221.713（负责人 12-21）：查看按「SEA库存监控」权限；改设置 / 绑仓 / 导入 / 同步 / 生成与执行改库存（写库或改线上库存）只给管理员
+    const VIEW_ACTIONS = new Set(["overview", "shop_warehouses", "provider_warehouses", "map_list", "stock_list", "plan_get"]);
+    if (!(isCron && CRON_ACTIONS.has(action))) {
+      who = (VIEW_ACTIONS.has(action) ? await verifyPasscode(req, TAB) : await requireAdmin(req)).name;
+    }
     const db = admin();
     switch (action) {
       case "overview": return json(await overview());

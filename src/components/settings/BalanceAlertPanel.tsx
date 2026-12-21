@@ -18,6 +18,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { callEcoRoute, getAdminName, getPasscode, invokeFn } from "@/lib/api";
 import { EcoVerifyButton } from "@/components/settings/EcoVerifyButton";
 import {
@@ -168,6 +169,7 @@ export function BalanceAlertPanel() {
     }
   };
 
+  const isAdmin = useIsAdmin(); // 1221.713：改阈值 / 开关 / 发飞书 / ECO 验证只给管理员
   const notify = async () => {
     setSending(true);
     try {
@@ -325,6 +327,8 @@ export function BalanceAlertPanel() {
                   size="sm"
                   variant="outline"
                   onClick={() => saveSettings({ threshold_days: Number(xInput) })}
+                  disabled={!isAdmin}
+                  title={isAdmin ? undefined : ADMIN_ONLY_TIP}
                 >
                   <Save className="h-4 w-4" />
                 </Button>
@@ -342,6 +346,8 @@ export function BalanceAlertPanel() {
                   size="sm"
                   variant="outline"
                   onClick={() => saveSettings({ abnormal_ratio: Number(ratioInput) / 100 })}
+                  disabled={!isAdmin}
+                  title={isAdmin ? undefined : ADMIN_ONLY_TIP}
                 >
                   <Save className="h-4 w-4" />
                 </Button>
@@ -398,7 +404,7 @@ export function BalanceAlertPanel() {
                 <RotateCw className={`h-4 w-4 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
                 {refreshing ?? "立即刷新"}
               </Button>
-              <Button size="sm" onClick={notify} disabled={sending}>
+              <Button size="sm" onClick={notify} disabled={sending || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>
                 <Send className="h-4 w-4 mr-1.5" />
                 发送到飞书
               </Button>
@@ -487,6 +493,7 @@ export function BalanceAlertPanel() {
                             <Switch
                               checked={a.enabled}
                               onCheckedChange={(v) => toggle(a.advertiser_id, v)}
+                              disabled={!isAdmin}
                             />
                           </TableCell>
                           <TableCell className="max-w-[260px]">
@@ -596,6 +603,7 @@ export function BalanceAlertPanel() {
                     <Switch
                       checked={a.enabled}
                       onCheckedChange={(v) => toggle(a.advertiser_id, v)}
+                              disabled={!isAdmin}
                       aria-label={`预警开关：${a.advertiser_name ?? a.advertiser_id}`}
                     />
                     <span className="min-w-0 truncate">{a.advertiser_name ?? a.advertiser_id}</span>
