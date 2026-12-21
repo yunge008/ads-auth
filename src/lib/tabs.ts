@@ -54,7 +54,7 @@ export const TABS: TabDef[] = [
 
 // 只作权限、不进导航的键（服务账号用）。key 同样存进 app_accounts.tab_permissions。
 export const PERMISSION_ONLY: { key: string; label: string }[] = [
-  // 1221.713：站长 = 页面权限同一般用户，但看所有同事数据（后端 _shared/auth.ts LEAD_KEY）
+  // 1221.713：站长 = 页面权限同一般用户，但看所有同事数据（后端 _shared/auth.ts LEAD_KEY）；1221.714 起在账号编辑里作为角色选，不在页面勾选中显示
   { key: "site-lead", label: "站长（看所有同事数据）" },
   { key: "kol-relay", label: "插件中转（kol-relay）" },
 ];

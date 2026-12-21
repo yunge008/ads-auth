@@ -15,7 +15,14 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
-import { ASSIGNABLE_TABS, PERMISSION_ONLY, TABS } from "@/lib/tabs";
+import { ASSIGNABLE_TABS, LEAD_KEY, PERMISSION_ONLY, TABS } from "@/lib/tabs";
+
+// 1221.714：角色三档（站长仍存为 tab_permissions 里的 site-lead，不改库）
+const ROLE_OPTIONS = [
+  { key: "user", label: "一般用户", tip: "勾选的页面 · 分人数据只看自己" },
+  { key: "lead", label: "站长", tip: "勾选的页面 · 看所有同事数据 · 无维护操作" },
+  { key: "admin", label: "管理员", tip: "全部页面与操作" },
+] as const;
 
 type Account = {
   id: string;
@@ -185,6 +192,8 @@ export function AccountsManager() {
                     <TableCell>
                       {a.is_admin ? (
                         <span className="text-primary text-xs">管理员</span>
+                      ) : a.tab_permissions.includes(LEAD_KEY) ? (
+                        <span className="text-xs text-amber-600">站长</span>
                       ) : (
                         <span className="text-xs text-muted-foreground">普通</span>
                       )}
@@ -196,7 +205,7 @@ export function AccountsManager() {
                         ) : a.tab_permissions.length === 0 ? (
                           <span className="text-xs text-muted-foreground">—</span>
                         ) : (
-                          a.tab_permissions.map((k) => {
+                          a.tab_permissions.filter((k) => k !== LEAD_KEY).map((k) => {
                             const t = TABS.find((x) => x.key === k) ?? PERMISSION_ONLY.find((x) => x.key === k);
                             return (
                               <span
@@ -282,13 +291,32 @@ export function AccountsManager() {
             </div>
 
             <div className="flex items-center gap-4">
-              <label className="inline-flex items-center gap-2 text-sm">
-                <Switch
-                  checked={editing.is_admin}
-                  onCheckedChange={(v) => setEditing({ ...editing, is_admin: v })}
-                />
-                设为管理员（拥有全部 Tab）
-              </label>
+              <div role="radiogroup" aria-label="角色" className="inline-flex rounded-md border p-0.5">
+                {ROLE_OPTIONS.map((r) => {
+                  const cur = editing.is_admin ? "admin" : editing.tab_permissions.includes(LEAD_KEY) ? "lead" : "user";
+                  const on = cur === r.key;
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      title={r.tip}
+                      onClick={() => {
+                        const rest = editing.tab_permissions.filter((k) => k !== LEAD_KEY);
+                        setEditing({
+                          ...editing,
+                          is_admin: r.key === "admin",
+                          tab_permissions: r.key === "lead" ? [...rest, LEAD_KEY] : rest,
+                        });
+                      }}
+                      className={`rounded px-3 py-1 text-sm ${on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                    >
+                      {r.label}
+                    </button>
+                  );
+                })}
+              </div>
               <label className="inline-flex items-center gap-2 text-sm">
                 <Switch
                   checked={editing.active}
@@ -304,7 +332,7 @@ export function AccountsManager() {
                   可访问 Tab
                 </label>
                 <div className="flex flex-wrap gap-3">
-                  {[...ASSIGNABLE_TABS, ...PERMISSION_ONLY].map((t) => (
+                  {[...ASSIGNABLE_TABS, ...PERMISSION_ONLY.filter((x) => x.key !== LEAD_KEY)].map((t) => (
                     <label
                       key={t.key}
                       className="inline-flex items-center gap-2 text-sm"
