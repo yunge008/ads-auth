@@ -155,7 +155,7 @@ const VID_SUMMARY_HEADER = [
 ];
 
 export const Route = createFileRoute("/gmv-attribution-admin")({
-  head: () => ({ meta: [{ title: "GMV 归因·管理 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "GMV 归因·管理 - AR看板" }] }),
   component: GmvAttributionAdminPage,
 });
 

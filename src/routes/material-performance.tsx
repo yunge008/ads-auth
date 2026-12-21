@@ -17,7 +17,7 @@ import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney } from "@/lib/format";
 
 export const Route = createFileRoute("/material-performance")({
-  head: () => ({ meta: [{ title: "GMV Max 日报 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "GMV Max 日报 - AR看板" }] }),
   component: GmvMaxDailyPage,
 });
 

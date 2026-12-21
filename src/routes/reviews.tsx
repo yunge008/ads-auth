@@ -16,7 +16,7 @@ import { addDays, daysBetween, ListingLabel, yesterday } from "@/components/revi
 import { reviewsApi, type Meta, type ReviewText, type Series, type TableRow } from "@/lib/reviewsApi";
 
 export const Route = createFileRoute("/reviews")({
-  head: () => ({ meta: [{ title: "评论查看 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "评论查看 - AR看板" }] }),
   component: ReviewsPage,
 });
 

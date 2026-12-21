@@ -13,7 +13,7 @@ import { MultiSelect } from "@/components/MultiSelect";
 const CO_JUMP_KEY = "co-jump";
 
 export const Route = createFileRoute("/creator-orders")({
-  head: () => ({ meta: [{ title: "达人出单日报 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "达人出单日报 - AR看板" }] }),
   component: CreatorOrdersPage,
 });
 

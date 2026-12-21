@@ -17,7 +17,7 @@ import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 
 export const Route = createFileRoute("/gmv-attribution")({
-  head: () => ({ meta: [{ title: "GMV 归因 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "GMV 归因 - AR看板" }] }),
   component: GmvAttributionPage,
 });
 

@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 
 export const Route = createFileRoute("/connection-stats")({
-  head: () => ({ meta: [{ title: "发样及素材统计 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "发样及素材统计 - AR看板" }] }),
   component: ConnectionStatsPage,
 });
 

@@ -22,7 +22,7 @@ import { ExcelHelp, SingleHelp } from "@/components/gmv-max/HelpTip";
 import { ImportHistory, detailSheet, newBatchId, type DetailRow, type ProductResult } from "@/components/gmv-max/ImportHistory";
 
 export const Route = createFileRoute("/gmv-max-create")({
-  head: () => ({ meta: [{ title: "GMV MAX新建 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "GMV MAX新建 - AR看板" }] }),
   component: GmvMaxCreatePage,
 });
 

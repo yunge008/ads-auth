@@ -21,7 +21,7 @@ import {
 } from "@/lib/seaInventoryApi";
 
 export const Route = createFileRoute("/sea-inventory")({
-  head: () => ({ meta: [{ title: "SEA库存监控 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "SEA库存监控 - AR看板" }] }),
   component: SeaInventoryPage,
 });
 

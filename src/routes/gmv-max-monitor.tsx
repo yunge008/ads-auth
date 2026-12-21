@@ -8,7 +8,7 @@ import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/gmv-max-monitor")({
-  head: () => ({ meta: [{ title: "GMV MAX监控规则 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "GMV MAX监控规则 - AR看板" }] }),
   component: MonitorPage,
 });
 

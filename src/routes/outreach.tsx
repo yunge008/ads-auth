@@ -10,7 +10,7 @@ import { SampleTrackPanel } from "@/components/outreach/SampleTrackPanel";
 import { useCurrentAccount } from "@/lib/account";
 
 export const Route = createFileRoute("/outreach")({
-  head: () => ({ meta: [{ title: "达人建联 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "达人建联 - AR看板" }] }),
   component: OutreachPage,
 });
 

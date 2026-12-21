@@ -259,7 +259,7 @@ function IssueTip({ text }: { text: string }) {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "执行授权 - TikTok授权工具" },
+      { title: "执行授权 - AR看板" },
       { name: "description", content: "拉取飞书素材并批量授权 TikTok 广告户" },
     ],
   }),

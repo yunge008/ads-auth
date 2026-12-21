@@ -14,7 +14,7 @@ import { MultiSelect } from "@/components/MultiSelect";
 import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
 
 export const Route = createFileRoute("/comments")({
-  head: () => ({ meta: [{ title: "评论内容 - TikTok授权工具" }] }),
+  head: () => ({ meta: [{ title: "评论内容 - AR看板" }] }),
   component: CommentsPage,
 });
 

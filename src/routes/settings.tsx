@@ -14,7 +14,7 @@ import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
-      { title: "设置 - TikTok授权工具" },
+      { title: "设置 - AR看板" },
       { name: "description", content: "配置授权账户和人员表" },
     ],
   }),
