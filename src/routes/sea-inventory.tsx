@@ -19,9 +19,10 @@ import {
   type MapRow, type Overview, type PlanItem, type PlanRow,
   type SeaShop, type SeaWarehouse, seaApi, type WhLink, sendPlanToFeishu, type StockRow,
 } from "@/lib/seaInventoryApi";
+import { exportName } from "@/lib/exportName";
 
 export const Route = createFileRoute("/sea-inventory")({
-  head: () => ({ meta: [{ title: "SEA库存监控 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
   component: SeaInventoryPage,
 });
 
@@ -181,7 +182,7 @@ function PlanPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "调整清单");
     const t = new Date(plan.created_at).toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" }).replace(/[-: ]/g, "").slice(0, 12);
-    XLSX.writeFile(wb, `SEA库存调整清单_${t}.xlsx`);
+    XLSX.writeFile(wb, exportName(`SEA库存调整清单_${t}.xlsx`));
   }
 
   async function feishu() {

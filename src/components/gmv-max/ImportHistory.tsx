@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { callGmvMaxWrite } from "@/lib/api";
 import { LogHelp } from "@/components/gmv-max/HelpTip";
+import { exportName } from "@/lib/exportName";
 
 export type ProductResult = { item_group_id: string; status: string; reason: string };
 export type DetailRow = {
@@ -84,7 +85,7 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
       const d = await callGmvMaxWrite<{ rows: DetailRow[] }>({ action: "log_get", batch_id: b.batch_id });
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, detailSheet(d.rows), "商品明细");
-      XLSX.writeFile(wb, `导入记录-${new Date(b.last_at).toISOString().slice(0, 16).replace(/[:T]/g, "")}-${b.source || b.batch_id.slice(0, 8)}.xlsx`);
+      XLSX.writeFile(wb, exportName(`导入记录-${new Date(b.last_at).toISOString().slice(0, 16).replace(/[:T]/g, "")}-${b.source || b.batch_id.slice(0, 8)}.xlsx`));
     } catch (e) {
       toast.error(`下载失败：${(e as Error).message}`);
     }

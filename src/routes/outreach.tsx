@@ -10,7 +10,7 @@ import { SampleTrackPanel } from "@/components/outreach/SampleTrackPanel";
 import { useCurrentAccount } from "@/lib/account";
 
 export const Route = createFileRoute("/outreach")({
-  head: () => ({ meta: [{ title: "达人建联 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
   component: OutreachPage,
 });
 

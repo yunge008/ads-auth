@@ -12,6 +12,7 @@ import { getAdminName, invokeFn } from "@/lib/api";
 
 export * from "@/lib/sampleRules";
 import { CACHE_HOURS, classifySample, parse, type Chunk, type SampleCreatorRow, type SampleRaw, type SampleRules } from "@/lib/sampleRules";
+import { exportName } from "@/lib/exportName";
 
 // 同一店铺的原始数据缓存（页面内切换 TAB 不丢）
 type CacheEntry = {
@@ -148,7 +149,7 @@ export function downloadSampleXlsx(raws: SampleRaw[], k: SampleRules, region: st
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...body]), "审核建议");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["条件", "值"], ...Object.entries(k).map(([a, b]) => [a, JSON.stringify(b)])]), "规则");
-  XLSX.writeFile(wb, `${region}_申样审核建议_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, exportName(`${region}_申样审核建议_${new Date().toISOString().slice(0, 10)}.xlsx`));
 }
 
 // ── 批样通过（1215.629）：调 outreach-sample-review，通过后登记到「建联-自动」sheet（1215.630）──

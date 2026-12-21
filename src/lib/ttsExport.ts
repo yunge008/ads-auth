@@ -3,6 +3,7 @@
 import * as XLSX from "xlsx";
 import { invokeFn } from "@/lib/api";
 import { downloadBlob } from "@/lib/exportHistory";
+import { exportName } from "@/lib/exportName";
 
 export type TtsExportKind = "orders" | "finance" | "products" | "affiliate";
 type Cell = string | number | null;
@@ -65,7 +66,8 @@ function writeXlsx(fileName: string, sheets: Array<{ name: string; aoa: (string 
 /** 生成的文件：立即下载，并交给 fileSink（页面用来存导出记录） */
 let fileSink: ((name: string, blob: Blob) => void) | null = null;
 export function setFileSink(fn: ((name: string, blob: Blob) => void) | null) { fileSink = fn; }
-function emitFile(name: string, blob: Blob) {
+function emitFile(rawName: string, blob: Blob) {
+  const name = exportName(rawName);
   downloadBlob(name, blob);
   fileSink?.(name, blob);
 }

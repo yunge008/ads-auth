@@ -1,5 +1,6 @@
 // 店铺数据导出记录：文件存本浏览器 IndexedDB，保留 24 小时（负责人 2026-12-03 定：存本机，不占服务器）
 // 过期删除只在页面打开时执行（打开即清 + 打开期间每 10 分钟清一次）；过期记录不显示
+import { exportName } from "@/lib/exportName";
 export type ExportLogItem = { site: string; state: "wait" | "run" | "done" | "err"; msg: string };
 export type ExportFile = { name: string; blob: Blob };
 export type ExportRun = {
@@ -50,7 +51,7 @@ export function downloadBlob(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = name;
+  a.download = exportName(name);
   document.body.appendChild(a);
   a.click();
   a.remove();

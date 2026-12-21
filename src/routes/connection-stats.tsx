@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 
 export const Route = createFileRoute("/connection-stats")({
-  head: () => ({ meta: [{ title: "发样及素材统计 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
   component: ConnectionStatsPage,
 });
 

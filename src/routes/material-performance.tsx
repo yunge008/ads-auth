@@ -15,9 +15,10 @@ import { ListingTitle } from "@/components/ListingTitle";
 import { invokeFn } from "@/lib/api";
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney } from "@/lib/format";
+import { exportName } from "@/lib/exportName";
 
 export const Route = createFileRoute("/material-performance")({
-  head: () => ({ meta: [{ title: "GMV Max 日报 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 投放" }] }),
   component: GmvMaxDailyPage,
 });
 
@@ -93,7 +94,7 @@ function csv(name: string, head: string[], lines: unknown[][]) {
   const blob = new Blob(["﻿" + [head, ...lines].map((l) => l.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = name;
+  a.download = exportName(name);
   a.click();
   URL.revokeObjectURL(a.href);
 }

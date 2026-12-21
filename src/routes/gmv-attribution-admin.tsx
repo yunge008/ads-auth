@@ -35,6 +35,7 @@ import {
   uploadApi,
 } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
+import { exportName } from "@/lib/exportName";
 
 
 /**
@@ -155,7 +156,7 @@ const VID_SUMMARY_HEADER = [
 ];
 
 export const Route = createFileRoute("/gmv-attribution-admin")({
-  head: () => ({ meta: [{ title: "GMV 归因·管理 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 业绩" }] }),
   component: GmvAttributionAdminPage,
 });
 
@@ -311,7 +312,7 @@ function MonthlyView() {
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "VID汇总");
-      XLSX.writeFile(wb, `VID汇总-${month}.xlsx`);
+      XLSX.writeFile(wb, exportName(`VID汇总-${month}.xlsx`));
       toast.dismiss("vid-export");
       toast.success(`导出完成：${n.toLocaleString()} 行`);
     } catch (e) {

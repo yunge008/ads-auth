@@ -10,6 +10,7 @@ import { PageNav } from "@/components/PageNav";
 import { invokeFn } from "@/lib/api";
 import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
 import { NoteCell } from "@/components/outreach/SampleAdvicePanel";
+import { exportName } from "@/lib/exportName";
 
 /** 寄样跟踪（1218.687，负责人 12-18 选：达人建联页新开 TAB）：已批申样单的寄送 / 收货 / 出素材进度，方便 BD 跟进 */
 type Row = {
@@ -129,7 +130,7 @@ export function SampleTrackPanel() {
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "寄样跟踪");
-    XLSX.writeFile(wb, `寄样跟踪_${new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, exportName(`寄样跟踪_${new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)}.xlsx`));
   }
 
   const sel = "h-9 rounded-md border bg-background px-2 text-sm";

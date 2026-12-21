@@ -20,9 +20,10 @@ import { CopyFromAccount, FailureList } from "@/components/gmv-max/CopyFromAccou
 import { TargetPicker, useBcOptions, shortLabel } from "@/components/gmv-max/TargetPicker";
 import { ExcelHelp, SingleHelp } from "@/components/gmv-max/HelpTip";
 import { ImportHistory, detailSheet, newBatchId, type DetailRow, type ProductResult } from "@/components/gmv-max/ImportHistory";
+import { exportName } from "@/lib/exportName";
 
 export const Route = createFileRoute("/gmv-max-create")({
-  head: () => ({ meta: [{ title: "GMV MAX新建 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 投放" }] }),
   component: GmvMaxCreatePage,
 });
 
@@ -324,7 +325,7 @@ function GmvMaxCreatePage() {
     }
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "GMV Max 新建");
-    XLSX.writeFile(wb, "gmv-max-新建模板.xlsx");
+    XLSX.writeFile(wb, exportName("gmv-max-新建模板.xlsx"));
   };
 
   const handleFile = async (file: File) => {
@@ -465,7 +466,7 @@ function GmvMaxCreatePage() {
       return r.item_group_ids.map((id) => ({ ...base, item_group_id: id, status: st, reason: st === "失败" ? base.group_note : "" }));
     });
     XLSX.utils.book_append_sheet(wb, detailSheet(detail), "商品明细");
-    XLSX.writeFile(wb, `gmv-max-新建结果-${Date.now()}.xlsx`);
+    XLSX.writeFile(wb, exportName(`gmv-max-新建结果-${Date.now()}.xlsx`));
   };
 
   return (

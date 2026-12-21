@@ -9,6 +9,7 @@ import { Download, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { type SiteMismatchRow, fmtUsd, siteMismatch } from "@/lib/attributionApi";
+import { exportName } from "@/lib/exportName";
 
 const HEADER = ["上传站点", "达人昵称", "行数", "GMV(USD)", "登记站点", "登记归属BD", "登记来源"];
 
@@ -46,7 +47,7 @@ export function SiteMismatchTable({ month }: { month: string }) {
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), "站点未匹配");
-    XLSX.writeFile(wb, `站点未匹配-${month}.xlsx`);
+    XLSX.writeFile(wb, exportName(`站点未匹配-${month}.xlsx`));
   };
 
   const totalGmv = (rows ?? []).reduce((a, r) => a + r.gmv_usd, 0);

@@ -2,6 +2,7 @@
 // 循环带 cursor 调用直到 next_cursor 为空，再在本地生成 xlsx / csv，并与 campaign 级汇总对账。
 import * as XLSX from "xlsx";
 import { invokeFn } from "@/lib/api";
+import { exportName } from "@/lib/exportName";
 
 type Cursor = { campaign_ids: string[]; window_index: number };
 type CampaignTotal = { campaign_id: string; cost: number; gross_revenue: number; orders: number };
@@ -113,7 +114,7 @@ export function downloadGmvMaxXlsx(rows: Record<string, unknown>[], fileName: st
       "汇总消耗": m.total_cost, "明细消耗合计": m.detail_cost, "汇总GMV": m.total_gmv, "明细GMV合计": m.detail_gmv,
     }))), "对账差异");
   }
-  XLSX.writeFile(wb, fileName);
+  XLSX.writeFile(wb, exportName(fileName));
 }
 
 function csvCell(value: unknown): string {
@@ -128,7 +129,7 @@ export function downloadGmvMaxCsv(rows: Record<string, unknown>[], fileName: str
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = fileName;
+  a.download = exportName(fileName);
   document.body.appendChild(a);
   a.click();
   a.remove();

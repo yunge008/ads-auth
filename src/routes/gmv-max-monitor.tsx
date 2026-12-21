@@ -6,9 +6,10 @@ import { Download, Play, RefreshCw } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
+import { exportName } from "@/lib/exportName";
 
 export const Route = createFileRoute("/gmv-max-monitor")({
-  head: () => ({ meta: [{ title: "GMV MAX监控规则 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 投放" }] }),
   component: MonitorPage,
 });
 
@@ -251,7 +252,7 @@ function MonitorPage() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(clean(rows)), "预警");
     if (groups.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(clean(groups)), "重分组建议");
-    XLSX.writeFile(wb, `GMV_MAX监控_${country}_${(data?.snaps?.[0]?.local ?? data?.today ?? "").replace(/[: ]/g, "")}.xlsx`);
+    XLSX.writeFile(wb, exportName(`GMV_MAX监控_${country}_${(data?.snaps?.[0]?.local ?? data?.today ?? "").replace(/[: ]/g, "")}.xlsx`));
   };
 
   const snap = data?.snaps?.[0];

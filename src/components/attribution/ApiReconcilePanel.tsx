@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { CircleHelp, Clock, Download, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { getAdminName, getPasscode } from "@/lib/api";
+import { exportName } from "@/lib/exportName";
 
 type Side = { cost: number; gross_revenue: number; orders: number; rows: number };
 type Report = {
@@ -232,7 +233,7 @@ export function ApiReconcilePanel() {
       );
       const a = document.createElement("a");
       a.href = url;
-      a.download = `接口对账-${b.country}-${b.month}.json`;
+      a.download = exportName(`接口对账-${b.country}-${b.month}.json`);
       a.click();
       URL.revokeObjectURL(url);
     });

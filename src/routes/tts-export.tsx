@@ -15,7 +15,7 @@ import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, s
 import { EXPORT_TTL_MS, downloadBlob, listExportRuns, saveExportRun, type ExportRun } from "@/lib/exportHistory";
 
 export const Route = createFileRoute("/tts-export")({
-  head: () => ({ meta: [{ title: "店铺数据导出 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
   component: TtsExportPage,
 });
 

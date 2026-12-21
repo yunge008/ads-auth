@@ -17,6 +17,7 @@ import { IdentityPanel, type IdentityRow } from "@/components/gmv-max/IdentityPa
 import { CopyHelp } from "@/components/gmv-max/HelpTip";
 import { useConnections } from "@/lib/store";
 import { detailSheet, newBatchId, type DetailRow, type ProductResult } from "@/components/gmv-max/ImportHistory";
+import { exportName } from "@/lib/exportName";
 
 export type AdvOption = { id: string; name: string; shopId: string | null; bcId: string | null };
 
@@ -388,7 +389,7 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
       const x = d as { campaign_id: string };
       return [x.campaign_id, JSON.stringify(d).slice(0, 32000)];
     })]), "原始info");
-    XLSX.writeFile(wb, `gmv-max-复制-${srcId}-${Date.now()}.xlsx`);
+    XLSX.writeFile(wb, exportName(`gmv-max-复制-${srcId}-${Date.now()}.xlsx`));
   };
 
   // 复制结果：执行过的组 + 逐商品明细（执行前按钮禁用）
@@ -414,7 +415,7 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
       });
       XLSX.utils.book_append_sheet(wb, detailSheet(detail), "商品明细");
     }
-    XLSX.writeFile(wb, `gmv-max-复制结果-${dstId}-${Date.now()}.xlsx`);
+    XLSX.writeFile(wb, exportName(`gmv-max-复制结果-${dstId}-${Date.now()}.xlsx`));
   };
 
 

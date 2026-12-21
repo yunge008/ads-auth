@@ -4,6 +4,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { TtsCallback } from "@/components/settings/TtsCallback";
 
 export const Route = createFileRoute("/oauth/tts/callback")({
-  head: () => ({ meta: [{ title: "TikTok Shop 授权回调" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 授权回调" }] }),
   component: () => <TtsCallback />,
 });

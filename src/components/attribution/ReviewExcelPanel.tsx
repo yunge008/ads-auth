@@ -18,6 +18,7 @@ import { Help } from "@/components/reviews/shared";
 import { Upload, FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 import { type BulkJudgmentRow, type ReviewRec, REVIEW_TYPE_LABELS, bulkJudgment } from "@/lib/attributionApi";
+import { exportName } from "@/lib/exportName";
 
 /** 填表用的判定类型：中文写法 → 后端枚举。中英文、带不带括号都认，减少填错。 */
 const DECISION_ALIASES: Record<string, string> = {
@@ -164,7 +165,7 @@ export function ReviewExcelPanel({ reviews, staffNames, onApplied }: {
     XLSX.utils.book_append_sheet(wb, ws, "审查项");
     XLSX.utils.book_append_sheet(wb, ws2, "可选值与说明");
     const stamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `归因审查_${stamp}_${rows.length}条.xlsx`);
+    XLSX.writeFile(wb, exportName(`归因审查_${stamp}_${rows.length}条.xlsx`));
     toast.success(`已导出 ${rows.length} 条审查项`);
   };
 

@@ -10,7 +10,7 @@ import { downloadGmvMaxCsv, downloadGmvMaxXlsx, fetchGmvMaxRange } from "@/lib/g
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/api-test")({
-  head: () => ({ meta: [{ title: "API测试 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - API测试" }] }),
   component: ApiTestPage,
 });
 

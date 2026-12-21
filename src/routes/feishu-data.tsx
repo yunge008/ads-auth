@@ -13,7 +13,7 @@ import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
 import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/feishu-data")({
-  head: () => ({ meta: [{ title: "已获取数据查阅 - AR看板" }] }),
+  head: () => ({ meta: [{ title: "AR看板 - 设置" }] }),
   component: FeishuDataPage,
 });
 

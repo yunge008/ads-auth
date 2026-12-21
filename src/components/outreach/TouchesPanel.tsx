@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { invokeFn } from "@/lib/api";
+import { exportName } from "@/lib/exportName";
 
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
@@ -71,7 +72,7 @@ export function TouchesPanel() {
     })));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "群发记录");
-    XLSX.writeFile(wb, `群发记录_${from}_${to}.xlsx`);
+    XLSX.writeFile(wb, exportName(`群发记录_${from}_${to}.xlsx`));
   }
 
   const sel = "h-9 rounded-md border bg-background px-2 text-sm";

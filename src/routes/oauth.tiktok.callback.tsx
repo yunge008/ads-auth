@@ -8,7 +8,7 @@ import { invokeFn, callGmvMaxWrite } from "@/lib/api";
 
 export const Route = createFileRoute("/oauth/tiktok/callback")({
   head: () => ({
-    meta: [{ title: "TikTok 授权回调" }],
+    meta: [{ title: "AR看板 - 授权回调" }],
   }),
   component: CallbackPage,
 });

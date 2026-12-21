@@ -56,6 +56,7 @@ import { STATUS_RANK, StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { invokeFn } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import { exportName } from "@/lib/exportName";
 
 type AuthorizeLogEntry = {
   id: number;
@@ -259,7 +260,7 @@ function IssueTip({ text }: { text: string }) {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "执行授权 - AR看板" },
+      { title: "AR看板 - 投放" },
       { name: "description", content: "拉取飞书素材并批量授权 TikTok 广告户" },
     ],
   }),
@@ -795,7 +796,7 @@ function AuthorizePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `TikTok授权结果_${ts}.csv`;
+    a.download = exportName(`授权结果_${ts}.csv`);
     a.click();
     URL.revokeObjectURL(url);
   };
