@@ -33,6 +33,18 @@ const jsonRes = (body: unknown, status = 200) =>
 
 type Shop = { shop_id: string; region: string | null; shop_name: string | null; app_code: string | null };
 
+/** 1222.726：数据库接口单次最多回 1000 行（.limit(5000) 不生效），按 1000 一页翻到底；q 要带唯一定序 */
+async function readAll(q: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
+  const data: unknown[] = [];
+  for (let from = 0; ; from += 1000) {
+    const r = await q(from, from + 999);
+    if (r.error) return { data: [], error: r.error };
+    const rows = (r.data ?? []) as unknown[];
+    data.push(...rows);
+    if (rows.length < 1000) return { data, error: null };
+  }
+}
+
 async function postFeishu(payload: Record<string, unknown>) {
   const url = process.env.FEISHU_BOT_WEBHOOK;
   if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
@@ -95,9 +107,9 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const readShop = async (s: Shop): Promise<SampleRaw[]> => {
           const hit = cache.get(s.shop_id);
           if (hit?.columns?.length) {
-            const { data, error: e } = await admin.from("sample_applications").select("row").eq("shop_id", s.shop_id).eq("status", "PENDING")
-              .not("row", "is", null).limit(5000);
-            if (!e) { fromCache++; return parse(hit.columns, ((data ?? []) as { row: Chunk["rows"][number] }[]).map((x) => x.row)); }
+            const { data, error: e } = await readAll((from, to) => admin.from("sample_applications").select("row").eq("shop_id", s.shop_id).eq("status", "PENDING")
+              .not("row", "is", null).order("application_id").range(from, to));
+            if (!e) { fromCache++; return parse(hit.columns, (data as { row: Chunk["rows"][number] }[]).map((x) => x.row)); }
             errors.push(`${siteOf(s)}：读申样单表失败，改为现读（${e.message.slice(0, 80)}）`);
           }
           const raws: SampleRaw[] = [];
@@ -153,13 +165,13 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const shopIds = [...new Set(items.map((x) => x.shopId))];
         if (shopIds.length) {
           const since = new Date(Date.now() - 3 * 86400_000).toISOString();
-          const q = (cols: string) => admin.from("sample_applications").select(cols).in("shop_id", shopIds)
-            .or(`and(review_result.eq.APPROVED,reviewed_at.gte.${since}),and(status.in.(AWAITING_SHIPMENT,APPROVED),status_time.gte.${since})`).limit(5000);
+          const q = (cols: string) => readAll((from, to) => admin.from("sample_applications").select(cols).in("shop_id", shopIds)
+            .or(`and(review_result.eq.APPROVED,reviewed_at.gte.${since}),and(status.in.(AWAITING_SHIPMENT,APPROVED),status_time.gte.${since})`).order("application_id").range(from, to));
           let res = await q("shop_id,row,creator_open_id,creator_handle,sku_id,sku_name");
           if (res.error && /creator_|sku_name/.test(res.error.message)) res = await q("shop_id,row,sku_id"); // 20261218140000 未执行时
           if (res.error) errors.push(`读已通过申样单：${res.error.message.slice(0, 120)}`);
           type A = { shop_id: string; row: Chunk["rows"][number] | null; creator_open_id?: string | null; creator_handle?: string | null; sku_id?: string | null; sku_name?: string | null };
-          for (const a of (res.data ?? []) as unknown as A[]) {
+          for (const a of res.data as A[]) {
             const p = a.row && columns ? parse(columns, [a.row])[0] : null;
             const creatorKey = p ? p.openId || p.username : a.creator_open_id || a.creator_handle || "";
             const sku = p ? p.merchantSku || p.sku || p.skuId : a.sku_name || a.sku_id || "";

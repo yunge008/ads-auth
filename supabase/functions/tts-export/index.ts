@@ -21,6 +21,7 @@
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
+import { readPaged } from "../_shared/paged.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
 
 type Shop = { shop_id: string; shop_cipher: string; shop_name: string | null; region: string | null; access_token: string; app_code?: string | null };
@@ -1500,19 +1501,22 @@ Deno.serve(async (req) => {
       const recent = new Date(Date.now() - 3 * 86400_000).toISOString();
       // 1218.685：申样单在 sample_applications（一单一行）；显示 = 待审 + 3 天内离开待审的（已通过 / 已拒绝 / 过期 / 撤回）
       // 1218.690：带备注列（note / note_by / note_at）；备注 SQL 未执行时退回不带备注的读法，页面照常
-      const appsQ = (cols: string) => admin().from("sample_applications").select(cols).eq("shop_id", sid)
-        .or(`status.eq.PENDING,reviewed_at.gte.${recent},status_time.gte.${recent}`).order("approve_deadline", { ascending: true, nullsFirst: false }).limit(5000);
-      const BASE = "application_id,status,status_time,row,review_result,reviewed_by,reviewed_at,review_via";
-      const [{ data, error }, withNote] = await Promise.all([
-        admin().from("sample_review_cache").select("columns,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
-        appsQ(`${BASE},note,note_by,note_at`),
-      ]);
-      const { data: apps, error: e2 } = withNote.error && /note/.test(withNote.error.message) ? await appsQ(BASE) : withNote;
-      if (error) throw new Error(`读申样缓存失败：${error.message}`);
-      if (e2) throw new Error(`读申样单失败：${e2.message}`);
+      // 1222.726：翻页读全（原 .limit(5000) 实际只回 1000 行，PH 待审 687 条有 556 条不显示）；
+      // 没有显示行的单（寄样跟踪写的、只有状态）页面用不到，直接不读
       type A = { application_id: string; status: string; status_time: string | null; row: Cell[] | null; review_result: string | null; reviewed_by: string | null; reviewed_at: string | null; review_via: string | null;
         note?: string | null; note_by?: string | null; note_at?: string | null };
-      const list = (apps ?? []) as unknown as A[];
+      const appsQ = (cols: string) => readPaged<A>((from, to) => admin().from("sample_applications").select(cols).eq("shop_id", sid).not("row", "is", null)
+        .or(`status.eq.PENDING,reviewed_at.gte.${recent},status_time.gte.${recent}`)
+        .order("approve_deadline", { ascending: true, nullsFirst: false }).order("application_id").range(from, to));
+      const BASE = "application_id,status,status_time,row,review_result,reviewed_by,reviewed_at,review_via";
+      const [{ data, error }, apps] = await Promise.all([
+        admin().from("sample_review_cache").select("columns,errors,missing_currencies,fetched_at,source,last_error,last_attempt_at").eq("shop_id", sid).maybeSingle(),
+        appsQ(`${BASE},note,note_by,note_at`)
+          .catch((e: { message: string }) => { if (/note/.test(e.message)) return appsQ(BASE); throw e; })
+          .catch((e: { message: string }) => { throw new Error(`读申样单失败：${e.message}`); }),
+      ]);
+      if (error) throw new Error(`读申样缓存失败：${error.message}`);
+      const list: A[] = apps;
       // 备注 [原文, 修改人, 时间]：改过的都回传（含已清空 = 空串），页面按申样单 ID 合并
       const notes = Object.fromEntries(list.filter((a) => a.note_at).map((a) => [a.application_id, [a.note ?? "", a.note_by ?? "", a.note_at ?? ""]]));
       const OTHER: Record<string, string> = { OVERDUE_CANCELLED: "EXPIRED", WITHDRAW_CANCELLED: "WITHDRAWN" };
