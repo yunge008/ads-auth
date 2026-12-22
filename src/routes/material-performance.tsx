@@ -428,11 +428,12 @@ function CreatorTable({ resp, loading, size, site, base, nonce }: { resp: ListRe
   );
 }
 
-/** 达人 → 素材：取该站点素材列表（同一份缓存）按达人用户名过滤；素材列表只含该站点 GMV 前 500 个素材 */
+/** 达人 → 素材：1222.728 起由后端按达人取（原来只在站点 GMV 前 500 个素材里找，长尾达人展开为空）；
+ *  前端仍按用户名过滤一次：后台函数 / SQL 还没更新时回的是站点前 500，不能混进别的达人 */
 function CreatorVids({ creator, site, base, nonce }: { creator: string; site: string; base: Record<string, unknown>; nonce: number }) {
-  const res = useView<ListResp<ItemRow>>({ ...base, countries: [site], view: "vid" }, nonce);
+  const res = useView<ListResp<ItemRow>>({ ...base, countries: [site], view: "vid", creator }, nonce);
   const rows = (res.data?.rows ?? []).filter((r) => (creator === "#card" ? r.k === "-1" : creator === "#unknown" ? r.k !== "-1" && !r.handle : r.handle === creator));
-  const resp = res.data ? { ...res.data, rows, row_count: rows.length } : null;
+  const resp = res.data ? { ...res.data, rows, row_count: rows.length === res.data.rows.length ? res.data.row_count : rows.length } : null;
   return (
     <div className="overflow-x-auto rounded-md border bg-background [&_th]:static">
       {res.error ? <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>
