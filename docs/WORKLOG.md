@@ -813,3 +813,4 @@
 - 1222.716 [claude] 申样审核「带货率」：标题加「?」说明；数值改百分比（接口 post_rate 单位 = 万分之一，官方文档 3000 = 30%，原先直接显示 9,710 → 现 97.1%），导出列改名「带货率(%)」。不影响推荐 / 不批准判定，不需 SQL、不需部署函数。截图 MY 4 位达人带货率与履约率数值全同，是否删列待负责人定。回退：git revert 本提交。
 - 1222.717 [claude] 申样审核删除「带货率」列（负责人 12-22）：页面表格 + 导出 xlsx 同时去掉，1222.716 的「?」一并移除；后台函数仍返回该字段、不需部署，不影响判定。回退：git revert 本提交。
 2026-12-22 | claude | [1222.718] SKU匹配表新 PID 飞书提醒改卡片（负责人 12-22：太乱）：表格一行一个 PID（站点｜商品ID｜商品名｜SKU 数｜成本），缺成本只列款号（AR808、AR809）橙色、齐全绿色 ✓；标题带缺成本商品数，有缺成本时标题栏橙色；超 30 个折叠；卡片被拒退回一行一个 PID 的富文本。新增 src/lib/sku-new-card.ts + 测试。需 Publish（服务端路由）。 | src/lib/sku-new-card.ts、src/lib/sku-new-card.test.ts、src/routes/api/public/hooks/feishu-sync-cron.ts、docs/ROADMAP.md、docs/WORKLOG.md、src/lib/version.ts
+2026-12-22 | claude | [1222.719] 修 review-crawl.cmd：中文注释在 chcp 前按 GBK 解析，乱码吞掉换行被当成命令执行（报「不是内部或外部命令」，不影响采集）→ 文件改纯 ASCII。负责人 12-22 报。 | tools/review-crawler/review-crawl.cmd、src/lib/version.ts、docs/WORKLOG.md
