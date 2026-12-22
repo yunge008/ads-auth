@@ -15,6 +15,7 @@
 // Auth: 需要 `apikey: <SUPABASE_PUBLISHABLE_KEY>` 头（pg_cron 传入）。
 // 调下游 Edge Function 时带 `x-cron-key`（vault secret），由 verify_gmv_cron_key RPC 校验以跳过管理口令。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { newProductsCard, newProductsText, newProductsTitle } from "@/lib/sku-new-card";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -28,6 +29,21 @@ type StepResult = {
   error?: string;
   elapsed_ms: number;
 };
+
+/** 发飞书卡片；被拒（非 2xx 或 code≠0）时退回富文本。 */
+async function postFeishuCard(card: Record<string, unknown>, title: string, fallback: string[]): Promise<void> {
+  const url = process.env.FEISHU_BOT_WEBHOOK;
+  if (!url) return postFeishuBot(title, fallback);
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ msg_type: "interactive", card }) });
+    const j = (await r.json().catch(() => ({}))) as { code?: number; StatusCode?: number };
+    if (r.ok && !(j.code ?? j.StatusCode)) return;
+    console.warn(`[feishu-sync-cron] card rejected HTTP ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
+  } catch (e) {
+    console.warn(`[feishu-sync-cron] card fetch failed: ${(e as Error).message}`);
+  }
+  await postFeishuBot(title, fallback);
+}
 
 async function postFeishuBot(title: string, lines: string[]): Promise<void> {
   const url = process.env.FEISHU_BOT_WEBHOOK;
@@ -215,15 +231,9 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
                 country: string; product_id: string; title: string; skus: string[]; no_cost: string[];
               }>;
               if (news.length) {
-                const skuN = news.reduce((s, p) => s + p.skus.length, 0);
-                await postFeishuBot(`SKU匹配表新增 ${news.length} 个商品 / ${skuN} 个 SKU（比对期）`, [
-                  ...news.slice(0, 30).map((p) =>
-                    `· ${p.country} ${p.product_id}  ${p.title.slice(0, 40)}  ${p.skus.length} 个 SKU：${p.skus.slice(0, 6).join("、")}` +
-                    (p.no_cost.length ? `  ← 商品信息表无此款号：${p.no_cost.join("、")}` : ""),
-                  ),
-                  ...(news.length > 30 ? [`…另 ${news.length - 30} 个，见比对 sheet「新增」`] : []),
-                  `比对 sheet：${String(c.sheet_url ?? "")}`,
-                ]);
+                // 1222.718（负责人 12-22）：卡片表格，一行一个 PID，缺成本橙色
+                const sheetUrl = String(c.sheet_url ?? "");
+                await postFeishuCard(newProductsCard(news, sheetUrl), newProductsTitle(news), newProductsText(news, sheetUrl));
               }
               const apiErrs = Array.isArray(a.errors) ? (a.errors as string[]) : [];
               const show = ["一致", "新增", "商家SKU不同", "商品ID不同", "名称不同", "变体不同", "接口无", "已删除", "国家不同", "重复", "无授权店"]
