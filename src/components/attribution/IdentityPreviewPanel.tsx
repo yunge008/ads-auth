@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Fingerprint, RotateCw } from "lucide-react";
 import { toast } from "sonner";
+import { BlockLoading } from "@/components/Loading";
 import { type IdentityBuildResult, identityBuild } from "@/lib/attributionApi";
 
 const DIFF_LABEL: Record<string, string> = {
@@ -109,7 +110,8 @@ export function IdentityPreviewPanel() {
           站点留空 = 全站点（自动逐个站点执行后汇总）。
         </p>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="relative space-y-3">
+        <BlockLoading show={!!busy} text={busy === "build" ? "正在重建身份与区间，请稍后…" : undefined} />
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">站点（留空 = 全部）</span>

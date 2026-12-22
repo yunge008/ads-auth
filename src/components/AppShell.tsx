@@ -7,6 +7,7 @@ import { setPasscode } from "@/lib/api";
 import { accountStore, useCurrentAccount, hasTab } from "@/lib/account";
 import { TABS, buildNav, tabByPath, type NavGroupKey, type TabDef } from "@/lib/tabs";
 import { toast } from "sonner";
+import { PageLoading } from "@/components/Loading";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { location } = useRouterState();
@@ -186,7 +187,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             return (
               <div key={k} hidden={k !== keepKey}>
                 <PageErrorBoundary>
-                  <Suspense fallback={<div className="text-sm text-muted-foreground">加载中…</div>}>
+                  <Suspense fallback={<PageLoading show text="正在打开页面，请稍后…" />}>
                     <Page />
                   </Suspense>
                 </PageErrorBoundary>

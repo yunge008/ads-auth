@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Scale } from "lucide-react";
 import { toast } from "sonner";
 import { type ReconcileResult, fmtUsd, reconcileAttribution } from "@/lib/attributionApi";
+import { BlockLoading } from "@/components/Loading";
 
 const TYPE_LABELS: Record<string, string> = {
   video: "视频",
@@ -50,7 +51,8 @@ export function ReconcilePanel({ month }: { month: string }) {
   const diff = aggTotal - snapTotal;
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-base">金额对账</CardTitle>

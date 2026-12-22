@@ -16,6 +16,7 @@ import { LinksTable } from "@/components/reviews/LinksTable";
 import { TrendView } from "@/components/reviews/TrendView";
 import { addDays, daysBetween, ListingLabel, yesterday } from "@/components/reviews/shared";
 import { reviewsApi, type Meta, type ReviewText, type Series, type TableRow } from "@/lib/reviewsApi";
+import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/reviews")({
   head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
@@ -54,9 +55,11 @@ function ReviewsPage() {
   const noSite = sites.size === 0;
   // 查询结果按条件缓存：切回之前看过的站点/日期/筛选直接显示，不重新请求（数据每晚才更新；刷新页面即清空）
   const cache = React.useRef(new Map<string, { series: Series; rows: TableRow[] }>());
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   React.useEffect(() => {
     if (from > to) return;
+    setErr("");
     if (noSite) { setSeries({ base: [0, 0, 0, 0, 0], days: [], products: 0 }); setRows([]); setLoading(false); return; }
     const key = JSON.stringify([ver, siteList, from, to, qDeb]);
     const hit = cache.current.get(key);
@@ -71,7 +74,7 @@ function ReviewsPage() {
     ]).then(([se, tb]) => {
       cache.current.set(key, { series: se, rows: tb.rows });
       if (!stale) { setSeries(se); setRows(tb.rows); }
-    }).catch((e) => toast.error((e as Error).message)).finally(() => { if (!stale) setLoading(false); });
+    }).catch((e) => { if (!stale) setErr((e as Error).message); }).finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
   }, [siteList, from, to, qDeb, noSite, ver]);
 
@@ -97,7 +100,7 @@ function ReviewsPage() {
   return (
     <TooltipProvider delayDuration={150}>
       <Tabs value={tab} onValueChange={setTab} className="grid gap-3">
-        <TabsList className="w-fit">
+        <TabsList className={`w-fit ${ABOVE_MASK}`}>
           <TabsTrigger value="trend">趋势</TabsTrigger>
           <TabsTrigger value="links">链接</TabsTrigger>
           <TabsTrigger value="comments">评论内容</TabsTrigger>
@@ -107,7 +110,7 @@ function ReviewsPage() {
         </TabsList>
 
         {(tab === "trend" || tab === "links" || tab === "comments" || tab === "edits") && (
-          <div className="grid gap-2" role="group" aria-label="筛选">
+          <div className={`grid gap-2 ${ABOVE_MASK}`} role="group" aria-label="筛选">
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-site">站点</span>
               <div className="flex flex-wrap gap-1" role="group" aria-labelledby="rv-lab-site">
@@ -131,7 +134,6 @@ function ReviewsPage() {
               </button>
               <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-live="polite">
                 {noSite && <span>未选站点</span>}
-                {loading && <span>更新中…</span>}
                 {qDeb && !noSite && rows?.length === 0 && <span>无匹配</span>}
                 {skus.map((r) => (
                   <span key={r.pid} className="max-w-[260px] rounded bg-muted px-1.5 py-0.5 text-foreground">
@@ -143,6 +145,8 @@ function ReviewsPage() {
             </div>}
           </div>
         )}
+
+        {(tab === "trend" || tab === "links") && <PageLoading show={loading} error={err} onRetry={() => setVer((v) => v + 1)} />}
 
         <TabsContent value="trend" forceMount className="mt-0 data-[state=inactive]:hidden">
           <TrendView series={series} from={from} to={to} texts={single ? texts : null} stars={stars} onStars={setStars} />

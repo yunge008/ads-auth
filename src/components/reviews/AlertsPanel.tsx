@@ -7,12 +7,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { reviewsApi, type AlertItem, type Meta } from "@/lib/reviewsApi";
 import { f2, Help, ListingLabel, Pager, useFitRows } from "./shared";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
+import { PageLoading } from "@/components/Loading";
 
 /** 差评提示：门槛设置 + 当前低于门槛的链接（每晚同步后，新跌破的合并发一条飞书） */
 export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta: Meta | null; onSaved: () => void; onPick: (pid: string) => void }) {
   const [min, setMin] = React.useState("10");
   const [thr, setThr] = React.useState("4.0");
   const [items, setItems] = React.useState<AlertItem[] | null>(null);
+  const [err, setErr] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const boxRef = React.useRef<HTMLDivElement>(null);
   const per = useFitRows(boxRef);
@@ -24,7 +26,8 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
   }, [meta?.settings]);
   const load = React.useCallback(() => {
     setItems(null);
-    reviewsApi.alerts().then((r) => setItems(r.items)).catch((e) => { toast.error((e as Error).message); setItems([]); });
+    setErr("");
+    reviewsApi.alerts().then((r) => setItems(r.items)).catch((e) => setErr((e as Error).message));
   }, []);
   React.useEffect(load, [load, ver]);
 
@@ -42,6 +45,7 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
 
   return (
     <div className="grid gap-3">
+      <PageLoading show={items === null && !err} error={err} onRetry={load} />
       <Card><CardContent className="p-3 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">评价数门槛<Help label="评价数门槛说明" text={["累计评价少于此数不提示", "避免新链接 1 条低分就触发"]} /></span>
@@ -66,7 +70,6 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
             <TableHead className="text-right">已提示</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {items === null && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">加载中…</TableCell></TableRow>}
             {items?.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">没有低于门槛的链接</TableCell></TableRow>}
             {items?.slice(page * per, page * per + per).map((x) => (
               <TableRow key={`${x.site}|${x.pid}`} className="cursor-pointer" tabIndex={0} onClick={() => onPick(x.pid)} onKeyDown={(e) => { if (e.key === "Enter") onPick(x.pid); }}>

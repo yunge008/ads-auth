@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { invokeFn } from "@/lib/api";
 import { downloadGmvMaxCsv, downloadGmvMaxXlsx, fetchGmvMaxRange } from "@/lib/gmvMaxExport";
 import { toast } from "sonner";
+import { BlockLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/api-test")({
   head: () => ({ meta: [{ title: "AR看板 - API测试" }] }),
@@ -140,7 +141,7 @@ function ApiTestPage() {
           <CardTitle className="text-base">回传内容</CardTitle>
           <Button size="sm" variant="outline" disabled={!output} onClick={() => { navigator.clipboard.writeText(output); toast.success("已复制回传内容"); }}><Copy className="h-4 w-4 mr-1" />复制回传</Button>
         </CardHeader>
-        <CardContent><pre className="max-h-[520px] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap">{output || "等待执行…"}</pre></CardContent>
+        <CardContent className="relative min-h-32"><BlockLoading show={loading} text="正在请求，请稍后…" /><pre className="max-h-[520px] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap">{output || "等待执行…"}</pre></CardContent>
       </Card>
     </div>
   );

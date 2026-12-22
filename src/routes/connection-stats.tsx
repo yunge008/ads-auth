@@ -11,6 +11,7 @@ import { HelpTip, Bullets } from "@/components/gmv-max/HelpTip";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
+import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/connection-stats")({
   head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
@@ -197,7 +198,8 @@ function ConnectionStatsPage() {
   const [meta, setMeta] = React.useState<{ countries: string[]; staff: { bd: string[]; editor: string[] } } | null>(null);
   const metaLoadedRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [syncing, setSyncing] = React.useState(false);
 
   const runQuery = React.useCallback(async () => {
@@ -205,6 +207,7 @@ function ConnectionStatsPage() {
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
+    setErr("");
     try {
       const r = await invokeFn<QueryResp>("connection-stats-query", {
         start_date: from, end_date: to,
@@ -222,7 +225,7 @@ function ConnectionStatsPage() {
       }
     } catch (e) {
       if (controller.signal.aborted) return;
-      toast.error(`查询失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -420,6 +423,7 @@ function ConnectionStatsPage() {
 
   return (
     <div className="xl:h-[calc(100dvh-3rem)] xl:min-h-[620px] flex flex-col gap-2.5">
+      <PageLoading show={loading || syncing} text={syncing ? "正在同步飞书数据，请稍后…" : undefined} error={err} onRetry={() => void runQuery()} />
       {/* Header */}
       <div className="flex-none flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-1.5">
@@ -439,7 +443,6 @@ function ConnectionStatsPage() {
             <RotateCw className={`h-4 w-4 mr-1.5 ${syncing ? "animate-spin" : ""}`} />同步飞书数据
           </Button>
           <span className="text-xs text-muted-foreground tabular-nums inline-flex items-center gap-1.5">
-            {loading && <RotateCw className="h-3 w-3 animate-spin" />}
             最近同步：{data?.last_synced_at ? new Date(data.last_synced_at).toLocaleString() : "—"}
           </span>
         </div>
@@ -469,7 +472,7 @@ function ConnectionStatsPage() {
       {/* Filters — 同事 as its own left half (2 rows: BD / 剪辑), 国家+日期 as a right half
           that always starts at the horizontal middle of the card (grid-cols-2, not flex-1),
           so its position doesn't drift with how many names happen to be in the other half. */}
-      <Card className="flex-none">
+      <Card className={`flex-none ${ABOVE_MASK}`}>
         <CardContent className="p-2.5 grid grid-cols-2 gap-6">
           <div className="flex flex-col gap-1 min-w-0">
             {/* 全部 stays pinned as its own flex item; only the chip list wraps, so a
@@ -589,7 +592,7 @@ function ConnectionStatsPage() {
                 </div>
               ))}
               {!sortedRows.length && (
-                <div className="h-full flex items-center justify-center text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>
+                <div className="h-full flex items-center justify-center text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>
               )}
             </div>
             {pageCount > 1 && (
@@ -671,7 +674,7 @@ function ConnectionStatsPage() {
                   <span className="text-right font-mono tabular-nums text-muted-foreground">{fmtNum(it.count)}</span>
                 </button>
               ))}
-              {!countryPieItems.length && <div className="col-span-full text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>}
+              {!countryPieItems.length && <div className="col-span-full text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>}
             </div>
           </CardContent>
         </Card>
@@ -824,7 +827,7 @@ function ConnectionStatsPage() {
                   )}
                 </>
               ) : (
-                <div className="flex items-center justify-center h-full text-xs text-muted-foreground">{loading ? "加载中…" : "暂无数据"}</div>
+                <div className="flex items-center justify-center h-full text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>
               )}
             </div>
             <div role="group" aria-label="高亮同事" className="flex-none flex flex-wrap items-center justify-center gap-1.5 pt-1.5">

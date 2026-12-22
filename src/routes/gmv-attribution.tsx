@@ -16,6 +16,7 @@ import { invokeFn } from "@/lib/api";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
+import { BlockLoading, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/gmv-attribution")({
   head: () => ({ meta: [{ title: "AR看板 - 业绩" }] }),
@@ -192,7 +193,8 @@ function GmvAttributionPage() {
   const [panel, setPanel] = React.useState<"unmatched" | "novid">("unmatched");
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [listErr, setListErr] = React.useState<{ unmatched?: string; novid?: string }>({});
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [showOthers, setShowOthers] = React.useState(false);
   const [listPage, setListPage] = React.useState(0);
   const [listSize, setListSize] = React.useState(12);
@@ -208,12 +210,17 @@ function GmvAttributionPage() {
   React.useEffect(() => { setListPage(0); }, [panel, site, months]);
   const [chartSpan, setChartSpan] = React.useState<6 | 12 | 24>(12);
   const [chartReps, setChartReps] = React.useState<Record<string, AttributionReport | null>>({});
+  const [chartState, setChartState] = React.useState<{ loading: boolean; err: string }>({ loading: true, err: "" });
+  const [chartTry, setChartTry] = React.useState(0);
   React.useEffect(() => {
     let live = true;
+    setChartState({ loading: true, err: "" });
     const ms = recentMonths(shiftMonth(lastMonth(), 1), chartSpan);
-    getReports(ms).then((got) => { if (live) setChartReps(Object.fromEntries(ms.map((m) => [m, got[m]?.summary ?? null]))); }).catch(() => undefined);
+    getReports(ms)
+      .then((got) => { if (live) { setChartReps(Object.fromEntries(ms.map((m) => [m, got[m]?.summary ?? null]))); setChartState({ loading: false, err: "" }); } })
+      .catch((e) => { if (live) setChartState({ loading: false, err: (e as Error).message }); });
     return () => { live = false; };
-  }, [chartSpan]);
+  }, [chartSpan, chartTry]);
   // 图表按容器实际宽度画（1:1 不缩放，字不再被压小）
   const chartRef = React.useRef<HTMLDivElement>(null);
   const [chartW, setChartW] = React.useState(900);
@@ -252,6 +259,7 @@ function GmvAttributionPage() {
     const id = ++reqId.current;
     const live = () => id === reqId.current;
     setLoading(true);
+    setErr("");
     try {
       const a = [...ms].sort().at(-1)!;
       const tms = recentMonths(a, 12);
@@ -274,7 +282,7 @@ function GmvAttributionPage() {
         setMainSites(m);
       }).catch(() => undefined);
     } catch (e) {
-      if (live()) toast.error(`加载失败：${(e as Error).message}`);
+      if (live()) setErr((e as Error).message);
     } finally {
       if (live()) setLoading(false);
     }
@@ -422,6 +430,7 @@ function GmvAttributionPage() {
   return (
     <TooltipProvider delayDuration={120}>
       <div className="space-y-3">
+        <PageLoading show={loading} error={err} onRetry={() => void load(months, true)} />
         <div className="flex flex-wrap items-center gap-2">
           <MonthPicker value={months} onChange={(v) => { setUserPicked(true); setMonths(v); }} />
           <div className="flex flex-wrap gap-1" role="group" aria-label="站点">
@@ -521,7 +530,7 @@ function GmvAttributionPage() {
                     </tr>
                   )}
                   {!staffRows.length && (
-                    <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "暂无归因数据"}</td></tr>
+                    <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无归因数据"}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -538,11 +547,12 @@ function GmvAttributionPage() {
                   ))}
                 </div>
               </div>
-              <div ref={chartRef}>
+              <div ref={chartRef} className="relative">
+                <BlockLoading show={chartState.loading && !loading} error={chartState.err} onRetry={() => setChartTry((n) => n + 1)} />
                 {chartMonths.length ? (
                   <TrendChart months={chartMonths} gmv={pickedTrend.map((x) => x.gmv)} cost={pickedTrend.map((x) => x.cost)} stacks={pickedStacks} width={Math.max(480, chartW)} height={280} fontScale={1.25} />
                 ) : (
-                  <div className="py-16 text-center text-sm text-muted-foreground">读取中…</div>
+                  <div className="py-16 text-center text-sm text-muted-foreground">{chartState.loading || chartState.err ? "" : "暂无快照"}</div>
                 )}
               </div>
             </div>
@@ -573,6 +583,7 @@ function GmvAttributionPage() {
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
               </div>
               <div ref={listRef} className="relative flex-1">
+              <BlockLoading show={!loading && !err && (panel === "novid" ? !novid && !listErr.novid : !unmatched && !listErr.unmatched)} />
               <div className="absolute inset-0 overflow-hidden">
               {panel === "novid" ? (
                 <table className="w-full text-xs tabular-nums">
@@ -588,7 +599,7 @@ function GmvAttributionPage() {
                         <td className="text-right">{fmtMoney(r.gmv)}</td>
                       </tr>
                     ))}
-                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : "读取中…"}</td></tr>}
+                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : ""}</td></tr>}
                   </tbody>
                 </table>
               ) : (
@@ -615,7 +626,7 @@ function GmvAttributionPage() {
                       </td>
                     </tr>
                   ))}
-                  {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : listErr.unmatched ? <ListError msg={listErr.unmatched} onRetry={() => loadUnmatched(anchor)} /> : "读取中…"}</td></tr>}
+                  {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : listErr.unmatched ? <ListError msg={listErr.unmatched} onRetry={() => loadUnmatched(anchor)} /> : ""}</td></tr>}
                 </tbody>
               </table>
               )}

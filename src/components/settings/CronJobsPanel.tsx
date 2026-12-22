@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
 import { getAdminName, getPasscode } from "@/lib/api";
+import { PageLoading } from "@/components/Loading";
 
 type Job = {
   jobid: number;
@@ -158,7 +159,7 @@ const fmtTime = (s: string | null) =>
 export function CronJobsPanel() {
   const [jobs, setJobs] = React.useState<Job[] | null>(null);
   const [err, setErr] = React.useState("");
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
   const load = React.useCallback(async () => {
     setLoading(true);
     setErr("");
@@ -167,6 +168,7 @@ export function CronJobsPanel() {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-admin-passcode": getPasscode(), "x-admin-name": encodeURIComponent(getAdminName()) },
         body: "{}",
+        signal: AbortSignal.timeout(180_000),
       });
       const j = (await res.json()) as { jobs?: Job[]; error?: string };
       if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
@@ -194,6 +196,7 @@ export function CronJobsPanel() {
 
   return (
     <TooltipProvider delayDuration={120}>
+      <PageLoading show={loading} error={err} onRetry={load} />
       <div className="rounded-lg border">
         <div className="flex items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">定时任务</span>
@@ -202,9 +205,7 @@ export function CronJobsPanel() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>
         </div>
-        {err ? (
-          <div className="px-3 py-6 text-sm text-destructive">{err}</div>
-        ) : (
+        {!err && (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-xs text-muted-foreground">
@@ -269,7 +270,7 @@ export function CronJobsPanel() {
                     </tr>
                   );
                 })}
-                {!rows.length && <tr><td colSpan={5} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有任务"}</td></tr>}
+                {!rows.length && <tr><td colSpan={5} className="py-10 text-center text-muted-foreground">{loading ? "" : "没有任务"}</td></tr>}
               </tbody>
             </table>
           </div>

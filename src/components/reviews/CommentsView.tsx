@@ -1,11 +1,11 @@
 import * as React from "react";
-import { toast } from "sonner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { reviewsApi, type ListItem } from "@/lib/reviewsApi";
 import { Thumbs } from "./ImageViewer";
 import { Help, ListingLabel, Pager, STAR_COLORS, useFitRows } from "./shared";
+import { PageLoading } from "@/components/Loading";
 
 type Props = { ver: number; active: boolean; sites: string[]; from: string; to: string; q: string; onPick: (pid: string) => void };
 const STAR_OPTS: Record<string, number[]> = { bad: [1, 2], s3: [3], good: [4, 5], all: [] };
@@ -21,6 +21,9 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
   const [sort, setSort] = React.useState<{ k: SortK; desc: boolean }>({ k: "ts", desc: true });
   const [page, setPage] = React.useState(0);
   const [data, setData] = React.useState<{ total: number; rows: ListItem[] } | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
+  const [retry, setRetry] = React.useState(0);
   const boxRef = React.useRef<HTMLDivElement>(null);
   const per = useFitRows(boxRef, 58, 120);
   React.useEffect(() => setPage(0), [sites, from, to, q, opt, per, sort, only]);
@@ -31,12 +34,14 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
     if (!active) return;
     const key = JSON.stringify([ver, sites, from, to, q, opt, per, page, sort, only]);
     const hit = cache.current.get(key);
-    if (hit) { setData(hit); return; }
+    setErr("");
+    if (hit) { setData(hit); setLoading(false); return; }
     let stale = false;
+    setLoading(true);
     reviewsApi.list({ sites, from, to, q }, STAR_OPTS[opt], per, page * per, sort.k, sort.desc, only)
-      .then((r) => { cache.current.set(key, r); if (!stale) setData(r); }).catch((e) => toast.error((e as Error).message));
+      .then((r) => { cache.current.set(key, r); if (!stale) setData(r); }).catch((e) => { if (!stale) setErr((e as Error).message); }).finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
-  }, [ver, active, sites, from, to, q, opt, per, page, sort, only]);
+  }, [ver, active, sites, from, to, q, opt, per, page, sort, only, retry]);
 
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / per));
   const th = (k: SortK, label: string, cls = "") => (
@@ -56,6 +61,7 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
 
   return (
     <div ref={boxRef} className="grid gap-2">
+      <PageLoading show={active && loading} error={err} onRetry={() => setRetry((n) => n + 1)} />
       <div className="flex flex-wrap items-center gap-2">
         <ToggleGroup type="single" size="sm" variant="outline" value={opt} onValueChange={(v) => v && setOpt(v)} aria-label="星级">
           <ToggleGroupItem value="bad">1–2★</ToggleGroupItem>
@@ -88,7 +94,6 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
             </TableRow>
           </TableHeader>
           <TableBody>
-            {!data && <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">加载中…</TableCell></TableRow>}
             {data?.rows.length === 0 && <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">没有评价</TableCell></TableRow>}
             {data?.rows.map((r, i) => (
               <TableRow key={r.review_id ?? `g${i}`} className={`align-top ${r.kind === "gap" ? "text-muted-foreground" : ""}`}>

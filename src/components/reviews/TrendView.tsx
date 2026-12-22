@@ -39,7 +39,7 @@ export function TrendView({ series, from, to, texts, onStars, stars }: Props) {
     return { rows, cur, prev, cumEnd: cum, cumAtFrom, curOrders, prevOrders };
   }, [series, from, to]);
 
-  if (!calc) return <div className="text-sm text-muted-foreground py-10 text-center">加载中…</div>;
+  if (!calc) return <div className="text-sm text-muted-foreground py-10 text-center">—</div>;
   const n = sumS(calc.cur), pn = sumS(calc.prev);
   const bad = n ? (calc.cur[0] + calc.cur[1]) / n : null, pbad = pn ? (calc.prev[0] + calc.prev[1]) / pn : null;
   const kpis = [

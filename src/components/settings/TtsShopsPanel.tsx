@@ -39,6 +39,7 @@ import {
   ttsRedirectUrl,
   type TtsShop,
 } from "@/lib/ttsApi";
+import { PageLoading } from "@/components/Loading";
 
 const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("zh-CN", { hour12: false }) : "—";
@@ -192,6 +193,7 @@ export function TtsShopsPanel() {
   const [apps, setApps] = React.useState<TtsApp[]>([]);
   const [appsErr, setAppsErr] = React.useState("");
   const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [paste, setPaste] = React.useState("");
   const [pasteApp, setPasteApp] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -199,10 +201,11 @@ export function TtsShopsPanel() {
 
   const reload = React.useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const [s, a] = await Promise.allSettled([ttsApi.shops(), ttsApi.apps()]);
       if (s.status === "fulfilled") setShops(s.value.shops ?? []);
-      else toast.error(`加载店铺失败：${(s.reason as Error).message}`);
+      else setErr((s.reason as Error).message);
       if (a.status === "fulfilled") {
         setApps(a.value.apps ?? []);
         setAppsErr("");
@@ -294,6 +297,7 @@ export function TtsShopsPanel() {
 
   return (
     <div className="space-y-4">
+      <PageLoading show={loading} error={err} onRetry={reload} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base flex items-center gap-1">
@@ -484,7 +488,7 @@ export function TtsShopsPanel() {
               {shops.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={11} className="text-center text-muted-foreground">
-                    {loading ? "加载中…" : "还没有授权店铺"}
+                    {loading ? "" : err ? "读取失败" : "还没有授权店铺"}
                   </TableCell>
                 </TableRow>
               )}

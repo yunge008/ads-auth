@@ -11,6 +11,7 @@ import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { parseCrawlFile, type CrawlParsed } from "@/lib/reviewCrawl";
 import { reviewsApi, type CrawlRun, type Meta, type Reconcile, type Upload as UploadRec } from "@/lib/reviewsApi";
 import { Help, Pager, useFitRows } from "./shared";
+import { BlockLoading } from "@/components/Loading";
 
 const DAILY_CHUNK = 4000;
 const TEXT_CHUNK = 1000;
@@ -180,13 +181,17 @@ const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOSt
 type DayCell = { run?: CrawlRun; ups: UploadRec[] };
 
 function CrawlRuns({ ver }: { ver: number }) {
+  const [err, setErr] = React.useState("");
   const [data, setData] = React.useState<{ rows: CrawlRun[]; uploads: UploadRec[] } | null>(null);
   const boxRef = React.useRef<HTMLDivElement>(null);
   const per = useFitRows(boxRef, 37, 100);
   const [page, setPage] = React.useState(0);
-  React.useEffect(() => {
-    reviewsApi.crawlRuns().then(setData).catch((e) => { toast.error((e as Error).message); setData({ rows: [], uploads: [] }); });
-  }, [ver]);
+  const load = React.useCallback(() => {
+    setErr("");
+    setData(null);
+    reviewsApi.crawlRuns().then(setData).catch((e) => setErr((e as Error).message));
+  }, []);
+  React.useEffect(load, [load, ver]);
   const { days, connected } = React.useMemo(() => {
     const m = new Map<string, Map<string, DayCell>>();
     const cell = (d: string, k: string) => {
@@ -207,7 +212,8 @@ function CrawlRuns({ ver }: { ver: number }) {
   const shown = days.slice(page * per, page * per + per);
 
   return (
-    <div ref={boxRef} className="grid gap-2">
+    <div ref={boxRef} className="relative grid min-h-40 content-start gap-2">
+      <BlockLoading show={data === null && !err} error={err} onRetry={load} />
       <div className="rounded-md border overflow-x-auto">
         <Table className="table-fixed min-w-[900px] tabular-nums text-sm">
           <colgroup><col style={{ width: 104 }} />{CRAWL_SITES.map((k) => <col key={k} />)}</colgroup>
@@ -218,7 +224,6 @@ function CrawlRuns({ ver }: { ver: number }) {
             {CRAWL_SITES.map((k) => <TableHead key={k} className="text-center">{k}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
-            {data === null && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">加载中…</TableCell></TableRow>}
             {data !== null && !days.length && <TableRow><TableCell colSpan={CRAWL_SITES.length + 1} className="text-center text-muted-foreground">暂无记录</TableCell></TableRow>}
             {shown.map(([d, m]) => (
               <TableRow key={d}>

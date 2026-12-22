@@ -18,6 +18,7 @@ import { RotateCw, Upload, Download, BookUser, Check, ChevronDown, ChevronRight 
 import { toast } from "sonner";
 import { type ReviewRec, REVIEW_TYPE_LABELS, feishuAction } from "@/lib/attributionApi";
 import { ReviewExcelPanel } from "./ReviewExcelPanel";
+import { PageLoading } from "@/components/Loading";
 
 const PAGE_SIZE = 25;
 
@@ -428,8 +429,9 @@ function dimShort(r: ReviewRec): string {
 export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   const [reviews, setReviews] = React.useState<ReviewRec[]>([]);
   const [staff, setStaff] = React.useState<string[]>(staffNames);
-  const [loading, setLoading] = React.useState(false);
-  const [busy, setBusy] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
+  const [busy, setBusy] = React.useState<{ action: string; label: string } | null>(null);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("PENDING");
   const [typeFilter, setTypeFilter] = React.useState("");
   const [page, setPage] = React.useState(1);
@@ -437,11 +439,12 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
 
   const load = React.useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const r = await feishuAction<{ reviews: ReviewRec[] }>("list-reviews");
       setReviews(r.reviews ?? []);
     } catch (e) {
-      toast.error(`加载审查项失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -461,7 +464,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   }, []);
 
   const run = async (action: string, label: string) => {
-    setBusy(action);
+    setBusy({ action, label });
     try {
       const r = await feishuAction<Record<string, unknown>>(action);
       const warnings = (r.warnings as string[] | undefined) ?? [];
@@ -499,6 +502,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
 
   return (
     <TooltipProvider delayDuration={120}>
+      <PageLoading show={loading || !!busy} text={busy && !loading ? `正在${busy.label}，请稍后…` : undefined} error={err} onRetry={load} />
       <div className="rounded-lg border">
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
           <span className="text-sm font-medium">归因审查</span>
@@ -568,9 +572,9 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">加载中…</td></tr>
+                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground"></td></tr>
               ) : pageRows.length === 0 ? (
-                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">{filtered ? "当前筛选下没有审查项" : "没有待处理的审查项"}</td></tr>
+                <tr><td colSpan={10} className="py-16 text-center text-sm text-muted-foreground">{err ? "读取失败" : filtered ? "当前筛选下没有审查项" : "没有待处理的审查项"}</td></tr>
               ) : (
                 pageRows.map((r) => (
                   <ReviewRow key={r.review_key} r={r} staff={staff} onSubmitted={load}

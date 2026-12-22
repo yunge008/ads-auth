@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { type SiteMismatchRow, fmtUsd, siteMismatch } from "@/lib/attributionApi";
 import { exportName } from "@/lib/exportName";
+import { BlockLoading } from "@/components/Loading";
 
 const HEADER = ["上传站点", "达人昵称", "行数", "GMV(USD)", "登记站点", "登记归属BD", "登记来源"];
 
@@ -53,7 +54,8 @@ export function SiteMismatchTable({ month }: { month: string }) {
   const totalGmv = (rows ?? []).reduce((a, r) => a + r.gmv_usd, 0);
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="text-sm">站点未匹配确认（{month}）</CardTitle>
@@ -78,7 +80,7 @@ export function SiteMismatchTable({ month }: { month: string }) {
       <CardContent>
         {loading ? (
           <div className="text-sm text-muted-foreground text-center py-10">
-            <RotateCw className="h-4 w-4 animate-spin inline mr-1.5" />扫描中…
+
           </div>
         ) : rows == null ? (
           <div className="text-sm text-muted-foreground text-center py-10">点「查询」扫描该月数据</div>

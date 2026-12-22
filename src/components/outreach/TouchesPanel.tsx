@@ -1,13 +1,13 @@
 import * as React from "react";
 import * as XLSX from "xlsx";
 import { HelpCircle, Download, Search } from "lucide-react";
-import { toast } from "sonner";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { invokeFn } from "@/lib/api";
 import { exportName } from "@/lib/exportName";
+import { PageLoading } from "@/components/Loading";
 
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
@@ -42,19 +42,21 @@ export function TouchesPanel() {
   const [bd, setBd] = React.useState("");
   const [result, setResult] = React.useState("");
   const [handle, setHandle] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
+  const [busy, setBusy] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [res, setRes] = React.useState<Res | null>(null);
   const [open, setOpen] = React.useState<number | null>(null);
 
   async function load() {
     setBusy(true);
+    setErr("");
     try {
       setRes(await invokeFn<Res>("creator-tags", {
         action: "touch_list", from, to,
         ...(site ? { site } : {}), ...(bd ? { bd } : {}), ...(result ? { result } : {}), ...(handle.trim() ? { handle: handle.trim() } : {}),
       }, { timeout: 60_000 }));
     } catch (e) {
-      toast.error(fnErr(e));
+      setErr(fnErr(e));
     } finally {
       setBusy(false);
     }
@@ -79,6 +81,7 @@ export function TouchesPanel() {
   const sel = "h-9 rounded-md border bg-background px-2 text-sm";
   return (
     <div className="space-y-3">
+      <PageLoading show={busy} error={err} onRetry={() => void load()} />
       <div className="flex flex-wrap items-center gap-2">
         <DateRangePicker className="h-9" start={from} end={to} onChange={(s, e) => { setFrom(s); setTo(e); }} />
         <select aria-label="站点" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
@@ -128,7 +131,7 @@ export function TouchesPanel() {
                 </td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
+            {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
           </tbody>
         </table>
       </div>

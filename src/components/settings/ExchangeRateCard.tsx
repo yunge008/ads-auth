@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Plus, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { type ExchangeRateRec, exchangeRateApi } from "@/lib/attributionApi";
+import { PageLoading } from "@/components/Loading";
 
 // 固定站点（负责人 2026-11-17 指定），即使表里还没有也显示一行，填了即创建
 const SITE_CURRENCY: Array<[string, string]> = [
@@ -18,17 +19,19 @@ const SITE_CURRENCY: Array<[string, string]> = [
 export function ExchangeRateCard() {
   const [rates, setRates] = React.useState<ExchangeRateRec[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [saving, setSaving] = React.useState<string | null>(null);
   const [newCurrency, setNewCurrency] = React.useState("");
   const [newRate, setNewRate] = React.useState("");
 
   const reload = React.useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const { rates } = await exchangeRateApi.list();
       setRates(rates ?? []);
     } catch (e) {
-      toast.error(`加载汇率失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -67,6 +70,7 @@ export function ExchangeRateCard() {
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        <PageLoading show={loading} error={err} onRetry={reload} />
         <div className="flex flex-wrap items-end gap-2">
           <Button size="sm" variant="outline" onClick={reload} disabled={loading}>
             <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />刷新

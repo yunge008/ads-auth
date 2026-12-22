@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ExternalLink, Eye, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ExternalLink, Eye, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Help } from "@/components/reviews/shared";
 import { feishuAction } from "@/lib/attributionApi";
 import { SITE_ORDER } from "@/lib/sites";
+import { LoadingText, PageLoading } from "@/components/Loading";
 
 type Dim = "VID" | "NICKNAME" | "HANDLE";
 type Act = "ASSIGN" | "EXCLUDE";
@@ -47,6 +48,8 @@ export function WhitelistPanel() {
   const [lastSync, setLastSync] = React.useState<{ note?: string; last_synced_at?: string } | null>(null);
   const [sheetUrl, setSheetUrl] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [edit, setEdit] = React.useState<{ key: string | null; row: WlRow } | null>(null);
   const [pv, setPv] = React.useState<{ title: string; data: Preview | null; error?: string } | null>(null);
 
@@ -56,10 +59,15 @@ export function WhitelistPanel() {
     setLastSync(r.last_sync);
     setSheetUrl(r.sheet_url);
   }, []);
-  React.useEffect(() => {
-    load().catch((e) => toast.error(`读取白名单失败：${(e as Error).message}`));
-    feishuAction<{ staff: Array<{ name: string }> }>("list-staff").then((r) => setStaff(r.staff.map((s) => s.name))).catch(() => undefined);
+  const first = React.useCallback(() => {
+    setLoading(true);
+    setErr("");
+    load().catch((e) => setErr((e as Error).message)).finally(() => setLoading(false));
   }, [load]);
+  React.useEffect(() => {
+    first();
+    feishuAction<{ staff: Array<{ name: string }> }>("list-staff").then((r) => setStaff(r.staff.map((s) => s.name))).catch(() => undefined);
+  }, [first]);
 
   const run = async (label: string, fn: () => Promise<{ note?: string; errors?: Array<{ line: number; error: string }> }>) => {
     setBusy(true);
@@ -137,6 +145,7 @@ export function WhitelistPanel() {
   return (
     <TooltipProvider delayDuration={150}>
     <div className="space-y-3">
+      <PageLoading show={loading || busy} text={busy ? "正在同步飞书，请稍后…" : undefined} error={err} onRetry={first} />
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !!edit} onClick={() => setEdit({ key: null, row: { ...EMPTY } })}><Plus className="mr-1 h-4 w-4" />新增</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={sync}><RefreshCw className={`mr-1 h-4 w-4 ${busy ? "animate-spin" : ""}`} />从飞书同步</Button>
@@ -210,7 +219,7 @@ export function WhitelistPanel() {
             )}
             <Button size="icon" variant="ghost" className="ml-auto h-7 w-7" aria-label="关闭预览" onClick={() => setPv(null)}><X className="h-3.5 w-3.5" /></Button>
           </div>
-          {!pv.data && !pv.error && <Loader2 aria-label="加载中" className="h-4 w-4 animate-spin text-muted-foreground" />}
+          {!pv.data && !pv.error && <LoadingText />}
           {pv.error && <p className="text-sm text-red-600 dark:text-red-400">{pv.error}</p>}
           {pv.data && (
             <div className="max-h-96 overflow-auto">

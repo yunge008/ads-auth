@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 import { ASSIGNABLE_TABS, LEAD_KEY, PERMISSION_ONLY, TABS } from "@/lib/tabs";
+import { LoadError, PageLoading } from "@/components/Loading";
 
 // 1221.714：角色三档（站长仍存为 tab_permissions 里的 site-lead，不改库）
 const ROLE_OPTIONS = [
@@ -37,10 +38,12 @@ type Draft = Account & { passcode?: string; isNew?: boolean };
 export function AccountsManager() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
   const [editing, setEditing] = useState<Draft | null>(null);
 
   const reload = async () => {
     setLoading(true);
+    setErr("");
     try {
       const { accounts } = await invokeFn<{ accounts: Account[] }>(
         "app-accounts",
@@ -48,7 +51,7 @@ export function AccountsManager() {
       );
       setAccounts(accounts ?? []);
     } catch (e) {
-      toast.error(`加载账号失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -148,6 +151,8 @@ export function AccountsManager() {
 
   return (
     <Card>
+      <PageLoading show={loading} />
+      {!loading && err && <div className="p-4 pb-0"><LoadError error={err} onRetry={reload} /></div>}
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
           <CardTitle className="text-base">账号管理</CardTitle>
@@ -176,13 +181,13 @@ export function AccountsManager() {
               {loading ? (
                 <TableRow>
                   <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                    加载中…
+                    {""}
                   </TableCell>
                 </TableRow>
               ) : accounts.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                    暂无账号（当前仍可使用环境密码登录）
+                    {err ? "读取失败" : "暂无账号（当前仍可使用环境密码登录）"}
                   </TableCell>
                 </TableRow>
               ) : (

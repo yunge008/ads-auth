@@ -18,6 +18,7 @@ import { CopyHelp } from "@/components/gmv-max/HelpTip";
 import { useConnections } from "@/lib/store";
 import { detailSheet, newBatchId, type DetailRow, type ProductResult } from "@/components/gmv-max/ImportHistory";
 import { exportName } from "@/lib/exportName";
+import { PageLoading } from "@/components/Loading";
 
 export type AdvOption = { id: string; name: string; shopId: string | null; bcId: string | null };
 
@@ -421,6 +422,7 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
 
   return (
     <Card>
+      <PageLoading show={!!loading} text={`正在${loading.replace(/中?…/, "，请稍后…")}`} />
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2">
           从账户复制
@@ -444,7 +446,7 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
         {/* 第二行：按操作顺序 */}
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={load} disabled={!!loading || running || !srcId || !srcBcSel}>
-            <Copy className="h-4 w-4 mr-1" />{loading || "读取广告组"}
+            <Copy className="h-4 w-4 mr-1" />读取广告组
           </Button>
           <Button size="sm" variant="outline" onClick={() => setIdentTick((t) => t + 1)}
             disabled={identLoading || !((srcId && srcBc) || (dstId && dstBc))} aria-label="读取来源/目标 BC 的视频账号">

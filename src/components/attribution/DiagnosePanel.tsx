@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Stethoscope } from "lucide-react";
 import { toast } from "sonner";
 import { diagnoseAttribution, type DiagnoseResult } from "@/lib/attributionApi";
+import { BlockLoading } from "@/components/Loading";
 
 const n = (v: number) => v.toLocaleString();
 
@@ -30,7 +31,8 @@ export function DiagnosePanel({ month }: { month: string }) {
   };
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-base">归因口径自查</CardTitle>

@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { accountStore, type CurrentAccount } from "@/lib/account";
 import { toast } from "sonner";
+import { LoadingText } from "@/components/Loading";
 
 export function PasscodeGate({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
@@ -106,7 +107,7 @@ export function PasscodeGate({ children }: { children: ReactNode }) {
   if (!mounted || checking) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        {checking ? "正在校验访问权限…" : ""}
+        {checking ? <LoadingText text="正在校验访问权限，请稍后…" /> : ""}
       </div>
     );
   }

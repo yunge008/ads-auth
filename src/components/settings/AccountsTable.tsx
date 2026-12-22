@@ -28,12 +28,13 @@ import {
   refreshBCAdvertisers,
 } from "@/lib/store";
 import { invokeFn } from "@/lib/api";
+import { PageLoading } from "@/components/Loading";
 
 const TIKTOK_REDIRECT_URI = "https://ads-auth.lovable.app/oauth/tiktok/callback";
 
 export function AccountsTable() {
   const { advertisers } = useBCAdvertisers();
-  const { connections: conns, countries, shops, active: activeMap, setCountries, setShops, setActive } = useConnections();
+  const { connections: conns, countries, shops, active: activeMap, setCountries, setShops, setActive, loading, error } = useConnections();
   const [connectOpen, setConnectOpen] = useState(false);
   const [connectLabel, setConnectLabel] = useState("");
   const [connecting, setConnecting] = useState(false);
@@ -186,6 +187,7 @@ export function AccountsTable() {
 
   return (
     <div className="space-y-4">
+      <PageLoading show={loading} error={error} onRetry={() => void refreshConnections().catch(() => {})} />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base">
@@ -223,7 +225,7 @@ export function AccountsTable() {
                 {flatRows.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={11} className="h-16 text-center text-sm text-muted-foreground">
-                      尚无连接，点「连接 TikTok」开始首次授权
+                      {loading ? "" : error ? "读取失败" : "尚无连接，点「连接 TikTok」开始首次授权"}
                     </TableCell>
                   </TableRow>
                 ) : (

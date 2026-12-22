@@ -12,6 +12,7 @@ import { ListingTitle } from "@/components/ListingTitle";
 import { MultiSelect } from "@/components/MultiSelect";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { DATE_PRESETS, presetRange, sgToday, type DateRange } from "@/lib/date-range";
+import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 /** 申样审核跳转参数（与 src/lib/sampleAdvice.ts CO_JUMP_KEY 相同） */
 const CO_JUMP_KEY = "co-jump";
 
@@ -125,6 +126,7 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
       "x-admin-name": encodeURIComponent(getAdminName()),
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180_000),
   });
   const text = await res.text();
   let j: T & { error?: string };
@@ -612,7 +614,8 @@ function CreatorOrdersPage() {
   const [data, setData] = React.useState<Resp | null>(null);
   const [partial, setPartial] = React.useState<FirstScreen | null>(null);
   const reqId = React.useRef(0);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [setForm, setSetForm] = React.useState({ t_vid: 10, t_cr: 20, own_kw: "artphro" });
   const [progress, setProgress] = React.useState("");
@@ -653,6 +656,7 @@ function CreatorOrdersPage() {
       setSetForm(r.settings);
     };
     setLoading(true);
+    setErr("");
     const topN = Math.max(30, pageSize * 3);
     api<QR>({ action: "query", start, end, top: topN })
       .then(async (r) => {
@@ -669,7 +673,7 @@ function CreatorOrdersPage() {
         if (id === reqId.current) setPartial(null);
       })
       .catch((e) => {
-        if (id === reqId.current) toast.error(`读取失败：${(e as Error).message}`);
+        if (id === reqId.current) setErr((e as Error).message);
       })
       .finally(() => {
         if (id === reqId.current) setLoading(false);
@@ -707,8 +711,8 @@ function CreatorOrdersPage() {
     !owner.length &&
     !q.trim();
   const waitFull = !!partial && !defaultView;
-  // 遮罩：已有旧数据时重新读取（换日期 / 手动刷新）、或筛选后在等全量
-  const refreshing = (loading && !!data) || waitFull;
+  // 蒙版：读取中，或筛选后在等全量；读取失败后收起并显示原因
+  const refreshing = !err && (loading || waitFull);
   const rows = React.useMemo(() => {
     const qq = q.trim().toLowerCase();
     if (waitFull) return [];
@@ -1437,7 +1441,7 @@ function CreatorOrdersPage() {
   return (
     <TooltipProvider delayDuration={150}>
       <div className="grid w-full gap-3 p-4">
-        <div className="flex items-end gap-5 border-b">
+        <div className={`flex items-end gap-5 border-b ${ABOVE_MASK}`}>
           {(["data", "set", "help"] as const).map((t) => (
             <button
               key={t}
@@ -1463,7 +1467,7 @@ function CreatorOrdersPage() {
             <div
               role="toolbar"
               aria-label="筛选"
-              className="flex flex-wrap items-center gap-y-2 rounded-lg border bg-card px-2 py-1.5 [&>*]:border-l [&>*]:px-3 [&>*:first-child]:border-l-0 [&>*:first-child]:pl-0"
+              className="relative z-[35] flex flex-wrap items-center gap-y-2 rounded-lg border bg-card px-2 py-1.5 [&>*]:border-l [&>*]:px-3 [&>*:first-child]:border-l-0 [&>*:first-child]:pl-0"
             >
               <div className="flex gap-0.5 rounded-md bg-muted p-0.5" aria-label="维度">
                 {(["creator", "vid", "sku"] as const).map((d) => (
@@ -1560,18 +1564,8 @@ function CreatorOrdersPage() {
             </div>
 
             {/* 换日期 / 筛选后等数据期间：盖住旧数据，免得误以为数据没变（负责人 2026-12-03） */}
-            <div className="relative grid min-w-0 gap-3" aria-busy={refreshing}>
-              {refreshing && (
-                <div className="absolute inset-0 z-20 rounded-lg bg-background/70 backdrop-blur-[3px]">
-                  <div
-                    role="status"
-                    className="sticky top-1/3 flex items-center justify-center gap-2 py-16 text-base text-muted-foreground"
-                  >
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    刷新中…
-                  </div>
-                </div>
-              )}
+            <PageLoading show={refreshing} error={err} onRetry={load} text={!loading && waitFull ? "正在读取全部数据，请稍后…" : undefined} />
+            <div className="grid min-w-0 gap-3" aria-busy={refreshing}>
               <section
                 aria-label="汇总"
                 className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8"
@@ -1631,9 +1625,11 @@ function CreatorOrdersPage() {
                             colSpan={COLS.length}
                             className="p-8 text-center text-muted-foreground"
                           >
-                            {loading || waitFull
-                              ? "读取中…"
-                              : on.size
+                            {refreshing
+                              ? ""
+                              : err
+                                ? "读取失败"
+                                : on.size
                                 ? "所选日期没有数据"
                                 : "未选站点"}
                           </td>

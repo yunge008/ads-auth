@@ -12,6 +12,7 @@ import { invokeFn } from "@/lib/api";
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
 import { SITE_ORDER } from "@/lib/sites";
 import { decodeCsv, parse360, parseCsv } from "@/lib/creator360";
+import { PageLoading } from "@/components/Loading";
 
 type Snapshot = { site: string; at: string; n: number; c: Record<string, [string | null, string | null, string[]]> };
 type ImportRes = { written: number; duplicate: number; unknown_shops: Record<string, number> };
@@ -99,6 +100,7 @@ export function CreatorTagsPanel() {
 
   return (
     <div className="space-y-4">
+      <PageLoading show={!!busy} text={`${busy.replace(/…$/, "")}，请稍后…`} />
       <Card>
         <CardContent className="pt-4 flex flex-wrap items-center gap-3 text-sm">
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" aria-label="360 导出表"
@@ -108,7 +110,6 @@ export function CreatorTagsPanel() {
             <Checkbox checked={replace} onCheckedChange={(v) => setReplace(v === true)} />替换同店铺同负责人旧数据
           </label>
           <Help text={["支持 xlsx / csv 的「我的达人」「达人360」两种导出", "入库：用户名 · 店铺 · 负责人 · 标签 · 更新时间", "达人360 一行多店铺 → 每店一行，负责人按顺序对应", "负责人少于店铺数 → 仅首店填负责人，其余留空", "店铺名 → 站点按已授权店铺换算", "「-」视为空"]} />
-          {busy && <span className="text-muted-foreground">{busy}</span>}
           {result && (
             <span>
               源文件 {result.source.toLocaleString()} 行 · 写入 {result.written.toLocaleString()} · 重复 {result.duplicate.toLocaleString()}

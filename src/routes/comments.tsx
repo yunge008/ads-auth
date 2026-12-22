@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 import { MultiSelect } from "@/components/MultiSelect";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/comments")({
   head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
@@ -94,6 +95,7 @@ function CommentsPage() {
 
   return (
     <div className="space-y-4">
+      <PageLoading show={loading || !!busy} text={busy === "sync" ? "正在同步评论，请稍后…" : busy === "tr" ? "正在翻译，请稍后…" : undefined} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">评论内容</h2>
@@ -146,7 +148,7 @@ function CommentsPage() {
               </TableHeader>
               <TableBody>
                 {loading ? (
-                  <TableRow><TableCell colSpan={11} className="h-20 text-center text-sm text-muted-foreground">加载中…</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={11} className="h-20 text-center text-sm text-muted-foreground"></TableCell></TableRow>
                 ) : paged.length === 0 ? (
                   <TableRow><TableCell colSpan={11} className="h-20 text-center text-sm text-muted-foreground">暂无数据，点击「同步评论」</TableCell></TableRow>
                 ) : paged.map((r) => (

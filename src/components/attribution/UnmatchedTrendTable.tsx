@@ -5,7 +5,7 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RotateCw } from "lucide-react";
+import { LoadingText } from "@/components/Loading";
 import { toast } from "sonner";
 import { type UnmatchedTrendRow, fmtUsd, unmatchedTrend } from "@/lib/attributionApi";
 
@@ -61,7 +61,7 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
         </span>
       </div>
       {loading ? (
-        <div className="text-sm text-muted-foreground text-center py-10"><RotateCw className="h-4 w-4 animate-spin inline mr-1.5" />加载中…</div>
+        <div className="text-sm text-muted-foreground text-center py-10"><LoadingText /></div>
       ) : filtered.length === 0 ? (
         <div className="text-sm text-muted-foreground text-center py-10">暂无数据</div>
       ) : (

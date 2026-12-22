@@ -36,6 +36,7 @@ import {
 } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
 import { exportName } from "@/lib/exportName";
+import { ABOVE_MASK, LoadingText, PageLoading } from "@/components/Loading";
 
 
 /**
@@ -186,7 +187,7 @@ function RunHistory({ month }: { month: string }) {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[30rem] text-xs">
         {loading ? (
-          <div className="text-muted-foreground">加载中…</div>
+          <LoadingText className="text-xs" />
         ) : !runs?.length ? (
           <div className="text-muted-foreground">该月还没有快照记录</div>
         ) : (
@@ -231,6 +232,7 @@ function MonthlyView() {
   const waitedSecs = refreshStartedAt ? Math.max(0, Math.round((Date.now() - refreshStartedAt) / 1000)) : refreshSecs;
   const setMonth = (m: string) => attributionView.patch("admin-monthly", { month: m });
   const [loading, setLoading] = React.useState(false);
+  const [loadErr, setLoadErr] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
 
@@ -238,13 +240,14 @@ function MonthlyView() {
   const load = React.useCallback(async (m: string) => {
     if (!/^\d{4}-\d{2}$/.test(m)) return;
     setLoading(true);
+    setLoadErr("");
     attributionView.patch("admin-monthly", { detail: null });
     try {
       const r = await snapshotApi.report(m);
       attributionView.patch("admin-monthly", { report: r.summary, run: r.run, loadedAt: Date.now() });
       if (!r.run) toast.info(`${m} 还没有归因快照，点「重新计算」生成一次（之后每晚会自动刷新）`);
     } catch (e) {
-      toast.error(`加载失败：${(e as Error).message}`);
+      setLoadErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -493,6 +496,7 @@ function MonthlyView() {
 
   return (
     <div className="space-y-3">
+      <PageLoading show={loading} error={loadErr} onRetry={() => void load(month)} />
       {failed.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-red-500/50 bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-400">
           <Dot tone="bad" />
@@ -653,7 +657,7 @@ function UploadResultView() {
 
   return (
     <Tabs value={tab} onValueChange={setTab}>
-      <TabsList>
+      <TabsList className={ABOVE_MASK}>
         <TabsTrigger value="monthly">月度进度</TabsTrigger>
         <TabsTrigger value="upload">Excel 上传</TabsTrigger>
         <TabsTrigger value="review">审查与回写</TabsTrigger>

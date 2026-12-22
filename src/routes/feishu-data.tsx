@@ -10,6 +10,7 @@ import { invokeFn } from "@/lib/api";
 import { toast } from "sonner";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { ListingTitle } from "@/components/ListingTitle";
+import { BlockLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/feishu-data")({
   head: () => ({ meta: [{ title: "AR看板 - 设置" }] }),
@@ -392,7 +393,7 @@ function usePreview<T>(table: string) {
 
 function PreviewCard({ title, loading, reload, page, count, setPage, children }: { title: string; loading: boolean; reload: () => void; page: number; count: number; setPage: (v: number) => void; children: React.ReactNode }) {
   const pageCount = Math.max(1, Math.ceil(count / 100));
-  return <Card><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div className="border rounded-md overflow-x-auto">{children}</div><div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground"><PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} /></div></CardContent></Card>;
+  return <Card className="relative"><BlockLoading show={loading} /><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div className="border rounded-md overflow-x-auto">{children}</div><div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground"><PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} /></div></CardContent></Card>;
 }
 
 type DailyReportRow = {
@@ -451,7 +452,8 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
   const pageCount = Math.max(1, Math.ceil(count / 100));
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-base">GMV Max 日报（{count} 条聚合）</CardTitle>
         <Button size="sm" variant="outline" onClick={reload} disabled={loading}>

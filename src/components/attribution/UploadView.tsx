@@ -28,6 +28,7 @@ import {
 import { uploadQueue, itemPercent, type Viewing } from "@/lib/uploadQueue";
 import { UploadStatusMatrix } from "./UploadStatusMatrix";
 import { ApiReconcilePanel } from "./ApiReconcilePanel";
+import { BlockLoading } from "@/components/Loading";
 
 
 const HISTORY_PAGE_SIZE = 10;
@@ -466,7 +467,8 @@ export function UploadView({
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="relative">
+        <BlockLoading show={historyLoading} />
         <CardHeader className="pb-3">
           <CardTitle className="text-base">
             上传历史 <span className="text-xs font-normal text-muted-foreground ml-1">共 {filteredHistory.length} 条</span>

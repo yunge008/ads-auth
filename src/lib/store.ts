@@ -36,6 +36,26 @@ function createStore<T>(initial: T) {
   };
 }
 
+// 列表读取状态：没读完时页面显示蒙版，不把空表当成「没有数据」
+type LoadState = { ready: boolean; error: string | null };
+const newLoad = () => createStore<LoadState>({ ready: false, error: null });
+async function track<T>(st: ReturnType<typeof newLoad>, fn: () => Promise<T>): Promise<T> {
+  st.set((s) => ({ ...s, error: null }));
+  try {
+    const r = await fn();
+    st.set({ ready: true, error: null });
+    return r;
+  } catch (e) {
+    st.set((s) => ({ ...s, error: (e as Error).message }));
+    throw e;
+  }
+}
+const LOAD_INIT: LoadState = { ready: false, error: null };
+const useLoad = (st: ReturnType<typeof newLoad>) => {
+  const s = useSyncExternalStore(st.subscribe, st.get, () => LOAD_INIT);
+  return { loading: !s.ready && !s.error, error: s.error };
+};
+
 // ============== Accounts (localStorage only) ==============
 export function useAccounts() {
   const [accounts, setAccounts] = useState<AuthAccount[]>([]);
@@ -55,13 +75,14 @@ export function loadAccounts(): AuthAccount[] {
 // ============== Staff (Supabase) ==============
 const staffStore = createStore<StaffSheet[]>([]);
 let staffLoaded = false;
-export async function refreshStaff() {
+const staffLoad = newLoad();
+export const refreshStaff = () => track(staffLoad, async () => {
   const { staff } = await invokeFn<{ staff: StaffSheet[] }>("staff-sheets", {
     action: "list",
   });
   staffStore.set(staff ?? []);
   staffLoaded = true;
-}
+});
 export function useStaff() {
   const staff = useSyncExternalStore(
     staffStore.subscribe,
@@ -78,7 +99,7 @@ export function useStaff() {
     await invokeFn("staff-sheets", { action: "replace", staff: next });
     await refreshStaff();
   }, []);
-  return { staff, save };
+  return { staff, save, ...useLoad(staffLoad) };
 }
 export function loadStaff(): StaffSheet[] {
   return staffStore.get();
@@ -135,7 +156,8 @@ type ConnectionsState = {
 };
 const connStore = createStore<ConnectionsState>({ connections: [], countries: {}, shops: {}, active: {} });
 let connLoaded = false;
-export async function refreshConnections() {
+const connLoad = newLoad();
+export const refreshConnections = () => track(connLoad, async () => {
   const data = await invokeFn<{
     connections: Connection[];
     countries: Record<string, string>;
@@ -149,7 +171,7 @@ export async function refreshConnections() {
     active: data?.active ?? {},
   });
   connLoaded = true;
-}
+});
 export function useConnections() {
   const state = useSyncExternalStore(
     connStore.subscribe,
@@ -181,7 +203,7 @@ export function useConnections() {
     },
     [],
   );
-  return { ...state, setCountries, setShops, setActive };
+  return { ...state, setCountries, setShops, setActive, ...useLoad(connLoad) };
 }
 
 // ============== Global materials store ==============

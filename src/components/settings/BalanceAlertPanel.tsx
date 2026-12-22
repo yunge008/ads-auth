@@ -30,6 +30,7 @@ import {
   summarize,
   type PlanRow,
 } from "@/lib/rechargePlan";
+import { PageLoading } from "@/components/Loading";
 
 type Daily = {
   date: string;
@@ -81,6 +82,7 @@ export function BalanceAlertPanel() {
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [accounts, setAccounts] = React.useState<AccountRow[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [refreshing, setRefreshing] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
   const [xInput, setXInput] = React.useState("");
@@ -93,6 +95,7 @@ export function BalanceAlertPanel() {
 
   const reload = React.useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const r = await invokeFn<{ settings: Settings; accounts: AccountRow[] }>("balance-alert", {
         action: "list",
@@ -102,7 +105,7 @@ export function BalanceAlertPanel() {
       setXInput(String(r.settings.threshold_days));
       setRatioInput(String(Math.round(r.settings.abnormal_ratio * 100)));
     } catch (e) {
-      toast.error(`加载失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -293,6 +296,7 @@ export function BalanceAlertPanel() {
 
   return (
     <TooltipProvider>
+      <PageLoading show={loading || !!refreshing} text={refreshing ? `正在${refreshing.replace(/中?…/, "，请稍后… ")}` : undefined} error={err} onRetry={reload} />
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
@@ -402,7 +406,7 @@ export function BalanceAlertPanel() {
               />
               <Button size="sm" variant="outline" onClick={refresh} disabled={!!refreshing}>
                 <RotateCw className={`h-4 w-4 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
-                {refreshing ?? "立即刷新"}
+                立即刷新
               </Button>
               <Button size="sm" onClick={notify} disabled={sending || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP}>
                 <Send className="h-4 w-4 mr-1.5" />
@@ -442,7 +446,7 @@ export function BalanceAlertPanel() {
                       colSpan={9}
                       className="h-16 text-center text-sm text-muted-foreground"
                     >
-                      加载中…
+                      {""}
                     </TableCell>
                   </TableRow>
                 ) : rows.length === 0 ? (
@@ -451,7 +455,7 @@ export function BalanceAlertPanel() {
                       colSpan={9}
                       className="h-16 text-center text-sm text-muted-foreground"
                     >
-                      暂无已授权账户
+                      {err ? "读取失败" : "暂无已授权账户"}
                     </TableCell>
                   </TableRow>
                 ) : (

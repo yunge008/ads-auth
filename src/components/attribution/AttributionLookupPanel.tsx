@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Search } from "lucide-react";
 import { toast } from "sonner";
 import { type AttributionLookup, attributionLookup } from "@/lib/attributionApi";
+import { BlockLoading } from "@/components/Loading";
 
 const PAGE_SIZE = 10;
 
@@ -67,7 +68,8 @@ export function AttributionLookupPanel() {
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="space-y-4">
+    <div className="relative space-y-4">
+      <BlockLoading show={loading} />
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">

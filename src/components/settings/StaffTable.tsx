@@ -19,10 +19,13 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import type { StaffSheet } from "@/lib/types";
-import { useStaff } from "@/lib/store";
+import { refreshStaff, useStaff } from "@/lib/store";
+import { PageLoading } from "@/components/Loading";
 
 export function StaffTable() {
-  const { staff, save } = useStaff();
+  const { staff, save, loading, error } = useStaff();
+  // 首次没读到名单：保存是整表替换，此时新增会清掉其他人
+  const noList = loading || (!!error && !staff.length);
   const [drafts, setDrafts] = useState<StaffSheet[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -77,12 +80,13 @@ export function StaffTable() {
     <Card className="h-full">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-base">人员表</CardTitle>
-        <Button size="sm" variant="outline" onClick={handleAdd}>
+        <Button size="sm" variant="outline" onClick={handleAdd} disabled={noList}>
           <Plus className="h-4 w-4 mr-1" />
           新增
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
+        <PageLoading show={loading} error={error} onRetry={() => void refreshStaff().catch(() => {})} />
         <div className="border rounded-md">
           <Table>
             <TableHeader>
@@ -99,7 +103,7 @@ export function StaffTable() {
               {rows.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
-                    暂无人员，点击「新增」添加
+                    {loading ? "" : error ? "读取失败" : "暂无人员，点击「新增」添加"}
                   </TableCell>
                 </TableRow>
               ) : (

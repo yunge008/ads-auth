@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
 import { exportName } from "@/lib/exportName";
+import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/gmv-max-monitor")({
   head: () => ({ meta: [{ title: "AR看板 - 投放" }] }),
@@ -74,6 +75,7 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
       "x-admin-name": encodeURIComponent(getAdminName()),
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180_000),
   });
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
@@ -139,7 +141,8 @@ function MonitorPage() {
   const [tab, setTab] = React.useState<"alerts" | "regroup" | "set" | "help">("alerts");
   const [country, setCountry] = React.useState("MX-AR");
   const [data, setData] = React.useState<Resp | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [running, setRunning] = React.useState("");
   const [rule, setRule] = React.useState<number | 0>(0);
   const [draft, setDraft] = React.useState<Params | null>(null);
@@ -148,6 +151,7 @@ function MonitorPage() {
   const load = React.useCallback(
     async (params?: Params) => {
       setLoading(true);
+      setErr("");
       try {
         const r = await api<Resp>({ action: "compute", country, params });
         setData(r);
@@ -157,7 +161,7 @@ function MonitorPage() {
         }
         if (r.error) toast.error(r.error);
       } catch (e) {
-        toast.error((e as Error).message);
+        setErr((e as Error).message);
       } finally {
         setLoading(false);
       }
@@ -276,7 +280,8 @@ function MonitorPage() {
   return (
     <TooltipProvider delayDuration={150}>
       <div className="mx-auto grid max-w-[1760px] gap-3 p-4">
-        <div className="flex flex-wrap items-end gap-5 border-b">
+        <PageLoading show={loading || !!running} text={running ? `${running.replace(/…$/, "")}，请稍后…` : undefined} error={err} onRetry={() => void load()} />
+        <div className={`flex flex-wrap items-end gap-5 border-b ${ABOVE_MASK}`}>
           {tabBtn("alerts", `预警${alerts.length ? ` ${alerts.length}` : ""}`)}
           {tabBtn("regroup", "重分组")}
           {tabBtn("set", "设置")}
@@ -381,7 +386,7 @@ function MonitorPage() {
                   {!shown.length && (
                     <tr>
                       <td colSpan={12} className="p-6 text-center text-muted-foreground">
-                        {loading ? "计算中…" : "无"}
+                        {loading ? "" : err ? "读取失败" : "无"}
                       </td>
                     </tr>
                   )}

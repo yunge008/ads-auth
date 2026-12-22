@@ -5,6 +5,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { type DetailRow, MATCH_LABELS, fmtUsd2 } from "@/lib/attributionApi";
+import { LoadingText } from "@/components/Loading";
 
 const PAGE_SIZE = 20;
 
@@ -37,7 +38,7 @@ export function DetailTable({ rows, loading, title }: { rows: DetailRow[]; loadi
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={10} className="h-16 text-center text-sm text-muted-foreground">加载中…</TableCell></TableRow>
+              <TableRow><TableCell colSpan={10} className="h-16 text-center"><LoadingText /></TableCell></TableRow>
             ) : paged.length === 0 ? (
               <TableRow><TableCell colSpan={10} className="h-16 text-center text-sm text-muted-foreground">暂无数据</TableCell></TableRow>
             ) : paged.map((r, i) => (

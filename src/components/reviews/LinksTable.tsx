@@ -3,6 +3,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ChevronRight } from "lucide-react";
 import { addS, avgS, reviewsApi, sumS, type SkuTable, type TableRow as Row } from "@/lib/reviewsApi";
 import { f2, Help, ListingLabel, Pager, pct, StarBar, useFitRows } from "./shared";
+import { LoadingText } from "@/components/Loading";
 
 type K = "site" | "sku" | "cum" | "delta" | "cnt" | "avg" | "bad" | "badr" | "ord" | "revr" | "obadr";
 const COLS: { k: K; label: string; help?: string[]; left?: boolean }[] = [
@@ -45,7 +46,7 @@ export function LinksTable({ rows, onPick, picked, from, to }: { rows: Row[] | n
 
   const pages = Math.max(1, Math.ceil(data.length / per));
   const shown = data.slice(page * per, page * per + per);
-  if (!rows) return <div ref={boxRef} className="text-sm text-muted-foreground py-10 text-center">加载中…</div>;
+  if (!rows) return <div ref={boxRef} className="text-sm text-muted-foreground py-10 text-center">—</div>;
   return (
     <div ref={boxRef} className="grid gap-2">
     <div className="rounded-md border overflow-x-auto">
@@ -124,7 +125,7 @@ function SkuRows({ site, pid, from, to, cols }: { site: string; pid: string; fro
     return () => { stale = true; };
   }, [site, pid, from, to]);
   if (err) return <TableRow><TableCell colSpan={cols} className="text-xs text-red-600 pl-10">{err}</TableCell></TableRow>;
-  if (!d) return <TableRow><TableCell colSpan={cols} className="text-xs text-muted-foreground pl-10">加载中…</TableCell></TableRow>;
+  if (!d) return <TableRow><TableCell colSpan={cols} className="pl-10"><LoadingText className="text-xs" /></TableCell></TableRow>;
   if (!d.rows.length) return <TableRow><TableCell colSpan={cols} className="text-xs text-muted-foreground pl-10">没有 SKU 数据（需重新上传抓取表）</TableCell></TableRow>;
   return (
     <>

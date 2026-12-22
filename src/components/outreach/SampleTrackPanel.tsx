@@ -2,7 +2,6 @@ import * as React from "react";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import * as XLSX from "xlsx";
 import { Download, HelpCircle, RotateCw } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -13,6 +12,7 @@ import { invokeFn } from "@/lib/api";
 import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
 import { SkuNotes } from "@/components/outreach/SampleAdvicePanel";
 import { exportName } from "@/lib/exportName";
+import { PageLoading } from "@/components/Loading";
 
 /** 寄样跟踪（1218.687，负责人 12-18 选：达人建联页新开 TAB）：已批申样单的寄送 / 收货 / 出素材进度，方便 BD 跟进 */
 type Row = {
@@ -97,7 +97,8 @@ function Help({ text }: { text: string[] }) {
 
 export function SampleTrackPanel() {
   const [res, setRes] = React.useState<Res | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const [busy, setBusy] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [from, setFrom] = React.useState(() => shiftDay(sgToday(), -59));
   const [to, setTo] = React.useState(() => sgToday());
   const [site, setSite] = React.useState("");
@@ -110,11 +111,12 @@ export function SampleTrackPanel() {
 
   async function load() {
     setBusy(true);
+    setErr("");
     try {
       setRes(await invokeFn<Res>("tts-export", { kind: "samples_track_list", days: Math.round((Date.now() - Date.parse(`${from}T00:00:00+08:00`)) / 864e5) + 1 }, { timeout: 60_000 }));
     } catch (e) {
       const m = (e as Error).message;
-      toast.error(/samples_track_list|kind 只能是/.test(m) ? "后台函数 tts-export 尚未部署新版（待 Lovable 部署）" : /does not exist|column/.test(m) ? "寄样跟踪 SQL 未执行（20261218140000）" : m);
+      setErr(/samples_track_list|kind 只能是/.test(m) ? "后台函数 tts-export 尚未部署新版（待 Lovable 部署）" : /does not exist|column/.test(m) ? "寄样跟踪 SQL 未执行（20261218140000）" : m);
     } finally {
       setBusy(false);
     }
@@ -167,6 +169,7 @@ export function SampleTrackPanel() {
   const sel = "h-9 rounded-md border bg-background px-2 text-sm";
   return (
     <div className="space-y-3">
+      <PageLoading show={busy} error={err} onRetry={() => void load()} />
       <div className="flex flex-wrap items-center gap-2">
         <DateRangePicker className="h-9" start={from} end={to} extra={EXTRA_PRESETS} onChange={(s, e) => { setFrom(s); setTo(e); }} />
         <select aria-label="店铺" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
@@ -207,7 +210,7 @@ export function SampleTrackPanel() {
         {["需跟进", "", "待发货", "已寄出", "已收货", "已出素材", "未履约", "已取消"].map((s) => (
           <Button key={s || "all"} size="sm" variant={stage === s ? "default" : "outline"} className="h-7 px-2 text-xs" role="tab" aria-selected={stage === s}
             onClick={() => setStage(s)}>
-            {s || "全部"} {s ? count(s) : groups.length}
+            {s || "全部"} {res ? (s ? count(s) : groups.length) : "—"}
           </Button>
         ))}
       </div>
@@ -267,7 +270,7 @@ export function SampleTrackPanel() {
                 </tr>
               );
             })}
-            {!shown.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
+            {!shown.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
           </tbody>
         </table>
       </div>

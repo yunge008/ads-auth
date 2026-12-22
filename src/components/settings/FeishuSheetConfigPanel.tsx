@@ -27,6 +27,7 @@ import { Check, Pencil, RotateCw, Save, Table2, X } from "lucide-react";
 import { toast } from "sonner";
 import { type FeishuSheetConfig, feishuAction } from "@/lib/attributionApi";
 import { Bullets, HelpTip, Section } from "@/components/gmv-max/HelpTip";
+import { PageLoading } from "@/components/Loading";
 
 /** 按飞书表格名分组、组内按 sort_order：同一个表格的 sheet 要挨在一起。名称留空（还没提供的表）排最后。 */
 function sortRows(rows: FeishuSheetConfig[]): FeishuSheetConfig[] {
@@ -45,7 +46,8 @@ export function FeishuSheetConfigPanel() {
   const [server, setServer] = React.useState<FeishuSheetConfig[]>([]);
   const [drafts, setDrafts] = React.useState<FeishuSheetConfig[] | null>(null);
   const [editingKey, setEditingKey] = React.useState<string | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [err, setErr] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [openMap, setOpenMap] = React.useState<string | null>(null);
 
@@ -54,13 +56,14 @@ export function FeishuSheetConfigPanel() {
 
   const load = React.useCallback(async () => {
     setLoading(true);
+    setErr("");
     try {
       const r = await feishuAction<{ configs: FeishuSheetConfig[] }>("list-sheet-config");
       setServer(r.configs ?? []);
       setDrafts(null);
       setEditingKey(null);
     } catch (e) {
-      toast.error(`读取飞书表配置失败：${(e as Error).message}`);
+      setErr((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -150,6 +153,7 @@ export function FeishuSheetConfigPanel() {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
+        <PageLoading show={loading} error={err} onRetry={load} />
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={load} disabled={loading || saving}>
             <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />刷新
@@ -157,9 +161,7 @@ export function FeishuSheetConfigPanel() {
           {dirty ? <span className="text-xs text-amber-600">有未保存的修改</span> : null}
         </div>
 
-        {loading ? (
-          <div className="text-sm text-muted-foreground text-center py-12">加载中…</div>
-        ) : !rows.length ? (
+        {loading || err ? null : !rows.length ? (
           <div className="text-sm text-muted-foreground text-center py-12">
             还没有配置数据，请先执行 migration <code>20260918170000_feishu_sheet_config.sql</code>
           </div>

@@ -57,6 +57,7 @@ import { cn } from "@/lib/utils";
 import { invokeFn } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { exportName } from "@/lib/exportName";
+import { LoadingText, PageLoading } from "@/components/Loading";
 
 type AuthorizeLogEntry = {
   id: number;
@@ -145,7 +146,7 @@ function AuthorizeLogPanel({ refreshKey }: { refreshKey: number }) {
         <CollapsibleContent>
           <CardContent className="pt-0">
             {loadingLogs ? (
-              <p className="text-sm text-muted-foreground py-4 text-center">加载中…</p>
+              <p className="py-4 text-center"><LoadingText /></p>
             ) : logs.length === 0 ? (
               <p className="text-sm text-muted-foreground py-4 text-center">暂无记录</p>
             ) : (
@@ -273,6 +274,7 @@ function AuthorizePage() {
   const { materials, setMaterials } = useMaterials();
   const [loadingMode, setLoadingMode] = React.useState<"all" | "pending" | null>(null);
   const loading = loadingMode !== null;
+  const [fetchProg, setFetchProg] = React.useState<{ done: number; total: number } | null>(null);
   const [logRefreshKey, setLogRefreshKey] = React.useState(0);
   const [authorizing, setAuthorizing] = React.useState(false);
   // 本次执行授权覆盖的素材 id 集合；执行完毕后不清空，保留到下一次点「执行授权」再覆盖，
@@ -451,6 +453,7 @@ function AuthorizePage() {
       return;
     }
     setLoadingMode(includeDone ? "all" : "pending");
+    setFetchProg({ done: 0, total: activeStaff.length });
     try {
       // 按人拆成多次请求（并发 3）：一次请求串行读全部大表会超过 Edge Function 150s 墙钟上限，
       // 平台直接返回 non-2xx。「授权记录」归档只由第一个请求读取（skip_archive），
@@ -487,6 +490,7 @@ function AuthorizePage() {
             } catch (e) {
               results[idx].err = (e as Error).message;
             }
+            setFetchProg((p) => p && { ...p, done: p.done + 1 });
           }
         }),
       );
@@ -803,6 +807,7 @@ function AuthorizePage() {
 
   return (
     <div className="space-y-4">
+      <PageLoading show={loading} text={fetchProg ? `正在读取素材，请稍后… ${fetchProg.done} / ${fetchProg.total} 人` : undefined} />
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-semibold tracking-tight">执行授权</h2>
         <div className="flex items-center gap-2">

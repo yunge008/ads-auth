@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { callGmvMaxWrite } from "@/lib/api";
-import { useConnections, useBCAdvertisers } from "@/lib/store";
+import { refreshConnections, useConnections, useBCAdvertisers } from "@/lib/store";
+import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 import { CopyFromAccount, FailureList } from "@/components/gmv-max/CopyFromAccount";
 import { TargetPicker, useBcOptions, shortLabel } from "@/components/gmv-max/TargetPicker";
 import { ExcelHelp, SingleHelp } from "@/components/gmv-max/HelpTip";
@@ -209,7 +210,7 @@ function BatchPreviewTable({
 }
 
 function GmvMaxCreatePage() {
-  const { connections, shops } = useConnections();
+  const { connections, shops, loading: connLoading, error: connErr } = useConnections();
   const { advertisers } = useBCAdvertisers();
 
   const advOptions = React.useMemo(() => {
@@ -471,10 +472,10 @@ function GmvMaxCreatePage() {
 
   return (
     <div className="space-y-4">
-
+      <PageLoading show={connLoading} error={connErr} onRetry={() => void refreshConnections().catch(() => {})} />
       {/* 4 个 TAB 全部常驻挂载（forceMount + 隐藏），切换不丢已填内容、上传文件和执行结果 */}
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className={ABOVE_MASK}>
           <TabsTrigger value="excel">Excel 批量新建</TabsTrigger>
           <TabsTrigger value="single">单条新建</TabsTrigger>
           <TabsTrigger value="copy">账户复制</TabsTrigger>

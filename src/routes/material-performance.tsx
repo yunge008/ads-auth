@@ -5,7 +5,6 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { sgToday, shiftDay, type DateRange } from "@/lib/date-range";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import { invokeFn } from "@/lib/api";
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney } from "@/lib/format";
 import { exportName } from "@/lib/exportName";
+import { ABOVE_MASK, LoadingText, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/material-performance")({
   head: () => ({ meta: [{ title: "AR看板 - 投放" }] }),
@@ -66,7 +66,7 @@ function useView<T>(body: Record<string, unknown> | null, nonce: number) {
   const [state, setState] = React.useState<{ data: T | null; loading: boolean; error: string | null }>({ data: null, loading: !!body, error: null });
   const key = body ? JSON.stringify(body) : "";
   React.useEffect(() => {
-    if (!body) return;
+    if (!body) { setState((s) => (s.loading ? { ...s, loading: false } : s)); return; } // 切走时停掉读取状态，否则蒙版不消失
     let live = true;
     setState((s) => ({ ...s, loading: true, error: null }));
     fetchView<T>(body).then(
@@ -99,11 +99,10 @@ function GmvMaxDailyPage() {
   const base = React.useMemo(() => ({ start: range[0], end: range[1], countries: sites }), [range, sites]);
   const top = useView<CountryResp>({ ...base, view: "country" }, nonce);
   const list = useView<ListResp<ItemRow>>(tab === "country" ? null : { ...base, view: tab }, nonce);
-  React.useEffect(() => { if (top.error) toast.error(`读取失败：${top.error}`); }, [top.error]);
-  React.useEffect(() => { if (list.error) toast.error(`读取失败：${list.error}`); }, [list.error]);
   const data = top.data;
   const t = data?.total;
   const loading = top.loading || list.loading;
+  const error = top.error ?? (tab === "country" ? null : list.error);
   const refresh = () => { cache.clear(); setNonce((n) => n + 1); };
   const fileBase = `GMV_Max日报_${TAB_LABEL[tab]}_${range[0]}_${range[1]}.csv`;
   const exportCsv = () => {
@@ -123,7 +122,8 @@ function GmvMaxDailyPage() {
   return (
     <TooltipProvider delayDuration={120}>
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <PageLoading show={loading} error={error} onRetry={refresh} />
+        <div className={`flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
           <DateRangePicker start={range[0]} end={range[1]} onChange={(s, e) => setRange([s, e])} />
           <div className="inline-flex overflow-hidden rounded-md border" role="tablist" aria-label="维度">
             {(Object.keys(TAB_LABEL) as Tab[]).map((d) => (
@@ -145,7 +145,7 @@ function GmvMaxDailyPage() {
           <Button size="sm" variant="outline" className="h-8" onClick={exportCsv} disabled={!canExport}><Download className="mr-1 h-4 w-4" />导出</Button>
         </div>
 
-        <div className="flex flex-wrap gap-1" role="group" aria-label="站点">
+        <div className={`flex flex-wrap gap-1 ${ABOVE_MASK}`} role="group" aria-label="站点">
           <Button size="sm" variant={sites.length ? "outline" : "secondary"} className="h-7 px-2.5" onClick={() => setSites([])}>全部站点</Button>
           {SITE_ORDER.map((c) => {
             const has = (data?.sites ?? []).includes(c);
@@ -179,7 +179,7 @@ function GmvMaxDailyPage() {
           {data?.days.length ? (
             <TrendChart months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} />
           ) : (
-            <div className="py-16 text-center text-sm text-muted-foreground">{top.loading ? "读取中…" : "所选日期没有数据"}</div>
+            <div className="py-16 text-center text-sm text-muted-foreground">{top.loading ? "" : top.error ? "读取失败" : "所选日期没有数据"}</div>
           )}
         </div>
 
@@ -289,7 +289,7 @@ function CountryTable({ rows, total, loading, base, nonce }: { rows: CountryRow[
               )}
             </React.Fragment>
           ))}
-          {!rows.length && <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+          {!rows.length && <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "" : "没有数据"}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -361,7 +361,7 @@ function CampaignTable({ resp, loading, size, site, base, nonce }: { resp: ListR
               )}
             </React.Fragment>
           ))}
-          {!rows.length && <tr><td colSpan={10} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+          {!rows.length && <tr><td colSpan={10} className="py-6 text-center text-xs text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
@@ -419,7 +419,7 @@ function CreatorTable({ resp, loading, size, site, base, nonce }: { resp: ListRe
               )}
             </React.Fragment>
           ))}
-          {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+          {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
@@ -526,7 +526,7 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size
               )}
             </React.Fragment>
           ))}
-          {!rows.length && <tr><td colSpan={cols} className="py-10 text-center text-muted-foreground">{loading ? "读取中…" : "没有数据"}</td></tr>}
+          {!rows.length && <tr><td colSpan={cols} className="py-10 text-center text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />

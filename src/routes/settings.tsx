@@ -11,6 +11,7 @@ import { CronJobsPanel } from "@/components/settings/CronJobsPanel";
 // 2026-12-01：原「数据查阅」页的两张飞书同步表预览移到这里（GMV Max 日报改为独立页）
 import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
 import { PermissionMatrixPanel } from "@/components/settings/PermissionMatrixPanel";
+import { ABOVE_MASK } from "@/components/Loading";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -29,7 +30,7 @@ function SettingsPage() {
       <h2 className="text-xl font-semibold tracking-tight">设置</h2>
 
       <Tabs defaultValue="auth" className="space-y-4">
-        <TabsList>
+        <TabsList className={ABOVE_MASK}>
           <TabsTrigger value="auth">授权</TabsTrigger>
           <TabsTrigger value="staff">人员表</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="accounts">账号管理</TabsTrigger>}

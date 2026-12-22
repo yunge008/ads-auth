@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { SITE_ORDER, bySiteOrder, ttsShopSite } from "@/lib/sites";
 import { SHOP_CONCURRENCY, runPool, runTtsMonthlyExport, runTtsProductsExport, setFileSink, type ExportSummary } from "@/lib/ttsExport";
 import { EXPORT_TTL_MS, downloadBlob, listExportRuns, saveExportRun, type ExportRun } from "@/lib/exportHistory";
+import { PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/tts-export")({
   head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
@@ -90,6 +91,7 @@ function UnauthChip({ site }: { site: string }) {
 
 function TtsExportPage() {
   const [shops, setShops] = React.useState<ShopOpt[]>([]);
+  const [shopLoad, setShopLoad] = React.useState<{ loading: boolean; err: string }>({ loading: true, err: "" });
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
   const [months, setMonths] = React.useState<Set<string>>(() => new Set([recentMonths()[1]]));
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
@@ -106,15 +108,18 @@ function TtsExportPage() {
   const [output, setOutput] = React.useState("");
   const chips = React.useMemo(recentMonths, []);
 
-  React.useEffect(() => {
+  const loadShops = React.useCallback(() => {
+    setShopLoad({ loading: true, err: "" });
     ttsApi.shops().then((r) => {
       const list = r.shops
         .map((s) => ({ shop_id: s.shop_id, site: ttsShopSite(s), name: s.shop_name ?? s.shop_id }))
         .sort((a, b) => bySiteOrder(a.site, b.site));
       setShops(list);
       setPicked((cur) => (cur.size ? cur : new Set(list.map((s) => s.shop_id))));
-    }).catch((e) => toast.error(`读取店铺失败：${(e as Error).message}`));
+      setShopLoad({ loading: false, err: "" });
+    }).catch((e) => setShopLoad({ loading: false, err: `店铺列表 · ${(e as Error).message}` }));
   }, []);
+  React.useEffect(loadShops, [loadShops]);
 
   const authed = new Set(shops.map((s) => s.site));
   const unauth = SITE_ORDER.filter((s) => !authed.has(s));
@@ -213,6 +218,7 @@ function TtsExportPage() {
   return (
     <TooltipProvider delayDuration={150}>
       <div className="space-y-4">
+        <PageLoading show={shopLoad.loading} error={shopLoad.err} onRetry={loadShops} />
         <h2 className="text-xl font-semibold tracking-tight">店铺数据导出</h2>
         <Card>
           <CardContent className="pt-6">

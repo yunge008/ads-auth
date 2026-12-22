@@ -21,6 +21,7 @@ import {
   type SeaShop, type SeaWarehouse, seaApi, type WhLink, sendPlanToFeishu, type StockRow,
 } from "@/lib/seaInventoryApi";
 import { exportName } from "@/lib/exportName";
+import { ABOVE_MASK, LoadingText, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/sea-inventory")({
   head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
@@ -41,12 +42,15 @@ const PLAN_STATUS: Record<string, string> = { PENDING: "待确认", EXECUTING: "
 
 function SeaInventoryPage() {
   const [ov, setOv] = React.useState<Overview | null>(null);
+  const [err, setErr] = React.useState("");
   const load = React.useCallback(async () => {
-    try { setOv(await seaApi.overview()); } catch (e) { toast.error(`读取失败：${(e as Error).message}`); }
+    setErr("");
+    try { setOv(await seaApi.overview()); } catch (e) { setErr((e as Error).message); }
   }, []);
   React.useEffect(() => { void load(); }, [load]);
   return (
     <div className="space-y-4">
+      <PageLoading show={!ov && !err} error={err} onRetry={() => void load()} />
       <div>
         <h2 className="text-xl font-semibold tracking-tight">SEA库存监控</h2>
         <p className="text-sm text-muted-foreground mt-1">
@@ -54,23 +58,19 @@ function SeaInventoryPage() {
         </p>
       </div>
       <Tabs defaultValue="plan">
-        <TabsList>
+        <TabsList className={ABOVE_MASK}>
           <TabsTrigger value="plan">调整计划</TabsTrigger>
           <TabsTrigger value="warehouses">仓库与库存</TabsTrigger>
           <TabsTrigger value="map">SKU 映射表</TabsTrigger>
           <TabsTrigger value="settings">参数</TabsTrigger>
         </TabsList>
-        <TabsContent value="plan">{ov ? <PlanPanel ov={ov} reload={load} /> : <Loading />}</TabsContent>
-        <TabsContent value="warehouses">{ov ? <WarehousePanel ov={ov} reload={load} /> : <Loading />}</TabsContent>
-        <TabsContent value="map">{ov ? <MapPanel ov={ov} /> : <Loading />}</TabsContent>
-        <TabsContent value="settings">{ov ? <SettingsPanel ov={ov} reload={load} /> : <Loading />}</TabsContent>
+        <TabsContent value="plan">{ov ? <PlanPanel ov={ov} reload={load} /> : null}</TabsContent>
+        <TabsContent value="warehouses">{ov ? <WarehousePanel ov={ov} reload={load} /> : null}</TabsContent>
+        <TabsContent value="map">{ov ? <MapPanel ov={ov} /> : null}</TabsContent>
+        <TabsContent value="settings">{ov ? <SettingsPanel ov={ov} reload={load} /> : null}</TabsContent>
       </Tabs>
     </div>
   );
-}
-
-function Loading() {
-  return <div className="flex items-center gap-2 text-sm text-muted-foreground p-6"><Loader2 className="h-4 w-4 animate-spin" />读取中…</div>;
 }
 
 // ═══ 调整计划 ═══════════════════════════════════════════════════════════════
@@ -116,12 +116,16 @@ function PlanPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }
   const [busy, setBusy] = React.useState("");
   const [confirmOpen, setConfirmOpen] = React.useState(false);
 
+  const [planLoading, setPlanLoading] = React.useState(false);
+  const [planErr, setPlanErr] = React.useState("");
   const loadPlan = React.useCallback(async (id?: string) => {
+    setPlanErr("");
     if (!id) { setPlan(null); setItems([]); return; }
+    setPlanLoading(true);
     try {
       const r = await seaApi.planGet(id);
       setPlan(r.plan); setItems(r.items); setShops(r.shops);
-    } catch (e) { toast.error(`读取计划失败：${(e as Error).message}`); }
+    } catch (e) { setPlanErr((e as Error).message); } finally { setPlanLoading(false); }
   }, []);
   React.useEffect(() => { void loadPlan(planId); }, [planId, loadPlan]);
 
@@ -205,6 +209,7 @@ function PlanPanel({ ov, reload }: { ov: Overview; reload: () => Promise<void> }
 
   return (
     <div className="space-y-4 mt-3">
+      <PageLoading show={planLoading} error={planErr} onRetry={() => void loadPlan(planId)} />
       {notConfigured && (
         <Card className="border-amber-300 bg-amber-50"><CardContent className="p-4 text-sm">
           还没有给任何仓库绑定 TikTok 店铺仓库。请先到「仓库与库存」给每个仓库添加绑定（店铺 + TikTok 仓库），并导入/同步海外仓库存；定时任务在配置前不会运行。
@@ -637,7 +642,7 @@ function BindCell({ w, shop, reload }: { w: SeaWarehouse; shop: SeaShop; reload:
                 onClick={() => save(w.links.filter((x) => !(x.shop_id === shop.shop_id && x.tts_warehouse_id === l.tts_warehouse_id)))}>解绑</Button>
             </div>
           ))}
-          {opts === null ? <div className="flex items-center gap-1 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />读取店铺仓库…</div> : (
+          {opts === null ? <LoadingText text="正在读取店铺仓库，请稍后…" /> : (
             <div className="flex items-center gap-2">
               <select className="h-8 flex-1 min-w-0 rounded-md border px-2 text-xs" value={pick} onChange={(e) => setPick(e.target.value)}>
                 <option value="">选择 TikTok 仓库…</option>
@@ -808,7 +813,8 @@ function MapPanel({ ov }: { ov: Overview }) {
   const [q, setQ] = React.useState("");
   const [onlyMulti, setOnlyMulti] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
-  const load = async () => { try { setRows((await seaApi.mapList()).rows); } catch (e) { toast.error((e as Error).message); } };
+  const [err, setErr] = React.useState("");
+  const load = async () => { setErr(""); try { setRows((await seaApi.mapList()).rows); } catch (e) { setErr((e as Error).message); } };
   React.useEffect(() => { void load(); }, []);
   const refresh = async () => {
     setBusy(true);
@@ -838,7 +844,8 @@ function MapPanel({ ov }: { ov: Overview }) {
         <label className="flex items-center gap-1 text-sm"><Checkbox checked={onlyMulti} onCheckedChange={(v) => setOnlyMulti(v === true)} />只看多 listing 的 SKU</label>
         <span className="text-sm text-muted-foreground">{groups.length} 个仓库 SKU</span>
       </div>
-      {!rows ? <Loading /> : (
+      <PageLoading show={busy || (!rows && !err)} text={busy ? "正在刷新映射表，请稍后…" : undefined} error={err} onRetry={() => void load()} />
+      {rows && (
         <div className="space-y-2">
           {groups.slice(0, 300).map(([sku, g]) => (
             <Card key={sku}><CardContent className="p-2 text-sm">

@@ -30,10 +30,11 @@ export async function invokeFn<T = unknown>(
   body?: Record<string, unknown>,
   options?: { signal?: AbortSignal; timeout?: number },
 ): Promise<T> {
+  // 默认 180 秒：函数网关 150 秒没返回就会断开，再等也没有结果，避免页面蒙版一直转
   const { data, error } = await supabase.functions.invoke<T>(name, {
     body: body ?? {},
     signal: options?.signal,
-    timeout: options?.timeout,
+    timeout: options?.timeout ?? 180_000,
     headers: {
       "x-admin-passcode": getPasscode(),
       // Header values must be ASCII; encode in case of CJK names.

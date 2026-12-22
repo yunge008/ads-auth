@@ -20,6 +20,7 @@ import {
   type CreatorGmv, fetchCreatorGmv, jumpToCreatorOrders, normHandle,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
+import { PageLoading } from "@/components/Loading";
 
 const ADVICE_STYLE: Record<string, string> = {
   "推荐批准": "bg-green-600 text-white", "待审核": "bg-amber-500 text-white", "不批准": "bg-red-600 text-white",
@@ -63,6 +64,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const [errors, setErrors] = React.useState<string[]>([]);
   const [diag, setDiag] = React.useState<{ stale: boolean; missing: string[] }>({ stale: false, missing: [] });
   const [loading, setLoading] = React.useState(false);
+  const [pulling, setPulling] = React.useState(false); // 正在取服务器缓存
+  const [loadErr, setLoadErr] = React.useState("");
   const [prog, setProg] = React.useState<{ done: number; total: number | null }>({ done: 0, total: null });
   const [fetchedAt, setFetchedAt] = React.useState<number | null>(null);
   const [filter, setFilter] = React.useState("全部");
@@ -129,7 +132,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   const load = async (id: string, force: boolean) => {
     if (!id || loading) return;
     if (!force && isFresh(cached(id))) { showCache(id); return; }
-    setLoading(true); setRaws([]); setErrors([]); setProg({ done: 0, total: null }); setFetchedAt(null);
+    setLoading(true); setLoadErr(""); setRaws([]); setErrors([]); setProg({ done: 0, total: null }); setFetchedAt(null);
     try {
       const e = await fetchSamples(id, (all, p, errs) => {
         setRaws([...all]); setErrors([...errs]); setProg(p);
@@ -140,7 +143,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
       if (shopIdRef.current === id) showCache(id); // 现读完换成服务器那份（含 3 天内已审核的单）
       setProg({ done: e.raws.length, total: e.raws.length });
     } catch (e) {
-      toast.error(`读取申样失败：${(e as Error).message}`);
+      setLoadErr((e as Error).message);
     } finally { setLoading(false); }
   };
   // 选店（1218.679）：先显示本浏览器缓存 → 取服务器缓存（更新就替换）→ 都超过 1 天 / 没有才自动现读
@@ -149,8 +152,11 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
     if (!shopId) return;
     let off = false;
     showCache(shopId);
+    setLoadErr("");
+    setPulling(true);
     void (async () => {
       try { if (await pullServerCache(shopId) && !off) showCache(shopId); } catch { /* 服务器缓存不可用 → 按本地 / 现读 */ }
+      if (!off) setPulling(false);
       if (!off && !isFresh(cached(shopId))) void load(shopId, false);
     })();
     return () => { off = true; };
@@ -233,6 +239,9 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   return (
     <Card>
       <CardContent className="space-y-2 pt-4">
+        {/* 读出第一批前盖整页；之后边读边显示，剩余进度看下面的进度条 */}
+        <PageLoading show={(loading || pulling) && !raws.length} error={loadErr} onRetry={() => void load(shopId, true)}
+          text={prog.done || prog.total ? `正在读取申样，请稍后… ${prog.done}${prog.total ? ` / ${prog.total}` : ""}` : undefined} />
         {/* 第 1 行：店铺 / 读取 / 导出 / 说明 */}
         <div className="flex flex-wrap items-center gap-2">
           <select className="h-8 rounded-md border bg-background px-2 text-sm" value={shopId} disabled={loading} onChange={(e) => setShopId(e.target.value)}>
@@ -287,7 +296,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
         <div className="flex items-center gap-2">
           <Progress value={pct} className="h-2.5 flex-1" />
           <span className="text-xs text-muted-foreground whitespace-nowrap">
-            {loading ? `已处理 ${prog.done}${prog.total ? `/${prog.total}` : ""} 条 · ${rows.length} 位达人` : raws.length ? `${raws.length} 条申样 · ${rows.length} 位达人` : "未读取"} · {pct}%
+            {loading ? `读取中 · 已处理 ${prog.done}${prog.total ? `/${prog.total}` : ""} 条 · ${rows.length} 位达人` : raws.length ? `${raws.length} 条申样 · ${rows.length} 位达人` : "未读取"} · {pct}%
           </span>
         </div>
 
@@ -420,7 +429,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                     onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "读取中，第一批读完就会显示…" : "暂无数据"}</td></tr>}
+              {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "" : loadErr ? "读取失败" : "暂无数据"}</td></tr>}
             </tbody>
           </table>
         </div>

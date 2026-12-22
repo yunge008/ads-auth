@@ -17,6 +17,7 @@ import {
   dataPrepApi,
   fmtUsd,
 } from "@/lib/attributionApi";
+import { BlockLoading } from "@/components/Loading";
 
 /** 站点固定顺序：没有数据也占位，一眼看出谁在哪个站点还没登记。 */
 const COUNTRY_ORDER: string[] = SITE_ORDER.filter((c) => c !== "BR");
@@ -86,7 +87,8 @@ export function DataPrepPanel({ month }: { month: string }) {
   }, [data]);
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-base">数据准备进度</CardTitle>

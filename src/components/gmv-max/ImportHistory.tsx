@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { callGmvMaxWrite } from "@/lib/api";
 import { LogHelp } from "@/components/gmv-max/HelpTip";
 import { exportName } from "@/lib/exportName";
+import { BlockLoading } from "@/components/Loading";
 
 export type ProductResult = { item_group_id: string; status: string; reason: string };
 export type DetailRow = {
@@ -92,7 +93,8 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
   };
 
   return (
-    <Card>
+    <Card className="relative">
+      <BlockLoading show={loading} />
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <CardTitle className="text-base flex items-center gap-2">导入记录<LogHelp /></CardTitle>
         <Button size="sm" variant="outline" onClick={load} disabled={loading} aria-label="刷新导入记录">
@@ -103,7 +105,7 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
         {err ? (
           <p role="alert" className="text-xs text-destructive">{/relation|does not exist|schema cache/i.test(err) ? "导入记录表未创建（需先执行 migration 20261124120000）" : err}</p>
         ) : !batches.length ? (
-          <p className="text-xs text-muted-foreground">{loading ? "读取中…" : "近 30 天无记录"}</p>
+          <p className="text-xs text-muted-foreground">{loading ? "" : "近 30 天无记录"}</p>
         ) : (
           <div className="max-h-80 overflow-auto border rounded">
             <Table>

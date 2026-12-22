@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CreatorTagsPanel } from "@/components/outreach/CreatorTagsPanel";
+import { ABOVE_MASK } from "@/components/Loading";
 
 export const Route = createFileRoute("/creator-admin")({
   head: () => ({ meta: [{ title: "AR看板 - 达人" }] }),
@@ -13,7 +14,7 @@ function CreatorAdminPage() {
     <div className="space-y-4">
       <h2 className="sr-only">达人管理</h2>
       <Tabs defaultValue="tags">
-        <TabsList>
+        <TabsList className={ABOVE_MASK}>
           <TabsTrigger value="tags">达人标签</TabsTrigger>
         </TabsList>
         <TabsContent value="tags"><CreatorTagsPanel /></TabsContent>
