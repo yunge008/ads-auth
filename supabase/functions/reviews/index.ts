@@ -13,6 +13,9 @@
 //   管理员：reconcile（接口当前累计 vs 本系统累计，逐商品）/ step（手动同步某站点）
 //   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）/ crawl_check（3 天前抓取 vs 接口条数核对）
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
+
+/** 自动采集入库用的权限键（只作权限、不进导航；src/lib/tabs.ts PERMISSION_ONLY）。 */
+const REVIEW_UPLOAD_KEY = "review-upload";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
@@ -601,8 +604,17 @@ Deno.serve(async (req) => {
       await requireAdmin(req); // 1221.713：手动同步 / 接口核对（重运算、写库）只给管理员
       return json(action === "step" ? await step(b, started) : await reconcile(b));
     }
-    // 1221.713：改门槛、上传抓取表（写库）只给管理员；其余查看按「评论查看」权限
-    const acc = action === "save_settings" || action.startsWith("upload_") ? await requireAdmin(req) : await verifyPasscode(req, "reviews");
+    // 1221.713：改门槛只给管理员；其余查看按「评论查看」权限
+    // 1222.715：上传抓取表（写库）= 管理员 或 有 review-upload 权限键的服务账号（紫鸟自动采集「评论自动采集」）。
+    //   1221.713 把 upload_* 改成仅管理员，误拦了采集脚本（12-22 03:41 新加坡 11 店入库全 403）；一般用户仍不能上传。
+    let acc;
+    if (action === "save_settings") acc = await requireAdmin(req);
+    else if (action.startsWith("upload_")) {
+      acc = await verifyPasscode(req);
+      if (!acc.isAdmin && !acc.tabs.includes(REVIEW_UPLOAD_KEY)) {
+        return json({ error: "仅管理员或评论采集账号（权限 review-upload）可上传" }, 403);
+      }
+    } else acc = await verifyPasscode(req, "reviews");
     const from = () => asDate(b.from, "from");
     const to = () => asDate(b.to, "to");
     const q = () => String(b.q ?? "").trim().slice(0, 40) || null;

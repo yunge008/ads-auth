@@ -29,7 +29,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "业绩 · 归因管理", feature: "上传、同步、白名单、审查、回写", user: "—", lead: "—", admin: "✓" },
   { page: "店铺 · 数据导出", feature: "订单 / 结算 / 联盟订单 / 商品导出", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "趋势、链接、评论内容、差评提示", user: "✓", lead: "✓", admin: "✓" },
-  { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓" },
+  { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓", note: "自动采集脚本上传：服务账号勾 review-upload" },
   { page: "店铺 · SEA 库存", feature: "查看计划 / 仓库 / 映射、导出清单", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · SEA 库存", feature: "生成 / 改 / 执行计划、发飞书、绑仓、同步 / 上传库存、刷新映射、改参数", user: "灰", lead: "灰", admin: "✓" },
   { page: "设置", feature: "全部子 TAB（含账号、权限对照）", user: "—", lead: "—", admin: "✓" },
