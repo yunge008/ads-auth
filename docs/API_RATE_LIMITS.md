@@ -133,7 +133,7 @@
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | （任意 raw 白名单 GET） | `tts-p0-probe` ai_get（1206.581，AI 只读排查） | 手动，AI 会话里逐条调用 | 每次排查 ≤约 20 次 | 低；走 ttsCall 限速+退避 |
 | `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558）、Cloudflare Worker `engrave-ask`（1215.626，不经 Lovable；1217.674 刻字询问每分钟按 ON_HOLD、AWAITING_SHIPMENT 各查 1 次 update_time ≥ 近 10 分钟，每页 100、翻到底，每状态 ≤5 页、超出记错误；1217.673 未发货临期预警早晨轮 AWAITING_SHIPMENT 按下单时间升序，剩余都 ≥ X+24 小时即停，1217.674 起每分钟只处理 1 家店） | `engrave-ask` PH 每分钟 1 次（update_time ≥ 近 10 分钟，≤3 页×50）；新加坡 08:05 临期预警每店 ≤10 页×100（通常 1–3 页）；`tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
-| `/order/202309/orders` | `tts-export`、刻字跟进 `engrave-followup`、Worker `engrave-ask` 临期预警中午轮（1217.673，复查早晨那批） | 同上（刻字跟进：已登记单离开待发货后查最终状态）；`engrave-ask` 新加坡 12:05 1 次/50 单 | 每 50 单 1 次 | ≈2.8/s |
+| `/order/202309/orders` | `tts-export`（含 1222.735 寄样跟踪补样品订单寄出 / 签收时间：申样预拉窗口 07:10–07:58，每批 50 单、间隔 500ms，先用库里 tts_orders，首次约 4,000 单 ≈ 80 次，之后每天只查在途单）、刻字跟进 `engrave-followup`、Worker `engrave-ask` 临期预警中午轮（1217.673，复查早晨那批） | 同上（刻字跟进：已登记单离开待发货后查最终状态）；`engrave-ask` 新加坡 12:05 1 次/50 单 | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |

@@ -1069,6 +1069,34 @@ async function trackStep(shop: Shop, since: number | null, cur0: TrackCursor | n
   return err ? `fail: ${err.slice(0, 120)}` : `${cur.n ?? 0}${done ? " done" : ""}`;
 }
 
+// ── 寄样跟踪真实寄出 / 签收时间（负责人 12-22「都改成准确的数据显示」）──
+// 申样单接口只有 update_time；样品订单在订单接口有 collection_time（揽收 = 寄出）、delivery_time（签收）。
+// 先用库里 tts_orders（订单每日入库的店免调接口），剩下的 Get Order Detail 每次 ≤50 单，翻完记 sample_review_cache.order_at。
+async function orderStep(shop: Shop, budgetMs: number): Promise<string> {
+  const started = Date.now();
+  const { data, error } = await admin().rpc("sample_order_fill", { p_shop: shop.shop_id, p_limit: 1000 });
+  if (error) return /sample_order_fill|function/.test(error.message) ? "skip(无订单时间 SQL)" : `fail: ${error.message.slice(0, 120)}`;
+  const ids = ((data ?? []) as unknown[]).map((x) => String(typeof x === "object" && x ? Object.values(x as object)[0] : x)).filter(Boolean);
+  let n = 0, err = "", i = 0;
+  for (; i < ids.length && Date.now() - started < budgetMs; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const r = await ttsCall<{ orders?: { id?: string; collection_time?: number; delivery_time?: number }[] }>({
+      accessToken: shop.access_token, shopCipher: shop.shop_cipher, method: "GET", path: "/order/202309/orders", query: { ids: part.join(",") },
+    });
+    if (r.code !== 0) { err = apiErr("orders(样品订单时间)", r); break; }
+    const got = new Map((r.data?.orders ?? []).map((o) => [o.id ?? "", o]));
+    const items = part.map((o) => ({ o, s: got.get(o)?.collection_time ?? null, d: got.get(o)?.delivery_time ?? null }));
+    const { error: e2 } = await admin().rpc("sample_order_set", { p_shop: shop.shop_id, p_items: items });
+    if (e2) { err = `写订单时间失败：${e2.message}`; break; }
+    n += part.length;
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  // 补完或没有订单权限都记 order_at，今天不再排队（失败原因看返回）
+  const finished = i >= ids.length || !!err;
+  if (finished) await admin().from("sample_review_cache").update({ order_at: new Date().toISOString() }).eq("shop_id", shop.shop_id);
+  return err ? `fail: ${err.slice(0, 120)}` : `订单 ${n}/${ids.length}${finished ? " done" : ""}`;
+}
+
 /** 定时一步：挑今天（新加坡日期）还没读完的店，最多 3 家并行各读一片 */
 async function samplesCacheStep(): Promise<Record<string, unknown>> {
   const run = `cron:${sgtDate()}`;
@@ -1080,12 +1108,15 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
     // 寄样跟踪列（20261218140000）；没跑那份 SQL 时这一查报错 → 只跳过跟踪，不影响待审预拉
     admin().from("sample_review_cache").select("shop_id,track_at,track_error,track_since,track_cursor"),
   ]);
+  // 1222 订单时间列（20261222140000）；没跑时只跳过订单时间
+  const { data: oa, error: e4 } = await admin().from("sample_review_cache").select("shop_id,order_at");
   if (e1) throw e1;
   if (e2) throw new Error(`读申样缓存失败：${e2.message}`);
   type C = { shop_id: string; fetched_at: string | null; next_run: string | null; next_updated_at: string | null; lock_until: string | null; last_error: string | null; last_attempt_at: string | null;
-    track_at?: string | null; track_error?: string | null; track_since?: number | null; track_cursor?: TrackCursor | null };
+    track_at?: string | null; track_error?: string | null; track_since?: number | null; track_cursor?: TrackCursor | null; order_at?: string | null };
   const byShop = new Map(((caches ?? []) as C[]).map((c) => [c.shop_id, c]));
   for (const x of (e3 ? [] : tr ?? []) as C[]) { const c = byShop.get(x.shop_id); if (c) Object.assign(c, x); }
+  for (const x of (e4 ? [] : oa ?? []) as C[]) { const c = byShop.get(x.shop_id); if (c) Object.assign(c, x); }
   const t = (s: string | null) => (s ? Date.parse(s) : 0);
   const todo = ((shops ?? []) as Shop[]).filter((s) => {
     const c = byShop.get(s.shop_id);
@@ -1101,7 +1132,7 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
   const todoTrack = trackReady ? ((shops ?? []) as Shop[]).filter((s) => {
     const c = byShop.get(s.shop_id);
     if (!c || t(c.fetched_at) < todayStart) return false; // 先读待审
-    if (t(c.track_at ?? null) >= todayStart) return false;
+    if (t(c.track_at ?? null) >= todayStart && (e4 || t(c.order_at ?? null) >= todayStart)) return false;
     if (t(c.lock_until) > now) return false;
     if (c.track_error && t(c.last_attempt_at) > now - 8 * 60_000) return false;
     return true;
@@ -1113,7 +1144,15 @@ async function samplesCacheStep(): Promise<Record<string, unknown>> {
     const { data: claim } = await admin().rpc("sample_cache_claim", { p_shop: shop.shop_id });
     if (!(claim ?? []).length) { results[`${site}·跟踪`] = "locked"; return; }
     const c = byShop.get(shop.shop_id)!;
-    results[`${site}·跟踪`] = await trackStep(shop, c.track_since ?? null, c.track_cursor ?? null);
+    const t0 = Date.now();
+    const tracked = t(c.track_at ?? null) >= todayStart;
+    const r1 = tracked ? "done" : await trackStep(shop, c.track_since ?? null, c.track_cursor ?? null);
+    if (!tracked) results[`${site}·跟踪`] = r1;
+    // 状态读完再补订单时间（同一步剩余时间；不够就下一步接着补）
+    if (!e4 && / ?done$/.test(r1) && Date.now() - t0 < SOFT_MS - 5_000) {
+      results[`${site}·订单`] = await orderStep(shop, SOFT_MS - (Date.now() - t0));
+      await admin().from("sample_review_cache").update({ lock_until: null }).eq("shop_id", shop.shop_id);
+    }
   });
   await Promise.all([...tracks, ...todo.slice(0, CACHE_STEP_SHOPS).map(async (shop) => {
     const site = siteOfShop(shop) || shop.shop_id;
@@ -1552,13 +1591,18 @@ Deno.serve(async (req) => {
         }
         return { data: all, error: null };
       };
-      const TRACK_COLS = "application_id,shop_id,status,status_time,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via";
+      const TRACK_COLS = "application_id,shop_id,status,status_time,shipped_at,delivered_at,created_at,creator_handle,creator_nickname,product_id,product_title,sku_id,sku_name,order_id,tracking_number,shipment_deadline,fulfillment_status,review_result,reviewed_by,reviewed_at,review_via";
       const [withNote, { data: shops }, { data: syncs }] = await Promise.all([
         trackQ(`${TRACK_COLS},note,note_by,note_at`), // 1218.690 申样备注（审核页写，这里只读）；备注 SQL 未执行时退回不带备注
         admin().from("tts_shops").select("shop_id,shop_cipher,shop_name,region,access_token,app_code"),
         admin().from("sample_review_cache").select("shop_id,track_at,track_error"),
       ]);
-      const { data, error } = withNote.error && /note/.test(withNote.error.message) ? await trackQ(TRACK_COLS) : withNote;
+      // 1222：订单时间 SQL（20261222140000）未执行时去掉 shipped_at / delivered_at 重读；备注 SQL 未执行时再去掉备注
+      const OLD_COLS = TRACK_COLS.replace("shipped_at,delivered_at,", "");
+      let res = withNote;
+      if (res.error && /shipped_at|delivered_at/.test(res.error.message)) res = await trackQ(`${OLD_COLS},note,note_by,note_at`);
+      if (res.error && /note/.test(res.error.message)) res = await trackQ(/shipped_at|delivered_at/.test(withNote.error?.message ?? "") ? OLD_COLS : TRACK_COLS);
+      const { data, error } = res;
       if (error) throw new Error(`读寄样跟踪失败：${error.message}`);
       type R = { shop_id: string; sku_id: string | null; creator_handle: string | null } & Record<string, unknown>;
       const rows = (data ?? []) as unknown as R[];

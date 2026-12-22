@@ -17,6 +17,8 @@ import { PageLoading } from "@/components/Loading";
 /** 寄样跟踪（1218.687，负责人 12-18 选：达人建联页新开 TAB）：已批申样单的寄送 / 收货 / 出素材进度，方便 BD 跟进 */
 type Row = {
   application_id: string; shop_id: string; site: string; status: string; status_time: string | null; created_at: string | null;
+  /** 1222.735 样品订单真实时间（订单接口 collection_time / delivery_time）；SQL 20261222140000 未执行时没有 */
+  shipped_at?: string | null; delivered_at?: string | null;
   creator_handle: string | null; creator_nickname: string | null; product_id: string | null; product_title: string | null;
   sku_id: string | null; sku_name: string | null; merchant_sku: string; order_id: string | null; tracking_number: string | null;
   shipment_deadline: string | null; fulfillment_status: string | null; review_result: string | null; reviewed_by: string | null;
@@ -55,9 +57,10 @@ function alertOf(r: Row): string {
     if (h <= 0) return "发货已超时";
     if (h <= 24) return `发货剩 ${Math.max(1, Math.round(h))} 小时`;
   }
-  const d = daysSince(r.status_time);
-  if (st === "已寄出" && d !== null && d > SHIP_DAYS) return `寄出 ${d} 天未收货`;
-  if (st === "已收货" && d !== null && d > CONTENT_DAYS) return `收货 ${d} 天未出素材`;
+  // 1222.735 按订单接口真实寄出 / 签收时间算；还没补到时退回申样单更新时间
+  const ds = daysSince(r.shipped_at ?? r.status_time), dd = daysSince(r.delivered_at ?? r.status_time);
+  if (st === "已寄出" && ds !== null && ds > SHIP_DAYS) return `寄出 ${ds} 天未收货`;
+  if (st === "已收货" && dd !== null && dd > CONTENT_DAYS) return `收货 ${dd} 天未出素材`;
   return "";
 }
 
@@ -77,11 +80,16 @@ function groupRows(rows: Row[]): Grp[] {
     return { key, rs, h, stage: STAGE[h.status] ?? "已取消", alert: rs.map(alertOf).find(Boolean) ?? "" };
   });
 }
-/** 天数按进度写清起点：待发货 = 批准后、已寄出 = 寄出后、已收货 = 收货后 */
+/** 天数按进度写清起点：待发货 = 批准后、已寄出 = 寄出后、已收货 = 签收后；没有订单真实时间时写「约」（按申样单更新时间） */
 function stageDays(g: Grp): string {
-  const d = daysSince(g.stage === "待发货" ? g.h.reviewed_at ?? g.h.status_time : g.h.status_time);
+  const h = g.h;
+  const [real, iso] = g.stage === "待发货" ? [!!h.reviewed_at, h.reviewed_at ?? h.status_time]
+    : g.stage === "已寄出" ? [!!h.shipped_at, h.shipped_at ?? h.status_time]
+    : g.stage === "已收货" ? [!!h.delivered_at, h.delivered_at ?? h.status_time] : [true, null];
+  const d = daysSince(iso);
   if (d === null) return "";
-  return g.stage === "待发货" ? ` · 批准 ${d} 天` : g.stage === "已寄出" ? ` · 寄出 ${d} 天` : g.stage === "已收货" ? ` · 收货 ${d} 天` : "";
+  const w = g.stage === "待发货" ? "批准" : g.stage === "已寄出" ? "寄出" : "收货";
+  return ` · ${w}${real ? "" : "约"} ${d} 天`;
 }
 
 function Help({ text }: { text: string[] }) {
@@ -157,7 +165,7 @@ export function SampleTrackPanel() {
   function exportXlsx() {
     const ws = XLSX.utils.json_to_sheet(rows.map((r) => ({
       店铺: r.site, 达人用户名: r.creator_handle ?? "", 达人昵称: r.creator_nickname ?? "", 商家SKU: r.merchant_sku, SKU名称: r.sku_name ?? "",
-      商品: r.product_title ?? "", 进度: STAGE[r.status] ?? r.status, 需跟进: alertOf(r), 状态时间: sgTime(r.status_time),
+      商品: r.product_title ?? "", 进度: STAGE[r.status] ?? r.status, 需跟进: alertOf(r), 状态时间: sgTime(r.status_time), 寄出时间: sgTime(r.shipped_at ?? null), 签收时间: sgTime(r.delivered_at ?? null),
       运单号: r.tracking_number ?? "", 样品订单号: r.order_id ?? "", 发货截止: sgTime(r.shipment_deadline), 履约: FUL[r.fulfillment_status ?? ""] ?? r.fulfillment_status ?? "",
       批样人: r.reviewed_by || r.review_via || "", 批样时间: sgTime(r.reviewed_at), 归因BD: r.owner_bd, 备注: r.note ?? "", 申请时间: sgTime(r.created_at), 申样单ID: r.application_id,
     })));
@@ -192,8 +200,9 @@ export function SampleTrackPanel() {
           `需跟进：寄出 >${SHIP_DAYS} 天未收货`,
           `需跟进：收货 >${CONTENT_DAYS} 天未出素材`,
           "一行 = 一个样品订单，多个 SKU 合并；待发货没订单 ID 的按同店同达人合并",
-          "批准 N 天：批样到今天；寄出 / 收货 N 天：TikTok 最后更新到今天（无签收时间，可能偏短）",
-          "灰字「更新」：TikTok 申样单最后更新时间，不是收货 / 出素材时间",
+          "寄出 / 签收日期：样品订单的快递揽收、签收时间（订单接口，每天早上补）",
+          "批准 / 寄出 / 收货 N 天：从批样、揽收、签收到今天",
+          "「约 N 天」「更新」：订单时间还没补到，按申样单最后更新时间",
           "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
           "批样：网页批 = 账号名；后台批 = TikTok后台",
           "归因 BD：当前归属表，按用户名、同站点",
@@ -252,7 +261,11 @@ export function SampleTrackPanel() {
                     <div className={`font-medium ${STAGE_CLS[st]}`}>{st}{stageDays(g)}</div>
                     {al ? <div className="text-xs text-red-700">{al}</div>
                       : st === "待发货" && r.shipment_deadline ? <div className="text-xs text-muted-foreground">截止 {sgTime(r.shipment_deadline)}</div>
-                      : <div className="text-xs text-muted-foreground tabular-nums" title="TikTok 申样单最后更新时间，不是收货 / 出素材时间">更新 {sgTime(r.status_time)}</div>}
+                      : r.shipped_at || r.delivered_at
+                        ? <div className="text-xs text-muted-foreground tabular-nums" title={[r.shipped_at && `寄出（快递揽收）${sgTime(r.shipped_at)}`, r.delivered_at && `签收 ${sgTime(r.delivered_at)}`].filter(Boolean).join("\n")}>
+                            {[r.shipped_at && `寄出 ${sgDate(r.shipped_at)}`, r.delivered_at && `签收 ${sgDate(r.delivered_at)}`].filter(Boolean).join(" · ")}
+                          </div>
+                        : <div className="text-xs text-muted-foreground tabular-nums" title="TikTok 申样单最后更新时间，不是收货 / 出素材时间">更新 {sgTime(r.status_time)}</div>}
                     {r.tracking_number && <div className="text-xs text-muted-foreground tabular-nums select-all">运单 {r.tracking_number}</div>}
                   </td>
                   <td className="p-2 whitespace-nowrap">{FUL[r.fulfillment_status ?? ""] ?? r.fulfillment_status ?? ""}</td>
