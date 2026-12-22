@@ -182,6 +182,23 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
         }
         payload.results = results;
 
+        // 预算归因结果页右侧「未归因达人 / 无素材达人」（1222.725）：新快照让缓存失效，原来由当天第一个打开页面的人现算，
+        // 常超过前端 120 秒上限。这里在快照同一窗口内算好；失败不影响快照结果，页面仍可现算。
+        const warm: Array<{ month: string; ms: number; error?: string }> = [];
+        for (const month of results.filter((x) => x.ok).map((x) => x.month)) {
+          const t0 = Date.now();
+          try {
+            for (let i = 0; i < 14; i++) {
+              const r = (await call({ action: "unmatched_trend", month })) as { pending?: string[] };
+              if (!r.pending?.length) break;
+            }
+            await call({ action: "novid_creators", months: [month] });
+            warm.push({ month, ms: Date.now() - t0 });
+          } catch (e) {
+            warm.push({ month, ms: Date.now() - t0, error: (e as Error).message });
+          }
+        }
+
         const failed = results.filter((x) => !x.ok);
         console.log(
           `[attribution-cron] refreshed ${(payload.results ?? []).length} month(s) in ${Date.now() - startedAt}ms` +
@@ -193,6 +210,7 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
             elapsed_ms: Date.now() - startedAt,
             months: payload.months ?? [],
             results: payload.results ?? [],
+            warm,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );

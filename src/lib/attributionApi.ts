@@ -764,16 +764,30 @@ export function novidCreators(months: string[]) {
 }
 
 /** 服务端每次最多算 90 秒，没算完返回 pending（已算月份已缓存），这里接着调，最多 14 轮（1202.465；1203.471 改 14：首次要逐月预汇总） */
-export async function unmatchedTrend(month: string) {
+type UnmatchedTrend = { months: string[]; days?: string[]; rows: UnmatchedTrendRow[]; pending?: string[] };
+const unmatchedInflight = new Map<string, Promise<UnmatchedTrend>>();
+/** 同一月份正在读就共用那一次（1222.725）：多选月份 11 → 11+12 → 12 会连发几次同一个重计算，互相拖慢到全部超时 */
+export function unmatchedTrend(month: string): Promise<UnmatchedTrend> {
+  const cur = unmatchedInflight.get(month);
+  if (cur) return cur;
+  const p = fetchUnmatchedTrend(month).finally(() => unmatchedInflight.delete(month));
+  unmatchedInflight.set(month, p);
+  return p;
+}
+async function fetchUnmatchedTrend(month: string): Promise<UnmatchedTrend> {
+  let noReply = 0;
   for (let round = 0; round < 14; round++) {
-    const r = await invokeFn<{ months: string[]; days?: string[]; rows: UnmatchedTrendRow[]; pending?: string[] }>(
-      "attribution-upload",
-      { action: "unmatched_trend", month },
-      { timeout: 120000 },
-    );
-    if (!r.pending?.length) return r;
+    try {
+      const r = await invokeFn<UnmatchedTrend>("attribution-upload", { action: "unmatched_trend", month }, { timeout: 120000 });
+      if (!r.pending?.length) return r;
+    } catch (e) {
+      // 前端等满 120 秒断开后，服务端仍会算完并写缓存；隔 15 秒再读多半直接命中（1222.725）
+      if (!/Failed to send/i.test((e as Error).message)) throw e;
+      if (++noReply > 2) throw new Error("计算超时，稍后重试");
+      await new Promise((res) => setTimeout(res, 15000));
+    }
   }
-  throw new Error("未归因达人仍在计算，稍后刷新");
+  throw new Error("仍在计算，稍后重试");
 }
 
 // ---------- 身份层 / 归属区间预演（attribution-identity-build） ----------

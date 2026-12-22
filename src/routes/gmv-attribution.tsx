@@ -168,6 +168,15 @@ function SiteBar({ s, site, main }: { s: StaffAgg; site: string; main: string[] 
   );
 }
 
+function ListError({ msg, onRetry }: { msg: string; onRetry: () => void }) {
+  return (
+    <span role="alert" className="inline-flex flex-col items-center gap-2">
+      <span className="text-destructive">读取失败：{msg}</span>
+      <Button size="sm" variant="outline" className="h-7" onClick={onRetry}>重试</Button>
+    </span>
+  );
+}
+
 // ---------- 页面 ----------
 
 function GmvAttributionPage() {
@@ -182,6 +191,7 @@ function GmvAttributionPage() {
   const [picked, setPicked] = React.useState<string>("");
   const [panel, setPanel] = React.useState<"unmatched" | "novid">("unmatched");
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
+  const [listErr, setListErr] = React.useState<{ unmatched?: string; novid?: string }>({});
   const [loading, setLoading] = React.useState(false);
   const [showOthers, setShowOthers] = React.useState(false);
   const [listPage, setListPage] = React.useState(0);
@@ -219,6 +229,25 @@ function GmvAttributionPage() {
 
   // 快速切月份时只认最后一次请求：先发后到的旧月份结果全部丢弃（1222.724）
   const reqId = React.useRef(0);
+  // 右侧两个列表单独读（失败可单独重试，1222.725）；live 判断同上
+  const unmatchedMonth = React.useRef("");
+  const loadUnmatched = React.useCallback((a: string) => {
+    const id = reqId.current;
+    const live = () => id === reqId.current;
+    setListErr((e) => ({ ...e, unmatched: undefined }));
+    if (unmatchedMonth.current !== a) setUnmatched(null);
+    unmatchedMonth.current = a;
+    unmatchedTrend(a).then((r) => { if (live()) setUnmatched(r); })
+      .catch((e) => { if (live()) { setUnmatched(null); setListErr((x) => ({ ...x, unmatched: (e as Error).message })); } });
+  }, []);
+  const loadNovid = React.useCallback((ms: string[]) => {
+    const id = reqId.current;
+    const live = () => id === reqId.current;
+    setListErr((e) => ({ ...e, novid: undefined }));
+    setNovid(null);
+    novidCreators(ms).then((r) => { if (live()) setNovid(r.rows); })
+      .catch((e) => { if (live()) setListErr((x) => ({ ...x, novid: (e as Error).message })); });
+  }, []);
   const load = React.useCallback(async (ms: string[], force = false) => {
     const id = ++reqId.current;
     const live = () => id === reqId.current;
@@ -231,9 +260,8 @@ function GmvAttributionPage() {
       setReps(ms.map((m) => ({ month: m, ...got[m] })));
       attributionView.patch("user", { month: a });
       setTrendReps(Object.fromEntries(tms.map((m) => [m, got[m]?.summary ?? null])));
-      unmatchedTrend(a).then((r) => { if (live()) setUnmatched(r); }).catch((e) => live() && toast.error(`未归因达人读取失败：${(e as Error).message}`));
-      setNovid(null);
-      novidCreators(ms).then((r) => { if (live()) setNovid(r.rows); }).catch(() => { if (live()) setNovid([]); });
+      loadUnmatched(a);
+      loadNovid(ms);
       dataPrepApi.targets(a).then((r) => {
         if (!live()) return;
         const m: Record<string, string[] | "ALL"> = {};
@@ -250,7 +278,7 @@ function GmvAttributionPage() {
     } finally {
       if (live()) setLoading(false);
     }
-  }, []);
+  }, [loadUnmatched, loadNovid]);
   React.useEffect(() => { load(months); }, [load, months]);
   // 默认月份（上月）还没数据时自动往前退，最多 3 个月；用户自己选过月份后不再自动改
   const autoBack = React.useRef(0);
@@ -560,7 +588,7 @@ function GmvAttributionPage() {
                         <td className="text-right">{fmtMoney(r.gmv)}</td>
                       </tr>
                     ))}
-                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : "读取中…"}</td></tr>}
+                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : "读取中…"}</td></tr>}
                   </tbody>
                 </table>
               ) : (
@@ -587,7 +615,7 @@ function GmvAttributionPage() {
                       </td>
                     </tr>
                   ))}
-                  {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : "读取中…"}</td></tr>}
+                  {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : listErr.unmatched ? <ListError msg={listErr.unmatched} onRetry={() => loadUnmatched(anchor)} /> : "读取中…"}</td></tr>}
                 </tbody>
               </table>
               )}

@@ -842,6 +842,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     // cron 免口令：pg_cron 经服务端路由带上 x-cron-key（vault secret），只允许用于 refresh
+    // 及快照完成后预算右侧达人列表的缓存（1222.725）
     const cronKey = req.headers.get("x-cron-key") ?? "";
     let cronAuthed = false;
     if (cronKey) {
@@ -850,7 +851,7 @@ Deno.serve(async (req) => {
     }
     const body = (await req.json()) as Record<string, unknown>;
     const action = str(body.action);
-    if (cronAuthed && action !== "refresh") throw new Error("cron 只允许调用 refresh");
+    if (cronAuthed && !["refresh", "unmatched_trend", "novid_creators"].includes(action)) throw new Error("cron 只允许调用 refresh / unmatched_trend / novid_creators");
     // 1221.712 / 1221.713（负责人 12-21）：「归因结果」页的读取，有「GMV 归因」或「归因管理」任一权限即可；
     // 重新计算（refresh）只给管理员（定时任务另走 cron key）；上传 / 删除 / 明细 / 汇率等其余 action 仍只给「归因管理」。
     const RESULT_ACTIONS = new Set(["report", "reports", "unmatched_trend", "novid_creators", "targets"]);
@@ -1505,7 +1506,9 @@ Deno.serve(async (req) => {
         .in("dim", ["NICKNAME", "HANDLE"]);
       const wlRules = ((wlData ?? []) as Array<{ dim: "NICKNAME" | "HANDLE"; match_key: string; country: string | null; month_from: string | null; month_to: string | null }>)
         .filter((r) => (!r.month_from || anchorMonth >= r.month_from) && (!r.month_to || anchorMonth <= r.month_to))
-        .map((r) => { const key = whitelistKey(r.dim, r.match_key); return { country: r.country ?? "", key, prefix: whitelistPrefix(r.dim, key) }; });
+        .map((r) => { const key = whitelistKey(r.dim, r.match_key); return { country: r.country ?? "", key, prefix: whitelistPrefix(r.dim, key) }; })
+        // 规则进缓存签名，要固定顺序：白名单每晚重新同步后读出顺序会变，签名跟着变 → 缓存白白作废（1222.725）
+        .sort((a, b) => { const x = JSON.stringify(a), y = JSON.stringify(b); return x < y ? -1 : x > y ? 1 : 0; });
       const wlHit = (country: string, name: string) => {
         const n = whitelistKey("HANDLE", name);
         return !!n && wlRules.some((r) => (!r.country || r.country === country) && (r.prefix != null ? n.startsWith(r.prefix) : n === r.key));
