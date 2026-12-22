@@ -3,13 +3,12 @@ import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { RefreshCw, Database, RotateCw, CheckCircle2, XCircle, Clock, Loader2, StopCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { invokeFn } from "@/lib/api";
 import { toast } from "sonner";
-import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
+import { DateRangePicker } from "@/components/DateRangePicker";
 import { ListingTitle } from "@/components/ListingTitle";
 
 export const Route = createFileRoute("/feishu-data")({
@@ -300,15 +299,7 @@ function GmvMaxSection() {
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap items-end gap-2">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">起始</span>
-              <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="h-8 w-40" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">结束</span>
-              <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="h-8 w-40" />
-            </div>
-            <DateRangeQuickSelect onPick={(s, e) => { setStart(s); setEnd(e); }} />
+            <DateRangePicker start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} />
             {busy ? (
               <Button size="sm" variant="destructive" onClick={stopRun}>
                 <StopCircle className="h-4 w-4 mr-1.5" />停止
@@ -469,14 +460,7 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap items-end gap-2 mb-3">
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">起始</span>
-            <Input type="date" value={start} onChange={(e) => { setPage(1); setStart(e.target.value); }} className="h-8 w-36" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">结束</span>
-            <Input type="date" value={end} onChange={(e) => { setPage(1); setEnd(e.target.value); }} className="h-8 w-36" />
-          </div>
+          <DateRangePicker start={start} end={end} onChange={(s, e) => { setPage(1); setStart(s); setEnd(e); }} />
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">国家</span>
             <select value={country} onChange={(e) => { setPage(1); setCountry(e.target.value); }} className="h-8 w-32 rounded-md border bg-background px-2 text-sm">

@@ -3,6 +3,8 @@ import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { RotateCw } from "lucide-react";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { lastDays, type DateRange } from "@/lib/date-range";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,7 +24,6 @@ export const Route = createFileRoute("/reviews")({
 
 // Listing 评价监控（docs/LISTING_REVIEWS_PLAN.md）
 const SITES: string[] = SITE_ORDER.filter((c) => c !== "BR");
-const PRESETS = [7, 30, 90, 180];
 const chip = (on: boolean) =>
   `h-7 rounded-full border px-3 text-xs transition-colors ${on ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-muted"}`;
 
@@ -90,7 +91,7 @@ function ReviewsPage() {
     const ds = (meta?.shops ?? []).flatMap((s) => [s.crawl_from, s.orders_from]).filter((d): d is string => !!d).sort();
     return ds[0] ?? "2024-01-01";
   }, [meta]);
-  const preset = to === yesterday() && from === allFrom ? "all" : PRESETS.find((p) => to === yesterday() && daysBetween(from, to) + 1 === p);
+  const extraPresets = React.useMemo(() => [lastDays(90), lastDays(180), { k: "all", label: "全部", range: (max: string): DateRange => [allFrom, max] }], [allFrom]);
   const skus = rows && qDeb ? rows.slice(0, 3) : [];
 
   return (
@@ -119,17 +120,7 @@ function ReviewsPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-date">日期</span>
-              <div className="flex flex-wrap gap-1" role="group" aria-labelledby="rv-lab-date">
-                {PRESETS.map((p) => (
-                  <button key={p} type="button" className={chip(preset === p)} aria-pressed={preset === p}
-                    onClick={() => { const y = yesterday(); setTo(y); setFrom(addDays(y, -(p - 1))); }}>近 {p} 天</button>
-                ))}
-                <button type="button" className={chip(preset === "all")} aria-pressed={preset === "all"}
-                  onClick={() => { setTo(yesterday()); setFrom(allFrom); }}>全部</button>
-              </div>
-              <Input id="rv-from" type="date" aria-label="开始日期" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} className="h-8 w-auto" />
-              <span className="text-muted-foreground" aria-hidden>–</span>
-              <Input id="rv-to" type="date" aria-label="结束日期" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} className="h-8 w-auto" />
+              <DateRangePicker start={from} end={to} max={yesterday()} extra={extraPresets} onChange={(s, e) => { setFrom(s); setTo(e); }} />
             </div>
             {tab !== "edits" && <div className="flex flex-wrap items-center gap-2">
               <label htmlFor="rv-q" className="w-8 shrink-0 text-xs text-muted-foreground">筛选</label>

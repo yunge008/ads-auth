@@ -1,6 +1,8 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { lastDays, sgToday, shiftDay } from "@/lib/date-range";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,7 +66,7 @@ const C_REC = "oklch(0.42 0.115 253)";
 const C_EDIT = "oklch(0.62 0.19 25)";
 const C_LINE = "oklch(0.66 0.16 55)";
 const PERSON_LINE = "oklch(0.80 0.11 62)";
-const QUICK_DAYS = [7, 15, 30, 60];
+const EXTRA_PRESETS = [lastDays(60)];
 
 const fmtNum = (n: number) => (n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 1 });
 const fmtPct = (n: number | null) => (n == null ? "—" : (n * 100).toFixed(1) + "%");
@@ -81,8 +83,6 @@ function donutSlices(items: { value: number; color: string }[], total: number, r
   });
 }
 
-function todayIso() { return new Date().toISOString().slice(0, 10); }
-function agoIso(days: number) { return new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10); }
 
 // Flex-row "table" column layout, shared by header/body/footer so widths stay in sync.
 // 指标列口径（负责人 2026-12-03 确认）
@@ -166,8 +166,8 @@ function Pill({ on, color, onClick, children, strong }: { on: boolean; color?: s
 }
 
 function ConnectionStatsPage() {
-  const [from, setFrom] = React.useState(agoIso(29));
-  const [to, setTo] = React.useState(todayIso());
+  const [from, setFrom] = React.useState(() => shiftDay(sgToday(), -29));
+  const [to, setTo] = React.useState(() => sgToday());
   const [selStaff, setSelStaff] = React.useState<string[]>([]);
   const [selCountry, setSelCountry] = React.useState<string[]>([]);
   const [groupCountry, setGroupCountry] = React.useState(true);
@@ -417,7 +417,6 @@ function ConnectionStatsPage() {
   const s = data?.summary;
   const cols = React.useMemo(() => buildCols(groupCountry, groupSku), [groupCountry, groupSku]);
   const groupLabel = groupCountry && groupSku ? "人员 / 国家 / SKU" : groupCountry ? "人员 / 国家" : groupSku ? "人员 / SKU" : "按人员汇总";
-  const isQuick = (d: number) => from === agoIso(d - 1) && to === todayIso();
 
   return (
     <div className="xl:h-[calc(100dvh-3rem)] xl:min-h-[620px] flex flex-col gap-2.5">
@@ -487,18 +486,7 @@ function ConnectionStatsPage() {
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-bold text-foreground flex-none w-9">日期</span>
-              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8 w-36" />
-              <span className="text-xs text-muted-foreground">至</span>
-              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 w-36" />
-              <div className="flex gap-0.5 p-0.5 bg-muted rounded-md">
-                {QUICK_DAYS.map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => { setTo(todayIso()); setFrom(agoIso(d - 1)); }}
-                    className={`text-[11px] px-2.5 py-1 rounded ${isQuick(d) ? "bg-background shadow-sm font-medium" : "text-muted-foreground"}`}
-                  >近{d}天</button>
-                ))}
-              </div>
+              <DateRangePicker start={from} end={to} extra={EXTRA_PRESETS} onChange={(s, e) => { setFrom(s); setTo(e); }} />
             </div>
           </div>
           <div className="flex flex-col gap-1 min-w-0">

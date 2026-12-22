@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Play, Copy, Download } from "lucide-react";
+import { DateRangePicker } from "@/components/DateRangePicker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -109,8 +110,7 @@ function ApiTestPage() {
           <p className="text-xs text-muted-foreground">只读，不会修改同步数据；单广告户、最多 365 天（自动按 30 天切窗、分批续拉，大户也能导完整）。按 campaign × 商品组 × 视频 × 天输出，字段以 TikTok API 当前返回为准，仅包含 PRODUCT_GMV_MAX；已删除的 campaign 也会导出（状态列显示 NOT_LISTED）。导出后自动与 campaign 级汇总对账，结果见「回传内容」。Excel 版 ID 列为文本，不会丢精度。</p>
           <div className="flex flex-wrap gap-2">
             <Input value={advertiserId} onChange={(e) => setAdvertiserId(e.target.value)} placeholder="广告户 ID" className="w-56" />
-            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-40" />
-            <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-40" />
+            <DateRangePicker className="h-9" start={startDate} end={endDate} onChange={(s, e) => { setStartDate(s); setEndDate(e); }} />
             <Button onClick={() => exportGmvMax("xlsx")} disabled={exporting}><Download className="h-4 w-4 mr-1" />{exporting ? "导出中…" : "下载 Excel"}</Button>
             <Button variant="outline" onClick={() => exportGmvMax("csv")} disabled={exporting}>下载 CSV</Button>
           </div>

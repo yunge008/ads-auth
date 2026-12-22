@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageNav } from "@/components/PageNav";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { lastDays, sgToday, shiftDay } from "@/lib/date-range";
 import { invokeFn } from "@/lib/api";
 import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
 import { NoteCell } from "@/components/outreach/SampleAdvicePanel";
@@ -27,6 +29,7 @@ type Res = { rows: Row[]; capped: boolean; sync: Record<string, { at: string | n
 /** 跟进阈值（天）：收货后多久没出素材、寄出后多久没收货算「需跟进」 */
 const CONTENT_DAYS = 14;
 const SHIP_DAYS = 14;
+const EXTRA_PRESETS = [lastDays(60), lastDays(90)];
 
 type Stage = "待发货" | "已寄出" | "已收货" | "已出素材" | "未履约" | "已取消";
 const STAGE: Record<string, Stage> = {
@@ -72,7 +75,8 @@ function Help({ text }: { text: string[] }) {
 export function SampleTrackPanel() {
   const [res, setRes] = React.useState<Res | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [days, setDays] = React.useState("60");
+  const [from, setFrom] = React.useState(() => shiftDay(sgToday(), -59));
+  const [to, setTo] = React.useState(() => sgToday());
   const [site, setSite] = React.useState("");
   const [stage, setStage] = React.useState(""); // 1219.702 默认「全部」（需跟进排最前）：需跟进为 0 时默认页像没数据
   const [bd, setBd] = React.useState("");
@@ -84,7 +88,7 @@ export function SampleTrackPanel() {
   async function load() {
     setBusy(true);
     try {
-      setRes(await invokeFn<Res>("tts-export", { kind: "samples_track_list", days: Number(days) }, { timeout: 60_000 }));
+      setRes(await invokeFn<Res>("tts-export", { kind: "samples_track_list", days: Math.round((Date.now() - Date.parse(`${from}T00:00:00+08:00`)) / 864e5) + 1 }, { timeout: 60_000 }));
     } catch (e) {
       const m = (e as Error).message;
       toast.error(/samples_track_list|kind 只能是/.test(m) ? "后台函数 tts-export 尚未部署新版（待 Lovable 部署）" : /does not exist|column/.test(m) ? "寄样跟踪 SQL 未执行（20261218140000）" : m);
@@ -92,7 +96,7 @@ export function SampleTrackPanel() {
       setBusy(false);
     }
   }
-  React.useEffect(() => { void load(); }, [days]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { void load(); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   // 1219.708 备注可在这里改，和申样审核页同步（负责人 12-19）
   React.useEffect(() => {
     const on = (ev: Event) => {
@@ -103,7 +107,9 @@ export function SampleTrackPanel() {
     return () => window.removeEventListener(SAMPLE_NOTE_EVENT, on);
   }, []);
 
-  const all = res?.rows ?? [];
+  // 申请 / 批样 / 状态变化任一时间落在所选日期（新加坡自然日）内
+  const inRange = (iso: string | null) => { if (!iso) return false; const d = sgToday(Date.parse(iso)); return d >= from && d <= to; };
+  const all = (res?.rows ?? []).filter((r) => inRange(r.created_at) || inRange(r.reviewed_at) || inRange(r.status_time));
   const sites = [...new Set(all.map((r) => r.site))].sort();
   const bds = [...new Set(all.map((r) => r.owner_bd || "未归属"))].sort();
   const base = all.filter((r) => (!site || r.site === site) && (!bd || (r.owner_bd || "未归属") === bd)
@@ -113,7 +119,7 @@ export function SampleTrackPanel() {
     .filter((r) => !stage || (stage === "需跟进" ? !!alertOf(r) : STAGE[r.status] === stage))
     .sort((a, b) => Number(!!alertOf(b)) - Number(!!alertOf(a)) || (b.status_time ?? "").localeCompare(a.status_time ?? ""));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-  React.useEffect(() => { setPage(0); }, [site, stage, bd, q, days]);
+  React.useEffect(() => { setPage(0); }, [site, stage, bd, q, from, to]);
   React.useEffect(() => { setPage((p) => Math.min(p, pages - 1)); }, [pages]);
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
 
@@ -137,9 +143,7 @@ export function SampleTrackPanel() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="时间范围" className={sel} value={days} onChange={(e) => setDays(e.target.value)}>
-          {["30", "60", "90"].map((d) => <option key={d} value={d}>近 {d} 天</option>)}
-        </select>
+        <DateRangePicker className="h-9" start={from} end={to} extra={EXTRA_PRESETS} onChange={(s, e) => { setFrom(s); setTo(e); }} />
         <select aria-label="店铺" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
           <option value="">全部店铺</option>{sites.map((s) => <option key={s}>{s}</option>)}
         </select>

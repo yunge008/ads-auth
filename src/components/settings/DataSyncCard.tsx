@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -8,7 +7,7 @@ import {
 import { Database, RotateCw, Layers, CheckCircle2, XCircle, Clock, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
-import { DateRangeQuickSelect } from "@/components/DateRangeQuickSelect";
+import { DateRangePicker } from "@/components/DateRangePicker";
 
 type SyncResp = {
   start_date: string;
@@ -234,15 +233,7 @@ export function DataSyncCard() {
         <div className="border-t pt-3 space-y-3">
           <div className="text-xs text-muted-foreground">GMV Max 回溯（点一次自动排队跑所有账号，失败可单独重跑）</div>
           <div className="flex flex-wrap items-end gap-2">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">起始</span>
-              <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="h-8 w-40" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">结束</span>
-              <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="h-8 w-40" />
-            </div>
-            <DateRangeQuickSelect onPick={(s, e) => { setStart(s); setEnd(e); }} />
+            <DateRangePicker start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} />
             <Button size="sm" disabled={!!busy} onClick={() => runLoop("GMV Max 回溯", start, end)}>
               <Database className={`h-4 w-4 mr-1.5 ${busy === "GMV Max 回溯" ? "animate-spin" : ""}`} />
               开始回溯

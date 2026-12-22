@@ -10,6 +10,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
 import { MultiSelect } from "@/components/MultiSelect";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { DATE_PRESETS, presetRange, sgToday, type DateRange } from "@/lib/date-range";
 /** 申样审核跳转参数（与 src/lib/sampleAdvice.ts CO_JUMP_KEY 相同） */
 const CO_JUMP_KEY = "co-jump";
 
@@ -154,20 +156,12 @@ async function api<T>(body: Record<string, unknown>): Promise<T> {
   return j;
 }
 
-const sgDate = (off = 0) =>
-  new Date(Date.now() + 8 * 3600_000 + off * 86400_000).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => {
   const out: string[] = [];
   for (let t = Date.parse(`${a}T00:00:00Z`); t <= Date.parse(`${b}T00:00:00Z`); t += 86400_000)
     out.push(new Date(t).toISOString().slice(0, 10));
   return out;
 };
-const SPANS: { k: string; label: string; range: () => [string, string] }[] = [
-  { k: "1", label: `今天 ${sgDate(0).slice(5)}`, range: () => [sgDate(0), sgDate(0)] },
-  { k: "1y", label: `昨天 ${sgDate(-1).slice(5)}`, range: () => [sgDate(-1), sgDate(-1)] },
-  { k: "7", label: "近 7 天", range: () => [sgDate(-6), sgDate(0)] },
-  { k: "30", label: "近 30 天", range: () => [sgDate(-29), sgDate(0)] },
-];
 // 站点顺序统一用 src/lib/sites.ts（负责人 2026-12-01）
 
 const f = (n: number | null | undefined, dp?: number) =>
@@ -604,7 +598,8 @@ function CreatorOrdersPage() {
   const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
   const [playFailed, setPlayFailed] = React.useState(false);
   const mediaPending = React.useRef<Set<string>>(new Set());
-  const [span, setSpan] = React.useState("7");
+  const [span, setSpan] = React.useState("7"); // DATE_PRESETS 的 k；空 = 自选（custom）
+  const [custom, setCustom] = React.useState<DateRange>(() => [sgToday(), sgToday()]);
   const [sites, setSites] = React.useState<Set<string> | null>(null);
   // 账号类型 / 归属同事：多选（负责人 2026-12-03），空 = 全部；账号存显示名，过滤时换成代码
   const [acct, setAcct] = React.useState<string[]>([]);
@@ -639,7 +634,9 @@ function CreatorOrdersPage() {
   const theadRef = React.useRef<HTMLTableSectionElement>(null);
   const footRef = React.useRef<HTMLDivElement>(null);
 
-  const [start, end] = (SPANS.find((s) => s.k === span) ?? SPANS[2]).range();
+  // 快捷项按当天重算（页面保活过夜后仍是「今天」）；自选日期固定
+  const spanPreset = DATE_PRESETS.find((p) => p.k === span);
+  const [start, end] = (spanPreset && presetRange(spanPreset)) ?? custom;
   const days = React.useMemo(() => daysBetween(start, end), [start, end]);
   // 先出第一屏（1201.436）：①只取合计 + 走势 + 订单前几页达人 ②后台再取全量，到达后切换维度/排序/筛选才可用
   const load = React.useCallback(() => {
@@ -794,7 +791,7 @@ function CreatorOrdersPage() {
     });
   }, [dim, crG, vidSkuG, rows, days, sort]);
 
-  React.useEffect(() => setPage(0), [dim, span, sites, acct, owner, q, sort]);
+  React.useEffect(() => setPage(0), [dim, start, end, sites, acct, owner, q, sort]);
   // 每页行数：表头贴住屏幕顶部、拉到底刚好看到本页最后一行和页脚
   React.useLayoutEffect(() => {
     const calc = () => {
@@ -1517,18 +1514,15 @@ function CreatorOrdersPage() {
                 ))}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  aria-label="日期"
-                  className="h-7 rounded-md border bg-background px-2 text-sm"
-                  value={span}
-                  onChange={(e) => setSpan(e.target.value)}
-                >
-                  {SPANS.map((s) => (
-                    <option key={s.k} value={s.k}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
+                <DateRangePicker
+                  className="h-7"
+                  start={start}
+                  end={end}
+                  onChange={(s, e, preset) => {
+                    setSpan(preset ?? "");
+                    setCustom([s, e]);
+                  }}
+                />
                 <MultiSelect
                   hideLabel
                   label="全部账号"

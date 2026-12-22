@@ -6,8 +6,9 @@ import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { DateRangePicker } from "@/components/DateRangePicker";
+import { sgToday, shiftDay, type DateRange } from "@/lib/date-range";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
 import { Sparkline, TrendChart } from "@/components/attribution/ResultCharts";
@@ -45,17 +46,6 @@ type ListResp<R> = { rows: R[]; row_count: number; series_start?: string; error?
 const TAB_LABEL: Record<Tab, string> = { country: "站点", vid: "素材", spu: "商品" };
 const PAGE = 20;
 
-/** 新加坡日期（广告户多为 UTC+8 自然日） */
-function sgDate(offset = 0) {
-  const t = new Date(Date.now() + 8 * 3600_000 + offset * 86400_000);
-  return t.toISOString().slice(0, 10);
-}
-const QUICK: Array<{ k: string; label: string; range: () => [string, string] }> = [
-  { k: "today", label: "今天", range: () => [sgDate(0), sgDate(0)] },
-  { k: "yday", label: "昨天", range: () => [sgDate(-1), sgDate(-1)] },
-  { k: "7", label: "近 7 天", range: () => [sgDate(-7), sgDate(-1)] },
-  { k: "month", label: "本月", range: () => [`${sgDate(0).slice(0, 8)}01`, sgDate(0)] },
-];
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` : "—");
 const roiOf = (m: Metrics) => (m.cost > 0 ? m.gmv / m.cost : null);
@@ -102,8 +92,7 @@ const metricCsv = (m: Metrics) => [m.gmv.toFixed(2), m.cost.toFixed(2), m.cost ?
 const METRIC_HEAD = ["广告GMV", "消耗", "ROI", "订单", "CTR", "CVR"];
 
 function GmvMaxDailyPage() {
-  const [range, setRange] = React.useState<[string, string]>(QUICK[2].range());
-  const [quick, setQuick] = React.useState("7");
+  const [range, setRange] = React.useState<DateRange>(() => { const t = sgToday(); return [shiftDay(t, -6), t]; });
   const [tab, setTab] = React.useState<Tab>("country");
   const [sites, setSites] = React.useState<string[]>([]);
   const [nonce, setNonce] = React.useState(0);
@@ -135,14 +124,7 @@ function GmvMaxDailyPage() {
     <TooltipProvider delayDuration={120}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex overflow-hidden rounded-md border" role="group" aria-label="日期">
-            {QUICK.map((q) => (
-              <button key={q.k} type="button" className={`px-3 py-1 text-sm ${quick === q.k ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => { setQuick(q.k); setRange(q.range()); }}>{q.label}</button>
-            ))}
-          </div>
-          <Input aria-label="开始日期" type="date" className="h-8 w-36" value={range[0]} onChange={(e) => { setQuick(""); setRange([e.target.value, range[1]]); }} />
-          <span className="text-muted-foreground">~</span>
-          <Input aria-label="结束日期" type="date" className="h-8 w-36" value={range[1]} onChange={(e) => { setQuick(""); setRange([range[0], e.target.value]); }} />
+          <DateRangePicker start={range[0]} end={range[1]} onChange={(s, e) => setRange([s, e])} />
           <div className="inline-flex overflow-hidden rounded-md border" role="tablist" aria-label="维度">
             {(Object.keys(TAB_LABEL) as Tab[]).map((d) => (
               <button key={d} type="button" role="tab" aria-selected={tab === d} className={`px-3 py-1 text-sm ${tab === d ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setTab(d)}>{TAB_LABEL[d]}</button>

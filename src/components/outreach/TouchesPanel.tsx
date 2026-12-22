@@ -2,6 +2,7 @@ import * as React from "react";
 import * as XLSX from "xlsx";
 import { HelpCircle, Download, Search } from "lucide-react";
 import { toast } from "sonner";
+import { DateRangePicker } from "@/components/DateRangePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -79,8 +80,7 @@ export function TouchesPanel() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Input type="date" aria-label="开始日期" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
-        <Input type="date" aria-label="结束日期" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+        <DateRangePicker className="h-9" start={from} end={to} onChange={(s, e) => { setFrom(s); setTo(e); }} />
         <select aria-label="站点" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
           <option value="">全部站点</option>{sites.map((s) => <option key={s}>{s}</option>)}
         </select>

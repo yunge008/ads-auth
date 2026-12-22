@@ -1530,7 +1530,7 @@ Deno.serve(async (req) => {
     }
     // 1218.687：寄样跟踪列表（达人建联页「寄样跟踪」TAB）：已批的单，近 N 天有过动静（申请 / 审核 / 状态变化）
     if (kind === "samples_track_list") {
-      const days = Math.min(180, Math.max(1, Number(b.days ?? 60)));
+      const days = Math.min(400, Math.max(1, Number(b.days ?? 60))); // 400：日期范围「今年」最多 366 天
       const since = new Date(Date.now() - days * 86400_000).toISOString();
       const TRACK_ST = ["AWAITING_SHIPMENT", "APPROVED", "SHIPPED", "CONTENT_PENDING", "COMPLETED", "UNFULFILL_CANCELLED", "UNFULFILLABLE_CANCELLED",
         "SELLER_NOT_SHIP_CANCELLED", "OPS_COMPLETED", "OPS_FAILED", "OPS_CANCELLED"];
