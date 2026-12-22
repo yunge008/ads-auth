@@ -67,9 +67,13 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
         const started = Date.now();
         const report: Array<{ shop: string; part: string; finished: boolean; rounds: number; summary: string }> = [];
         const problems: string[] = [];
-        // 1222.737 两轮分配：新店回补（9–11 月）一轮要跑很久，原来按店顺序跑会把后面的店（含 PH/TH 当天增量）挤到下一轮。
-        // 第一轮每店每部分最多 FIRST_PASS_MS（已追平的店几秒就完）；剩余时间第二轮给没跑完的店继续回补。
+        // 1222.738 追平的店先跑：已有 watermark（回补完成、只跑增量）的店铺部分先跑到完成——PH 每天增量要 5–6 次调用、约 5 分钟，
+        // 保证当天数据；剩余时间再给回补中的店：先每店每部分最多 FIRST_PASS_MS，再把余下时间给没跑完的。
+        // （1222.737 一律 45 秒一轮时，12-23 两轮 PH 订单增量都没跑完。单次 tts-export 调用约 30–40 秒。）
         const FIRST_PASS_MS = 45 * 1000;
+        const { data: marks } = await db.from("tts_sync_state").select("shop_id,kind,watermark").in("kind", [...PARTS]);
+        const caughtUp = new Set(((marks ?? []) as Array<{ shop_id: string; kind: string; watermark: string | null }>)
+          .filter((m) => m.watermark).map((m) => `${m.shop_id}|${m.kind}`));
         type Job = { label: string; shop_id: string; part: string; rounds: number; last: SyncResult | null; done: boolean };
         const jobs: Job[] = [];
         for (const s of (shops ?? []) as Array<{ shop_id: string; shop_name: string | null; region: string | null }>) {
@@ -98,8 +102,11 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
             }
           }
         };
-        for (const j of jobs) await runJob(j, Date.now() + FIRST_PASS_MS);
-        for (const j of jobs) await runJob(j, started + HARD_BUDGET_MS);
+        const isInc = (j: Job) => caughtUp.has(`${j.shop_id}|${j.part}`);
+        for (const j of jobs.filter(isInc)) await runJob(j, started + HARD_BUDGET_MS);
+        const backfill = jobs.filter((j) => !isInc(j));
+        for (const j of backfill) await runJob(j, Date.now() + FIRST_PASS_MS);
+        for (const j of backfill) await runJob(j, started + HARD_BUDGET_MS);
         for (const j of jobs) {
           report.push({
             shop: j.label, part: j.part, finished: !!j.last?.finished, rounds: j.rounds,
