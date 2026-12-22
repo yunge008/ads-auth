@@ -189,7 +189,8 @@ export function SampleTrackPanel() {
           `需跟进：寄出 >${SHIP_DAYS} 天未收货`,
           `需跟进：收货 >${CONTENT_DAYS} 天未出素材`,
           "一行 = 一个样品订单，多个 SKU 合并；待发货没订单 ID 的按同店同达人合并",
-          "批准 N 天：批样到今天；寄出 / 收货 N 天：TikTok 状态变化到今天（无签收时间）",
+          "批准 N 天：批样到今天；寄出 / 收货 N 天：TikTok 最后更新到今天（无签收时间，可能偏短）",
+          "灰字「更新」：TikTok 申样单最后更新时间，不是收货 / 出素材时间",
           "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
           "批样：网页批 = 账号名；后台批 = TikTok后台",
           "归因 BD：当前归属表，按用户名、同站点",
@@ -214,7 +215,7 @@ export function SampleTrackPanel() {
         <table className="w-full text-sm table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis">
           {/* 1219.706 固定列宽：翻页不跳（负责人 12-19）；1222.721 加订单 ID 列 */}
           <colgroup>
-            {["5%", "13%", "17%", "11%", "11%", "7%", "8%", "8%", "13%", "7%"].map((w, i) => <col key={i} style={{ width: w }} />)}
+            {["4%", "12%", "15%", "10%", "10%", "6%", "7%", "6%", "24%", "6%"].map((w, i) => <col key={i} style={{ width: w }} />)}
           </colgroup>
           <thead className="bg-muted/50 text-left">
             <tr>
@@ -248,7 +249,7 @@ export function SampleTrackPanel() {
                     <div className={`font-medium ${STAGE_CLS[st]}`}>{st}{stageDays(g)}</div>
                     {al ? <div className="text-xs text-red-700">{al}</div>
                       : st === "待发货" && r.shipment_deadline ? <div className="text-xs text-muted-foreground">截止 {sgTime(r.shipment_deadline)}</div>
-                      : <div className="text-xs text-muted-foreground tabular-nums">{sgTime(r.status_time)}</div>}
+                      : <div className="text-xs text-muted-foreground tabular-nums" title="TikTok 申样单最后更新时间，不是收货 / 出素材时间">更新 {sgTime(r.status_time)}</div>}
                     {r.tracking_number && <div className="text-xs text-muted-foreground tabular-nums select-all">运单 {r.tracking_number}</div>}
                   </td>
                   <td className="p-2 whitespace-nowrap">{FUL[r.fulfillment_status ?? ""] ?? r.fulfillment_status ?? ""}</td>

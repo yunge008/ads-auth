@@ -456,7 +456,7 @@ export function SkuNotes({ who, items, onSave }: { who: string; items: { id: str
     <div className="space-y-0.5">
       {items.map((x) => (
         <div key={x.id} className="flex items-start gap-1">
-          {multi && <span aria-hidden className="w-16 shrink-0 truncate py-1 text-xs leading-4 text-muted-foreground" title={x.sku}>{x.sku}</span>}
+          {multi && <span aria-hidden className="w-24 shrink-0 truncate py-1 text-xs leading-4 text-muted-foreground" title={x.sku}>{x.sku}</span>}
           <NoteCell label={`${who} ${x.sku} 备注`} note={x.note} onSave={(t) => onSave(x.id, t)} />
         </div>
       ))}
@@ -488,7 +488,7 @@ function NoteCell({ label, note: last, onSave }: { label: string; note?: Note; o
         if (e.key === "Escape") { skip.current = true; setT(value); e.currentTarget.blur(); }
       }}
       className={`block w-full min-w-0 max-h-24 resize-y [field-sizing:content] rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
-        ${st === "err" ? "border-red-400" : t ? "border-border" : "border-transparent hover:border-border"} ${st === "saving" ? "opacity-60" : ""}`} />
+        ${st === "err" ? "border-red-400" : t ? "border-border" : "border-gray-200 bg-gray-50/50 hover:border-border"} ${st === "saving" ? "opacity-60" : ""}`} />
   );
 }
 /** 多张申样单取最后一次审核 */
