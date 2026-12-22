@@ -32,7 +32,7 @@ export const CACHE_HOURS = 24;
 export type SampleRaw = {
   appId: string; status: string; username: string; nickname: string; ttUid: string; openId: string; avatar: string;
   followers: number | null; gmvLocal: number | null; currency: string; gmvUsd: number | null; units: number | null;
-  contentCount: number | null; fulfill: number | null; postRate: number | null; plays: number | null; videos30: number | null;
+  contentCount: number | null; fulfill: number | null; plays: number | null; videos30: number | null;
   regSamples: number; regVid: number; regOpen: number; regLast: string; regStaff: string; regItems: RegItem[];
   /** 接口有发样、飞书建联表没登记的次数（不含已批待发） */
   apiOnly: number;
@@ -72,8 +72,6 @@ function parseItems(raw: string): RegItem[] {
   try { const v = JSON.parse(raw || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 const n = (v: Cell) => (v === null || v === "" || v === undefined ? null : Number(v));
-/** post_rate 单位 = 万分之一（官方文档：3000 = 30%）→ 百分数 */
-const pctOf = (v: number | null) => (v === null ? null : v / 100);
 export function parse(columns: string[], rows: Cell[][]): SampleRaw[] {
   const ix = new Map(columns.map((c, i) => [c, i]));
   return rows.map((r) => {
@@ -83,7 +81,7 @@ export function parse(columns: string[], rows: Cell[][]): SampleRaw[] {
       appId: s("申样单 ID"), status: s("申请状态"), username: s("达人用户名"), nickname: s("达人昵称"), ttUid: s("TikTok用户ID"),
       openId: s("creator_open_id"), avatar: s("头像"), followers: n(g("粉丝数")), gmvLocal: n(g("达人GMV(本币)") ?? g("达人GMV")), currency: s("GMV币种"),
       gmvUsd: n(g("达人GMV(USD)")), units: n(g("达人销量(件)")), contentCount: n(g("带货内容数")), fulfill: n(g("平台履约率(%)")),
-      postRate: pctOf(n(g("带货率(post_rate)"))), plays: n(g("电商视频平均播放")), videos30: n(g("近30天发视频数(中位)")),
+      plays: n(g("电商视频平均播放")), videos30: n(g("近30天发视频数(中位)")),
       regSamples: Number(g("建联表发样次数") ?? 0), regVid: Number(g("建联表有VID次数") ?? 0), regOpen: Number(g("建联表未出素材次数") ?? 0),
       regLast: s("最近发样日"), regStaff: s("建联同事"), regItems: parseItems(s("建联表明细")), apiOnly: Number(g("接口发样未登记") ?? 0), productId: s("商品 ID"), product: s("商品名称"), skuId: s("SKU ID"),
       sku: s("SKU 名称"), merchantSku: s("商家SKU"), commission: s("申请佣金率"),

@@ -236,7 +236,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>① 勾选的「不批准」条件任一命中 → <b>不批准</b>；② 否则勾选的「推荐」条件<b>全部满足</b> → <b>推荐批准</b>；③ 其余 → <b>待审核</b>。未勾选的条件不参与。同一达人申请多个商品时取最保守的结论。</div>
               <div>表格里绿色 = 满足该条件，红色 = 不满足或命中不批准，无色 = 未勾选相关条件。</div>
               <div className="font-medium">数据来源</div>
-              <div>粉丝、GMV、销量、履约率、带货率：TikTok 接口（GMV 为本币，按「设置 → 汇率设置」折美元；统计窗口以平台为准，未核验是否近 30 天）。</div>
+              <div>粉丝、GMV、销量、履约率：TikTok 接口（GMV 为本币，按「设置 → 汇率设置」折美元；统计窗口以平台为准，未核验是否近 30 天）。</div>
               <div>发样 / 出素材：飞书建联表（同站点池所有同事，PH/PH2/PHL 合并），每晚同步；发样超过 14 天仍无 VID 算「未出素材」。</div>
               <div>商家 SKU：飞书「SKU匹配表-TK」，每晚同步。</div>
               <div>改条件立即重新分类，不重新读接口。数据缓存 {CACHE_HOURS} 小时：每天新加坡 07:10–07:58 服务器预拉全部店铺；点「重新读取」现读并更新服务器缓存（其他人打开即看到）。</div>
@@ -306,7 +306,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   <Checkbox aria-label="全选当前列表" checked={shown.some((r) => pendingApps(r).length) && shown.flatMap(pendingApps).every((a) => picked.has(a.appId))}
                     onCheckedChange={(v) => setPicked(v === true ? new Set(shown.flatMap(pendingApps).map((a) => a.appId)) : new Set())} />
                 </th>
-                {["意见", "达人", "截止", "粉丝", "GMV(USD)", CO_COL, "销量", "履约率", "发样/出素材/未出", "带货率", "视频均播", "备注", "申样 SKU · 批样"].map((h) => (
+                {["意见", "达人", "截止", "粉丝", "GMV(USD)", CO_COL, "销量", "履约率", "发样/出素材/未出", "视频均播", "备注", "申样 SKU · 批样"].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap"
                     aria-sort={sort?.k === h ? (sort.asc ? "ascending" : "descending") : SORT_KEYS[h] || h === CO_COL ? "none" : undefined}>
                     <span className="inline-flex items-center gap-1">
@@ -319,7 +319,6 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                       ) : h}
                       {h === "发样/出素材/未出" && <RegHelp />}
                       {h === CO_COL && <CoHelp />}
-                      {h === "带货率" && <PostRateHelp />}
                     </span>
                   </th>
                 ))}
@@ -390,7 +389,6 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                       </HoverCardContent>
                     </HoverCard>
                   </td>
-                  <td className="px-2 py-1.5">{r.postRate === null ? "—" : `${r.postRate}%`}</td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
                   <td className="px-2 py-1.5 min-w-56">
                     <NoteCell key={`${shopId}|${r.appIds[0]}`} label={`@${r.username} 备注`} notes={r.apps.map((a) => notes[a.appId])}
@@ -597,19 +595,6 @@ const ST_STYLE: Record<string, string> = { "已出素材": "text-green-700", "�
 /** 悬停：飞书建联表发样明细，固定 6 列，按发样日期倒序 */
 const SRC_STYLE: Record<string, string> = { "飞书": "bg-muted text-muted-foreground", "接口": "bg-amber-100 text-amber-800", "两边": "bg-green-100 text-green-800" };
 /** 「发样/出素材/未出」列标题旁的说明（负责人 12-16：放列标题，不放每个悬停框） */
-function PostRateHelp() {
-  return (
-    <HelpTip label="带货率">
-      <div className="pb-4"><Bullets items={[
-        "= TikTok 预测：收到样品后发带货视频 / 开直播的概率",
-        "例：97.1% → 寄 100 份样，预计约 97 份会出内容",
-        "履约率 = 近 90 天实际履约 · 带货率 = 预测值",
-        "来源：达人广场接口 post_rate · 接口没返回显示 —",
-        "只展示，不参与推荐 / 不批准判定",
-      ]} /></div>
-    </HelpTip>
-  );
-}
 function RegHelp() {
   return (
     <HelpTip label="发样/出素材/未出">
