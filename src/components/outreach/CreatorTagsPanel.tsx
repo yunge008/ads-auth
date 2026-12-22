@@ -11,12 +11,12 @@ import { invokeFn } from "@/lib/api";
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
 import { SITE_ORDER } from "@/lib/sites";
+import { decodeCsv, parse360, parseCsv } from "@/lib/creator360";
 
 type Snapshot = { site: string; at: string; n: number; c: Record<string, [string | null, string | null, string[]]> };
 type ImportRes = { written: number; duplicate: number; unknown_shops: Record<string, number> };
+type ImportSum = ImportRes & { source: number; bad: number; ownerUnknown: number };
 
-// 360「我的达人」导出表头 → 字段（其余列不入库）
-const COLS: Record<string, string> = { 达人ID: "handle", 归属店铺: "shop", 归属负责人: "owner", "标签/类目": "tag", 最近更新: "updated" };
 const CHUNK = 2000;
 
 function Help({ text }: { text: string[] }) {
@@ -35,7 +35,7 @@ export function CreatorTagsPanel() {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [replace, setReplace] = React.useState(false);
   const [busy, setBusy] = React.useState("");
-  const [result, setResult] = React.useState<ImportRes | null>(null);
+  const [result, setResult] = React.useState<ImportSum | null>(null);
   const [site, setSite] = React.useState("PH");
   const [snap, setSnap] = React.useState<Snapshot | null>(null);
 
@@ -43,13 +43,16 @@ export function CreatorTagsPanel() {
     setBusy("读取文件…");
     setResult(null);
     try {
-      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: false });
-      const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: "" });
-      const missing = Object.keys(COLS).filter((k) => !(raw[0] && k in raw[0]));
-      if (missing.length) throw new Error(`缺少列：${missing.join("、")}`);
-      const rows = raw.map((r) => Object.fromEntries(Object.entries(COLS).map(([k, v]) => [v, String(r[k] ?? "").trim()])));
-      const total: ImportRes = { written: 0, duplicate: 0, unknown_shops: {} };
-      // 替换：只在第一批带上本文件涉及的「店铺 × 360负责人」，后端删这些组合的旧导入（360 单次导出 ≤5,000 行，全量要分负责人多次导，互不覆盖）
+      const buf = await f.arrayBuffer();
+      let table: unknown[][];
+      if (/\.csv$/i.test(f.name)) table = parseCsv(decodeCsv(buf));
+      else {
+        const wb = XLSX.read(buf, { cellDates: false });
+        table = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" });
+      }
+      const { source, rows, badHandles, ownerUnknown } = parse360(table);
+      const total: ImportSum = { written: 0, duplicate: 0, unknown_shops: {}, source, bad: badHandles.length, ownerUnknown };
+      // 替换：只在第一批带上本文件涉及的「店铺 × 360负责人」，后端删这些组合的旧导入（「我的达人」单次导出 ≤5,000 行，要分负责人多次导，互不覆盖）
       const scope = [...new Map(rows.filter((r) => r.shop).map((r) => [`${r.shop}|${r.owner}`, { shop: r.shop, owner: r.owner }])).values()];
       for (let i = 0; i < rows.length; i += CHUNK) {
         setBusy(`导入 ${Math.min(i + CHUNK, rows.length).toLocaleString()} / ${rows.length.toLocaleString()}`);
@@ -98,17 +101,19 @@ export function CreatorTagsPanel() {
     <div className="space-y-4">
       <Card>
         <CardContent className="pt-4 flex flex-wrap items-center gap-3 text-sm">
-          <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" aria-label="360 导出表"
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" aria-label="360 导出表"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
           <Button size="sm" onClick={() => fileRef.current?.click()} disabled={!!busy}><Upload className="h-4 w-4 mr-1" />导入 360</Button>
           <label className="flex items-center gap-1.5">
             <Checkbox checked={replace} onCheckedChange={(v) => setReplace(v === true)} />替换同店铺同负责人旧数据
           </label>
-          <Help text={["列：达人ID · 归属店铺 · 归属负责人 · 标签/类目 · 最近更新", "其余列不入库", "店铺名 → 站点按已授权店铺换算", "「-」视为空"]} />
+          <Help text={["支持 xlsx / csv 的「我的达人」「达人360」两种导出", "入库：用户名 · 店铺 · 负责人 · 标签 · 更新时间", "达人360 一行多店铺 → 每店一行，负责人按顺序对应", "负责人少于店铺数 → 仅首店填负责人，其余留空", "店铺名 → 站点按已授权店铺换算", "「-」视为空"]} />
           {busy && <span className="text-muted-foreground">{busy}</span>}
           {result && (
             <span>
-              写入 {result.written.toLocaleString()} · 重复 {result.duplicate.toLocaleString()}
+              源文件 {result.source.toLocaleString()} 行 · 写入 {result.written.toLocaleString()} · 重复 {result.duplicate.toLocaleString()}
+              {result.ownerUnknown > 0 && ` · 负责人留空 ${result.ownerUnknown.toLocaleString()}`}
+              {result.bad > 0 && ` · 用户名无效 ${result.bad.toLocaleString()}`}
               {Object.keys(result.unknown_shops).length > 0 && <span className="text-red-600"> · 未识别店铺 {Object.entries(result.unknown_shops).map(([k, n]) => `${k || "（空）"} ${n}`).join("、")}</span>}
             </span>
           )}
