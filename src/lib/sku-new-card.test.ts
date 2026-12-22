@@ -17,4 +17,7 @@ assert.ok(js.includes("缺 AR808、AR809") && js.includes("✓"));
 assert.equal(newProductsText(news, "https://x")[0], "PH2　1739257400749295523　12 个 SKU　缺成本：AR808、AR809");
 const green = newProductsCard([news[1]], "u") as { header: { template: string } };
 assert.equal(green.header.template, "green");
+const withInfo = JSON.stringify(newProductsCard(news, "https://x", { appended: 5, url: "https://info" }));
+assert.ok(withInfo.includes("已追加 5 个 SKU") && withInfo.includes("https://info"));
+assert.ok(newProductsText(news, "u", { appended: 5, url: "i" }).some((l) => l.startsWith("已追加 5 个")));
 console.log("sku-new-card ok");

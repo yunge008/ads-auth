@@ -233,7 +233,8 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               if (news.length) {
                 // 1222.718（负责人 12-22）：卡片表格，一行一个 PID，缺成本橙色
                 const sheetUrl = String(c.sheet_url ?? "");
-                await postFeishuCard(newProductsCard(news, sheetUrl), newProductsTitle(news), newProductsText(news, sheetUrl));
+                const info = { appended: num(c.info_appended), url: c.info_url ? String(c.info_url) : undefined, error: c.info_append_error ? String(c.info_append_error) : undefined };
+                await postFeishuCard(newProductsCard(news, sheetUrl, info), newProductsTitle(news), newProductsText(news, sheetUrl, info));
               }
               const apiErrs = Array.isArray(a.errors) ? (a.errors as string[]) : [];
               const show = ["一致", "新增", "商家SKU不同", "商品ID不同", "名称不同", "变体不同", "接口无", "已删除", "国家不同", "重复", "无授权店"]
@@ -241,6 +242,8 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
               let s = `接口 ${num(a.skus)} 个 SKU · 比对 ${num(c.compare_rows)} 行：${show}`;
               if (num(c.detail_pending)) s += ` · 待补变体 ${num(c.detail_pending)} 个商品`;
               if (news.length) s += ` · 新 PID ${news.length} 个已发群`;
+              if (num(c.info_appended)) s += ` · 商品信息表追加 ${num(c.info_appended)} 个待补成本 SKU`;
+              if (c.info_append_error) s += ` · 写商品信息表失败：${String(c.info_append_error)}`;
               if (apiErrs.length) throw new Error(`${s}；接口列表失败：${apiErrs.join("；")}`);
               return s;
             },

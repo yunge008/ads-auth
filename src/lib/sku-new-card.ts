@@ -20,7 +20,9 @@ export function newProductsTitle(news: NewProduct[]): string {
   return `SKU匹配表新增 ${news.length} 个商品 · ${skuN} 个 SKU`;
 }
 
-export function newProductsCard(news: NewProduct[], sheetUrl: string): Record<string, unknown> {
+export type InfoAppend = { appended: number; url?: string; error?: string };
+
+export function newProductsCard(news: NewProduct[], sheetUrl: string, info: InfoAppend = { appended: 0 }): Record<string, unknown> {
   const row = (cells: string[], header = false) => ({
     tag: "column_set",
     flex_mode: "none",
@@ -48,7 +50,10 @@ export function newProductsCard(news: NewProduct[], sheetUrl: string): Record<st
     }),
   ];
   if (news.length > MAX_ROWS) elements.push({ tag: "note", elements: [{ tag: "plain_text", content: `另 ${news.length - MAX_ROWS} 个见比对 sheet「新增」` }] });
-  elements.push({ tag: "hr" }, { tag: "markdown", content: `[比对 sheet](${sheetUrl})` });
+  if (info.error) elements.push({ tag: "markdown", content: `<font color='red'>⚠ 写商品信息表失败：${info.error.slice(0, 120)}</font>` });
+  const links = [`[比对 sheet](${sheetUrl})`];
+  if (info.appended && info.url) links.unshift(`[去商品信息表补成本（已追加 ${info.appended} 个 SKU）](${info.url})`);
+  elements.push({ tag: "hr" }, { tag: "markdown", content: links.join("　　") });
   return {
     config: { wide_screen_mode: true },
     header: {
@@ -60,13 +65,15 @@ export function newProductsCard(news: NewProduct[], sheetUrl: string): Record<st
 }
 
 /** 兜底富文本：一行一个 PID。 */
-export function newProductsText(news: NewProduct[], sheetUrl: string): string[] {
+export function newProductsText(news: NewProduct[], sheetUrl: string, info: InfoAppend = { appended: 0 }): string[] {
   return [
     ...news.slice(0, MAX_ROWS).map((p) => {
       const miss = styleCodes(p.no_cost);
       return `${p.country}　${p.product_id}　${p.skus.length} 个 SKU　${miss.length ? `缺成本：${miss.join("、")}` : "成本 ✓"}`;
     }),
     ...(news.length > MAX_ROWS ? [`另 ${news.length - MAX_ROWS} 个见比对 sheet「新增」`] : []),
+    ...(info.appended && info.url ? [`已追加 ${info.appended} 个 SKU 到商品信息表最下方：${info.url}`] : []),
+    ...(info.error ? [`写商品信息表失败：${info.error.slice(0, 120)}`] : []),
     `比对 sheet：${sheetUrl}`,
   ];
 }

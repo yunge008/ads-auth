@@ -321,18 +321,50 @@ async function actionCompare() {
     g.skus.push(a.seller_sku || `(SKU ${a.sku_id} 无商家SKU)`);
     byPid.set(`${a.country}|${a.product_id}`, g);
   }
+  let infoAppended = 0;
+  let infoAppendError = "";
+  let infoUrl = "";
   let newProducts: Array<{ country: string; product_id: string; title: string; skus: string[]; no_cost: string[] }> = [];
   if (!firstRun && byPid.size) {
     const info = metas.find((s) => s.title === INFO_SHEET);
-    const keys = new Set<string>();
-    if (info) for (const c of await readRange(tok, st, `${info.sheet_id}!A2:A`, 2000)) {
+    if (info) infoUrl = `https://feishu.cn/sheets/${st}?sheet=${info.sheet_id}`;
+    const keys = new Set<string>(); // 有成本的 SKU（B 列非空）
+    const listed = new Set<string>(); // A 列已有（含之前追加、成本还空着的）
+    let infoRows = 1; // 含表头的已用行数
+    if (info) (await readRange(tok, st, `${info.sheet_id}!A2:B`, 2000)).forEach((c, i) => {
       const k = String((c ?? [])[0] ?? "").trim().toUpperCase();
-      if (k) keys.add(k);
-    }
+      if (!k) return;
+      listed.add(k);
+      infoRows = i + 2;
+      if (String((c ?? [])[1] ?? "").trim() !== "") keys.add(k);
+    });
     const styles = stylePrefixesOf(keys);
     newProducts = [...byPid.values()].map((g) => ({
       ...g, no_cost: info ? [...new Set(g.skus.flatMap((s) => costCoverage(s, keys, styles)))] : [],
     }));
+    // 1222.734（负责人 12-22）：缺成本的 SKU 追加到商品信息表最下方 A 列，D 列备注来源，B/C 留给负责人补
+    if (info) {
+      const add: string[][] = [];
+      for (const p of newProducts) for (const sku of p.no_cost) {
+        if (listed.has(sku)) continue;
+        listed.add(sku);
+        add.push([sku, "", "", `待补成本 · ${today} 接口新增 ${p.country} ${p.product_id}`]);
+      }
+      if (add.length) {
+        try {
+          const need = infoRows + add.length - Number(info.grid_properties?.row_count ?? 0);
+          if (need > 0) {
+            await feishuPost(tok, `/sheets/v2/spreadsheets/${st}/dimension_range`, {
+              dimension: { sheetId: info.sheet_id, majorDimension: "ROWS", length: need + 50 },
+            });
+          }
+          await writeValues(tok, st, [{ range: `${info.sheet_id}!A${infoRows + 1}:D${infoRows + add.length}`, values: add }]);
+          infoAppended = add.length;
+        } catch (e) {
+          infoAppendError = (e as Error).message.slice(0, 200);
+        }
+      }
+    }
   }
 
   const history = Array.isArray(state.history) ? (state.history as unknown[]) : [];
@@ -343,6 +375,8 @@ async function actionCompare() {
   });
   return {
     ok: true, counts, compare_rows: rows.length, first_run: firstRun, new_products: newProducts,
+    info_appended: infoAppended, info_append_error: infoAppendError || undefined,
+    info_url: infoUrl || undefined,
     detail_fetched: detailFetched, detail_pending: Math.max(0, needDetail.size - detailFetched), detail_errors: detailErrors.slice(0, 10),
     sheet_url: `https://feishu.cn/sheets/${st}?sheet=${sid}`, elapsed_ms: Date.now() - started,
   };
