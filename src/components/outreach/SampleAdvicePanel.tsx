@@ -319,6 +319,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                       ) : h}
                       {h === "发样/出素材/未出" && <RegHelp />}
                       {h === CO_COL && <CoHelp />}
+                      {h === "带货率" && <PostRateHelp />}
                     </span>
                   </th>
                 ))}
@@ -389,7 +390,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                       </HoverCardContent>
                     </HoverCard>
                   </td>
-                  <td className="px-2 py-1.5">{fmt(r.postRate, 2)}</td>
+                  <td className="px-2 py-1.5">{r.postRate === null ? "—" : `${r.postRate}%`}</td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
                   <td className="px-2 py-1.5 min-w-56">
                     <NoteCell key={`${shopId}|${r.appIds[0]}`} label={`@${r.username} 备注`} notes={r.apps.map((a) => notes[a.appId])}
@@ -596,6 +597,19 @@ const ST_STYLE: Record<string, string> = { "已出素材": "text-green-700", "�
 /** 悬停：飞书建联表发样明细，固定 6 列，按发样日期倒序 */
 const SRC_STYLE: Record<string, string> = { "飞书": "bg-muted text-muted-foreground", "接口": "bg-amber-100 text-amber-800", "两边": "bg-green-100 text-green-800" };
 /** 「发样/出素材/未出」列标题旁的说明（负责人 12-16：放列标题，不放每个悬停框） */
+function PostRateHelp() {
+  return (
+    <HelpTip label="带货率">
+      <div className="pb-4"><Bullets items={[
+        "= TikTok 预测：收到样品后发带货视频 / 开直播的概率",
+        "例：97.1% → 寄 100 份样，预计约 97 份会出内容",
+        "履约率 = 近 90 天实际履约 · 带货率 = 预测值",
+        "来源：达人广场接口 post_rate · 接口没返回显示 —",
+        "只展示，不参与推荐 / 不批准判定",
+      ]} /></div>
+    </HelpTip>
+  );
+}
 function RegHelp() {
   return (
     <HelpTip label="发样/出素材/未出">

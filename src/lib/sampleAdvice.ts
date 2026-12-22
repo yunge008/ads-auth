@@ -136,7 +136,7 @@ export async function fetchSamples(shopId: string, onChunk: (all: SampleRaw[], p
 /** 用当前条件把已读取的数据导出 xlsx（不调 API） */
 export function downloadSampleXlsx(raws: SampleRaw[], k: SampleRules, region: string) {
   const head = ["审核建议", "建议理由", "申样单 ID", "申请状态", "达人用户名", "达人昵称", "TikTok用户ID", "粉丝数", "达人GMV(USD)", "达人GMV(本币)", "币种",
-    "达人销量(件)", "平台履约率(%)", "带货率", "电商视频平均播放", "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事",
+    "达人销量(件)", "平台履约率(%)", "带货率(%)", "电商视频平均播放", "建联表发样次数", "建联表有VID次数", "建联表未出素材次数", "最近发样日", "建联同事",
     "商家SKU", "SKU 名称", "SKU ID", "商品 ID", "商品名称", "申请佣金率", "平台可审批", "不可审批原因", "服务商", "审核截止时间", "creator_open_id",
     "归因BD", "最近互动日", "最近互动", "接口发样未登记"];
   const body = raws.map((r) => {
