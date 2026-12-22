@@ -5695,17 +5695,31 @@ export type Database = {
         }
         Returns: Json
       }
-      gmv_daily_view: {
-        Args: {
-          _countries?: string[]
-          _end: string
-          _limit?: number
-          _spu?: string
-          _start: string
-          _view?: string
-        }
-        Returns: Json
-      }
+      gmv_daily_view:
+        | {
+            Args: {
+              _countries?: string[]
+              _end: string
+              _limit?: number
+              _spu?: string
+              _start: string
+              _view?: string
+            }
+            Returns: Json
+          }
+        | {
+            Args: {
+              _campaign?: string
+              _countries?: string[]
+              _creator?: string
+              _end: string
+              _limit?: number
+              _spu?: string
+              _start: string
+              _view?: string
+            }
+            Returns: Json
+          }
       review_alert_scan: { Args: { p_commit?: boolean }; Returns: Json }
       review_edit_list: {
         Args: {
