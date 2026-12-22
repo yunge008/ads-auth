@@ -1,16 +1,20 @@
-// 批样通过 + 登记到飞书建联表（1215.629，负责人 12-15 要求）。仅管理员（与申样审核读取 tts-export kind=samples 一致）。
+// 批样通过 + 登记到飞书建联表（1215.629，负责人 12-15 要求）。需「达人建联」页面权限；批样另按站点（1222.727）：
+// 一般用户只能批自己负责站点的样品（staff_site_permissions 当天在任），站长 / 管理员全部可批。查看和写备注不限站点。
 // Body: { action: "approve", shop_id, items: RegisterItem[] }（每条 = 一张申样单 = 建联表一行）
 //     ① 逐条调 TikTok Review a Sample Application（review_result=APPROVE，写接口，超时不重试）
 //     ② 通过的按 _shared/sampleRegister.ts 写进「建联-自动」sheet 最后数据行之后（1215.630 负责人定：网页批样统一登记这张，
 //        A 列负责同事 = 自动、备注 = 网页批样 · 操作账号；预留行用完则补行并平移复制公式）
 //     → { results: [{ application_id, ok, error?, row? }], sheet, register_error? }
 //   飞书写失败不回滚批样（已通过的申样无法撤回），返回 register_error，页面提示手动登记。
-// Body: { action: "note", shop_id, ids: string[], note }（1218.690）：写申样备注（sample_applications.note），审核页一行达人的几张单一起写
+// Body: { action: "note", shop_id, ids: string[], note }（1218.690）：写申样备注（sample_applications.note），按申样单（= 一个 SKU）存；
+//     1222.727 起页面每次只传 1 张单，ids 仍收数组
 //     → { note, by, at }；不调 TikTok、不写飞书
+// Body: { action: "can_approve", shop_id } → { site, allowed, staff }：页面据此把批样按钮变灰
 import { corsHeaders, getSpreadsheetToken, getTenantAccessToken, listSheets, readRange, writeValues } from "../_shared/feishu.ts";
-import { admin, verifyPasscode } from "../_shared/auth.ts";
+import { admin, sameName, seesAll, verifyPasscode } from "../_shared/auth.ts";
 import { ttsCall } from "../_shared/tts.ts";
 import { makeOptionalResolver } from "../_shared/sheetConfig.ts";
+import { dutyStaff, type SitePermission } from "../_shared/siteDuty.ts";
 import { buildWrites, colLetter, headerMap, lastDataRow, type RegisterItem, REQUIRED_COLS } from "../_shared/sampleRegister.ts";
 
 const AUTO_SHEET = "建联-自动";
@@ -32,6 +36,15 @@ const siteOf = (s: Shop) => {
 };
 /** 新加坡日期 YYYY-MM-DD（发样日期按新加坡时间，项目统一口径） */
 const sgtToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+
+/** 能否批这个站点的样品；staff = 当天在任的站点负责人（账号名 = 同事名） */
+async function approveDuty(acc: Awaited<ReturnType<typeof verifyPasscode>>, site: string): Promise<{ allowed: boolean; staff: string[] }> {
+  if (seesAll(acc)) return { allowed: true, staff: [] };
+  const { data, error } = await admin().from("staff_site_permissions").select("staff_name,country,start_date,end_date").eq("country", site);
+  if (error) throw new Error(`读站点负责人失败：${error.message}`);
+  const staff = dutyStaff((data ?? []) as SitePermission[], site, sgtToday());
+  return { allowed: staff.some((n) => sameName(n, acc.name)), staff };
+}
 
 async function feishuCall(tok: string, method: string, path: string, body: unknown) {
   const r = await fetch(`${FEISHU_BASE}${path}`, { method, headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -87,7 +100,14 @@ Deno.serve(async (req) => {
     const shop = await loadShop(String(b.shop_id ?? "").trim() || bad("shop_id 必填"));
     const site = siteOf(shop);
 
+    if (action === "can_approve") return json({ site, ...(await approveDuty(acc, site)) });
     if (action === "approve") {
+      const duty = await approveDuty(acc, site);
+      if (!duty.allowed) {
+        const e = new Error(`只能批自己负责站点的样品：${site} 负责人 ${duty.staff.join("、") || "未登记"}`) as Error & { status: number };
+        e.status = 403;
+        throw e;
+      }
       const items = (Array.isArray(b.items) ? b.items : []) as RegisterItem[];
       if (!items.length) bad("没有要批的申样");
       if (items.length > 100) bad("一次最多 100 条");
@@ -131,7 +151,7 @@ Deno.serve(async (req) => {
       if (error) throw new Error(/sample_note_set|function|column/.test(error.message) ? `备注 SQL 未执行（20261218150000）：${error.message}` : error.message);
       return json({ note, by: acc.name, at: new Date().toISOString() });
     }
-    return bad("action 只能是 approve / note");
+    return bad("action 只能是 approve / can_approve / note");
   } catch (e) {
     const err = e as Error & { status?: number };
     return json({ error: err.message }, err.status ?? 500);

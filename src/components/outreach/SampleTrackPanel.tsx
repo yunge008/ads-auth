@@ -11,7 +11,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { lastDays, sgToday, shiftDay } from "@/lib/date-range";
 import { invokeFn } from "@/lib/api";
 import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
-import { NoteCell } from "@/components/outreach/SampleAdvicePanel";
+import { SkuNotes } from "@/components/outreach/SampleAdvicePanel";
 import { exportName } from "@/lib/exportName";
 
 /** 寄样跟踪（1218.687，负责人 12-18 选：达人建联页新开 TAB）：已批申样单的寄送 / 收货 / 出素材进度，方便 BD 跟进 */
@@ -193,7 +193,7 @@ export function SampleTrackPanel() {
           "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
           "批样：网页批 = 账号名；后台批 = TikTok后台",
           "归因 BD：当前归属表，按用户名、同站点",
-          "备注：点格子直接改，回车保存，和申样审核页同步",
+          "备注：按 SKU 分别保存，多个 SKU 逐个列出；和申样审核页同步",
         ]} />
         {res && (
           <span className={`text-sm ml-auto tabular-nums ${syncErr.length ? "text-red-700" : "text-muted-foreground"}`}
@@ -227,7 +227,6 @@ export function SampleTrackPanel() {
               const r = g.h, st = g.stage, al = g.alert;
               const skus = g.rs.map((x) => x.merchant_sku || x.sku_name || x.sku_id || "").join(" / ");
               const names = g.rs.map((x) => x.sku_name).filter(Boolean).join(" / ");
-              const ids = g.rs.map((x) => x.application_id);
               const created = g.rs.map((x) => x.created_at).filter(Boolean).sort()[0] ?? null;
               return (
                 <tr key={g.key} data-row className="border-t align-top">
@@ -259,9 +258,9 @@ export function SampleTrackPanel() {
                   </td>
                   <td className="p-2 whitespace-nowrap">{r.owner_bd || <span className="text-muted-foreground">—</span>}</td>
                   <td className="p-2">
-                    <NoteCell key={g.key} className="min-w-0" label={`@${r.creator_handle ?? ""} 备注`}
-                      notes={g.rs.map((x) => (x.note_at ? [x.note ?? "", x.note_by ?? "", x.note_at] as [string, string, string] : undefined))}
-                      onSave={async (t) => { await saveNote(r.shop_id, ids, t); }} />
+                    <SkuNotes who={`@${r.creator_handle ?? ""}`}
+                      items={g.rs.map((x) => ({ id: x.application_id, sku: x.merchant_sku || x.sku_name || x.sku_id || "", note: x.note_at ? [x.note ?? "", x.note_by ?? "", x.note_at] : undefined }))}
+                      onSave={(id, t) => saveNote(r.shop_id, id, t)} />
                   </td>
                   <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(created)}</td>
                 </tr>

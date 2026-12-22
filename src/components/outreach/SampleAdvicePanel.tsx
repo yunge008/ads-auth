@@ -14,8 +14,9 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import type { TtsShop } from "@/lib/ttsApi";
+import { roleOf, useCurrentAccount } from "@/lib/account";
 import {
-  approvableApps, approveSamples, CACHE_HOURS, cached, markReviewed, saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent, type Note, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
+  approvableApps, approveSamples, fetchApproveDuty, CACHE_HOURS, cached, markReviewed, saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent, type Note, type Review, type Cond, DEFAULT_RULES, downloadSampleXlsx, fetchSamples, groupByCreator, isFresh, pullServerCache,
   type CreatorGmv, fetchCreatorGmv, jumpToCreatorOrders, normHandle,
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
@@ -86,6 +87,20 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   React.useEffect(() => { setPicked(new Set()); }, [shopId]);
   React.useEffect(() => { const t = setInterval(tick, 30_000); return () => clearInterval(t); }, []);
   React.useEffect(() => { if (shops.length && !shops.some((x) => x.shop_id === shopId)) setShopId(shops[0].shop_id); }, [shops, shopId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 1222.727（负责人 12-22）：一般用户只能批自己负责站点的样品，站长 / 管理员全部可批；后端同样校验
+  const role = roleOf(useCurrentAccount());
+  const [duty, setDuty] = React.useState<{ shopId: string; allowed: boolean; tip: string } | null>(null);
+  React.useEffect(() => {
+    if (!shopId || role !== "user") return;
+    let off = false;
+    fetchApproveDuty(shopId)
+      .then((d) => { if (!off) setDuty({ shopId, allowed: d.allowed, tip: `仅 ${d.site} 站点负责人可批${d.staff.length ? `：${d.staff.join("、")}` : ""}` }); })
+      .catch((e) => { if (!off) setDuty({ shopId, allowed: false, tip: `批样权限读取失败：${(e as Error).message}` }); });
+    return () => { off = true; };
+  }, [shopId, role]);
+  const mayApprove = role !== "user" || (duty?.shopId === shopId && duty.allowed);
+  const lockTip = mayApprove ? undefined : duty?.shopId === shopId ? duty.tip : "正在读取批样权限";
 
   const setRules = (r: SampleRules) => {
     setRulesState(r);
@@ -175,10 +190,12 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   };
   const shown = filter === "全部" ? [...sorter(live), ...sorter(reviewedRows), ...sorter(expiredRows)] : filter === "已过期" ? sorter(expiredRows)
     : filter === "已处理" ? sorter(reviewedRows) : sorter(live.filter((r) => r.advice === filter));
-  const pendingApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !isReviewed(a) && !busy.has(a.appId) && !isExpired(a));
+  const openApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !isReviewed(a) && !busy.has(a.appId) && !isExpired(a));
+  /** 本账号可批的单（没有批样权限的站点为空 → 勾选、按钮都变灰） */
+  const pendingApps = (r: SampleCreatorRow) => (mayApprove ? openApps(r) : []);
   const pickedApps = rows.flatMap(pendingApps).filter((a) => picked.has(a.appId));
-  const recApps = live.filter((r) => r.advice === "推荐批准").flatMap(pendingApps);
-  const batch = pickedApps.length ? pickedApps : recApps;
+  const recApps = live.filter((r) => r.advice === "推荐批准").flatMap(openApps);
+  const batch = !mayApprove ? [] : pickedApps.length ? pickedApps : recApps;
   const togglePick = (ids: string[], on: boolean) => setPicked((p) => { const n = new Set(p); for (const k of ids) { if (on) n.add(k); else n.delete(k); } return n; });
   const addFail = (f: Omit<Fail, "id">) => setFails((x) => [...x, { ...f, id: `${Date.now()}-${Math.random()}` }]);
   const enqueue = (apps: Classified[]) => {
@@ -245,14 +262,18 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               <div>已过期 = 全部申样单过了审核截止，排最后、不计入推荐 / 待审核 / 不批准。</div>
               <div>达人列悬停：达人广场接口的等级、视频 GPM、渠道 / 类目占比、粉丝画像等；没返回的项不显示。</div>
               <div>截止：新加坡时间，24 小时内标红。</div>
+              <div>批样权限：一般用户只能批自己负责的站点（飞书绩效配置表当前在任），站长 / 管理员全部站点。</div>
+              <div>备注：按 SKU 分别保存，一位达人多个 SKU 时逐个列出。</div>
               <div>批样：「通过」只批平台可审批的申样单；勾选 → 批准所选，不勾 → 批准全部「推荐批准」。通过后每张申样单在「建联-自动」末尾登记一行（负责同事 = 自动，备注 = 网页批样 · 操作人）（一行一个 SKU，发样日期 = 新加坡今天，联系渠道 = 已通过样品中心申请）；建联表登记失败不会撤回批样，按提示手动补。</div>
             </PopoverContent>
           </Popover>
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || loading}
-              onClick={() => setConfirm(batch)}>
-              <Check className="h-3.5 w-3.5 mr-1" />{pickedApps.length ? `批准所选 ${pickedApps.length}` : `按推荐批准 ${recApps.length}`}
-            </Button>
+            <span title={lockTip}>
+              <Button size="sm" className="h-7 px-2 bg-green-600 hover:bg-green-700 text-white" disabled={!batch.length || loading}
+                onClick={() => setConfirm(batch)}>
+                <Check className="h-3.5 w-3.5 mr-1" />{pickedApps.length ? `批准所选 ${pickedApps.length}` : `按推荐批准 ${recApps.length}`}
+              </Button>
+            </span>
             <span className="mx-1 h-5 w-px bg-border" />
             {["全部", "推荐批准", "待审核", "不批准", "已处理", "已过期"].map((f) => (
               <Button key={f} size="sm" className="h-7 px-2" variant={filter === f ? "default" : "outline"} onClick={() => setFilter(f)}>
@@ -391,15 +412,11 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                   </td>
                   <td className="px-2 py-1.5">{fmt(r.plays)}</td>
                   <td className="px-2 py-1.5 min-w-56">
-                    <NoteCell key={`${shopId}|${r.appIds[0]}`} label={`@${r.username} 备注`} notes={r.apps.map((a) => notes[a.appId])}
-                      onSave={async (t) => {
-                        const shop = shopId, ids = r.apps.map((a) => a.appId);
-                        const n = await saveNote(shop, ids, t);
-                        if (shop === shopIdRef.current) setNotes((x) => ({ ...x, ...Object.fromEntries(ids.map((id) => [id, n])) }));
-                      }} />
+                    <SkuNotes who={`@${r.username}`} items={r.apps.map((a) => ({ id: a.appId, sku: a.merchantSku || a.sku || a.skuId, note: notes[a.appId] }))}
+                      onSave={(id, t) => saveNote(shopId, id, t)} />
                   </td>
                   {/* 申样 SKU · 批样：一个申样单一行，SKU 右侧即该 SKU 的批样按钮（负责人 12-16） */}
-                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} reviews={reviews} busy={busy} picked={picked} multi={r.apps.length > 1}
+                  <td className="px-2 py-1.5 whitespace-nowrap"><ApproveCell r={r} done={done} reviews={reviews} busy={busy} picked={picked} multi={r.apps.length > 1} lockTip={lockTip}
                     onPick={(id, on) => togglePick([id], on)} onApprove={(a) => setConfirm([a])} /></td>
                 </tr>
               ))}
@@ -432,11 +449,24 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
 
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
 
-/** 备注（1218.690）：一行达人的几张申样单共用；失焦或回车保存，Shift+回车换行，Esc 放弃；悬停看最后修改人、时间 */
-export function NoteCell({ label, notes, onSave, className = "min-w-52" }: { label: string; notes: (Note | undefined)[]; onSave: (t: string) => Promise<void>; className?: string }) {
-  const has = notes.filter((n): n is Note => !!n);
-  const value = [...new Set(has.map((n) => n[0]).filter(Boolean))].join("；");
-  const last = has.sort((a, b) => (a[2] < b[2] ? 1 : -1))[0];
+/** 备注（1222.727，负责人 12-22）：按 SKU（= 申样单）存；合并成一行的几个 SKU 逐个列出，各改各的 */
+export function SkuNotes({ who, items, onSave }: { who: string; items: { id: string; sku: string; note?: Note }[]; onSave: (id: string, t: string) => Promise<unknown> }) {
+  const multi = items.length > 1;
+  return (
+    <div className="space-y-0.5">
+      {items.map((x) => (
+        <div key={x.id} className="flex items-start gap-1">
+          {multi && <span aria-hidden className="w-16 shrink-0 truncate py-1 text-xs leading-4 text-muted-foreground" title={x.sku}>{x.sku}</span>}
+          <NoteCell label={`${who} ${x.sku} 备注`} note={x.note} onSave={(t) => onSave(x.id, t)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 一个 SKU 的备注：失焦或回车保存，Shift+回车换行，Esc 放弃；悬停看最后修改人、时间 */
+function NoteCell({ label, note: last, onSave }: { label: string; note?: Note; onSave: (t: string) => Promise<unknown> }) {
+  const value = last?.[0] ?? "";
   const [t, setT] = React.useState(value);
   const [st, setSt] = React.useState<"idle" | "saving" | "err">("idle");
   const skip = React.useRef(false);
@@ -457,7 +487,7 @@ export function NoteCell({ label, notes, onSave, className = "min-w-52" }: { lab
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); }
         if (e.key === "Escape") { skip.current = true; setT(value); e.currentTarget.blur(); }
       }}
-      className={`block w-full ${className} resize-y rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
+      className={`block w-full min-w-0 max-h-24 resize-y [field-sizing:content] rounded border bg-transparent px-1.5 py-1 text-xs leading-4 outline-none focus:ring-1 focus:ring-ring
         ${st === "err" ? "border-red-400" : t ? "border-border" : "border-transparent hover:border-border"} ${st === "saving" ? "opacity-60" : ""}`} />
   );
 }
@@ -495,8 +525,10 @@ function Deadline({ ts, local }: { ts: number | null; local: string }) {
 }
 
 /** 批样列（1216.633 按 SKU）：每个申样单一行 — 可审 → [勾选] 通过 SKU；处理中；✓ 第 N 行；✗ 失败可重试；已过期 / 不可审批 */
-function ApproveCell({ r, done, reviews, busy, picked, multi, onPick, onApprove }: {
+function ApproveCell({ r, done, reviews, busy, picked, multi, lockTip, onPick, onApprove }: {
   r: SampleCreatorRow; done: Record<string, ReviewResult & { sheet?: string | null }>; reviews: Record<string, Review>; busy: Set<string>; picked: Set<string>; multi: boolean;
+  /** 有值 = 本账号不能批这个站点（悬停显示原因） */
+  lockTip?: string;
   onPick: (id: string, on: boolean) => void; onApprove: (a: Classified) => void;
 }) {
   return (
@@ -508,15 +540,17 @@ function ApproveCell({ r, done, reviews, busy, picked, multi, onPick, onApprove 
         const can = a.approvable !== false && !isExpired(a) && !res?.ok && !rv && !busy.has(a.appId);
         return (
           <div key={a.appId} className="h-6 flex items-center gap-1.5">
-            {multi && <Checkbox aria-label={`选择 @${r.username} ${sku}`} disabled={!can} checked={can && picked.has(a.appId)} onCheckedChange={(v) => onPick(a.appId, v === true)} />}
+            {multi && <Checkbox aria-label={`选择 @${r.username} ${sku}`} disabled={!can || !!lockTip} checked={can && picked.has(a.appId)} onCheckedChange={(v) => onPick(a.appId, v === true)} />}
             {!multi && <span className="w-4 shrink-0" aria-hidden />}
             <span className="w-40 shrink-0 truncate" title={[sku, a.product].filter(Boolean).join("\n")}>{sku}</span>
             {busy.has(a.appId) ? <span className="text-muted-foreground">处理中…</span>
               : res?.ok ? <span className="text-green-700" title={res.row ? `${res.sheet ?? ""} 第 ${res.row} 行` : "未登记建联表"}>✓ {res.row ? `第 ${res.row} 行` : "未登记"}</span>
               : rv ? <span className={rvLabel(rv)[1]} title={`${rv[1] || "—"} · ${sgTime(rv[2])}`}>{rv[0] === "APPROVED" ? "✓ " : rv[0] === "REJECTED" ? "✗ " : ""}{rvLabel(rv)[0]}</span>
               : can ? (
-                <Button size="sm" variant="outline" className="h-6 px-2 text-xs border-green-600 text-green-700 hover:bg-green-50" onClick={() => onApprove(a)}
-                  aria-label={`批样通过 @${r.username} ${sku}`}>通过</Button>
+                <span title={lockTip}>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs border-green-600 text-green-700 hover:bg-green-50" onClick={() => onApprove(a)}
+                    disabled={!!lockTip} aria-label={`批样通过 @${r.username} ${sku}`}>通过</Button>
+                </span>
               ) : <span className="text-muted-foreground" title={a.disReasons || undefined}>{isExpired(a) ? "已过期" : "不可审批"}</span>}
             {res && !res.ok && !busy.has(a.appId) && <span className="text-red-700" title={res.error}>✗</span>}
           </div>

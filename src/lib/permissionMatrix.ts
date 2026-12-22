@@ -1,14 +1,15 @@
 // 三级权限对照（负责人 2026-12-21，1221.713）：一般用户 / 站长 / 管理员。
 // 设置 → 权限对照 TAB 按本表渲染；后端判定在 supabase/functions/_shared/auth.ts（ADMIN_ONLY_TABS / LEAD_KEY / seesAll）
 // 与各函数里的 requireAdmin。改权限时两边一起改，本表就是对照文档。
-// 取值：✓ 可用 · 自己 = 只看自己的数据 · 全部 = 看所有同事 · 灰 = 按钮可见但变灰 · — = 页面不显示
+// 取值：✓ 可用 · 自己 = 只看自己的数据（批样 = 只限自己负责的站点） · 全部 = 看所有同事 · 灰 = 按钮可见但变灰 · — = 页面不显示
 // 一般用户、站长都要先在账号里勾该页面权限；管理员不用勾。
 
 export type Cell = "✓" | "自己" | "全部" | "灰" | "—";
 export type MatrixRow = { page: string; feature: string; user: Cell; lead: Cell; admin: Cell; note?: string };
 
 export const PERMISSION_MATRIX: MatrixRow[] = [
-  { page: "达人 · 达人建联", feature: "申样审核：查看、批样、写备注", user: "✓", lead: "✓", admin: "✓" },
+  { page: "达人 · 达人建联", feature: "申样审核：查看、写备注", user: "✓", lead: "✓", admin: "✓" },
+  { page: "达人 · 达人建联", feature: "申样审核：批样", user: "自己", lead: "全部", admin: "全部", note: "只能批自己负责的站点 = 飞书绩效配置表当前在任、账号名 = 同事名；没有负责人的站点（如 SG）只有站长 / 管理员能批" },
   { page: "达人 · 达人建联", feature: "寄样跟踪", user: "✓", lead: "✓", admin: "✓" },
   { page: "达人 · 达人建联", feature: "群发记录", user: "自己", lead: "全部", admin: "全部", note: "按发送 BD = 账号名" },
   { page: "达人 · 发样与素材", feature: "发样 / 回收统计", user: "自己", lead: "全部", admin: "全部", note: "按登记同事 = 账号名" },

@@ -83,16 +83,16 @@ function mergeNotes(a: Record<string, Note> | undefined, b: Record<string, Note>
   return out;
 }
 
-/** 写申样备注（1218.690）：审核页一行达人的几张申样单一起写；成功后更新本机缓存 */
+/** 写申样备注：1222.727 起按 SKU（= 一张申样单）存；成功后更新本机缓存并通知两个页面 */
 export const SAMPLE_NOTE_EVENT = "sample-note-saved";
 export type SampleNoteEvent = { shopId: string; ids: string[]; note: Note };
-export async function saveNote(shopId: string, appIds: string[], text: string): Promise<Note> {
-  const r = await invokeFn<{ note: string; by: string; at: string }>("outreach-sample-review", { action: "note", shop_id: shopId, ids: appIds, note: text }, { timeout: 30000 });
+export async function saveNote(shopId: string, appId: string, text: string): Promise<Note> {
+  const r = await invokeFn<{ note: string; by: string; at: string }>("outreach-sample-review", { action: "note", shop_id: shopId, ids: [appId], note: text }, { timeout: 30000 });
   const n: Note = [r.note, r.by, r.at];
   const e = cached(shopId);
-  if (e) { e.notes = { ...e.notes, ...Object.fromEntries(appIds.map((id) => [id, n])) }; if (e.complete) persist(shopId, e); }
+  if (e) { e.notes = { ...e.notes, [appId]: n }; if (e.complete) persist(shopId, e); }
   // 1219.708：申样审核 / 寄样跟踪两处共用备注，改一处另一处即时同步（负责人 12-19）
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<SampleNoteEvent>(SAMPLE_NOTE_EVENT, { detail: { shopId, ids: appIds, note: n } }));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<SampleNoteEvent>(SAMPLE_NOTE_EVENT, { detail: { shopId, ids: [appId], note: n } }));
   return n;
 }
 
@@ -157,6 +157,15 @@ export type ReviewResult = { application_id: string; ok: boolean; error?: string
 export type ApproveResponse = { site: string; results: ReviewResult[]; sheet: string | null; register_error: string | null; style_error: string | null };
 /** 可批的申样单：平台未标不可审批 */
 export const approvableApps = (r: SampleCreatorRow) => r.apps.filter((a) => a.approvable !== false);
+/** 本账号能否批这家店的样品（1222.727）；后台还是旧版时按可批处理（旧版后端也不限站点） */
+export async function fetchApproveDuty(shopId: string): Promise<{ site: string; allowed: boolean; staff: string[] }> {
+  try {
+    return await invokeFn("outreach-sample-review", { action: "can_approve", shop_id: shopId }, { timeout: 30000 });
+  } catch (e) {
+    if (/action 只能是/.test((e as Error).message)) return { site: "", allowed: true, staff: [] };
+    throw e;
+  }
+}
 export async function approveSamples(shopId: string, apps: SampleRaw[]) {
   const items = apps.map((a) => ({
     application_id: a.appId, username: a.username, nickname: a.nickname, followers: a.followers, fulfill: a.fulfill,
