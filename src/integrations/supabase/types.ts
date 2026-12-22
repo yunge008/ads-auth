@@ -3844,6 +3844,7 @@ export type Database = {
           creator_handle: string | null
           creator_nickname: string | null
           creator_open_id: string | null
+          delivered_at: string | null
           first_seen_at: string
           fulfillment_status: string | null
           last_run: string | null
@@ -3851,6 +3852,7 @@ export type Database = {
           note: string | null
           note_at: string | null
           note_by: string | null
+          order_checked_at: string | null
           order_id: string | null
           product_id: string | null
           product_title: string | null
@@ -3860,6 +3862,7 @@ export type Database = {
           reviewed_by: string | null
           row: Json | null
           shipment_deadline: string | null
+          shipped_at: string | null
           shop_id: string
           sku_id: string | null
           sku_name: string | null
@@ -3875,6 +3878,7 @@ export type Database = {
           creator_handle?: string | null
           creator_nickname?: string | null
           creator_open_id?: string | null
+          delivered_at?: string | null
           first_seen_at?: string
           fulfillment_status?: string | null
           last_run?: string | null
@@ -3882,6 +3886,7 @@ export type Database = {
           note?: string | null
           note_at?: string | null
           note_by?: string | null
+          order_checked_at?: string | null
           order_id?: string | null
           product_id?: string | null
           product_title?: string | null
@@ -3891,6 +3896,7 @@ export type Database = {
           reviewed_by?: string | null
           row?: Json | null
           shipment_deadline?: string | null
+          shipped_at?: string | null
           shop_id: string
           sku_id?: string | null
           sku_name?: string | null
@@ -3905,6 +3911,7 @@ export type Database = {
           creator_handle?: string | null
           creator_nickname?: string | null
           creator_open_id?: string | null
+          delivered_at?: string | null
           first_seen_at?: string
           fulfillment_status?: string | null
           last_run?: string | null
@@ -3912,6 +3919,7 @@ export type Database = {
           note?: string | null
           note_at?: string | null
           note_by?: string | null
+          order_checked_at?: string | null
           order_id?: string | null
           product_id?: string | null
           product_title?: string | null
@@ -3921,6 +3929,7 @@ export type Database = {
           reviewed_by?: string | null
           row?: Json | null
           shipment_deadline?: string | null
+          shipped_at?: string | null
           shop_id?: string
           sku_id?: string | null
           sku_name?: string | null
@@ -3944,6 +3953,7 @@ export type Database = {
           next_missing: Json | null
           next_run: string | null
           next_updated_at: string | null
+          order_at: string | null
           shop_id: string
           source: string | null
           track_at: string | null
@@ -3965,6 +3975,7 @@ export type Database = {
           next_missing?: Json | null
           next_run?: string | null
           next_updated_at?: string | null
+          order_at?: string | null
           shop_id: string
           source?: string | null
           track_at?: string | null
@@ -3985,6 +3996,7 @@ export type Database = {
           next_missing?: Json | null
           next_run?: string | null
           next_updated_at?: string | null
+          order_at?: string | null
           shop_id?: string
           source?: string | null
           track_at?: string | null
@@ -5819,6 +5831,14 @@ export type Database = {
       sample_creator_gmv: { Args: { p_handles: string[] }; Returns: Json }
       sample_note_set: {
         Args: { p_by: string; p_ids: string[]; p_note: string; p_shop: string }
+        Returns: number
+      }
+      sample_order_fill: {
+        Args: { p_limit?: number; p_shop: string }
+        Returns: string[]
+      }
+      sample_order_set: {
+        Args: { p_items: Json; p_shop: string }
         Returns: number
       }
       swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
