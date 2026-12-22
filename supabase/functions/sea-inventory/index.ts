@@ -18,6 +18,7 @@
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { cronAuthed } from "../_shared/cron.ts";
+import { readPaged } from "../_shared/paged.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
 import { dingmiaoInventory, dingmiaoWarehouses, qianyiInventory, qianyiWarehouses } from "../_shared/wh-providers.ts";
 import {
@@ -112,7 +113,7 @@ async function overview() {
   // 每个仓：SKU 数、有货 SKU 数、可用件数合计（按当前库存表实时汇总）
   const totals = new Map<string, { skus: number; in_stock: number; units: number }>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from("sea_inv_wh_stock").select("warehouse_code,available").range(from, from + 999);
+    const { data, error } = await db.from("sea_inv_wh_stock").select("warehouse_code,available").order("warehouse_code").order("wh_sku").range(from, from + 999);
     if (error) throw error;
     for (const r of data ?? []) {
       const t = totals.get(r.warehouse_code) ?? { skus: 0, in_stock: 0, units: 0 };
@@ -307,18 +308,14 @@ async function syncShop(b: Record<string, unknown>) {
 
   // 全部拉完：清 60 天前的；记同步日；按窗口（昨天往前 N 个完整日）回填槽位销量
   await db.from("sea_inv_sales_daily").delete().eq("shop_id", shopId).lt("day", addDays(today, -SALES_KEEP_DAYS));
-  const daily: Array<{ sku_id: string; warehouse_id: string; day: string; units: number }> = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await db.from("sea_inv_sales_daily").select("sku_id,warehouse_id,day,units")
-      .eq("shop_id", shopId).gte("day", addDays(today, -p.window_days)).range(from, from + 999);
-    if (error) throw error;
-    daily.push(...((data ?? []) as typeof daily));
-    if (!data || data.length < 1000) break;
-  }
+  const daily = await readPaged<{ sku_id: string; warehouse_id: string; day: string; units: number }>((from, to) =>
+    db.from("sea_inv_sales_daily").select("sku_id,warehouse_id,day,units").eq("shop_id", shopId).gte("day", addDays(today, -p.window_days))
+      .order("day").order("sku_id").order("warehouse_id").range(from, to));
   const sold = windowSold(daily, today, p.window_days);
-  const { data: slots, error } = await db.from("sea_inv_slots").select("*").eq("shop_id", shopId);
-  if (error) throw error;
-  const withSold = applySold(((slots ?? []) as Slot[]).map((s) => ({ ...s, sold: 0 })), sold);
+  // 1222.729：翻页读全（原来只读到前 1000 个槽位，其余销量一直是 0；PH 980 个有销量的槽位受影响）
+  const slots = await readPaged<Slot>((from, to) =>
+    db.from("sea_inv_slots").select("*").eq("shop_id", shopId).order("sku_id").order("tts_warehouse_id").range(from, to));
+  const withSold = applySold(slots.map((s) => ({ ...s, sold: 0 })), sold);
   for (let i = 0; i < withSold.length; i += 500) {
     const chunk = withSold.slice(i, i + 500).map((s) => ({ shop_id: s.shop_id, sku_id: s.sku_id, tts_warehouse_id: s.tts_warehouse_id, product_id: s.product_id, sold: s.sold }));
     const { error: e2 } = await db.from("sea_inv_slots").upsert(chunk, { onConflict: "shop_id,sku_id,tts_warehouse_id" });
@@ -333,24 +330,13 @@ async function syncShop(b: Record<string, unknown>) {
 
 // ── 映射表 ─────────────────────────────────────────────────────────────────
 async function allSlots(): Promise<Slot[]> {
-  const out: Slot[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await admin().from("sea_inv_slots").select("*").range(from, from + 999);
-    if (error) throw error;
-    out.push(...((data ?? []) as Slot[]));
-    if (!data || data.length < 1000) break;
-  }
-  return out;
+  return await readPaged<Slot>((from, to) =>
+    admin().from("sea_inv_slots").select("*").order("shop_id").order("sku_id").order("tts_warehouse_id").range(from, to));
 }
 async function allMap(): Promise<Array<MapRow & { wh_sku_override: string | null; active: boolean }>> {
-  const out: Array<MapRow & { wh_sku_override: string | null; active: boolean }> = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await admin().from("sea_inv_sku_map").select("*").range(from, from + 999);
-    if (error) throw error;
-    for (const r of data ?? []) out.push({ ...r, wh_sku: normSku(r.wh_sku_override ?? r.seller_sku) } as never);
-    if (!data || data.length < 1000) break;
-  }
-  return out;
+  const rows = await readPaged<MapRow & { wh_sku_override: string | null; active: boolean; seller_sku: string }>((from, to) =>
+    admin().from("sea_inv_sku_map").select("*").order("shop_id").order("sku_id").range(from, to));
+  return rows.map((r) => ({ ...r, wh_sku: normSku(r.wh_sku_override ?? r.seller_sku) }));
 }
 
 async function refreshMap() {
@@ -426,7 +412,7 @@ async function buildPlan(b: Record<string, unknown>, who: string) {
     }
     const m = new Map<string, number>();
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from("sea_inv_wh_stock").select("wh_sku,available").eq("warehouse_code", w.code).range(from, from + 999);
+      const { data, error } = await db.from("sea_inv_wh_stock").select("wh_sku,available").eq("warehouse_code", w.code).order("wh_sku").range(from, from + 999);
       if (error) throw error;
       for (const r of data ?? []) m.set(normSku(r.wh_sku), Number(r.available));
       if (!data || data.length < 1000) break;
@@ -842,9 +828,8 @@ Deno.serve(async (req) => {
         return json({ rows: map.map((r) => ({ ...r, slots: (per.get(`${r.shop_id}|${r.sku_id}`) ?? []).map((s) => ({ tts_warehouse_id: s.tts_warehouse_id, qty: s.qty, sold: s.sold, title: s.title })) })) });
       }
       case "stock_list": {
-        const { data, error } = await db.from("sea_inv_wh_stock").select("*").eq("warehouse_code", String(b.warehouse_code ?? "")).order("wh_sku").limit(5000);
-        if (error) throw error;
-        return json({ rows: data ?? [] });
+        const code = String(b.warehouse_code ?? "");
+        return json({ rows: await readPaged((from, to) => db.from("sea_inv_wh_stock").select("*").eq("warehouse_code", code).order("wh_sku").range(from, to)) });
       }
       case "build_plan": return json(await buildPlan({ ...b, source: isCron ? "CRON" : "MANUAL" }, who));
       case "plan_get": return json(await planGet(b));
