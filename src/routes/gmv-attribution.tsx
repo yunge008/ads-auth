@@ -1,6 +1,6 @@
 // GMV 归因 · 归因结果（2026-12-01 改版，原型 https://claude.ai/artifact/KvsctV87ymYF3akLjY1ZTy 第 4 版）
 // 两栏：左 KPI → 同事表 → 同事月度图（近 12 个月）；右 环形图 → 未归因达人（拉到底，块内滚动）。
-// 数据全部来自每晚 23:30 的归因快照（attribution-upload report），不在前端重算归因。
+// 数据全部来自归因快照（每天 07:00 算当月，每月 5 号 07:20 重算上月）（attribution-upload report），不在前端重算归因。
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
@@ -217,19 +217,25 @@ function GmvAttributionPage() {
   const anchor = [...months].sort().at(-1)!;
   const trendMonths = recentMonths(anchor, 12);
 
+  // 快速切月份时只认最后一次请求：先发后到的旧月份结果全部丢弃（1222.724）
+  const reqId = React.useRef(0);
   const load = React.useCallback(async (ms: string[], force = false) => {
+    const id = ++reqId.current;
+    const live = () => id === reqId.current;
     setLoading(true);
     try {
       const a = [...ms].sort().at(-1)!;
       const tms = recentMonths(a, 12);
       const got = await getReports([...ms, ...tms], force);
+      if (!live()) return;
       setReps(ms.map((m) => ({ month: m, ...got[m] })));
       attributionView.patch("user", { month: a });
       setTrendReps(Object.fromEntries(tms.map((m) => [m, got[m]?.summary ?? null])));
-      unmatchedTrend(a).then(setUnmatched).catch((e) => toast.error(`未归因达人读取失败：${(e as Error).message}`));
+      unmatchedTrend(a).then((r) => { if (live()) setUnmatched(r); }).catch((e) => live() && toast.error(`未归因达人读取失败：${(e as Error).message}`));
       setNovid(null);
-      novidCreators(ms).then((r) => setNovid(r.rows)).catch(() => setNovid([]));
+      novidCreators(ms).then((r) => { if (live()) setNovid(r.rows); }).catch(() => { if (live()) setNovid([]); });
       dataPrepApi.targets(a).then((r) => {
+        if (!live()) return;
         const m: Record<string, string[] | "ALL"> = {};
         // 按 姓名+角色：同一个人可有 BD 与剪辑两行（如阿南），负责站点不能互相覆盖
         for (const t of r.targets) {
@@ -240,9 +246,9 @@ function GmvAttributionPage() {
         setMainSites(m);
       }).catch(() => undefined);
     } catch (e) {
-      toast.error(`加载失败：${(e as Error).message}`);
+      if (live()) toast.error(`加载失败：${(e as Error).message}`);
     } finally {
-      setLoading(false);
+      if (live()) setLoading(false);
     }
   }, []);
   React.useEffect(() => { load(months); }, [load, months]);
@@ -399,7 +405,7 @@ function GmvAttributionPage() {
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
             <span className={`inline-block h-2 w-2 rounded-full ${run?.status === "READY" ? "bg-emerald-500" : "bg-amber-500"}`} />
             {run?.finished_at ? `快照 ${new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "无快照"}
-            <Help label="快照说明" text={["来源：每晚 23:30 归因快照（最近 3 个月）", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
+            <Help label="快照说明" text={["来源：归因快照，每天 07:00 只算当月；每月 5 号 07:20 重算上月", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
           </span>
           <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading || refreshing || !canRefresh} title={canRefresh ? undefined : ADMIN_ONLY_TIP}>
             <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />{refreshing ? `计算中 ${view.refreshProgress?.total ? `${Math.round(((view.refreshProgress.total - view.refreshProgress.remaining) / view.refreshProgress.total) * 100)}%` : ""}` : "重算"}

@@ -156,7 +156,7 @@ export function WhitelistPanel() {
           "值末尾 * = 前缀通配：winfamily* → 所有 winfamily 开头的用户名/昵称；VID 不支持",
           "预览命中 = 最近 3 个月已入库广告数据按同一规则匹配的账号与 GMV（USD），未保存也能看",
           "站点空 = 全部站点；起止月空 = 不限；按快照月份判断",
-          "改完下次重算快照生效（每晚 23:30，或页面重算）",
+          "改完下次重算快照生效（每天 07:00，或页面重算）",
           "飞书为主表：网页改动先读飞书再整表写回；每晚 23:00 只读飞书",
         ]} />
         <span className="ml-auto text-xs text-muted-foreground">
