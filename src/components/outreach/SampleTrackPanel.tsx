@@ -7,8 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageNav } from "@/components/PageNav";
-import { DateRangePicker } from "@/components/DateRangePicker";
-import { lastDays, sgToday, shiftDay } from "@/lib/date-range";
 import { invokeFn } from "@/lib/api";
 import { saveNote, SAMPLE_NOTE_EVENT, type SampleNoteEvent } from "@/lib/sampleAdvice";
 import { NoteCell } from "@/components/outreach/SampleAdvicePanel";
@@ -29,7 +27,6 @@ type Res = { rows: Row[]; capped: boolean; sync: Record<string, { at: string | n
 /** 跟进阈值（天）：收货后多久没出素材、寄出后多久没收货算「需跟进」 */
 const CONTENT_DAYS = 14;
 const SHIP_DAYS = 14;
-const EXTRA_PRESETS = [lastDays(60), lastDays(90)];
 
 type Stage = "待发货" | "已寄出" | "已收货" | "已出素材" | "未履约" | "已取消";
 const STAGE: Record<string, Stage> = {
@@ -61,6 +58,29 @@ function alertOf(r: Row): string {
   return "";
 }
 
+/** 1222.721 按订单合并（负责人 12-22）：同店同订单 ID 一行；待发货还没订单 ID 的，同店同达人合成一行 */
+type Grp = { key: string; rs: Row[]; h: Row; stage: Stage; alert: string };
+function groupRows(rows: Row[]): Grp[] {
+  const m = new Map<string, Row[]>();
+  for (const r of rows) {
+    const st = STAGE[r.status] ?? "已取消";
+    const k = r.order_id ? `${r.shop_id}|o|${r.order_id}` : st === "待发货" ? `${r.shop_id}|p|${r.creator_handle ?? r.application_id}` : `a|${r.application_id}`;
+    const l = m.get(k);
+    if (l) l.push(r); else m.set(k, [r]);
+  }
+  return [...m.entries()].map(([key, rs]) => {
+    rs.sort((a, b) => (b.status_time ?? "").localeCompare(a.status_time ?? "") || a.merchant_sku.localeCompare(b.merchant_sku));
+    const h = rs[0];
+    return { key, rs, h, stage: STAGE[h.status] ?? "已取消", alert: rs.map(alertOf).find(Boolean) ?? "" };
+  });
+}
+/** 天数按进度写清起点：待发货 = 批准后、已寄出 = 寄出后、已收货 = 收货后 */
+function stageDays(g: Grp): string {
+  const d = daysSince(g.stage === "待发货" ? g.h.reviewed_at ?? g.h.status_time : g.h.status_time);
+  if (d === null) return "";
+  return g.stage === "待发货" ? ` · 批准 ${d} 天` : g.stage === "已寄出" ? ` · 寄出 ${d} 天` : g.stage === "已收货" ? ` · 收货 ${d} 天` : "";
+}
+
 function Help({ text }: { text: string[] }) {
   return (
     <Popover>
@@ -75,8 +95,7 @@ function Help({ text }: { text: string[] }) {
 export function SampleTrackPanel() {
   const [res, setRes] = React.useState<Res | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [from, setFrom] = React.useState(() => shiftDay(sgToday(), -59));
-  const [to, setTo] = React.useState(() => sgToday());
+  const [days, setDays] = React.useState("60");
   const [site, setSite] = React.useState("");
   const [stage, setStage] = React.useState(""); // 1219.702 默认「全部」（需跟进排最前）：需跟进为 0 时默认页像没数据
   const [bd, setBd] = React.useState("");
@@ -88,7 +107,7 @@ export function SampleTrackPanel() {
   async function load() {
     setBusy(true);
     try {
-      setRes(await invokeFn<Res>("tts-export", { kind: "samples_track_list", days: Math.round((Date.now() - Date.parse(`${from}T00:00:00+08:00`)) / 864e5) + 1 }, { timeout: 60_000 }));
+      setRes(await invokeFn<Res>("tts-export", { kind: "samples_track_list", days: Number(days) }, { timeout: 60_000 }));
     } catch (e) {
       const m = (e as Error).message;
       toast.error(/samples_track_list|kind 只能是/.test(m) ? "后台函数 tts-export 尚未部署新版（待 Lovable 部署）" : /does not exist|column/.test(m) ? "寄样跟踪 SQL 未执行（20261218140000）" : m);
@@ -96,7 +115,7 @@ export function SampleTrackPanel() {
       setBusy(false);
     }
   }
-  React.useEffect(() => { void load(); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { void load(); }, [days]); // eslint-disable-line react-hooks/exhaustive-deps
   // 1219.708 备注可在这里改，和申样审核页同步（负责人 12-19）
   React.useEffect(() => {
     const on = (ev: Event) => {
@@ -107,21 +126,21 @@ export function SampleTrackPanel() {
     return () => window.removeEventListener(SAMPLE_NOTE_EVENT, on);
   }, []);
 
-  // 申请 / 批样 / 状态变化任一时间落在所选日期（新加坡自然日）内
-  const inRange = (iso: string | null) => { if (!iso) return false; const d = sgToday(Date.parse(iso)); return d >= from && d <= to; };
-  const all = (res?.rows ?? []).filter((r) => inRange(r.created_at) || inRange(r.reviewed_at) || inRange(r.status_time));
+  const all = res?.rows ?? [];
   const sites = [...new Set(all.map((r) => r.site))].sort();
   const bds = [...new Set(all.map((r) => r.owner_bd || "未归属"))].sort();
   const base = all.filter((r) => (!site || r.site === site) && (!bd || (r.owner_bd || "未归属") === bd)
     && (!q.trim() || `${r.creator_handle ?? ""} ${r.creator_nickname ?? ""} ${r.merchant_sku} ${r.tracking_number ?? ""} ${r.order_id ?? ""} ${r.note ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())));
-  const count = (s: string) => base.filter((r) => (s === "需跟进" ? !!alertOf(r) : STAGE[r.status] === s)).length;
-  const rows = base
-    .filter((r) => !stage || (stage === "需跟进" ? !!alertOf(r) : STAGE[r.status] === stage))
-    .sort((a, b) => Number(!!alertOf(b)) - Number(!!alertOf(a)) || (b.status_time ?? "").localeCompare(a.status_time ?? ""));
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-  React.useEffect(() => { setPage(0); }, [site, stage, bd, q, from, to]);
+  const groups = groupRows(base);
+  const count = (s: string) => groups.filter((g) => (s === "需跟进" ? !!g.alert : g.stage === s)).length;
+  const grs = groups
+    .filter((g) => !stage || (stage === "需跟进" ? !!g.alert : g.stage === stage))
+    .sort((a, b) => Number(!!b.alert) - Number(!!a.alert) || (b.h.status_time ?? "").localeCompare(a.h.status_time ?? ""));
+  const rows = grs.flatMap((g) => g.rs);
+  const pages = Math.max(1, Math.ceil(grs.length / PAGE));
+  React.useEffect(() => { setPage(0); }, [site, stage, bd, q, days]);
   React.useEffect(() => { setPage((p) => Math.min(p, pages - 1)); }, [pages]);
-  const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
+  const shown = grs.slice(page * PAGE, page * PAGE + PAGE);
 
   const syncs = Object.entries(res?.sync ?? {});
   const oldest = syncs.map(([, v]) => v.at).filter(Boolean).sort()[0] ?? null;
@@ -143,14 +162,16 @@ export function SampleTrackPanel() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <DateRangePicker className="h-9" start={from} end={to} extra={EXTRA_PRESETS} onChange={(s, e) => { setFrom(s); setTo(e); }} />
+        <select aria-label="时间范围" className={sel} value={days} onChange={(e) => setDays(e.target.value)}>
+          {["30", "60", "90"].map((d) => <option key={d} value={d}>近 {d} 天</option>)}
+        </select>
         <select aria-label="店铺" className={sel} value={site} onChange={(e) => setSite(e.target.value)}>
           <option value="">全部店铺</option>{sites.map((s) => <option key={s}>{s}</option>)}
         </select>
         <select aria-label="归因 BD" className={sel} value={bd} onChange={(e) => setBd(e.target.value)}>
           <option value="">全部 BD</option>{bds.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <Input aria-label="搜索达人 / SKU / 运单号 / 备注" placeholder="达人 / SKU / 运单号" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
+        <Input aria-label="搜索达人 / SKU / 订单 ID / 运单号 / 备注" placeholder="达人 / SKU / 订单 / 运单" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={busy} aria-label="刷新"><RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /></Button>
         <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!rows.length} aria-label="导出"><Download className="h-4 w-4" /></Button>
         <Help text={[
@@ -163,7 +184,8 @@ export function SampleTrackPanel() {
           `需跟进：发货截止 ≤24 小时或已超时`,
           `需跟进：寄出 >${SHIP_DAYS} 天未收货`,
           `需跟进：收货 >${CONTENT_DAYS} 天未出素材`,
-          "天数：距 TikTok 最后一次状态变化（无签收时间）",
+          "一行 = 一个样品订单，多个 SKU 合并；待发货没订单 ID 的按同店同达人合并",
+          "批准 N 天：批样到今天；寄出 / 收货 N 天：TikTok 状态变化到今天（无签收时间）",
           "履约：TikTok 判定结果（评估中 / 已达标 / 不达标）",
           "批样：网页批 = 账号名；后台批 = TikTok后台",
           "归因 BD：当前归属表，按用户名、同站点",
@@ -180,44 +202,51 @@ export function SampleTrackPanel() {
         {["需跟进", "", "待发货", "已寄出", "已收货", "已出素材", "未履约", "已取消"].map((s) => (
           <Button key={s || "all"} size="sm" variant={stage === s ? "default" : "outline"} className="h-7 px-2 text-xs" role="tab" aria-selected={stage === s}
             onClick={() => setStage(s)}>
-            {s || "全部"} {s ? count(s) : base.length}
+            {s || "全部"} {s ? count(s) : groups.length}
           </Button>
         ))}
       </div>
       <div ref={wrapRef} className="overflow-auto border rounded-md">
         <table className="w-full text-sm table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis">
-          {/* 1219.706 固定列宽：翻页不跳（负责人 12-19） */}
+          {/* 1219.706 固定列宽：翻页不跳（负责人 12-19）；1222.721 加订单 ID 列 */}
           <colgroup>
-            {["5%", "15%", "20%", "12%", "7%", "9%", "8%", "16%", "8%"].map((w, i) => <col key={i} style={{ width: w }} />)}
+            {["5%", "13%", "17%", "11%", "11%", "7%", "8%", "8%", "13%", "7%"].map((w, i) => <col key={i} style={{ width: w }} />)}
           </colgroup>
           <thead className="bg-muted/50 text-left">
             <tr>
-              <th className="p-2">店铺</th><th className="p-2">达人</th><th className="p-2">SKU</th><th className="p-2">寄样进度</th>
+              <th className="p-2">店铺</th><th className="p-2">达人</th><th className="p-2">SKU</th><th className="p-2">订单 ID</th><th className="p-2">寄样进度</th>
               <th className="p-2">履约</th><th className="p-2">批样</th><th className="p-2">归因 BD</th><th className="p-2">备注</th><th className="p-2">申请</th>
             </tr>
           </thead>
           <tbody>
-            {shown.map((r) => {
-              const st = STAGE[r.status] ?? "已取消";
-              const al = alertOf(r);
-              const d = daysSince(r.status_time);
+            {shown.map((g) => {
+              const r = g.h, st = g.stage, al = g.alert;
+              const skus = g.rs.map((x) => x.merchant_sku || x.sku_name || x.sku_id || "").join(" / ");
+              const names = g.rs.map((x) => x.sku_name).filter(Boolean).join(" / ");
+              const ids = g.rs.map((x) => x.application_id);
+              const created = g.rs.map((x) => x.created_at).filter(Boolean).sort()[0] ?? null;
               return (
-                <tr key={r.application_id} data-row className="border-t align-top">
+                <tr key={g.key} data-row className="border-t align-top">
                   <td className="p-2 whitespace-nowrap">{r.site}</td>
                   <td className="p-2">
                     <div className="font-medium truncate" title={`@${r.creator_handle ?? ""}`}>@{r.creator_handle}</div>
-                    {r.creator_nickname && <div className="text-xs text-muted-foreground truncate">{r.creator_nickname}</div>}
+                    {r.creator_nickname && <div className="text-xs text-muted-foreground truncate" title={r.creator_nickname}>{r.creator_nickname}</div>}
                   </td>
                   <td className="p-2">
-                    <div className="truncate" title={[r.merchant_sku, r.sku_name, r.product_title].filter(Boolean).join("\n")}>{r.merchant_sku || r.sku_name || r.sku_id}</div>
-                    {r.sku_name && r.merchant_sku && <div className="text-xs text-muted-foreground truncate">{r.sku_name}</div>}
+                    <div className="truncate" title={g.rs.map((x) => [x.merchant_sku, x.sku_name, x.product_title].filter(Boolean).join(" · ")).join("\n")}>
+                      {g.rs.length > 1 && <span className="text-xs text-muted-foreground mr-1">{g.rs.length} 个</span>}{skus}
+                    </div>
+                    {names && <div className="text-xs text-muted-foreground truncate" title={names.split(" / ").join("\n")}>{names}</div>}
+                  </td>
+                  <td className="p-2 tabular-nums">
+                    {r.order_id ? <div className="truncate select-all" title={r.order_id}>{r.order_id}</div> : <span className="text-muted-foreground">—</span>}
                   </td>
                   <td className="p-2 whitespace-nowrap">
-                    <div className={`font-medium ${STAGE_CLS[st]}`}>{st}{d !== null && st !== "已出素材" && st !== "已取消" ? ` · ${d} 天` : ""}</div>
+                    <div className={`font-medium ${STAGE_CLS[st]}`}>{st}{stageDays(g)}</div>
                     {al ? <div className="text-xs text-red-700">{al}</div>
                       : st === "待发货" && r.shipment_deadline ? <div className="text-xs text-muted-foreground">截止 {sgTime(r.shipment_deadline)}</div>
                       : <div className="text-xs text-muted-foreground tabular-nums">{sgTime(r.status_time)}</div>}
-                    {r.tracking_number && <div className="text-xs text-muted-foreground tabular-nums select-all" title={r.order_id ? `样品订单 ${r.order_id}` : undefined}>运单 {r.tracking_number}</div>}
+                    {r.tracking_number && <div className="text-xs text-muted-foreground tabular-nums select-all">运单 {r.tracking_number}</div>}
                   </td>
                   <td className="p-2 whitespace-nowrap">{FUL[r.fulfillment_status ?? ""] ?? r.fulfillment_status ?? ""}</td>
                   <td className="p-2 whitespace-nowrap">
@@ -226,15 +255,15 @@ export function SampleTrackPanel() {
                   </td>
                   <td className="p-2 whitespace-nowrap">{r.owner_bd || <span className="text-muted-foreground">—</span>}</td>
                   <td className="p-2">
-                    <NoteCell key={r.application_id} className="min-w-0" label={`@${r.creator_handle ?? ""} 备注`}
-                      notes={[r.note_at ? [r.note ?? "", r.note_by ?? "", r.note_at] : undefined]}
-                      onSave={async (t) => { await saveNote(r.shop_id, [r.application_id], t); }} />
+                    <NoteCell key={g.key} className="min-w-0" label={`@${r.creator_handle ?? ""} 备注`}
+                      notes={g.rs.map((x) => (x.note_at ? [x.note ?? "", x.note_by ?? "", x.note_at] as [string, string, string] : undefined))}
+                      onSave={async (t) => { await saveNote(r.shop_id, ids, t); }} />
                   </td>
-                  <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(r.created_at)}</td>
+                  <td className="p-2 whitespace-nowrap tabular-nums">{sgDate(created)}</td>
                 </tr>
               );
             })}
-            {!shown.length && <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
+            {!shown.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">{busy ? "…" : "无记录"}</td></tr>}
           </tbody>
         </table>
       </div>
