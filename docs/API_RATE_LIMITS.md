@@ -132,7 +132,7 @@
 | `/customer_service/202602/sessions/search` | `tts-p0-probe` ai_get（POST 查询，1206.584） | 手动 | 每次排查 ≤约 10 页×100 | 低 |
 | `/customer_service/202407/performance` | `tts-p0-probe` cs_probe（路径未核验） | 手动 | 每店 1 次 | 低 |
 | （任意 raw 白名单 GET） | `tts-p0-probe` ai_get（1206.581，AI 只读排查） | 手动，AI 会话里逐条调用 | 每次排查 ≤约 20 次 | 低；走 ttsCall 限速+退避 |
-| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558）、Cloudflare Worker `engrave-ask`（1215.626，不经 Lovable；1217.674 刻字询问每分钟按 ON_HOLD、AWAITING_SHIPMENT 各查 1 次 update_time ≥ 近 10 分钟，每页 100、翻到底，每状态 ≤5 页、超出记错误；1217.673 未发货临期预警早晨轮 AWAITING_SHIPMENT 按下单时间升序，剩余都 ≥ X+24 小时即停，1217.674 起每分钟只处理 1 家店） | `engrave-ask` PH 每分钟 1 次（update_time ≥ 近 10 分钟，≤3 页×50）；新加坡 08:05 临期预警每店 ≤10 页×100（通常 1–3 页）；`tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
+| `/order/202309/orders/search` | `tts-export`（每日入库）、`sea-inventory`、`tts-p0-probe`、刻字跟进 `engrave-followup`（1205.558）、Cloudflare Worker `engrave-ask`（1215.626，不经 Lovable；1217.674 刻字询问每分钟按 ON_HOLD、AWAITING_SHIPMENT 各查 1 次 update_time ≥ 近 10 分钟，每页 100、翻到底，每状态 ≤5 页、超出记错误；1217.673 未发货临期预警早晨轮 AWAITING_SHIPMENT 按下单时间升序，剩余都 ≥ X+24 小时即停，1217.674 起每分钟只处理 1 家店） | `engrave-ask` PH 每分钟 1 次（update_time ≥ 近 10 分钟，≤3 页×50）；新加坡 08:05 临期预警每店 ≤10 页×100（通常 1–3 页）；`tts-daily-sync` 每天 1 次，新加坡 07:00 前完成（PH、TH；1222.737 起加 VN/MY/SG/JP/PH2/US/MX-AR，回补 2026-08 起约数日，之后每店每轮几次调用）；SEA 库存每日 1 次（09:10）；刻字跟进新加坡 08:00/12:00/17:00（1215.624 起；PH、PH2、TH、VN、MY、SG、JP，只查 ON_HOLD + AWAITING_SHIPMENT、近 14 天） | 每页 100 单；刻字跟进每店每轮约 2–5 次（估：待发货积压 ≤ 数百单） | ≈2.8/s（刻字跟进自带 ≥350ms 间隔、店铺串行） |
 | `/order/202309/orders` | `tts-export`（含 1222.735 寄样跟踪补样品订单寄出 / 签收时间：申样预拉窗口 07:10–07:58，每批 50 单、间隔 500ms，先用库里 tts_orders，首次约 4,000 单 ≈ 80 次，之后每天只查在途单）、刻字跟进 `engrave-followup`、Worker `engrave-ask` 临期预警中午轮（1217.673，复查早晨那批） | 同上（刻字跟进：已登记单离开待发货后查最终状态）；`engrave-ask` 新加坡 12:05 1 次/50 单 | 每 50 单 1 次 | ≈2.8/s |
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
@@ -195,7 +195,7 @@
 | 03:15–03:59 每分钟 | `gmv-api-daily`（1213.609） | `15-59 19 * * *` | 43 次（03:15–03:57），每次 7–22 秒；03:57 收尾 | BC 报表 / campaign；Shop `batch_performance` | BC 应用桶；Shop 各店 |
 | 06:00–08:55 每 5 分钟检查 | `creator-orders-step`（1213.611 每天一轮） | `*/5 0,22-23 * * *` | 06:00–06:55 共 12 次，06:20/06:25/06:30 三次 pg_net 60 秒超时（游标照推进） | BC 报表 / campaign；Shop analytics 补名 | BC 应用桶；Shop 各店 |
 | 06:15–07:59 的 :15–:29 / :45–:59 | `gmv-api-daily-overflow`（主窗口没做完才发请求） | `15-29,45-59 22-23 * * *` | 0 次（主窗口已完成） | 同 `gmv-api-daily` | 避开达人出单 :00–:14 / :30–:44 |
-| 06:40 / 06:52 | `tts-daily-sync` | `40,52 22 * * *` | 2 次；293 秒 / 61 秒 | Shop 订单 / 财务（PH、TH） | Shop PH、TH |
+| 06:40 / 06:52 | `tts-daily-sync` | `40,52 22 * * *` | 2 次；293 秒 / 61 秒 | Shop 订单 / 财务（PH、TH；1222.737 起 +7 店，店铺串行、两轮分配） | Shop PH、TH、VN、MY、SG、JP、PH2、US、MX-AR |
 | 07:00 | `attribution-snapshot-nightly`（job 7，当月） | `0 23 * * *` | 1 次，264 秒；1222.725 起另加未归因达人缓存预算（耗时未实测） | 无外部 | 只占数据库；仍在 06:00–09:00 已唤醒窗口内 |
 | 每月 5 号 07:20 | `attribution-snapshot-nightly-2`（上月，1206.588） | `20 23 4 * *` | 非 5 号不跑 | 无外部 | 只占数据库 |
 | 每月 5 号 08:20 | GMV 上月重抓收尾（1213.609） | `20 0 5 * *` | 非 5 号不跑 | BC | BC 应用桶 |

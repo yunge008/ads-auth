@@ -67,37 +67,44 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
         const started = Date.now();
         const report: Array<{ shop: string; part: string; finished: boolean; rounds: number; summary: string }> = [];
         const problems: string[] = [];
+        // 1222.737 两轮分配：新店回补（9–11 月）一轮要跑很久，原来按店顺序跑会把后面的店（含 PH/TH 当天增量）挤到下一轮。
+        // 第一轮每店每部分最多 FIRST_PASS_MS（已追平的店几秒就完）；剩余时间第二轮给没跑完的店继续回补。
+        const FIRST_PASS_MS = 45 * 1000;
+        type Job = { label: string; shop_id: string; part: string; rounds: number; last: SyncResult | null; done: boolean };
+        const jobs: Job[] = [];
         for (const s of (shops ?? []) as Array<{ shop_id: string; shop_name: string | null; region: string | null }>) {
-          const label = `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`;
-          for (const part of parts) {
-            let rounds = 0;
-            let last: SyncResult | null = null;
-            while (Date.now() - started < HARD_BUDGET_MS) {
-              rounds++;
-              try {
-                const r = await fetch(`${supabaseUrl}/functions/v1/tts-export`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", apikey: anonKey, Authorization: `Bearer ${anonKey}`, ...authHeaders },
-                  body: JSON.stringify({ kind: "sync", part, shop_id: s.shop_id }),
-                });
-                const text = await r.text();
-                let j: SyncResult & { error?: string };
-                try { j = JSON.parse(text); } catch { j = { part, finished: false, error: text.slice(0, 300) }; }
-                if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
-                last = j;
-                for (const e of j.errors ?? []) problems.push(`${label} ${part}：${e}`);
-                for (const u of j.new_unknown ?? []) problems.push(`${label} ${part} 接口字段变化/白名单校验：${u}`); // 新字段 / 缺字段 / 白名单不一致 / 未登记金额字段
-                if (j.finished || (j.errors?.length ?? 0) > 0) break;
-              } catch (e) {
-                problems.push(`${label} ${part}：${(e as Error).message}`);
-                break;
-              }
+          for (const part of parts) jobs.push({ label: `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`, shop_id: s.shop_id, part, rounds: 0, last: null, done: false });
+        }
+        const runJob = async (j: Job, untilMs: number) => {
+          while (!j.done && Date.now() < untilMs && Date.now() - started < HARD_BUDGET_MS) {
+            j.rounds++;
+            try {
+              const r = await fetch(`${supabaseUrl}/functions/v1/tts-export`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", apikey: anonKey, Authorization: `Bearer ${anonKey}`, ...authHeaders },
+                body: JSON.stringify({ kind: "sync", part: j.part, shop_id: j.shop_id }),
+              });
+              const text = await r.text();
+              let res: SyncResult & { error?: string };
+              try { res = JSON.parse(text); } catch { res = { part: j.part, finished: false, error: text.slice(0, 300) }; }
+              if (!r.ok || res.error) throw new Error(res.error ?? `HTTP ${r.status}`);
+              j.last = res;
+              for (const e of res.errors ?? []) problems.push(`${j.label} ${j.part}：${e}`);
+              for (const u of res.new_unknown ?? []) problems.push(`${j.label} ${j.part} 接口字段变化/白名单校验：${u}`); // 新字段 / 缺字段 / 白名单不一致 / 未登记金额字段
+              if (res.finished || (res.errors?.length ?? 0) > 0) j.done = true;
+            } catch (e) {
+              problems.push(`${j.label} ${j.part}：${(e as Error).message}`);
+              j.done = true;
             }
-            report.push({
-              shop: label, part, finished: !!last?.finished, rounds,
-              summary: part === "orders" ? `订单 ${last?.done ?? 0}` : `结算单 ${last?.done ?? 0}/${last?.total ?? 0}、交易 ${last?.tx ?? 0}`,
-            });
           }
+        };
+        for (const j of jobs) await runJob(j, Date.now() + FIRST_PASS_MS);
+        for (const j of jobs) await runJob(j, started + HARD_BUDGET_MS);
+        for (const j of jobs) {
+          report.push({
+            shop: j.label, part: j.part, finished: !!j.last?.finished, rounds: j.rounds,
+            summary: j.part === "orders" ? `订单 ${j.last?.done ?? 0}` : `结算单 ${j.last?.done ?? 0}/${j.last?.total ?? 0}、交易 ${j.last?.tx ?? 0}`,
+          });
         }
         // 空间监控：≥ 80% 每天提醒一次（状态存 tts_sync_state shop_id='_global' kind='db_size'）
         let dbUsage: { bytes: number; ratio: number } | null = null;
