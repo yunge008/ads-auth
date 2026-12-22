@@ -4,9 +4,7 @@
 // Body: {
 //   start_date, end_date,
 //   countries?: string[], staff_names?: string[],
-//   skus?: string[],   // SKU 搜索 token 数组（前端用 "&" 拆分，OR 匹配）：含数字的 token（"333"/"AR333"）
-//     按数字整段精确匹配（命中"333-A"/"AR333"/"333+311"，不命中"3331"/"AR3331"）；纯字母 token（"B"/"K"）
-//     按大小写不敏感子串匹配整个 sku（命中所有含该字母的 sku，如"333-B"）
+//   skus?: string[],   // SKU 搜索 token（前端用 & / 空格 / 逗号拆分，任一命中），匹配规则见 _shared/skuSearch.ts
 //   group_country?: boolean, group_sku?: boolean,   // 回收明细表分组维度，两者独立勾选、都勾则按 国家/SKU 合并分组
 // }
 //
@@ -23,6 +21,7 @@
 // - 粉丝分层：每个达人按"自己所在国家"的门槛表定档（MX 用 MX 门槛，其余国家统一用"其他地区"门槛），
 //   然后把各国家算出来的同一档人数相加，得到跨国家合并后的 5 档饼图 —— 和当前筛选/下钻的国家无关
 // - BD 日均回收素材 / 剪辑日均产出 都用等效工作日（周一至周五各 1 天、周六 0.5 天、周日 0 天）折算
+import { skuMatchesAny } from "../_shared/skuSearch.ts";
 import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { admin, seesAll, verifyPasscode } from "../_shared/auth.ts";
@@ -76,13 +75,6 @@ function safeDiv(a: number, b: number): number | null {
   return b > 0 ? a / b : null;
 }
 
-// SKU search, per query token (tokens are combined with "&" on the frontend, OR'd here):
-// - a token containing digits (e.g. "333", or "AR333" which is treated the same as "333" —
-//   its non-digit letters are ignored) matches by whole numeric-run equality: it matches
-//   "333-A", "AR333", "333+311" (a maximal digit run equal to "333") but NOT "3331",
-//   "3331-A", "AR3331" (their digit run is "3331", not "333") — never a plain substring match.
-// - a token with no digits at all (e.g. "B", "K") matches by case-insensitive substring
-//   against the whole sku, so "B" matches any sku containing a "B" anywhere (e.g. "333-B").
 // 归一 SKU：去空格、大写、按 "+"（含全角）拆段后排序再拼回。
 function normSku(sku: string): string {
   return sku.replace(/\s+/g, "").toUpperCase().replace(/＋/g, "+").split("+").filter(Boolean).sort().join("+");
@@ -91,20 +83,6 @@ function normSku(sku: string): string {
 function skuPieces(normed: string): number {
   const n = normed.split("+").filter((p) => /\d/.test(p)).length;
   return Math.max(1, n);
-}
-function skuDigitTokens(s: string): string[] {
-  return s.match(/\d+/g) ?? [];
-}
-function skuMatchesQuery(sku: string, query: string): boolean {
-  const queryDigits = query.match(/\d+/g) ?? [];
-  if (queryDigits.length > 0) {
-    const skuDigits = skuDigitTokens(sku);
-    return queryDigits.some((d) => skuDigits.includes(d));
-  }
-  return sku.toUpperCase().includes(query.toUpperCase());
-}
-function skuMatchesAny(sku: string, queryTokens: string[]): boolean {
-  return queryTokens.some((q) => skuMatchesQuery(sku, q));
 }
 
 Deno.serve(async (req) => {

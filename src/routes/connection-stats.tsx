@@ -487,6 +487,25 @@ function ConnectionStatsPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-bold text-foreground flex-none w-9">日期</span>
               <DateRangePicker start={from} end={to} extra={EXTRA_PRESETS} onChange={(s, e) => { setFrom(s); setTo(e); }} />
+              <div className="ml-2 flex items-center gap-1.5 min-w-[220px] flex-1 max-w-[360px]">
+                <span className="text-xs font-bold text-foreground flex-none">SKU</span>
+                <Input
+                  value={skuInput}
+                  onChange={(e) => setSkuInput(e.target.value)}
+                  placeholder="如 807-1"
+                  aria-label="SKU 搜索"
+                  className="h-7 flex-1 min-w-0 text-xs"
+                />
+                <HelpTip label="SKU 搜索">
+                  <Bullets items={[
+                    "只输款号：333 → 333-A、AR333 ✓ · 3331 ✗",
+                    "款号带规格：807-1 → 807-1、807-1-K、807-1-2K ✓ · 807-2-K ✗",
+                    "组合 SKU 含该段即命中：807-1-K+369-1 ✓",
+                    "只输字母：B → 所有含 B 的 SKU",
+                    "& = 任一命中：333&807-1",
+                  ]} />
+                </HelpTip>
+              </div>
             </div>
           </div>
           <div className="flex flex-col gap-1 min-w-0">
@@ -503,24 +522,6 @@ function ConnectionStatsPage() {
               {(meta?.staff.editor ?? []).map((n) => (
                 <Pill key={n} on={selStaff.includes(n)} color={staffColor(n)} onClick={() => toggleOne(n)}>{n}</Pill>
               ))}
-              {/* SKU 搜索并入剪辑行右侧（剪辑人数少），省一行纵向空间 */}
-              <div className="ml-auto flex items-center gap-1.5 min-w-[220px] flex-1 max-w-[360px]">
-                <span className="text-xs font-bold text-foreground flex-none">SKU</span>
-                <Input
-                  value={skuInput}
-                  onChange={(e) => setSkuInput(e.target.value)}
-                  placeholder="如 333&B"
-                  aria-label="SKU 搜索"
-                  className="h-7 flex-1 min-w-0 text-xs"
-                />
-                <HelpTip label="SKU 搜索">
-                  <Bullets items={[
-                    "数字整段匹配：333 → 333-A、AR333 ✓ · 3331 ✗",
-                    "字母子串匹配：B → 所有含 B 的 SKU",
-                    "& 合并多个条件：333&B",
-                  ]} />
-                </HelpTip>
-              </div>
             </div>
           </div>
         </CardContent>
