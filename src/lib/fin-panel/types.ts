@@ -8,6 +8,8 @@ export type FactDoc = {
   orders: {
     orders: number; units: number; sample: number; cancel: number; cancel_ship: number; refund: number;
     gmv: number; nonsample_units: number; settled_orders: number;
+    /** 会进结算的订单（只排除发货前取消）；1224 前算的数据没有 */
+    settle_base?: number;
   };
   lines: FactLine[];
   /** {交易类型: {字段路径: 合计}} */
@@ -43,6 +45,8 @@ export type Row = {
   o_productOp: number; o_head: number; o_overs: number;
   /** 全部下单商品（含发货前取消）按财务侧口径的成本，RMB；推算未结算毛利用 */
   o_costAll: number;
+  /** 会进结算的订单数 = 结算率分母 */
+  o_settleBase: number;
   o_nonSampleUnits: number; o_customUnits: number; o_sample: number;
   o_cancel: number; o_cancelRate: number; o_cancelShip: number; o_refund: number; o_refundRate: number; o_localRate: number;
   o_byWh: Record<string, number>;

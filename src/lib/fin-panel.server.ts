@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
 import { cellText } from "./fin-panel/config";
 import { refMonth } from "./fin-panel/forecast";
+import { SETTLED_ENOUGH, settleRate, settleText } from "./fin-panel/settle";
 import { computePanel } from "./fin-panel/compute";
 import { tkCells, tkRowOf, type TkRow } from "./fin-panel/tk";
 import { buildPair, COL_AN, colName, missingWarehouses, parseLayout, type Cell } from "./fin-panel/writeback";
@@ -94,6 +95,22 @@ async function readAdBc(db: SupabaseClient, months: string[]): Promise<Record<st
   }));
   for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 100) / 100;
   return out;
+}
+
+/** 一个月的按日数据：ym 放日期（2026-12-05）；adBc「日期__站点」→ USD */
+export type DayPayload = { facts: SiteMonth[]; adBc: Record<string, number> };
+export async function loadDays(db: SupabaseClient, ym: string): Promise<DayPayload> {
+  const [y, m] = ym.split("-").map(Number);
+  const from = `${ym}-01`, next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  const [f, a] = await Promise.all([
+    db.from("fin_day_facts").select("site,d,refreshed_at,doc").gte("d", from).lt("d", next).order("d").order("site"),
+    db.from("gmv_max_adv_daily").select("country,stat_date,cost").gte("stat_date", from).lt("stat_date", next).order("stat_date").order("advertiser_id"),
+  ]);
+  if (f.error && /fin_day_facts/.test(f.error.message)) throw new Error("按日数据表未建（先执行 migration 20261224010000）");
+  if (!f.error && !f.data?.length) throw new Error(`${ym} 的按日数据还没算好，或早于 130 天`);
+  const adBc: Record<string, number> = {};
+  for (const r of must(a) as { country: string; stat_date: string; cost: number }[]) { const k = `${r.stat_date}__${r.country}`; adBc[k] = Math.round(((adBc[k] ?? 0) + Number(r.cost)) * 100) / 100; }
+  return { facts: (must(f) as unknown as { site: string; d: string; refreshed_at: string; doc: SiteMonth["doc"] }[]).map(({ d, ...r }) => ({ ...r, ym: d })), adBc };
 }
 
 /** months 为空 → 最近 3 个月 */
@@ -229,6 +246,8 @@ export type WritebackDone = {
   noAd: string[];
   /** 广告费用 BC 接口花费预估 */
   estAd: string[];
+  /** 结算率不到 99%：数字还会变 */
+  unsettled: string[];
 };
 type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean };
 
@@ -248,7 +267,8 @@ export async function writeback(db: SupabaseClient, { months, sites, dry = false
   }
   const done: WritebackDone = {
     at: new Date().toISOString(), dry, months: [...new Set(rows.map((r) => r.ym))].sort(), sites: [...new Set(rows.map((r) => r.country))],
-    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, estAd: issues.estAd, dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
+    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, estAd: issues.estAd,
+    unsettled: rows.flatMap((r) => { const v = settleRate([r]); return v != null && v < SETTLED_ENOUGH ? [`${r.ym} ${r.country} ${settleText(v)}`] : []; }), dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
   };
   if (!dry) await db.from("fin_settings").update({ last_writeback: done }).eq("id", 1);
   return done;

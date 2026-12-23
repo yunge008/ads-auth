@@ -6,6 +6,7 @@ import { TK_HEADERS, tkCells } from "@/lib/fin-panel/tk";
 import { tkLine, type Line } from "@/lib/fin-panel/total";
 import { cn } from "@/lib/utils";
 import { nf } from "./columns";
+import { SettleHead, SettleRate } from "./SettleRate";
 
 const FMT = ["m", "m", "p", "r", "m", "m", "p", "m", "r", "i", "r"] as const;
 const text = (v: number, k: (typeof FMT)[number]) => (k === "p" ? `${nf(v * 100, 2)}%` : k === "i" ? nf(v, 0) : nf(v, 2));
@@ -13,7 +14,7 @@ const text = (v: number, k: (typeof FMT)[number]) => (k === "p" ? `${nf(v * 100,
 export function TkTable({ lines }: { lines: Line[] }) {
   const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 32, pager: 76 });
   const [page, setPage] = React.useState(0);
-  const list = React.useMemo(() => lines.map((l) => ({ ...tkLine(l), total: l.total })), [lines]);
+  const list = React.useMemo(() => lines.map((l) => ({ ...tkLine(l), total: l.total, rows: l.rows })), [lines]);
   const pages = Math.max(1, Math.ceil(list.length / pageSize));
   const p = Math.min(page, pages - 1);
   return (
@@ -22,19 +23,21 @@ export function TkTable({ lines }: { lines: Line[] }) {
         <table className="w-full min-w-max text-sm">
           <thead>
             <tr className="border-b">
+              <th scope="col" className="whitespace-nowrap border-r px-3 py-2 text-right font-medium"><SettleHead /></th>
               {TK_HEADERS.map((h, i) => <th key={i} scope="col" className={cn("px-3 py-2 font-medium", i < 3 ? "text-left" : "text-right", (i === 3 || i === 7) && "border-l")}>{h}</th>)}
             </tr>
           </thead>
           <tbody>
             {list.slice(p * pageSize, (p + 1) * pageSize).map((t) => (
               <tr key={t.ym + t.country} data-row className={cn("border-b", t.total ? "bg-muted/50 font-medium" : "hover:bg-muted/40")}>
+                <td className="border-r px-3 py-1.5 text-right"><SettleRate rows={t.rows} /></td>
                 <td className="px-3 py-1.5 tabular-nums">{t.ym}</td><td className="px-3 py-1.5">TK</td><td className="px-3 py-1.5">{t.country}</td>
                 {tkCells(t, 1).map((c, i) => (
                   <td key={i} className={cn("px-3 py-1.5 text-right tabular-nums", (i === 0 || i === 4) && "border-l", (i === 1 || i === 5) && c.v < 0 && "text-destructive")}>{text(c.v, FMT[i])}{i === 7 && t.adEst && <div className="text-[11px] font-normal text-muted-foreground">预估</div>}</td>
                 ))}
               </tr>
             ))}
-            {!list.length && <tr><td colSpan={14} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+            {!list.length && <tr><td colSpan={15} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
           </tbody>
         </table>
       </div>

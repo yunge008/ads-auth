@@ -7,6 +7,7 @@ import type { SiteParam } from "@/lib/fin-panel/types";
 import { colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
 import { cn } from "@/lib/utils";
 import { nf } from "./columns";
+import { SettleHead, SettleRate } from "./SettleRate";
 
 /** 主行：比率列 → %；件数单数 → 整数；其余 2 位。副行：件单比、客单价、汇率 → 2 位；其余 → % */
 function text(c: Cell, i: number, sub: boolean, g3: number): string {
@@ -16,12 +17,13 @@ function text(c: Cell, i: number, sub: boolean, g3: number): string {
   if ([7, 26, 36].includes(i)) return `${nf(c.v * 100, 2)}%`;
   return (i >= 28 && i <= 34) || (i >= 40 && i <= g3 + 1) ? nf(c.v, 0) : nf(c.v, 2);
 }
-const LEFT = ["left-0 w-[72px] min-w-[72px]", "left-[72px] w-[64px] min-w-[64px]", "left-[136px] w-[56px] min-w-[56px] border-r"];
+const RATE = "sticky left-0 w-[78px] min-w-[78px] border-r text-right";
+const LEFT = ["left-[78px] w-[72px] min-w-[72px]", "left-[150px] w-[64px] min-w-[64px]", "left-[214px] w-[56px] min-w-[56px] border-r"];
 
 export function WritebackTable({ lines, layout, params }: { lines: Line[]; layout: Layout; params: Record<string, SiteParam> }) {
   const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 26, min: 6 });
   const [page, setPage] = React.useState(0);
-  const pairs = React.useMemo(() => lines.map((l) => ({ total: l.total, pair: pairOf(l, layout, params, 5) })), [lines, layout, params]);
+  const pairs = React.useMemo(() => lines.map((l) => ({ total: l.total, rows: l.rows, pair: pairOf(l, layout, params, 5) })), [lines, layout, params]);
   const heads = React.useMemo(() => headersOf(layout), [layout]);
   const per = Math.max(3, Math.floor(pageSize / 2));
   const pages = Math.max(1, Math.ceil(pairs.length / per));
@@ -32,6 +34,7 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
         <table className="w-full min-w-max border-separate border-spacing-0 text-xs">
           <thead>
             <tr>
+              <th scope="col" className={cn(RATE, "z-20 whitespace-nowrap border-b bg-background px-2 py-1.5 align-bottom font-medium leading-tight")}><SettleHead /></th>
               {heads.map((h, i) => (
                 <th key={i} scope="col" className={cn("max-w-[120px] whitespace-normal border-b px-2 py-1.5 align-bottom font-medium leading-tight", i < 3 ? `sticky z-20 bg-background text-left ${LEFT[i]}` : "text-right")}>
                   <div className="text-[10px] font-normal text-muted-foreground">{colName(i)}</div>{h}
@@ -40,8 +43,9 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
             </tr>
           </thead>
           <tbody>
-            {pairs.slice(p * per, (p + 1) * per).flatMap(({ pair, total }, k) => pair.map((cells, sub) => (
+            {pairs.slice(p * per, (p + 1) * per).flatMap(({ pair, total, rows }, k) => pair.map((cells, sub) => (
               <tr key={`${p}-${k}-${sub}`} data-row className={cn(sub === 1 && "text-muted-foreground", total && "bg-muted/50", total && !sub && "font-medium")}>
+                {!sub && <td rowSpan={2} className={cn(RATE, "z-10 border-b px-2 py-1 align-top", total ? "bg-muted" : "bg-background")}><SettleRate rows={rows} /></td>}
                 {cells.map((c, i) => (
                   <td key={i} title={c.f} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 ${total ? "bg-muted" : "bg-background"} ${LEFT[i]}` : "text-right")}>
                     {text(c, i, sub === 1, layout.g3)}
@@ -49,7 +53,7 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
                 ))}
               </tr>
             )))}
-            {!pairs.length && <tr><td colSpan={heads.length} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+            {!pairs.length && <tr><td colSpan={heads.length + 1} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
           </tbody>
         </table>
       </div>

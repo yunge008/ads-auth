@@ -1,6 +1,6 @@
 // 财务订单页取数：服务端返回月度事实 + 飞书配置，合并计算在浏览器做（src/lib/fin-panel/compute.ts）
 import { getAdminName, getPasscode, setPasscode } from "@/lib/api";
-import type { PanelPayload, WritebackDone } from "@/lib/fin-panel.server";
+import type { DayPayload, PanelPayload, WritebackDone } from "@/lib/fin-panel.server";
 
 async function post<T>(body: unknown): Promise<T> {
   const res = await fetch("/api/public/hooks/fin-panel", {
@@ -19,6 +19,7 @@ async function post<T>(body: unknown): Promise<T> {
 }
 
 export const loadFinPanel = (months: string[]) => post<PanelPayload>({ action: "load", months });
+export const loadFinDays = (ym: string) => post<DayPayload>({ action: "days", months: [ym] });
 
 /** dry = true 只返回会写哪些行 */
 export async function finWriteback(months: string[], sites: string[], dry: boolean): Promise<WritebackDone> {

@@ -64,7 +64,7 @@ const cnt = (key: string, label: string, unit: string, f: (a: Agg) => number, su
   ({ key, group: 2, label, unit, main: (a) => show(f(a), 0), sub, help });
 const base = (a: Agg) => a.orders - a.sample;
 
-/** ref：参照月；有值才出「预估毛利」「结算进度」两列 */
+/** ref：参照月；有值才出「预估毛利」列 */
 export function summaryColumns(warehouses: string[], ref?: string): Col[] {
   return [
     usdCol("gmv", "财务GMV", (a) => a.gmv, ["折扣前小计 + 商家折扣"]),
@@ -74,7 +74,6 @@ export function summaryColumns(warehouses: string[], ref?: string): Col[] {
     ...(ref ? [
       { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? show(a.fcProfit) : "-"), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
         help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
-      { key: "prog", group: 1, label: "结算进度", unit: "已结算", main: (a) => (a.fcast ? pct(a.gmv, a.fcGmv, 1) : "-"), help: ["财务GMV ÷ 预计GMV", "月底后满 15 天算结算完，显示 -"] },
     ] satisfies Col[] : []),
     { ...usdCol("ad", "广告费", (a) => a.ad, ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
     { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-") },

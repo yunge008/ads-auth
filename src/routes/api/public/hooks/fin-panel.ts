@@ -1,7 +1,7 @@
-// TK 财务订单面板：load = 库内月度事实 + 飞书配置（只读）；writeback = 回写指定 月份×站点（仅管理员，且 fin_settings 开启后才写；dry = 只返回会写哪些行）
+// TK 财务订单面板：load = 库内月度事实 + 飞书配置（只读）；days = 一个月的按日事实；writeback = 回写指定 月份×站点（仅管理员，且 fin_settings 开启后才写；dry = 只返回会写哪些行）
 import { createFileRoute } from "@tanstack/react-router";
 import { adminDb, checkCoPasscode } from "@/lib/creator-orders.server";
-import { loadPanel, writeback } from "@/lib/fin-panel.server";
+import { loadDays, loadPanel, writeback } from "@/lib/fin-panel.server";
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -22,6 +22,7 @@ export const Route = createFileRoute("/api/public/hooks/fin-panel")({
             if (!sites.length) return jsonRes({ error: "没有选站点" }, 400);
             return jsonRes(await writeback(db, { months, sites, dry: b.dry !== false }));
           }
+          if (b.action === "days") return months.length === 1 ? jsonRes(await loadDays(db, months[0])) : jsonRes({ error: "一次只读一个月" }, 400);
           return jsonRes(await loadPanel(db, months));
         } catch (e) {
           return jsonRes({ error: e instanceof Error ? e.message : String(e) }, 400);

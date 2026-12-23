@@ -11,7 +11,7 @@ import { finWriteback } from "@/lib/finPanelApi";
 
 const byMonth = (keys: string[]): [string, string[]][] => {
   const m = new Map<string, string[]>();
-  for (const k of keys) { const [ym, site] = k.split(" "); m.set(ym, [...(m.get(ym) ?? []), site]); }
+  for (const k of keys) { const [ym, ...rest] = k.split(" "); m.set(ym, [...(m.get(ym) ?? []), rest.join(" ")]); }
   return [...m].sort((a, b) => b[0].localeCompare(a[0]));
 };
 
@@ -92,6 +92,7 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
                     <Rows title="表里没有，需先在飞书新增" keys={t.skipped} warn />
                   </SheetCard>
                 ))}
+                <Rows title="结算率不到 99%，数字还会变" keys={plan.unsettled} warn />
                 <Rows title="广告费用接口预估" keys={plan.estAd} />
                 <Rows title="飞书没登记广告费，毛利偏高" keys={plan.noAd} warn />
                 <Rows title="数据超过 30 小时未更新" keys={plan.stale} />

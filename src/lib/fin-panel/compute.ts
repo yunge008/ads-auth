@@ -120,7 +120,7 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
       country: site, ym,
       o_orders: o.orders, o_units: o.units, o_gmv: Number(o.gmv), o_avg: base > 0 ? o.gmv / base : 0,
       o_effective: base > 0 ? o.gmv * (1 - o.cancel / base - o.refund / base) : 0,
-      o_productOp: 0, o_head: 0, o_overs: 0, o_costAll: 0, o_nonSampleUnits: o.nonsample_units, o_customUnits: 0, o_sample: o.sample,
+      o_productOp: 0, o_head: 0, o_overs: 0, o_costAll: 0, o_settleBase: o.settle_base ?? o.orders - o.cancel + o.cancel_ship, o_nonSampleUnits: o.nonsample_units, o_customUnits: 0, o_sample: o.sample,
       o_cancel: o.cancel, o_cancelRate: base > 0 ? o.cancel / base : 0, o_cancelShip: o.cancel_ship,
       o_refund: o.refund, o_refundRate: base > 0 ? o.refund / base : 0, o_localRate: 0, o_byWh: {},
       f_orders: o.settled_orders, f_units: 0, f_product: 0, f_pkg: 0, f_op: 0, f_total: 0, f_avg: 0,

@@ -15,7 +15,7 @@ import { SummaryTable } from "@/components/fin-report/SummaryTable";
 import { TkTable } from "@/components/fin-report/TkTable";
 import { WritebackButton } from "@/components/fin-report/WritebackButton";
 import { WritebackTable } from "@/components/fin-report/WritebackTable";
-import { loadFinPanel } from "@/lib/finPanelApi";
+import { loadFinDays, loadFinPanel } from "@/lib/finPanelApi";
 import { computePanel, sortCountry } from "@/lib/fin-panel/compute";
 import { panelLines, TOTAL } from "@/lib/fin-panel/total";
 import { DEFAULT_LAYOUT, parseLayout } from "@/lib/fin-panel/writeback";
@@ -63,6 +63,14 @@ function FinReportPage() {
     }
   }, [data]);
 
+  /** 展开月份行时才读；广告费用 BC 每日花费，标不标「预估」跟当月一致 */
+  const loadDays = React.useCallback(async (ym: string) => {
+    if (!data || !computed || typeof computed === "string") return [];
+    const d = await loadFinDays(ym);
+    const est = new Map(computed.rows.filter((r) => r.ym === ym).map((r) => [r.country, r.adEst]));
+    return computePanel(d.facts, data.tables, d.adBc).rows.map((r) => ({ ...r, adEst: est.get(r.country) }));
+  }, [data, computed]);
+
   const calc = typeof computed === "string" ? null : computed;
   const calcError = typeof computed === "string" ? computed : "";
   const allSites = React.useMemo(() => (data?.shops ?? []).filter((s) => s.enabled).map((s) => s.site).sort(sortCountry), [data]);
@@ -105,7 +113,7 @@ function FinReportPage() {
           </div>
           {calc && data && (
             <>
-              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} /></TabsContent>
+              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} loadDays={loadDays} /></TabsContent>
               <TabsContent value="writeback" className="mt-0"><WritebackTable lines={lines} layout={calc.layout} params={calc.config.params} /></TabsContent>
               <TabsContent value="tk" className="mt-0"><TkTable lines={lines} /></TabsContent>
               <TabsContent value="checks" className="mt-0">
