@@ -25,6 +25,17 @@ export type CommLine = {
   est_base: number | null; nat_rate: number; nat_est: number; calc_nat?: number | null; ads_rate: number | null; est_ads: number | null; calc_ads?: number | null;
   rate?: number | null; plan_rate?: number | null;
 };
+/** 佣金默认范围，单位 %；空 = 不检查 */
+export type CommRange = { nat_lo: number | null; nat_hi: number | null; ads_lo: number | null; ads_hi: number | null };
+export type CommRule = { all: CommRange; sites: Record<string, CommRange> };
+export type CommPlanRow = {
+  tc_id: string; shop_id: string; site: string; name: string; bd: string; end_at: string | null; pid: string; title: string | null;
+  rate: number | null; ads_rate: number | null; out_nat: boolean; out_ads: boolean; range: CommRange;
+};
+export type CommPlans = {
+  rows: CommPlanRow[]; rule: CommRule; total: number; plans: number; unread: number; sku: Record<string, string>;
+  usual: Record<string, [rate: number, ads: number, n: number][]>; sites: string[];
+};
 export type CommRes = { shops: CommShop[]; both: CommLine[]; diff: CommLine[]; sites: Record<string, string> };
 export type ChatStat = { g: string; bd: string; msgs: number; convs: number; replied: number; med_min: number | null; sc: number; sm: number; od: number; text: string | null };
 export type ChatMsg = {
@@ -72,22 +83,24 @@ export function whoText(r: Combo, planBd: Map<string, string>): string {
   return p && p !== r[5] ? `计划 ${p} · 归属 ${o}` : o;
 }
 
-export type Group = { key: string; shop: string; id: string; sum: Sum; plans: Set<string>; others: Set<string>; owners: Set<string>; samples: number; rows: Combo[] };
-/** pid：商品 → 计划 × 达人；handle：达人 → 计划 × 商品。两种切法用同一批组合，合计必然相等 */
-export function groupBy(rows: Combo[], samples: PlansRes["samples"], by: "pid" | "handle"): Group[] {
+export type GroupBy = "pid" | "handle" | "plan";
+export type Group = { key: string; shop: string; id: string; sum: Sum; plans: Set<string>; others: Set<string>; pids: Set<string>; owners: Set<string>; samples: number; rows: Combo[] };
+/** pid：商品 → 计划 × 达人；handle：达人 → 计划 × 商品；plan：计划 → 商品 × 达人（others = 达人，寄样不分计划 → 不给数）。几种切法用同一批组合，合计必然相等 */
+export function groupBy(rows: Combo[], samples: PlansRes["samples"], by: GroupBy): Group[] {
   const m = new Map<string, Group>();
   for (const r of rows) {
-    const [id, other] = by === "pid" ? [r[3], r[4]] : [r[4], r[3]];
+    const [id, other] = by === "pid" ? [r[3], r[4]] : by === "plan" ? [r[2], r[4]] : [r[4], r[3]];
     const key = `${r[0]}|${id}`;
-    const g: Group = m.get(key) ?? { key, shop: r[0], id, sum: zero(), plans: new Set(), others: new Set(), owners: new Set(), samples: 0, rows: [] };
+    const g: Group = m.get(key) ?? { key, shop: r[0], id, sum: zero(), plans: new Set(), others: new Set(), pids: new Set(), owners: new Set(), samples: 0, rows: [] };
     m.set(key, g);
     add(g.sum, r);
     g.rows.push(r);
     if (r[1] === "TC") g.plans.add(r[2]);
     if (other) g.others.add(other);
+    if (r[3]) g.pids.add(r[3]);
     if (r[5]) g.owners.add(r[5]);
   }
-  for (const s of samples) {
+  if (by !== "plan") for (const s of samples) {
     const g = m.get(`${s[0]}|${by === "pid" ? s[1] : s[2]}`);
     if (g) g.samples += s[3];
   }

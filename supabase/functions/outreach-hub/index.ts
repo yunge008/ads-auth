@@ -6,12 +6,13 @@
 //   status                              各店同步时间与报错
 //   plans { from, to }                  计划列表 + 期内出单组合（页面切 按 PID / 按达人 / 计划到期）
 //   vids { from, to, shop_id, kind, plan, pid, handle }  展开到内容（VID）
-//   comm { from, to }                   佣金核对（站长 / 管理员）
+//   comm_plans                          进行中定向计划里，佣金率超出默认范围的商品（站长 / 管理员）
+//   comm { from, to }                   订单佣金对账（站长 / 管理员）
 //   plan_owner { tc_id, bd }            管理员指定计划建立人（bd 空 = 恢复自动解析）
 //   chat_stats { from, to, group, shop_id? }   group = bd / month / tpl
 //   chat_creator { handle }             某达人的对话（只读）
 //   key_list                            重点达人名单（按设置里的门槛）
-//   settings_get / settings_set { key: key_creator | tc_plan, value }   改设置仅管理员
+//   settings_get / settings_set { key: key_creator | tc_plan, value }   改设置仅管理员；key: tc_comm（佣金默认范围）站长也能改
 //   remind_list / remind_mark { items } 仅定时路由：该提醒的重点达人；发出飞书后记时间
 // 权限：页面权限 outreach；一般用户只看自己（归属或计划建立人 = 账号名），站长 / 管理员看全部。
 import { corsHeaders } from "../_shared/feishu.ts";
@@ -21,7 +22,7 @@ import { normalizeHandle, ttsCall, type TtsResult } from "../_shared/tts.ts";
 import { sitePool } from "../_shared/ownership.ts";
 import { dutyStaff, type SitePermission } from "../_shared/siteDuty.ts";
 import { readPaged } from "../_shared/paged.ts";
-import { dueDays, ownerOf, planCreator, toMsg, type Msg, type OwnRow, type RawMsg } from "../_shared/outreach-hub.ts";
+import { cleanRule, commOut, dueDays, NO_RANGE, ownerOf, rangeFor, type CommRule, planCreator, toMsg, type Msg, type OwnRow, type RawMsg } from "../_shared/outreach-hub.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const err = (msg: string, status = 400) => Object.assign(new Error(msg), { status });
@@ -267,7 +268,9 @@ async function syncStep(force: boolean) {
   const t0 = Date.now(), today = sgToday();
   const [shops, ps, set] = await Promise.all([affShops(), perms(), settings()]);
   const rows = await rpc<HubRow[]>("oh_claim", { p_day: today, p_shops: shops.map((s) => s.shop_id), p_n: SHOPS_PER_STEP, p_force: force });
-  if (!rows.length) return { elapsed_ms: Date.now() - t0, idle: true };
+  // 没认领到但还有店没做完 = 被上一步锁着（锁 3 分钟），页面等一会再来，不能当成做完了
+  const unfinished = async () => (await admin().from("outreach_hub_shops").select("shop_id").eq("day", today).in("shop_id", shops.map((s) => s.shop_id)).not("done", "cs", '{"plans":true,"orders":true,"chat":true}')).data?.length ?? 0;
+  if (!rows.length) return { elapsed_ms: Date.now() - t0, idle: true, left: await unfinished() };
   const out = await Promise.all(rows.map(async (row) => {
     const shop = shops.find((s) => s.shop_id === row.shop_id)!;
     const c: Ctx = { shop, site: siteOf(shop), row, end: t0 + SOFT_MS, today, perms: ps, aliases: set.tc_plan.aliases ?? {}, n: { calls: 0 } };
@@ -292,9 +295,9 @@ async function syncStep(force: boolean) {
     await rpc("oh_save", { p_shop: row.shop_id, p_done: row.done, p_state: row.state, p_fails: row.fails, p_errors: row.errors, p_ok: ok });
     return `${c.site} ${c.n.calls} 次 · ${notes.join("；")}`;
   }));
-  const { data: left } = await admin().from("outreach_hub_shops").select("shop_id").eq("day", today).not("done", "cs", '{"plans":true,"orders":true,"chat":true}');
-  const purged = left?.length ? null : await rpc("oh_purge", {});
-  return { elapsed_ms: Date.now() - t0, idle: false, shops: out, left: left?.length ?? 0, purged };
+  const left = await unfinished();
+  const purged = left ? null : await rpc("oh_purge", {});
+  return { elapsed_ms: Date.now() - t0, idle: false, shops: out, left, purged };
 }
 
 // ── 页面读取 ──────────────────────────────────────────────────────────────
@@ -343,16 +346,57 @@ async function plansView(acc: AppAccount, from: string, to: string) {
   const mine = (r: Combo) => all || sameName(r[5], acc.name) || (r[1] === "TC" && sameName(bdOf.get(r[2]) ?? "", acc.name));
   const rows = combo.rows.filter(mine);
   const mineH = new Set(rows.map((r) => `${r[0]}|${r[4]}`));
-  // 商品 → 商家 SKU（页面显示款号，悬停 PID）
-  const pids = [...new Set(rows.map((r) => r[3]).filter(Boolean))], sku: Record<string, string> = {};
-  await pool(Array.from({ length: Math.ceil(pids.length / 100) }, (_, i) => pids.slice(i * 100, i * 100 + 100)), 4, async (ids) => {
-    const { data } = await admin().from("sku_product_map").select("product_id,merchant_sku").in("product_id", ids).order("product_id").order("merchant_sku").limit(1000);
-    for (const x of (data ?? []) as { product_id: string; merchant_sku: string }[]) if (x.merchant_sku) sku[x.product_id] ??= x.merchant_sku.match(/(?:AR|NE)\d{3,4}/i)?.[0].toUpperCase() ?? x.merchant_sku;
-  });
+  const sku = await skuOf(rows.map((r) => r[3]));
   const shown = all ? plans : plans.filter((p) => sameName(p.creator_bd, acc.name) || rows.some((r) => r[2] === p.tc_id));
   return {
     rows, total: all ? combo.total : null, samples: all ? combo.samples : combo.samples.filter((s) => mineH.has(`${s[0]}|${s[2]}`)), days: combo.days,
     plans: shown, sites, sku, expire_days: set.tc_plan.expire_days, own_only: !all,
+  };
+}
+
+/** 商品 → 款号（页面显示款号，副行 PID） */
+async function skuOf(all: string[]): Promise<Record<string, string>> {
+  const pids = [...new Set(all.filter(Boolean))], sku: Record<string, string> = {};
+  await pool(Array.from({ length: Math.ceil(pids.length / 100) }, (_, i) => pids.slice(i * 100, i * 100 + 100)), 4, async (ids) => {
+    const { data } = await admin().from("sku_product_map").select("product_id,merchant_sku").in("product_id", ids).order("product_id").order("merchant_sku").limit(1000);
+    for (const x of (data ?? []) as { product_id: string; merchant_sku: string }[]) if (x.merchant_sku) sku[x.product_id] ??= x.merchant_sku.match(/(?:AR|NE)\d{3,4}/i)?.[0].toUpperCase() ?? x.merchant_sku;
+  });
+  return sku;
+}
+
+const COMM_KEY = "tc_comm";
+async function commRule(): Promise<CommRule> {
+  const { data, error } = await admin().from("outreach_settings").select("value").eq("key", COMM_KEY).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data?.value as CommRule | undefined) ?? { all: NO_RANGE, sites: {} };
+}
+/** 进行中的定向计划 × 商品，佣金率（接口值）超出默认范围的才返回；另给各站点常见佣金组合，方便定默认值 */
+async function commPlans() {
+  const now = new Date().toISOString();
+  const [rule, sites, plans, products] = await Promise.all([
+    commRule(), siteMap(),
+    readPaged<{ tc_id: string; shop_id: string; name: string; creator_bd: string; end_at: string | null; detail_at: string | null }>((a, z) =>
+      admin().from("tc_plans").select("tc_id,shop_id,name,creator_bd,end_at,detail_at").eq("live", true).or(`end_at.is.null,end_at.gt.${now}`).order("tc_id").range(a, z)),
+    readPaged<{ tc_id: string; product_id: string; title: string | null; rate: number | null; ads_rate: number | null }>((a, z) =>
+      admin().from("tc_plan_products").select("tc_id,product_id,title,rate,ads_rate,tc_plans!inner(live)").eq("tc_plans.live", true).order("tc_id").order("product_id").range(a, z)),
+  ]);
+  const by = new Map(plans.map((p) => [p.tc_id, p]));
+  const usual = new Map<string, Map<string, number>>();
+  const rows = [];
+  let total = 0;
+  for (const x of products) {
+    const p = by.get(x.tc_id);
+    if (!p) continue;
+    total++;
+    const site = sites[p.shop_id] ?? p.shop_id, m = usual.get(site) ?? new Map<string, number>(), k = `${x.rate ?? 0}|${x.ads_rate ?? 0}`;
+    usual.set(site, m.set(k, (m.get(k) ?? 0) + 1));
+    const r = rangeFor(rule, site), out = commOut(x.rate, x.ads_rate, r);
+    if (out.nat || out.ads) rows.push({ tc_id: x.tc_id, shop_id: p.shop_id, site, name: p.name, bd: p.creator_bd, end_at: p.end_at, pid: x.product_id, title: x.title, rate: x.rate, ads_rate: x.ads_rate, out_nat: out.nat, out_ads: out.ads, range: r });
+  }
+  return {
+    rows, rule, total, plans: plans.length, unread: plans.filter((p) => !p.detail_at).length, sku: await skuOf(rows.map((r) => r.pid)),
+    usual: Object.fromEntries([...usual].sort(([a], [b]) => a.localeCompare(b)).map(([s, m]) => [s, [...m].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => [...k.split("|").map(Number), n])])),
+    sites: [...new Set([...usual.keys(), ...(await affShops()).map(siteOf)])].sort(),
   };
 }
 
@@ -442,6 +486,10 @@ Deno.serve(async (req) => {
       const { data } = s("kind") === "TC" ? await admin().from("tc_plans").select("creator_bd").eq("tc_id", s("plan")).maybeSingle() : { data: null };
       return json({ rows: sameName(data?.creator_bd, acc.name) ? rows : rows.filter((x) => sameName(x.bd, acc.name)) });
     }
+    if (action === "comm_plans") {
+      if (!all) throw err("佣金核对仅站长 / 管理员可看", 403);
+      return json(await commPlans());
+    }
     if (action === "comm") {
       if (!all) throw err("佣金核对仅站长 / 管理员可看", 403);
       const r = range(b);
@@ -484,15 +532,22 @@ Deno.serve(async (req) => {
       return json({ ...s, staff: [...new Set(ps.map((p) => p.staff_name))] });
     }
     if (action === "settings_set") {
-      needAdmin();
       const key = String(b.key ?? "");
-      if (!(key in KEYS)) throw err("key 只能是 key_creator / tc_plan");
+      if (key === COMM_KEY) {
+        if (!all) throw err("佣金默认值仅站长 / 管理员可改", 403);
+        const value = cleanRule((b.value ?? {}) as Record<string, unknown>, Object.values(await siteMap()));
+        const { error } = await admin().from("outreach_settings").upsert({ key, value, note: "定向计划佣金默认范围（%）", updated_at: new Date().toISOString(), updated_by: acc.name }, { onConflict: "key" });
+        if (error) throw new Error(error.message);
+        return json({ value });
+      }
+      needAdmin();
+      if (!(key in KEYS)) throw err("key 只能是 key_creator / tc_plan / tc_comm");
       const value = cleanSettings(key, (b.value ?? {}) as Record<string, unknown>);
       const { error } = await admin().from("outreach_settings").update({ value, updated_at: new Date().toISOString(), updated_by: acc.name }).eq("key", key);
       if (error) throw new Error(error.message);
       return json({ value, reparsed: key === "tc_plan" ? await reparse() : 0 });
     }
-    throw err("action 只能是 sync_step / status / plans / vids / comm / plan_owner / chat_stats / chat_creator / key_list / settings_get / settings_set");
+    throw err("action 只能是 sync_step / status / plans / vids / comm_plans / comm / plan_owner / chat_stats / chat_creator / key_list / settings_get / settings_set");
   } catch (error) {
     return json({ error: (error as Error).message }, (error as Error & { status?: number }).status ?? 500);
   }

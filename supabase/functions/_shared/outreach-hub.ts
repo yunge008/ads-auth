@@ -88,3 +88,39 @@ export function toMsg(conv: string, creatorIm: string, m: RawMsg): Msg | null {
     x: text && y !== "IMAGE" && y !== "EMOTICONS" ? text.slice(0, 4000) : null, r: ref ? String(ref) : null,
   };
 }
+
+// ── 定向计划佣金规则（负责人 12-23）────────────────────────────────────────────
+/** 默认范围，单位 %；空 = 不检查。站点没填的那一项用「全部站点」的 */
+export type CommRange = { nat_lo: number | null; nat_hi: number | null; ads_lo: number | null; ads_hi: number | null };
+export type CommRule = { all: CommRange; sites: Record<string, CommRange> };
+export const NO_RANGE: CommRange = { nat_lo: null, nat_hi: null, ads_lo: null, ads_hi: null };
+export function rangeFor(rule: CommRule, site: string): CommRange {
+  const s = rule.sites[site] ?? NO_RANGE, a = rule.all;
+  const nat = s.nat_lo !== null || s.nat_hi !== null ? s : a, ads = s.ads_lo !== null || s.ads_hi !== null ? s : a;
+  return { nat_lo: nat.nat_lo, nat_hi: nat.nat_hi, ads_lo: ads.ads_lo, ads_hi: ads.ads_hi };
+}
+/** 接口佣金率是万分比；没设 = 0%。例：默认自然 15–17、广告 5–6：1200/500 → 自然超出；1500/空 → 广告超出 */
+export function commOut(rate: number | null, ads: number | null, r: CommRange): { nat: boolean; ads: boolean } {
+  const out = (v: number | null, lo: number | null, hi: number | null) => { const x = (v ?? 0) / 100; return (lo !== null && x < lo) || (hi !== null && x > hi); };
+  return { nat: out(rate, r.nat_lo, r.nat_hi), ads: out(ads, r.ads_lo, r.ads_hi) };
+}
+/** 校验页面传来的范围；全空的站点去掉 */
+export function cleanRule(v: Record<string, unknown>, sites: string[]): CommRule {
+  const one = (x: unknown, name: string): CommRange => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const n = (k: string) => {
+      if (o[k] === null || o[k] === undefined || o[k] === "") return null;
+      const y = Number(o[k]);
+      if (!Number.isFinite(y) || y < 0 || y > 100) throw Object.assign(new Error(`${name}：佣金须在 0–100% 之间`), { status: 400 });
+      return Math.round(y * 100) / 100;
+    };
+    const r = { nat_lo: n("nat_lo"), nat_hi: n("nat_hi"), ads_lo: n("ads_lo"), ads_hi: n("ads_hi") };
+    for (const [a, b] of [[r.nat_lo, r.nat_hi], [r.ads_lo, r.ads_hi]]) if (a !== null && b !== null && a > b) throw Object.assign(new Error(`${name}：下限大于上限`), { status: 400 });
+    return r;
+  };
+  const raw = (v.sites ?? {}) as Record<string, unknown>;
+  return {
+    all: one(v.all, "全部站点"),
+    sites: Object.fromEntries(sites.filter((s) => raw[s]).map((s) => [s, one(raw[s], s)] as const).filter(([, r]) => Object.values(r).some((x) => x !== null))),
+  };
+}

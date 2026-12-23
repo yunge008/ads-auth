@@ -21,4 +21,7 @@ assert.deepEqual(groupBy(R, [["S", "P1", "a", 2]], "pid").map((g) => [g.key, g.s
 // 两个名字只在建立人 ≠ 归属人时写
 const m = new Map([["T1", "甲"]]);
 assert.deepEqual(R.map((r) => whoText(r, m)), ["计划 甲 · 归属 乙", "乙", "甲", "未归属"]);
+// 按定向计划：只传 TC 行时合计 = 这些行；寄样不分计划 → 0
+const tc = R.filter((r) => r[1] === "TC"), pl = groupBy(tc, [["S", "P1", "a", 2]], "plan");
+assert.deepEqual(pl.map((g) => [g.id, g.pids.size, g.others.size, g.sum.n, g.sum.gmv, g.samples]), [["T1", 2, 2, 5, 60, 0]]);
 console.log("outreachHub ok");

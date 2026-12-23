@@ -6,7 +6,7 @@ import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { exportName } from "@/lib/exportName";
 import { cn } from "@/lib/utils";
-import { hub, sgTime, type SyncRow } from "@/lib/outreachHub";
+import { hub, sgDay, sgTime, type SyncRow } from "@/lib/outreachHub";
 
 /** 达人建联「定向计划 / 对话分析 / 重点达人」三个 TAB 共用的小件（1223.744） */
 
@@ -175,12 +175,23 @@ export function SyncStatus({ admin, onDone }: { admin: boolean; onDone: () => vo
 
   async function sync() {
     setErr("");
+    let fail = 0, left = 0;
     try {
-      for (let i = 1; i <= 40; i++) {
-        setRun(`同步中 · 第 ${i} 步`);
-        const r = await hub<{ idle?: boolean }>("sync_step", { force: i === 1 });
-        await load();
-        if (r.idle) break;
+      // 今天还没做完 → 接着做；都做完了才重新来一轮
+      for (let i = 1; i <= 90; i++) {
+        setRun(left ? `同步中 · 剩 ${left} 店` : "同步中");
+        try {
+          const r = await hub<{ idle?: boolean; left?: number }>("sync_step", { force: i === 1 && !todo.length });
+          fail = 0;
+          left = r.left ?? 0;
+          await load();
+          if (!left) break;
+          if (r.idle) await new Promise((ok) => setTimeout(ok, 30_000)); // 剩下的店被上一步锁着，等锁放开
+        } catch (e) {
+          // 单步超时 / 断网不放弃，进度都在库里；连续 3 次才停
+          if (++fail >= 3) throw e;
+          await new Promise((ok) => setTimeout(ok, 10_000));
+        }
       }
       onDone();
     } catch (e) {
@@ -191,12 +202,16 @@ export function SyncStatus({ admin, onDone }: { admin: boolean; onDone: () => vo
   }
 
   const at = (rows ?? []).map((r) => Object.values(r.ok_at ?? {}).sort()[0]).filter(Boolean).sort()[0];
+  // 哪些店还有没读完的部分：不提示的话，聊天只读了几页也像是同步好了
+  const today = sgDay(new Date().toISOString());
+  const todo = (rows ?? []).filter((r) => r.day !== today || Object.keys(PARTS).some((k) => !r.done?.[k]));
+  const never = (rows ?? []).filter((r) => Object.keys(PARTS).some((k) => !r.ok_at?.[k]));
   const bad = (rows ?? []).filter((r) => Object.keys(r.errors ?? {}).length);
-  const tip = (rows ?? []).map((r) => `${r.site} ${Object.entries(r.ok_at ?? {}).map(([k, v]) => `${PARTS[k] ?? k} ${sgTime(v)}`).join(" · ") || "未同步"}${Object.entries(r.errors ?? {}).map(([k, v]) => `\n　${PARTS[k] ?? k}失败：${v}`).join("")}`).join("\n");
+  const tip = (rows ?? []).map((r) => `${r.site} ${Object.entries(r.ok_at ?? {}).map(([k, v]) => `${PARTS[k] ?? k} ${sgTime(v)}`).join(" · ") || "未同步"}${Object.keys(PARTS).filter((k) => !r.ok_at?.[k]).map((k) => ` · ${PARTS[k]}未读完`).join("")}${Object.entries(r.errors ?? {}).map(([k, v]) => `\n　${PARTS[k] ?? k}失败：${v}`).join("")}`).join("\n");
   return (
     <span className="ml-auto inline-flex items-center gap-2 text-sm">
-      <span title={err || tip} className={cn("tabular-nums", bad.length || err ? "text-red-700" : "text-muted-foreground")}>
-        {run || (err ? `同步失败：${err.slice(0, 40)}` : rows === null ? "" : `${at ? `更新于 ${sgTime(at)}` : "未同步"}${bad.length ? ` · ${bad.length} 店失败` : ""}`)}
+      <span title={err || tip} className={cn("tabular-nums", bad.length || err ? "text-red-700" : never.length && !run ? "text-amber-700" : "text-muted-foreground")}>
+        {run || (err ? `同步失败：${err.slice(0, 40)}` : rows === null ? "" : `${at ? `更新于 ${sgTime(at)}` : "未同步"}${never.length ? ` · ${never.length} 店没读完` : ""}${bad.length ? ` · ${bad.length} 店失败` : ""}`)}
       </span>
       <button type="button" disabled={!admin || !!run} title={admin ? undefined : "仅管理员"} onClick={() => void sync()}
         className="h-9 rounded-md border bg-background px-3 text-sm hover:bg-muted disabled:opacity-50">立即同步</button>

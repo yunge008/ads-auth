@@ -1,4 +1,4 @@
-import { dueDays, ownerAt, ownerOf, planCreator, toMsg, type OwnRow } from "./outreach-hub.ts";
+import { dueDays, ownerAt, ownerOf, planCreator, toMsg, type OwnRow, cleanRule, commOut, NO_RANGE, rangeFor } from "./outreach-hub.ts";
 
 const eq = (a: unknown, b: unknown, m: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`); };
 const P = (staff_name: string, country: string, start_date: string, end_date: string | null = null) => ({ staff_name, country, start_date, end_date });
@@ -45,4 +45,14 @@ Deno.test("聊天归类", () => {
   eq(m("TEXT", '{"content":"hi"}', "C"), { id: "9", c: "1", t: 5, y: "TEXT", w: "creator", x: "hi", r: null }, "达人");
   eq(m("TARGET_COLLABORATION_CARD", '{"invitation_group_id":"77"}', "S"), { id: "9", c: "1", t: 5, y: "TARGET_COLLABORATION_CARD", w: "shop", x: null, r: "77" }, "计划卡片");
   eq(m("FREE_SAMPLE_CARD", '{"apply_id":"8"}', "S")?.w, "system", "申样卡片");
+});
+Deno.test("佣金默认范围", () => {
+  const rule = cleanRule({ all: { nat_lo: "15", nat_hi: "17", ads_lo: 5, ads_hi: 6 }, sites: { PH: { nat_lo: 10, nat_hi: 12 }, TH: { nat_lo: "" }, XX: { nat_lo: 1 } } }, ["PH", "TH"]);
+  eq(Object.keys(rule.sites), ["PH"], "全空 / 不认识的站点去掉");
+  eq(rangeFor(rule, "PH"), { nat_lo: 10, nat_hi: 12, ads_lo: 5, ads_hi: 6 }, "站点只填自然 → 广告用全部站点的");
+  eq([[1500, 500], [1700, 600], [1200, 500], [1500, null], [1701, 700]].map(([a, b]) => { const o = commOut(a as number, b, rangeFor(rule, "TH")); return [o.nat, o.ads]; }),
+    [[false, false], [false, false], [true, false], [false, true], [true, true]], "边界含上下限；没设广告 = 0%");
+  eq(commOut(9900, null, NO_RANGE), { nat: false, ads: false }, "没设范围不检查");
+  let bad = ""; try { cleanRule({ all: { nat_lo: 9, nat_hi: 3 } }, []); } catch (e) { bad = (e as Error).message; }
+  eq(bad, "全部站点：下限大于上限", "校验");
 });

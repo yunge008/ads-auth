@@ -9,19 +9,20 @@ import { roleOf, useCurrentAccount } from "@/lib/account";
 import { sgToday, shiftDay } from "@/lib/date-range";
 import {
   add, daysTo, groupBy, hub, KIND, pct, sgDay, siteList, usd, whoText, zero,
-  type Combo, type CommLine, type CommRes, type CommShop, type Group, type Kind, type Plan, type PlansRes, type TcSet, type VidRow,
+  type Combo, type CommLine, type CommRes, type CommShop, type Group, type GroupBy, type Kind, type Plan, type PlansRes, type TcSet, type VidRow,
 } from "@/lib/outreachHub";
+import { CommRules } from "@/components/outreach/CommRules";
 import { Help, HubTable, saveXlsx, Select, SEL, SubTabs, SyncStatus, Two, type Col } from "@/components/outreach/HubParts";
 
 /** 定向计划（第 3 步，1223.744）：只看不改 TikTok。按商品 / 按达人两种切法同一批订单行，合计相等 */
-type View = "pid" | "handle" | "plans" | "comm" | "set";
+type View = "plan" | "pid" | "handle" | "plans" | "comm" | "set";
 const UNOWNED = "未归属", UNSET = "未登记";
 const SRC: Record<Plan["creator_src"], string> = { name: "计划名写了姓名", alias: "计划名简称", site: "该站点只有一位负责人", manual: "管理员指定", none: "计划名认不出" };
 
 export function PlansPanel() {
   const level = roleOf(useCurrentAccount()), admin = level === "admin";
   const yesterday = shiftDay(sgToday(), -1);
-  const [view, setView] = React.useState<View>("pid");
+  const [view, setView] = React.useState<View>("plan");
   const [from, setFrom] = React.useState(() => shiftDay(yesterday, -29));
   const [to, setTo] = React.useState(yesterday);
   const [site, setSite] = React.useState("");
@@ -58,16 +59,16 @@ export function PlansPanel() {
   const rows = React.useMemo(() => {
     const t = q.trim().toLowerCase().replace(/^@/, "");
     return (res?.rows ?? []).filter((r) => (!site || (d.sites[r[0]] ?? r[0]) === site)
-      && (!kind || KIND[r[1]] === kind)
+      && (view === "plan" ? r[1] === "TC" : !kind || KIND[r[1]] === kind)
       && (!bd || (r[5] || UNOWNED) === bd || (r[1] === "TC" && (d.bdOf.get(r[2]) || UNSET) === bd))
       && (!t || r[4].includes(t) || r[3].includes(t) || (d.sku[r[3]] ?? "").toLowerCase().includes(t) || planName(r).toLowerCase().includes(t)));
-  }, [res, d, site, kind, bd, q, planName]);
+  }, [res, d, site, kind, bd, q, planName, view]);
   const samples = React.useMemo(() => {
     if (!site && !kind && !bd && !q.trim()) return res?.samples ?? [];
     const hs = new Set(rows.map((r) => `${r[0]}|${r[4]}`));
     return (res?.samples ?? []).filter((s) => hs.has(`${s[0]}|${s[2]}`));
   }, [res, rows, site, kind, bd, q]);
-  const groups = React.useMemo(() => (view === "handle" ? groupBy(rows, samples, "handle") : view === "pid" ? groupBy(rows, samples, "pid") : []), [rows, samples, view]);
+  const groups = React.useMemo(() => (view === "handle" ? groupBy(rows, samples, "handle") : view === "pid" ? groupBy(rows, samples, "pid") : view === "plan" ? groupBy(rows, samples, "plan") : []), [rows, samples, view]);
   const sum = React.useMemo(() => rows.reduce(add, zero()), [rows]);
 
   const planRows = React.useMemo(() => {
@@ -95,6 +96,13 @@ export function PlansPanel() {
       saveXlsx(`定向计划_${sgToday()}`, { 计划: planRows.map((p) => ({ 站点: siteOf(p.shop_id), 计划: p.name, 计划ID: p.tc_id, 建立人: p.creator_bd || UNSET, 识别方式: SRC[p.creator_src], 开始: sgDay(p.start_at), 结束: sgDay(p.end_at), 邀请达人: p.invited ?? "", 已挂车: p.showcase ?? "", 已发内容: p.content ?? "", 商品数: p.products ?? "", 有效订单行: p.sum.ok, GMV_USD: +p.sum.gmv.toFixed(2) })) });
       return;
     }
+    if (view === "plan") {
+      saveXlsx(`定向计划_按定向计划_${range}`, {
+        汇总: groups.map((g) => { const { 寄样: _, ...s } = sumLine(g), p = d.plans.get(g.id); return { 站点: siteOf(g.shop), 计划: planName(g.rows[0]), 计划ID: g.id, 建立人: p?.creator_bd || UNSET, 结束: sgDay(p?.end_at), 出单商品数: g.pids.size, 出单达人数: g.others.size, 归属: [...g.owners].join("、"), ...s }; }),
+        明细: rows.map(line),
+      });
+      return;
+    }
     const pid = view === "pid";
     saveXlsx(`定向计划_${pid ? "按商品" : "按达人"}_${range}`, {
       汇总: groups.map((g) => ({ 站点: siteOf(g.shop), ...(pid ? { 款号: d.sku[g.id] ?? "", 商品ID: g.id } : { 达人: g.id }), 定向计划数: g.plans.size, [pid ? "达人数" : "商品数"]: g.others.size, 归属: [...g.owners].join("、"), ...sumLine(g) })),
@@ -116,6 +124,14 @@ export function PlansPanel() {
     { k: "others", title: "出单达人", w: "9%", right: true, sort: (g) => g.others.size, cell: (g) => g.others.size || "—" },
     { k: "owners", title: "归属", w: "16%", cell: owners }, ...money,
   ];
+  const planCols: Col<Group>[] = [
+    { k: "site", title: "站点", w: "6%", sort: (g) => siteOf(g.shop), cell: (g) => siteOf(g.shop) },
+    { k: "id", title: "计划", cell: (g) => <Two title={planName(g.rows[0])} a={<span className="font-medium">{planName(g.rows[0])}</span>} b={<span className="select-all">{g.id}</span>} /> },
+    { k: "bd", title: "建立人", w: "9%", sort: (g) => d.bdOf.get(g.id) ?? "", cell: (g) => d.bdOf.get(g.id) || <span className="text-muted-foreground">{UNSET}</span> },
+    { k: "pids", title: "出单商品", w: "9%", right: true, sort: (g) => g.pids.size, cell: (g) => g.pids.size || "—" },
+    { k: "others", title: "出单达人", w: "9%", right: true, sort: (g) => g.others.size, cell: (g) => g.others.size || "—" },
+    { k: "owners", title: "归属", w: "14%", cell: owners }, ...money.filter((c) => c.k !== "samples"),
+  ];
   const handleCols: Col<Group>[] = [
     { k: "site", title: "站点", w: "6%", sort: (g) => siteOf(g.shop), cell: (g) => siteOf(g.shop) },
     { k: "id", title: "达人", cell: (g) => <span className="font-medium">{g.id ? `@${g.id}` : "订单没给达人名"}</span> },
@@ -129,23 +145,23 @@ export function PlansPanel() {
       <PageLoading show={busy} error={err} onRetry={() => void load()} />
       <div className="flex flex-wrap items-center gap-2">
         <SubTabs label="定向计划视图" value={view} onChange={(v) => setView(v as View)}
-          items={[["pid", "按商品"], ["handle", "按达人"], ["plans", "计划到期"], ...(level === "user" ? [] : [["comm", "佣金核对"] as [string, string]]), ["set", "设置"]]} />
+          items={[["plan", "按定向计划"], ["pid", "按商品"], ["handle", "按达人"], ["plans", "计划到期"], ...(level === "user" ? [] : [["comm", "佣金核对"] as [string, string]]), ["set", "设置"]]} />
         <SyncStatus admin={admin} onDone={() => void load()} />
       </div>
-      {view !== "set" && (
+      {view !== "set" && view !== "comm" && (
         <div className="flex flex-wrap items-center gap-2">
           <DateRangePicker className="h-9" start={from} end={to} max={yesterday} onChange={(s, e) => { setFrom(s); setTo(e); }} />
           <Select label="站点" value={site} onChange={setSite} options={sites} all="全部站点" />
-          {view !== "comm" && <>
+          <>
             {!res?.own_only && <Select label="BD" value={bd} onChange={setBd} options={bds} all="全部 BD" />}
-            {view !== "plans" && <Select label="计划类型" value={kind} onChange={setKind} options={Object.values(KIND)} all="全部类型" />}
+            {view !== "plans" && view !== "plan" && <Select label="计划类型" value={kind} onChange={setKind} options={Object.values(KIND)} all="全部类型" />}
             <Input aria-label="搜索" placeholder={view === "plans" ? "计划名 / ID" : "达人 / 款号 / 商品 ID / 计划名"} value={q} onChange={(e) => setQ(e.target.value)} className="w-56" />
             <Button size="sm" variant="outline" className="h-9" onClick={exportRows} disabled={!res} aria-label="导出"><Download className="h-4 w-4" /></Button>
-          </>}
+          </>
           <Button size="sm" variant="outline" className="h-9" onClick={() => void load()} disabled={busy} aria-label="刷新"><RotateCw className="h-4 w-4" /></Button>
           <Help text={[
             "来源：TikTok 联盟订单 + 定向计划接口 · 每天新加坡 08:00–08:58 同步，截到昨天",
-            "一个订单行只算一次；按商品、按达人两种看法合计相等",
+            "一个订单行只算一次；按商品、按达人合计相等；按定向计划只含走定向计划的订单",
             "归属 = 出单当天该达人的归属人",
             "「计划 A · 归属 B」= 订单走 A 建的计划，但达人归 B",
             "公开计划 = 订单没带定向计划；TAP = 机构计划",
@@ -154,7 +170,7 @@ export function PlansPanel() {
             "寄样 = 期内寄出的样品单（按达人 + 商品，不分计划）",
             "GMV 按设置里的汇率换成美元",
           ]} />
-          {res && view !== "comm" && view !== "plans" && (
+          {res && view !== "plans" && (
             <span className="ml-auto text-sm tabular-nums">
               有效订单 {sum.ok.toLocaleString("en-US")} · GMV {usd(sum.gmv)} · 佣金 {usd(sum.comm)}（{pct(sum.comm, sum.base)}）
               {!!badDays.length && <span className="ml-2 text-red-700" title={badDays.map((x) => `${siteOf(x[0])} ${x[1]}：接口 ${x[2] ?? "—"} 行 / 入库 ${x[3] ?? "—"} 行`).join("\n")}>{badDays.length} 天订单数对不上</span>}
@@ -163,23 +179,27 @@ export function PlansPanel() {
           )}
         </div>
       )}
+      {view === "plan" && <HubTable key="plan" cols={planCols} rows={groups} rowKey={(g) => g.key} initSort="gmv" empty={busy ? "" : "无出单"}
+        expand={(g) => <Combos g={g} by="plan" from={from} to={to} planName={planName} bdOf={d.bdOf} sku={d.sku} />} />}
       {view === "pid" && <HubTable key="pid" cols={pidCols} rows={groups} rowKey={(g) => g.key} initSort="gmv" empty={busy ? "" : "无出单"}
         expand={(g) => <Combos g={g} by="pid" from={from} to={to} planName={planName} bdOf={d.bdOf} sku={d.sku} />} />}
       {view === "handle" && <HubTable key="handle" cols={handleCols} rows={groups} rowKey={(g) => g.key} initSort="gmv" empty={busy ? "" : "无出单"}
         expand={(g) => <Combos g={g} by="handle" from={from} to={to} planName={planName} bdOf={d.bdOf} sku={d.sku} />} />}
       {view === "plans" && <PlanList rows={planRows} siteOf={siteOf} expire={res?.expire_days ?? 7} admin={admin} staff={staff} busy={busy}
         onOwner={(id, x) => setRes((r) => r && { ...r, plans: r.plans.map((p) => (p.tc_id === id ? { ...p, ...x } : p)) })} />}
-      {view === "comm" && <CommCheck from={from} to={to} site={site} />}
+      {view === "comm" && <CommView from={from} to={to} site={site} sites={sites} onSite={setSite} onRange={(a, z) => { setFrom(a); setTo(z); }} max={yesterday} />}
       {view === "set" && <TcSettings admin={admin} onSaved={() => void load()} />}
     </div>
   );
 }
 
 /** 展开一层：计划 × 对方（达人或商品）；再点「内容」看到视频 */
-function Combos({ g, by, from, to, planName, bdOf, sku }: { g: Group; by: "pid" | "handle"; from: string; to: string; planName: (r: Combo) => string; bdOf: Map<string, string>; sku: Record<string, string> }) {
+function Combos({ g, by, from, to, planName, bdOf, sku }: { g: Group; by: GroupBy; from: string; to: string; planName: (r: Combo) => string; bdOf: Map<string, string>; sku: Record<string, string> }) {
   const cols: Col<Combo>[] = [
-    { k: "plan", title: "计划", cell: (r) => <Two title={planName(r)} a={planName(r)} b={r[1] === "TC" ? r[2] : ""} /> },
-    by === "pid"
+    by === "plan"
+      ? { k: "pid", title: "商品", cell: (r) => <Two a={sku[r[3]] ?? "未匹配款号"} b={r[3]} /> }
+      : { k: "plan", title: "计划", cell: (r) => <Two title={planName(r)} a={planName(r)} b={r[1] === "TC" ? r[2] : ""} /> },
+    by !== "handle"
       ? { k: "other", title: "达人", w: "20%", cell: (r) => (r[4] ? `@${r[4]}` : "—") }
       : { k: "other", title: "商品", w: "20%", cell: (r) => <Two a={sku[r[3]] ?? "未匹配款号"} b={r[3]} /> },
     { k: "who", title: "归属", w: "20%", cell: (r) => <span title={whoText(r, bdOf)}>{whoText(r, bdOf)}</span> },
@@ -278,7 +298,23 @@ function PlanList({ rows, siteOf, expire, admin, staff, busy, onOwner }: {
   );
 }
 
-/** 佣金核对：接口给的佣金率 × 计佣金额 是否 = 接口给的预计佣金；计划里的佣金率是否 = 订单上的 */
+/** 佣金核对（站长 / 管理员）：默认看佣金率不在默认范围的计划商品；订单对账是同步数据自检 */
+function CommView({ from, to, site, sites, onSite, onRange, max }: { from: string; to: string; site: string; sites: string[]; onSite: (s: string) => void; onRange: (a: string, z: string) => void; max: string }) {
+  const [tab, setTab] = React.useState("rule");
+  const nav = <SubTabs label="佣金核对视图" value={tab} onChange={setTab} items={[["rule", "异常商品"], ["def", "默认值"], ["order", "订单对账"]]} />;
+  const pick = <Select label="站点" value={site} onChange={onSite} options={sites} all="全部站点" />;
+  if (tab !== "order") return <CommRules view={tab as "rule" | "def"} site={site} nav={nav} pick={pick} />;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">{nav}{pick}<DateRangePicker className="h-9" start={from} end={to} max={max} onChange={onRange} />
+        <Help text={["查 TikTok 给的佣金金额算得对不对，不查佣金率设得高低", "佣金率 × 计佣金额 应 = 接口预计佣金", "例：计佣 100、佣金率 15%、接口给 12 → 列为「算不平」", "「两种都有」= 同一行自然、广告佣金都有，只按自然算"]} />
+      </div>
+      <CommCheck from={from} to={to} site={site} />
+    </div>
+  );
+}
+
+/** 订单佣金对账：接口给的佣金率 × 计佣金额 是否 = 接口给的预计佣金；计划里的佣金率是否 = 订单上的 */
 function CommCheck({ from, to, site }: { from: string; to: string; site: string }) {
   const [res, setRes] = React.useState<CommRes | null>(null);
   const [busy, setBusy] = React.useState(true);
