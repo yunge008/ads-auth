@@ -203,7 +203,7 @@
 | 08:00–21:00 每小时 | `xinpin-u-10min`（1222.730 停用，改 GitHub Actions xinpin-u 写入，不碰 Lovable；12-22 起每 15 分钟 08:05–21:50，每轮约 106 次飞书调用 ≈ 5,900 次/天） | `0 0-13 * * *` | 08:00–11:00 已跑 4 次 | 飞书（每轮约 57 读 + 8 复核 + 15 写） | — |
 | 08:05–21:05 每小时 | GitHub Actions `xinpin-u`（Cloudflare Worker 触发，**不经 Lovable 数据库**） | Worker `5 0-13 * * *` | 并行期只比对不写 | 飞书（每轮约 73 次） | — |
 | 08:05 / 12:05 起（每分钟 1 家店，7 店约跑到 08:11 / 12:11） | Cloudflare Worker `engrave-ask` 未发货临期预警（1217.673，1217.674 分店；**不经 Lovable 数据库**；那一分钟不跑刻字询问；错开 08:00 / 12:00 `engrave-followup` 同店同接口） | Worker 每分钟触发内判断（变量 LATE_AM / LATE_PM） | 待部署 | Shop 订单 search（早晨，每店 1–10 页）/ 订单详情（中午，每 50 单 1 次）+ 飞书 4–6 次 | Shop 令牌里各店（现只有 PH） |
-| 08:04 / 08:16（临时） | `tts-sync-backfill`（1222.738，7 店回补期间；回补完撤销） | `4,16 0 * * *` | 2 次，每次 ≤8.5 分钟 | Shop 订单 / 财务 | Shop 各店（店铺串行） |
+| 01:04 / 01:16 / 02:04 / 02:16 / 08:04 / 08:16（临时） | `tts-sync-backfill`（1222.738、1223.739，7 店回补期间；回补完撤销） | `4,16 0,17,18 * * *` | 6 次，每次 ≤8.5 分钟 | Shop 订单 / 财务 | Shop 各店（店铺串行） |
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | 08:40 | `sample-digest`（1216.634，申样快过期推荐批准飞书） | `40 0 * * *` | 1 次，估 10–40 秒（1218.692 起：当天 07:10–07:58 预拉读完的店直接读库 `sample_applications`，不调 TikTok；只有当天没读完的店才现读 11 店 × 每店 1–3 页 `sample_applications/search`，3 店并发、同店串行） | 库读（sample_review_cache + sample_applications 待审 / 近 3 天已通过）+ TikTok Shop 申样 search（仅兜底）+ 飞书机器人 + 飞书表整表覆盖写（1218.691：token、sheets/query、读 1 次、写 1–2 次，达人建联登记表 sheet ZEdQiY） | 各店铺独立 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
