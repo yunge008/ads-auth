@@ -21,7 +21,6 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
-| `reviews` + SQL `20261223120000_review_orders_api.sql`、`20261223130000_review_ph2_split.sql`（第二个必须在部署后跑） | 1223.743 出单新接口（默认关）+ PH2 独立站点键 | 次日 review_shops 出现 PH2 的 api_until；PH 12-20 出单 ≈2,800 |
 | `connection-stats-query` + Publish | 1222.732 SKU 搜索带规格时按段精确匹配（可带 -K / -2K） | 发样与素材 PH 搜 807-1 只剩 807-1-K |
 | `tts-export`、`outreach-sample-review`、`gmv-max-daily`、`sea-inventory` + SQL `20261222120000_gmv_daily_view_creator.sql` + Publish | 1222.726–729 申样漏单翻页读全、批样按负责站点、日报按达人取素材、SEA 销量回写全部槽位 | PH 申样审核条数不再停在约 494；非负责人账号批样按钮变灰；日报展开长尾达人有素材 |
 | `attribution-upload` + Publish | 1222.725 快照后预算未归因 / 无素材达人缓存（定时身份放行两个只读 action）；缓存签名固定白名单顺序 | 次日 07:05 后打开归因结果，右侧列表秒出 |
