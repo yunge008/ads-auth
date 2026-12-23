@@ -1,0 +1,67 @@
+// 跑法：node --experimental-strip-types src/lib/video-post.test.ts
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import * as v from "./video-post.ts";
+
+const expect = (a: unknown) => ({
+  toBe: (b: unknown) => assert.equal(a, b),
+  toEqual: (b: unknown) => assert.deepEqual(a, b),
+  toBeNull: () => assert.equal(a, null),
+  toContain: (b: string) => assert.ok(String(a).includes(b), `${a} 不含 ${b}`),
+  toBeGreaterThanOrEqual: (b: number) => assert.ok((a as number) >= b),
+  toBeLessThanOrEqual: (b: number) => assert.ok((a as number) <= b),
+});
+
+const NOW = Date.parse("2026-12-23T05:00:00+08:00");
+describe("时段", () => {
+  test("35 个：06:00–08:45 + 23:00", () => { expect(v.SLOTS.length).toBe(35); expect(v.SLOTS[33]).toBe("08:45"); expect(v.SLOTS[34]).toBe("23:00"); });
+  test("新加坡 → UTC → 新加坡", () => { const i = v.slotIso("2026-12-24", "06:05"); expect(i).toBe("2026-12-23T22:05:00.000Z"); expect(v.sgStamp(i)).toBe("2026-12-24 06:05"); });
+  test("非时段 / 已过 / 太远 / 坏值", () => {
+    expect(v.scheduleError("2026-12-24T03:00:00.000Z", NOW)).toContain("只能选");
+    expect(v.scheduleError("2026-12-23T22:05:30.000Z", NOW)).toContain("只能选");
+    expect(v.scheduleError(v.slotIso("2026-12-22", "23:00"), NOW)).toContain("已过");
+    expect(v.scheduleError(v.slotIso("2027-04-01", "23:00"), NOW)).toContain("60");
+    expect(v.scheduleError("x", NOW)).toBe("时间无效");
+    expect(v.scheduleError(v.slotIso("2026-12-23", "06:00"), NOW)).toBeNull();
+  });
+  test("下一个时段：08:46 → 当天 23:00；23:00 后 → 次日 06:00", () => {
+    expect(v.nextSlot(Date.parse("2026-12-23T08:46:00+08:00"))).toEqual({ date: "2026-12-23", slot: "23:00" });
+    expect(v.nextSlot(Date.parse("2026-12-31T23:01:00+08:00"))).toEqual({ date: "2027-01-01", slot: "06:00" });
+  });
+});
+describe("文案", () => {
+  test("挂车文案：泰文 / 越南文可以，标点表情超长不行", () => {
+    expect(v.anchorError("สร้อยคอเงินแท้ 925")).toBeNull();
+    expect(v.anchorError("Vòng tay bạc nữ")).toBeNull();
+    expect(v.anchorError("Hot sale!")).toContain("标点");
+    expect(v.anchorError("ring 💍")).toContain("标点");
+    expect(v.anchorError("a".repeat(31))).toContain("31");
+    expect(v.anchorError("  ")).toContain("必填");
+  });
+  test("由商品标题生成的挂车文案总能通过校验", () => {
+    for (const t of ["ARTPHRO [Free Engraving] Couple's Ring, 925 Silver & Gold", "ネックレス・ペンダント／レディース｜プレゼントに最適なシルバーアクセサリー決定版セット", "กำไล-ข้อมือ (แถมกล่อง)"])
+      expect(v.anchorError(v.anchorFrom(t))).toBeNull();
+  });
+  test("标签去重、不重复加", () => {
+    expect(v.parseTags("#a b，#A c#d-e")).toEqual(["a", "b", "c", "de"]);
+    expect(v.addTags("hi #Gift", ["gift", "ring"])).toBe("hi #Gift #ring");
+    expect(v.addTags("", ["ring"])).toBe("#ring");
+    expect(v.addTags("x #ring", ["ring"])).toBe("x #ring");
+  });
+});
+describe("分片", () => {
+  for (const mb of [1, 10, 10.5, 14.9, 15, 24, 25.1, 499.9, 500]) test(`${mb}MB`, () => {
+    const size = Math.floor(mb * v.MB), r = v.chunkRanges(size);
+    expect(r[0][0]).toBe(0); expect(r[r.length - 1][1]).toBe(size);
+    r.forEach(([a, b], i) => { if (i) expect(a).toBe(r[i - 1][1]); if (size > v.DIRECT_MAX) { expect(b - a).toBeGreaterThanOrEqual(5 * v.MB); expect(b - a).toBeLessThanOrEqual(30 * v.MB); } });
+    expect(r.length).toBeLessThanOrEqual(100);
+  });
+});
+test("名额", () => {
+  expect(v.parseQuota("3/day")).toBe(3); expect(v.parseQuota("20/week")).toBeNull(); expect(v.parseQuota(null)).toBeNull();
+  expect(v.effectiveLimit({ daily_limit: 5, last_quota: "3/day" })).toBe(5);
+});
+test("状态分组不重不漏", () => {
+  const all = v.STATUS_GROUPS.flatMap((g) => [...g.s] as string[]).sort();
+  expect(all).toEqual(Object.keys(v.STATUS_LABEL).sort());
+});

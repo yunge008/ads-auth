@@ -28,6 +28,7 @@ import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as SeaInventoryRouteImport } from './routes/sea-inventory'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TtsExportRouteImport } from './routes/tts-export'
+import { Route as VideoPostRouteImport } from './routes/video-post'
 import { Route as OauthTiktokCallbackRouteImport } from './routes/oauth.tiktok.callback'
 import { Route as OauthTtsCallbackRouteImport } from './routes/oauth.tts.callback'
 import { Route as ApiPublicHooksAttributionCronRouteImport } from './routes/api/public/hooks/attribution-cron'
@@ -55,6 +56,8 @@ import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
 import { Route as ApiPublicHooksTtsSyncCronRouteImport } from './routes/api/public/hooks/tts-sync-cron'
 import { Route as ApiPublicHooksTtsTokenCronRouteImport } from './routes/api/public/hooks/tts-token-cron'
+import { Route as ApiPublicHooksVideoPostRouteImport } from './routes/api/public/hooks/video-post'
+import { Route as ApiPublicHooksVideoPostCronRouteImport } from './routes/api/public/hooks/video-post-cron'
 import { Route as ApiPublicHooksXinpinCalcCronRouteImport } from './routes/api/public/hooks/xinpin-calc-cron'
 import { Route as OauthTtsCallbackAppRouteImport } from './routes/oauth.tts.callback_.$app'
 
@@ -151,6 +154,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const TtsExportRoute = TtsExportRouteImport.update({
   id: '/tts-export',
   path: '/tts-export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VideoPostRoute = VideoPostRouteImport.update({
+  id: '/video-post',
+  path: '/video-post',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OauthTiktokCallbackRoute = OauthTiktokCallbackRouteImport.update({
@@ -309,6 +317,17 @@ const ApiPublicHooksTtsTokenCronRoute =
     path: '/api/public/hooks/tts-token-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksVideoPostRoute = ApiPublicHooksVideoPostRouteImport.update({
+  id: '/api/public/hooks/video-post',
+  path: '/api/public/hooks/video-post',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicHooksVideoPostCronRoute =
+  ApiPublicHooksVideoPostCronRouteImport.update({
+    id: '/api/public/hooks/video-post-cron',
+    path: '/api/public/hooks/video-post-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksXinpinCalcCronRoute =
   ApiPublicHooksXinpinCalcCronRouteImport.update({
     id: '/api/public/hooks/xinpin-calc-cron',
@@ -341,6 +360,7 @@ export interface FileRoutesByFullPath {
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
   '/tts-export': typeof TtsExportRoute
+  '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
@@ -368,6 +388,8 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/video-post': typeof ApiPublicHooksVideoPostRoute
+  '/api/public/hooks/video-post-cron': typeof ApiPublicHooksVideoPostCronRoute
   '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback/$app': typeof OauthTtsCallbackAppRoute
 }
@@ -391,6 +413,7 @@ export interface FileRoutesByTo {
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
   '/tts-export': typeof TtsExportRoute
+  '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
@@ -418,6 +441,8 @@ export interface FileRoutesByTo {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/video-post': typeof ApiPublicHooksVideoPostRoute
+  '/api/public/hooks/video-post-cron': typeof ApiPublicHooksVideoPostCronRoute
   '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback/$app': typeof OauthTtsCallbackAppRoute
 }
@@ -442,6 +467,7 @@ export interface FileRoutesById {
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
   '/tts-export': typeof TtsExportRoute
+  '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
@@ -469,6 +495,8 @@ export interface FileRoutesById {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
+  '/api/public/hooks/video-post': typeof ApiPublicHooksVideoPostRoute
+  '/api/public/hooks/video-post-cron': typeof ApiPublicHooksVideoPostCronRoute
   '/api/public/hooks/xinpin-calc-cron': typeof ApiPublicHooksXinpinCalcCronRoute
   '/oauth/tts/callback_/$app': typeof OauthTtsCallbackAppRoute
 }
@@ -494,6 +522,7 @@ export interface FileRouteTypes {
     | '/sea-inventory'
     | '/settings'
     | '/tts-export'
+    | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/attribution-cron'
@@ -521,6 +550,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/video-post'
+    | '/api/public/hooks/video-post-cron'
     | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback/$app'
   fileRoutesByTo: FileRoutesByTo
@@ -544,6 +575,7 @@ export interface FileRouteTypes {
     | '/sea-inventory'
     | '/settings'
     | '/tts-export'
+    | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/attribution-cron'
@@ -571,6 +603,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/video-post'
+    | '/api/public/hooks/video-post-cron'
     | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback/$app'
   id:
@@ -594,6 +628,7 @@ export interface FileRouteTypes {
     | '/sea-inventory'
     | '/settings'
     | '/tts-export'
+    | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/attribution-cron'
@@ -621,6 +656,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
+    | '/api/public/hooks/video-post'
+    | '/api/public/hooks/video-post-cron'
     | '/api/public/hooks/xinpin-calc-cron'
     | '/oauth/tts/callback_/$app'
   fileRoutesById: FileRoutesById
@@ -645,6 +682,7 @@ export interface RootRouteChildren {
   SeaInventoryRoute: typeof SeaInventoryRoute
   SettingsRoute: typeof SettingsRoute
   TtsExportRoute: typeof TtsExportRoute
+  VideoPostRoute: typeof VideoPostRoute
   OauthTiktokCallbackRoute: typeof OauthTiktokCallbackRoute
   OauthTtsCallbackRoute: typeof OauthTtsCallbackRoute
   ApiPublicHooksAttributionCronRoute: typeof ApiPublicHooksAttributionCronRoute
@@ -672,6 +710,8 @@ export interface RootRouteChildren {
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
   ApiPublicHooksTtsSyncCronRoute: typeof ApiPublicHooksTtsSyncCronRoute
   ApiPublicHooksTtsTokenCronRoute: typeof ApiPublicHooksTtsTokenCronRoute
+  ApiPublicHooksVideoPostRoute: typeof ApiPublicHooksVideoPostRoute
+  ApiPublicHooksVideoPostCronRoute: typeof ApiPublicHooksVideoPostCronRoute
   ApiPublicHooksXinpinCalcCronRoute: typeof ApiPublicHooksXinpinCalcCronRoute
   OauthTtsCallbackAppRoute: typeof OauthTtsCallbackAppRoute
 }
@@ -809,6 +849,13 @@ declare module '@tanstack/react-router' {
       path: '/tts-export'
       fullPath: '/tts-export'
       preLoaderRoute: typeof TtsExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/video-post': {
+      id: '/video-post'
+      path: '/video-post'
+      fullPath: '/video-post'
+      preLoaderRoute: typeof VideoPostRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/oauth/tiktok/callback': {
@@ -1000,6 +1047,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksTtsTokenCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/video-post': {
+      id: '/api/public/hooks/video-post'
+      path: '/api/public/hooks/video-post'
+      fullPath: '/api/public/hooks/video-post'
+      preLoaderRoute: typeof ApiPublicHooksVideoPostRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/video-post-cron': {
+      id: '/api/public/hooks/video-post-cron'
+      path: '/api/public/hooks/video-post-cron'
+      fullPath: '/api/public/hooks/video-post-cron'
+      preLoaderRoute: typeof ApiPublicHooksVideoPostCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/xinpin-calc-cron': {
       id: '/api/public/hooks/xinpin-calc-cron'
       path: '/api/public/hooks/xinpin-calc-cron'
@@ -1037,6 +1098,7 @@ const rootRouteChildren: RootRouteChildren = {
   SeaInventoryRoute: SeaInventoryRoute,
   SettingsRoute: SettingsRoute,
   TtsExportRoute: TtsExportRoute,
+  VideoPostRoute: VideoPostRoute,
   OauthTiktokCallbackRoute: OauthTiktokCallbackRoute,
   OauthTtsCallbackRoute: OauthTtsCallbackRoute,
   ApiPublicHooksAttributionCronRoute: ApiPublicHooksAttributionCronRoute,
@@ -1065,6 +1127,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,
   ApiPublicHooksTtsSyncCronRoute: ApiPublicHooksTtsSyncCronRoute,
   ApiPublicHooksTtsTokenCronRoute: ApiPublicHooksTtsTokenCronRoute,
+  ApiPublicHooksVideoPostRoute: ApiPublicHooksVideoPostRoute,
+  ApiPublicHooksVideoPostCronRoute: ApiPublicHooksVideoPostCronRoute,
   ApiPublicHooksXinpinCalcCronRoute: ApiPublicHooksXinpinCalcCronRoute,
   OauthTtsCallbackAppRoute: OauthTtsCallbackAppRoute,
 }

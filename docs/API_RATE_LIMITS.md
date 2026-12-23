@@ -170,6 +170,16 @@
 | `/affiliate_seller/202608/marketplace_creators/search/filter` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202608/target_collaborations/creator_promotion_details/query` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202610/creator_outreach/eligibility/check` | 同上 | 手动 | 少量 | 低 |
+| `/affiliate_creator/202405/showcases/products` | 视频发布 `src/lib/video-post.server.ts`（1223.741，达人令牌，按账号） | 选商品时搜索橱窗 | 每次 1 页 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202509/shop_products` | 同上 | 选商品时搜索店铺商品 | 每次 1 页 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202602/music/search` | 同上 | 选曲库音乐时搜索 | 每次 1 页 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202508/profiles` | 同上 | 授权完成 / 手动刷新账号 | 1 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202511/photos/photo_files` | 同上 | 新建时上传封面（写） | 每条 1 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202505/videos/video_files` | 同上 | 新建时上传 ≤10MB 视频（写） | 每条 1 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202511/videos/precheck_task` | 同上 | 建任务时预审（写） | 每条 1 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202601/videos/precheck_tasks/{x}` | 同上 | 查预审：页面跟踪 + `video-post-cron` | 每条约 1–数次 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202607/videos` | 同上 | 发布（写，**不自动重试**，避免重复发） | 每条 1 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202509/videos/{x}/status` | 同上 | 查发布结果：页面跟踪 + `video-post-cron` | 每条约 1–数次 | 低 ⚠️ 限额未核验 |
 
 ### 3.3 其他外部服务（不受 TikTok 限额约束，列出供排查）
 
@@ -207,6 +217,7 @@
 | 12-23 全天每 10 分钟（临时，只当天有效） | `tts-sync-backfill`（20261223030000 覆盖上一行；负责人 12-23 批准额外唤醒，约 2 积分额度） | 见 migration | 09:40 起，US/PH/TH/PH2/JP/MY/SG 已追平 | Shop 订单 / 财务 | Shop 各店（店铺串行） |
 | 07:30–07:49 每分钟 | `fin-panel-refresh`（1223.740，财务订单面板月事实表；每轮 ≤40 秒，算完即空返回） | `30-49 23 * * *` | 待首跑；本地 3 店 18 个月份共 9.8 秒 | 无外部 | 只占数据库；避开 07:00 归因快照 |
 | 08:20（周一另 08:24） | `fin-writeback-daily` / `-weekly`（1223.740，**未启用**，20261223050000 负责人审核后才跑） | `20 0 * * *` / `24 0 * * 1` | 测试 sheet 实测 10 组约 1.9 秒 | 飞书读约 8 次 + 写 ≤4 次 | 飞书 |
+| 06:00–08:55 每 5 分钟；23:00 / 23:05 / 23:10 | `video-post-morning` / `video-post-night`（1223.741，自有号定时发视频；没有到点任务时约 7 条轻量查询即返回） | `*/5 22,23,0 * * *` / `0,5,10 15 * * *` | 待首跑；单轮上限 200 秒 | Shop 达人接口 `/affiliate_creator/*` | 按账号，与店铺接口不同令牌 |
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | 08:40 | `sample-digest`（1216.634，申样快过期推荐批准飞书） | `40 0 * * *` | 1 次，估 10–40 秒（1218.692 起：当天 07:10–07:58 预拉读完的店直接读库 `sample_applications`，不调 TikTok；只有当天没读完的店才现读 11 店 × 每店 1–3 页 `sample_applications/search`，3 店并发、同店串行） | 库读（sample_review_cache + sample_applications 待审 / 近 3 天已通过）+ TikTok Shop 申样 search（仅兜底）+ 飞书机器人 + 飞书表整表覆盖写（1218.691：token、sheets/query、读 1 次、写 1–2 次，达人建联登记表 sheet ZEdQiY） | 各店铺独立 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
@@ -351,9 +362,9 @@
 |---|---|---|
 | 00:35 / 01:35 / 02:35 | `reviews-nightly`（452 秒 + 2 次 ≈8 秒） | 约 23 分钟 |
 | 03:10–04:02 | token 刷新 + `gmv-api-daily` 主窗口 | 约 52 分钟 |
-| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 07:10–07:58 申样预拉（1218.679，窗口内不加时长）+ 07:30–07:49 财务面板重算（1223.740，窗口内不加时长）+ 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
+| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 07:10–07:58 申样预拉（1218.679，窗口内不加时长）+ 07:30–07:49 财务面板重算（1223.740，窗口内不加时长）+ 视频发布检查每 5 分钟（1223.741，窗口内不加时长）+ 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
 | 09:00–21:00 每小时 | `xinpin-u-10min`（13 次 × 约 6 分钟） | 约 78 分钟 |
-| 23:00 | `feishu-sync-nightly`（330 秒） | 约 11 分钟 |
+| 23:00 | `feishu-sync-nightly`（330 秒）+ 视频发布 23:00/23:05/23:10（1223.741，约多 4 分钟 ≈ 0.16 积分/月） | 约 15 分钟 |
 | 07:45 | Worker `engrave-ask` 取令牌（`engrave-ask-token` 读 1 次 `tts_shops`，落在 06:00–09:00 窗口内，不加时长） | 0 |
 | 08:05 / 12:05 | Worker `engrave-ask` 未发货临期预警（1217.673，用 D1 里 07:45 取的令牌，不调 Lovable） | 0 |
 | 12:00 / 17:00 | `engrave-followup`（1215.624 恢复，08:00 那轮落在早晨窗口；1215.625 接入 cron_req_log）+ `creator-orders-midday` 12:02/17:02 只刷今天（11 户×1 天，每分钟一步，⚠️ 估约 6 分钟） | 约 2 × 13 分钟 ≈ 1.1 积分/月（12-21 停 U 列每小时任务后才是单独唤醒；试一周看 cron_req_log 实测） |

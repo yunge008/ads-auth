@@ -4,7 +4,7 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Video, Zap, type LucideIcon } from "lucide-react";
 
 export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
 
@@ -48,6 +48,8 @@ export const TABS: TabDef[] = [
   { key: "tts-export", label: "店铺数据导出", navLabel: "数据导出", to: "/tts-export", icon: FileDown, group: "shop" },
   { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText, group: "shop" },
   { key: "sea-inventory", label: "SEA库存监控", navLabel: "SEA 库存", to: "/sea-inventory", icon: Boxes, group: "shop" },
+  // 1223.741（负责人 12-23）：自有号定时发布挂车视频，独立入口、只按页面权限
+  { key: "video-post", label: "视频发布", to: "/video-post", icon: Video },
   // 「数据查阅」（feishu-data）不再进导航：两张飞书表预览移到 设置 → 飞书数据；路由保留，旧权限键保留
   { key: "settings", label: "设置", to: "/settings", icon: Settings, position: "bottom", adminOnly: true },
   { key: "api-test", label: "API测试", to: "/api-test", icon: TerminalSquare, position: "bottom", adminOnly: true },

@@ -299,3 +299,8 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 比对：action `compare` 读源表「SKU匹配表-TK」A–N，与库逐行比，整张重写同文档「SKU匹配表-TK-比对」（A–M 同源表、N 商家SKU修正、O 状态、P 首次出现、Q 最后核对、R 比对结果、S 处理、T 飞书原值）；N/S 人工填，次晚读回库（`sku_override` / `decision`）。
 - 字段归属：A–F 与状态 = 接口；G–M（成本、净重、备注、SPU）= 飞书；商家 SKU 以后台为准（负责人 Q1）。
 - 平行期 `sku_product_map` 仍由 `feishu-read-sku` 从飞书同步；切换开关 `sku_sync_state.state.sku_source`（feishu / api），切换后改由 `sku_catalog` 重建。
+
+### 视频发布（2026-12-23，migration 20261223100000_video_post.sql，1223.741）
+- 页面 `/video-post`（tab `video-post`，无分组）；接口 `/api/public/hooks/video-post`（口令 + 本页权限）；定时 `video-post-morning` / `video-post-night` → `/api/public/hooks/video-post-cron`（x-cron-key）。不涉及 Edge Function。
+- 表：`vp_accounts`（达人令牌）、`vp_oauth_states`、`vp_uploads`、`vp_jobs`（`client_key` 防重复提交）、`vp_tag_groups`；仅 service_role 可读写。函数 `vp_claim`（锁账号 → 查状态 / 时间 / 额度 → 占用任务）、`vp_disconnect`。
+- 授权回调 `/oauth/tts/callback/$app` 与店铺授权共用，state 前缀 `vp_` 归视频发布。流程、回退、待决策见 `docs/VIDEO_POST.md`。
