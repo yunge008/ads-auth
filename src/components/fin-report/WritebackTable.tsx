@@ -3,6 +3,7 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { pairOf, type Line } from "@/lib/fin-panel/total";
+import { MISSING, missingCols } from "@/lib/fin-panel/fees";
 import type { SiteParam } from "@/lib/fin-panel/types";
 import { colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,8 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
   const per = Math.max(3, Math.floor(pageSize / 2));
   const pages = Math.max(1, Math.ceil(pairs.length / per));
   const p = Math.min(page, pages - 1);
+  const shown = pairs.slice(p * per, (p + 1) * per);
+  const miss = shown.map((x) => missingCols(x));
   return (
     <div>
       <div ref={wrapRef} className="overflow-x-auto rounded-md border">
@@ -49,12 +52,12 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
             </tr>
           </thead>
           <tbody>
-            {pairs.slice(p * per, (p + 1) * per).flatMap(({ pair, total, rows }, k) => pair.map((cells, sub) => (
+            {shown.flatMap(({ pair, total, rows }, k) => pair.map((cells, sub) => (
               <tr key={`${p}-${k}-${sub}`} data-row className={cn(sub === 1 && "text-muted-foreground", total && "bg-muted/50", total && !sub && "font-medium")}>
                 {!sub && <td rowSpan={2} className={cn(RATE, "z-10 border-b px-2 py-1 align-top", total ? "bg-muted" : "bg-background")}><SettleRate rows={rows} /></td>}
                 {cells.map((c, i) => (
                   <td key={i} title={tip(c, i)} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 ${total ? "bg-muted" : "bg-background"} ${LEFT[i]}` : "text-right")}>
-                    {text(c, i, sub === 1, layout.g3)}
+                    {sub === 1 && miss[k].has(i) ? <span className="font-medium text-destructive">{MISSING}</span> : text(c, i, sub === 1, layout.g3)}
                   </td>
                 ))}
               </tr>

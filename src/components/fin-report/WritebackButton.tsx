@@ -3,12 +3,15 @@ import * as React from "react";
 import { ExternalLink, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BlockLoading } from "@/components/Loading";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
+import type { FeeName } from "@/lib/fin-panel/fees";
 import type { WritebackDone } from "@/lib/fin-panel.server";
 import { finWriteback } from "@/lib/finPanelApi";
 
+const FEES: FeeName[] = ["广告费", "仓储费", "税筹"];
 const byMonth = (keys: string[]): [string, string[]][] => {
   const m = new Map<string, string[]>();
   for (const k of keys) { const [ym, ...rest] = k.split(" "); m.set(ym, [...(m.get(ym) ?? []), rest.join(" ")]); }
@@ -42,11 +45,13 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
   const [plan, setPlan] = React.useState<WritebackDone | null>(null);
   const [err, setErr] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  /** 往月缺费用时要勾选才能写；每次打开重置 */
+  const [accept, setAccept] = React.useState(false);
   const run = React.useRef(0);
 
   const preview = async () => {
     const id = ++run.current;
-    setOpen(true); setPlan(null); setErr("");
+    setOpen(true); setPlan(null); setErr(""); setAccept(false);
     try { const r = await finWriteback(months, sites, true); if (id === run.current) setPlan(r); }
     catch (e) { if (id === run.current) setErr((e as Error).message); }
   };
@@ -54,7 +59,7 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
     if (!plan) return;
     setBusy(true);
     try {
-      const r = await finWriteback(plan.months, plan.sites, false);
+      const r = await finWriteback(plan.months, plan.sites, false, accept);
       toast.success(`已回写：${r.summary.sheet} ${r.summary.updated.length + r.summary.appended.length} 组，${r.tk.map((t) => `${t.sheet} ${t.updated.length} 行`).join("，")}`);
       setOpen(false);
     } catch (e) {
@@ -80,6 +85,14 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
             <BlockLoading show={!plan && !err} error={err} onRetry={preview} />
             {plan && s && (
               <>
+                {plan.missing.length > 0 && (
+                  <section role="alert" className="space-y-2 rounded-md border border-destructive p-3">
+                    {FEES.map((f) => <Rows key={f} title={`飞书没填${f}`} keys={plan.missing.filter((m) => m.fee === f).map((m) => `${m.ym} ${m.site}`)} warn />)}
+                    <label className="flex items-center gap-2 border-t pt-2 font-medium">
+                      <Checkbox checked={accept} onCheckedChange={(v) => setAccept(v === true)} disabled={busy} />缺这些费用也回写
+                    </label>
+                  </section>
+                )}
                 {s.blockers.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-destructive">{s.blockers.map((b) => <div key={b}>{b}</div>)}</div>}
                 <SheetCard url={plan.url} name={s.sheet} id={s.sheetId}>
                   <Rows title="覆盖已有行" keys={s.updated} />
@@ -93,15 +106,13 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
                   </SheetCard>
                 ))}
                 <Rows title="结算率不到 99%，数字还会变" keys={plan.unsettled} warn />
-                <Rows title="广告费用接口预估" keys={plan.estAd} />
-                <Rows title="飞书没登记广告费，毛利偏高" keys={plan.noAd} warn />
                 <Rows title="数据超过 30 小时未更新" keys={plan.stale} />
               </>
             )}
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
-            <Button disabled={busy || !plan || !!s?.blockers.length} onClick={write}>{busy ? "写入中…" : "确认回写"}</Button>
+            <Button disabled={busy || !plan || !!s?.blockers.length || (plan.missing.length > 0 && !accept)} onClick={write}>{busy ? "写入中…" : "确认回写"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -2,6 +2,7 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { Help } from "@/components/reviews/shared";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { MISSING } from "@/lib/fin-panel/fees";
 import { isSettled } from "@/lib/fin-panel/forecast";
 import type { Line } from "@/lib/fin-panel/total";
 import type { Row } from "@/lib/fin-panel/types";
@@ -42,12 +43,15 @@ export function SummaryTable({ lines, refRows, daily = false }: { lines: Line[];
   const p = Math.min(page, pages - 1);
   const last = (i: number) => i === cols.length - 1 || cols[i].group !== cols[i + 1].group;
 
-  const cells = (a: Agg) => cols.map((c, i) => (
-    <td key={c.key} className={cn("px-2 py-1 text-right tabular-nums", last(i) && "border-r")}>
-      <div title={c.full?.(a)} className={c.bad?.(a) ? "text-destructive" : undefined}>{c.main(a)}</div>
-      {c.sub && <div className="text-[11px] text-muted-foreground">{c.sub(a)}</div>}
-    </td>
-  ));
+  const cells = (a: Agg) => cols.map((c, i) => {
+    const miss = !daily && !!c.miss && a.miss.includes(c.miss);
+    return (
+      <td key={c.key} className={cn("px-2 py-1 text-right tabular-nums", last(i) && "border-r")}>
+        <div title={c.full?.(a)} className={c.bad?.(a) ? "text-destructive" : undefined}>{c.main(a)}</div>
+        {miss ? <div className="text-[11px] font-medium text-destructive">{MISSING}</div> : c.sub && <div className="text-[11px] text-muted-foreground">{c.sub(a)}</div>}
+      </td>
+    );
+  });
 
   return (
     <div>

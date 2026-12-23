@@ -2,6 +2,7 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { MISSING, missingCols } from "@/lib/fin-panel/fees";
 import { TK_HEADERS, tkCells } from "@/lib/fin-panel/tk";
 import { tkLine, type Line } from "@/lib/fin-panel/total";
 import { cn } from "@/lib/utils";
@@ -37,7 +38,7 @@ export function TkTable({ lines }: { lines: Line[] }) {
                 <td className="border-r px-3 py-1.5 text-right"><SettleRate rows={t.rows} /></td>
                 <td className="px-3 py-1.5 tabular-nums">{t.ym}</td><td className="px-3 py-1.5">TK</td><td className="px-3 py-1.5">{t.country}</td>
                 {tkCells(t, 1).map((c, i) => (
-                  <td key={i} title={FMT[i] === "m" ? nf(c.v, 2) : undefined} className={cn("px-3 py-1.5 text-right tabular-nums", (i === 0 || i === 4) && "border-l", (i === 1 || i === 5) && c.v < 0 && "text-destructive")}>{text(c.v, FMT[i])}{i === 7 && t.adEst && <div className="text-[11px] font-normal text-muted-foreground">预估</div>}</td>
+                  <td key={i} title={FMT[i] === "m" ? nf(c.v, 2) : undefined} className={cn("px-3 py-1.5 text-right tabular-nums", (i === 0 || i === 4) && "border-l", (i === 1 || i === 5) && c.v < 0 && "text-destructive")}>{text(c.v, FMT[i])}{i === 7 && (missingCols(t).has(8) ? <div className="text-[11px] font-medium text-destructive">{MISSING}</div> : t.adEst && <div className="text-[11px] font-normal text-muted-foreground">预估</div>)}</td>
                 ))}
               </tr>
             ))}

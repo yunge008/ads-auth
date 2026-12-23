@@ -74,10 +74,6 @@ export type PanelIssues = {
   /** 匹配到了但成本为 0 的 SKU */
   zeroCost: Array<{ country: string; ym: string; skuId: string; sellerSku: string; units: number }>;
   blankCost: string[];
-  /** 「月份 站点」：飞书广告费没填或当月全是 0，接口也没有花费 */
-  noAd: string[];
-  /** 「月份 站点」：飞书没登记，用 BC 接口花费预估 */
-  estAd: string[];
 };
 export type PanelResult = { rows: Row[]; config: PanelConfig; issues: PanelIssues };
 
@@ -107,7 +103,7 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
   };
   const hasPack = (spus: string[]) => spus.some((s) => cfg.packSpus.has(s.toUpperCase()));
 
-  const issues: PanelIssues = { missingSku: [], zeroCost: [], blankCost: cfg.blankCost, noAd: [], estAd: [] };
+  const issues: PanelIssues = { missingSku: [], zeroCost: [], blankCost: cfg.blankCost };
   const monthAd = new Map<string, number>();
   for (const [k, v] of cfg.adCost) { const m = k.split("__")[0]; monthAd.set(m, (monthAd.get(m) ?? 0) + v); }
   const rows: Row[] = [];
@@ -130,8 +126,7 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
     };
     if (r.adCost == null || !monthAd.get(ym)) {
       const est = adBc[`${ym}__${site}`];
-      if (est != null) { r.adCost = est; r.adEst = true; issues.estAd.push(`${ym} ${site}`); }
-      else if (o.orders) issues.noAd.push(`${ym} ${site}`);
+      if (est != null) { r.adCost = est; r.adEst = true; }
     }
     let localAll = 0, localOvers = 0;
     const seen = new Map<string, { sellerSku: string; units: number; zero: boolean }>();

@@ -1,12 +1,15 @@
 // 主汇总表列定义：每格两行（主值 + 占比 / 本币）。先把行折成可相加的 Agg，合计行与明细行用同一套算法。
 import { moneyOf, platformFee } from "@/lib/fin-panel/compute";
 import { forecastOf } from "@/lib/fin-panel/forecast";
+import { rowMissing, type FeeName } from "@/lib/fin-panel/fees";
 import type { FeeKey, Row } from "@/lib/fin-panel/types";
 import { NOTE } from "./notes";
 
 type N = number | undefined;
 export type Agg = {
   n: number; adEst: boolean; storageEst: boolean; taxEst: boolean;
+  /** 往月飞书还没填的费用；合计行不标 */
+  miss: FeeName[];
   /** 没有推算的行 = 实际值，合计才能相加 */
   fcast: boolean; fcGmv: N; fcProfit: N;
   gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
@@ -25,7 +28,7 @@ export function aggOf(r: Row, ref?: Row): Agg {
   const fees: Agg["fees"] = { platform: usd(platformFee(r.fees, r.country)) };
   for (const k of FEE_KEYS) fees[k] = usd(r.fees[k]);
   return {
-    n: 1, adEst: !!r.adEst, storageEst: !!r.storageEst, taxEst: !!r.taxEst, fcast: !!fc, fcGmv: fc?.gmv ?? m.gmv, fcProfit: fc?.profit ?? m.financeProfit, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
+    n: 1, adEst: !!r.adEst, storageEst: !!r.storageEst, taxEst: !!r.taxEst, miss: rowMissing(r, Date.now()), fcast: !!fc, fcGmv: fc?.gmv ?? m.gmv, fcProfit: fc?.profit ?? m.financeProfit, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
     productOp: -r.f_total, head: -r.s_head, overs: -r.s_overs, storage: m.storage, taxRmb: r.taxRmb == null ? undefined : -r.taxRmb, costUsd: (v) => (r.cnRate ? v / r.cnRate : 0), fees,
     sGmv: m.orderGmv, sLocal: r.o_gmv, effective: m.effective, orderProfit: m.orderProfit, orders: r.o_orders, units: r.o_units, custom: r.o_customUnits, nonSample: r.o_nonSampleUnits,
     sample: r.o_sample, cancel: r.o_cancel, cancelShip: r.o_cancelShip, refundOrders: r.o_refund, localRate: r.o_localRate, rate: r.rate,
@@ -49,7 +52,7 @@ export function sumAgg(list: Agg[]): Agg | null {
     for (const [w, u] of Object.entries(x.byWh)) s.byWh[w] = (s.byWh[w] ?? 0) + u;
   }
   // 各站点本币、汇率不同，合计行不显示本币与本地履约率
-  if (list.length > 1) { s.sLocal = undefined; s.localRate = undefined; s.rate = undefined; }
+  if (list.length > 1) { s.miss = []; s.sLocal = undefined; s.localRate = undefined; s.rate = undefined; }
   return s;
 }
 
@@ -65,7 +68,9 @@ export const pct = (a: N, b: N, d = 2) => (a == null || !b ? "-" : `${nf((a / b)
 
 export type Col = { key: string; group: 1 | 2 | 3; label: string; unit: string; main: (a: Agg) => string; sub?: (a: Agg) => string; help?: string[]; bad?: (a: Agg) => boolean;
   /** 取整的金额列：悬停看 2 位小数 */
-  full?: (a: Agg) => string };
+  full?: (a: Agg) => string;
+  /** 飞书没填这项费用时显示「飞书缺失」 */
+  miss?: FeeName };
 
 const usdCol = (key: string, label: string, f: (a: Agg) => N, help?: string[]): Col =>
   ({ key, group: 1, label, unit: "USD/占比", main: (a) => money(f(a)), full: (a) => show(f(a)), sub: (a) => pct(f(a), a.gmv), help });
@@ -87,13 +92,13 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
       { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? money(a.fcProfit) : "-"), full: (a) => (a.fcast ? show(a.fcProfit) : ""), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
         help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
     ] satisfies Col[] : []),
-    { ...usdCol("ad", "广告费", (a) => a.ad, daily ? NOTE.adDay : NOTE.ad), sub: (a) => est(a.adEst, pct(a.ad, a.gmv)) },
+    { ...usdCol("ad", "广告费", (a) => a.ad, daily ? NOTE.adDay : NOTE.ad), sub: (a) => est(a.adEst, pct(a.ad, a.gmv)), miss: "广告费" },
     { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-"), help: NOTE.froi },
     rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1, NOTE.product),
     rmbCol("head", "头程", (a) => a.head, 1, NOTE.head),
     rmbCol("overs", "海外仓代发", (a) => a.overs, 1, NOTE.overs),
-    { ...usdCol("storage", "海外仓储费", (a) => a.storage, daily ? NOTE.storageDay : NOTE.storage), sub: (a) => est(a.storageEst, pct(a.storage, a.gmv)) },
-    { ...rmbCol("tax", "税筹", (a) => a.taxRmb, 1, daily ? NOTE.taxDay : NOTE.tax), sub: (a) => (a.taxRmb == null ? "-" : est(a.taxEst, pct(a.costUsd(a.taxRmb), a.gmv))) },
+    { ...usdCol("storage", "海外仓储费", (a) => a.storage, daily ? NOTE.storageDay : NOTE.storage), sub: (a) => est(a.storageEst, pct(a.storage, a.gmv)), miss: "仓储费" },
+    { ...rmbCol("tax", "税筹", (a) => a.taxRmb, 1, daily ? NOTE.taxDay : NOTE.tax), sub: (a) => (a.taxRmb == null ? "-" : est(a.taxEst, pct(a.costUsd(a.taxRmb), a.gmv))), miss: "税筹" },
     usdCol("platform", "平台费用", (a) => a.fees.platform, ["总费用 − 后面单列的各项", "只含已结算订单"]),
     usdCol("importTax", "进口关税", (a) => a.fees.importTax),
     usdCol("aff", "自然流佣金", (a) => a.fees.affiliateCommission),

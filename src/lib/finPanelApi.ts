@@ -21,9 +21,9 @@ async function post<T>(body: unknown): Promise<T> {
 export const loadFinPanel = (months: string[]) => post<PanelPayload>({ action: "load", months });
 export const loadFinDays = () => post<DayPayload>({ action: "days" });
 
-/** dry = true 只返回会写哪些行 */
-export async function finWriteback(months: string[], sites: string[], dry: boolean): Promise<WritebackDone> {
-  const r = await post<WritebackDone | { skipped: string }>({ action: "writeback", months, sites, dry });
+/** dry = true 只返回会写哪些行；allowMissing = 已确认往月缺费用也写 */
+export async function finWriteback(months: string[], sites: string[], dry: boolean, allowMissing = false): Promise<WritebackDone> {
+  const r = await post<WritebackDone | { skipped: string }>({ action: "writeback", months, sites, dry, allowMissing });
   if ("skipped" in r) throw new Error(r.skipped);
   return r;
 }

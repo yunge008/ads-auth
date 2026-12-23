@@ -98,7 +98,7 @@ function FinReportPage() {
               </Button>
               {tab !== "days" && <><Button
                 size="sm" className="h-8" disabled={loading || !lines.length}
-                onClick={() => { try { if (calc) exportPanel(lines, calc.layout, calc.config.params); } catch (e) { toast.error(`导出失败：${(e as Error).message}`); } }}
+                onClick={() => { if (calc) exportPanel(lines, calc.layout, calc.config.params).catch((e: Error) => toast.error(`导出失败：${e.message}`)); }}
               >
                 <Download className="mr-1 h-4 w-4" />导出
               </Button>

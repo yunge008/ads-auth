@@ -11,8 +11,8 @@ export const Route = createFileRoute("/api/public/hooks/fin-panel")({
     handlers: {
       POST: async ({ request }) => {
         try {
-          const b = (await request.json().catch(() => ({}))) as { action?: string; months?: string[]; sites?: string[]; dry?: boolean };
-          const months = (Array.isArray(b.months) ? b.months : []).filter((m) => /^20\d{2}-\d{2}$/.test(m)).slice(0, 13);
+          const b = (await request.json().catch(() => ({}))) as { action?: string; months?: string[]; sites?: string[]; dry?: boolean; allowMissing?: boolean };
+          const months = (Array.isArray(b.months) ? b.months : []).filter((m) => /^20\d{2}-\d{2}$/.test(m)).slice(0, 24);
           const db = adminDb();
           const err = await checkCoPasscode(db, request, b.action === "writeback" ? "" : "fin-report", "财务订单");
           if (err) return jsonRes({ error: err }, 401);
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/api/public/hooks/fin-panel")({
             if (!months.length) return jsonRes({ error: "没有选月份" }, 400);
             const sites = (Array.isArray(b.sites) ? b.sites : []).filter((s) => typeof s === "string" && s).slice(0, 30);
             if (!sites.length) return jsonRes({ error: "没有选站点" }, 400);
-            return jsonRes(await writeback(db, { months, sites, dry: b.dry !== false }));
+            return jsonRes(await writeback(db, { months, sites, dry: b.dry !== false, allowMissing: b.allowMissing === true }));
           }
           if (b.action === "days") return jsonRes(await loadDays(db));
           return jsonRes(await loadPanel(db, months));

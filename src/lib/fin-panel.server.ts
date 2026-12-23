@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
 import { cellText } from "./fin-panel/config";
+import { missingFees, type MissingFee } from "./fin-panel/fees";
 import { refMonth } from "./fin-panel/forecast";
 import { SETTLED_ENOUGH, settleRate, settleText } from "./fin-panel/settle";
 import { computePanel } from "./fin-panel/compute";
@@ -253,22 +254,22 @@ export type WritebackDone = {
   dataAt: string;
   /** 超过 30 小时没刷新的 月份 店铺；定时回写跳过，手动回写照写并在弹窗提示 */
   stale: string[];
-  /** 飞书没登记广告费、接口也没有花费：毛利偏高 */
-  noAd: string[];
-  /** 广告费用 BC 接口花费预估 */
-  estAd: string[];
+  /** 往月飞书还没填的费用；有就要确认（allowMissing）才写 */
+  missing: MissingFee[];
   /** 结算率不到 99%：数字还会变 */
   unsettled: string[];
 };
-type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean };
+type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean; allowMissing?: boolean };
 
-export async function writeback(db: SupabaseClient, { months, sites, dry = false, skipStale = false }: WritebackOpts): Promise<WritebackDone | { skipped: string }> {
+export async function writeback(db: SupabaseClient, { months, sites, dry = false, skipStale = false, allowMissing = false }: WritebackOpts): Promise<WritebackDone | { skipped: string }> {
   const settings = await readSettings(db);
   if (!settings.writeback_enabled) return { skipped: "回写未开启（fin_settings.writeback_enabled = false）" };
   const p = await loadPanel(db, months);
   const facts = p.facts.filter((f) => !sites?.length || sites.includes(f.site));
   const stale = facts.filter((f) => Date.now() - Date.parse(f.refreshed_at) > 30 * 3600_000).map((f) => `${f.ym} ${f.site}`);
-  const { rows, config, issues } = computePanel(skipStale ? facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)) : facts, p.tables, p.adBc);
+  const { rows, config } = computePanel(skipStale ? facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)) : facts, p.tables, p.adBc);
+  const missing = missingFees(rows, Date.now());
+  if (!dry && missing.length && !allowMissing) throw new Error(`飞书没填：${missing.map((m) => `${m.ym} ${m.site} ${m.fee}`).join("、")}，需确认后才能回写`);
   const tok = await feishuToken();
   const summary = await writeSummary(tok, SS_CONFIG, settings.summary_sheet, rows, config.params, dry);
   const tkRows = rows.map((r) => { const x = summary.rates[`${r.ym} ${r.country}`]; return tkRowOf(x ? { ...r, rate: x[0], cnRate: x[1] } : r); });
@@ -278,7 +279,7 @@ export async function writeback(db: SupabaseClient, { months, sites, dry = false
   }
   const done: WritebackDone = {
     at: new Date().toISOString(), dry, months: [...new Set(rows.map((r) => r.ym))].sort(), sites: [...new Set(rows.map((r) => r.country))],
-    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, estAd: issues.estAd,
+    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, missing,
     unsettled: rows.flatMap((r) => { const v = settleRate([r]); return v != null && v < SETTLED_ENOUGH ? [`${r.ym} ${r.country} ${settleText(v)}`] : []; }), dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
   };
   if (!dry) await db.from("fin_settings").update({ last_writeback: done }).eq("id", 1);
