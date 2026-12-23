@@ -213,6 +213,11 @@ begin
       and (f.site is null or f.refreshed_at < case when m.recent then v_since else now() - interval '7 days' end)
     order by f.refreshed_at nulls first, m.d desc nulls last, s.site
   loop
+    -- 刚入库一大批新店数据、统计信息还没更新时，查询计划会退化（MX-AR 单月 0.6 秒 → 超过 2 分钟），先更新三列统计（约 0.5 秒）
+    if n = 0 then
+      analyze public.tts_orders (shop_id, order_id, create_time);
+      analyze public.tts_finance_tx (shop_id, order_id, order_create_time);
+    end if;
     if r.ym = 'pending' then perform public.fin_refresh_pending(r.site);
     else perform public.fin_refresh_month(r.site, r.ym); end if;
     n := n + 1;
