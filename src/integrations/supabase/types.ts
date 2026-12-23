@@ -325,6 +325,134 @@ export type Database = {
         }
         Relationships: []
       }
+      aff_order_days: {
+        Row: {
+          api_total: number | null
+          day: string
+          read_on: string
+          shop_id: string
+          stored: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          api_total?: number | null
+          day: string
+          read_on: string
+          shop_id: string
+          stored?: number | null
+        }
+        Update: {
+          api_total?: number | null
+          day?: string
+          read_on?: string
+          shop_id?: string
+          stored?: number | null
+        }
+        Relationships: []
+      }
+      aff_order_lines: {
+        Row: {
+          act_ads: number | null
+          act_base: number | null
+          act_comm: number | null
+          act_partner: number | null
+          ads_rate: number | null
+          campaign_id: string | null
+          content_id: string
+          content_type: string | null
+          created_at: string
+          currency: string | null
+          est_ads: number | null
+          est_base: number | null
+          est_comm: number | null
+          est_partner: number | null
+          fully_return: boolean
+          handle: string
+          open_id: string | null
+          order_date: string
+          order_id: string
+          owner_bd: string | null
+          partner_rate: number | null
+          price: number | null
+          product_id: string
+          qty: number
+          rate: number | null
+          read_at: string
+          seller_sku: string | null
+          shop_id: string
+          sku_id: string
+          status: string | null
+          tc_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          act_ads?: number | null
+          act_base?: number | null
+          act_comm?: number | null
+          act_partner?: number | null
+          ads_rate?: number | null
+          campaign_id?: string | null
+          content_id?: string
+          content_type?: string | null
+          created_at: string
+          currency?: string | null
+          est_ads?: number | null
+          est_base?: number | null
+          est_comm?: number | null
+          est_partner?: number | null
+          fully_return?: boolean
+          handle?: string
+          open_id?: string | null
+          order_date: string
+          order_id: string
+          owner_bd?: string | null
+          partner_rate?: number | null
+          price?: number | null
+          product_id?: string
+          qty?: number
+          rate?: number | null
+          read_at?: string
+          seller_sku?: string | null
+          shop_id: string
+          sku_id: string
+          status?: string | null
+          tc_id?: string | null
+        }
+        Update: {
+          act_ads?: number | null
+          act_base?: number | null
+          act_comm?: number | null
+          act_partner?: number | null
+          ads_rate?: number | null
+          campaign_id?: string | null
+          content_id?: string
+          content_type?: string | null
+          created_at?: string
+          currency?: string | null
+          est_ads?: number | null
+          est_base?: number | null
+          est_comm?: number | null
+          est_partner?: number | null
+          fully_return?: boolean
+          handle?: string
+          open_id?: string | null
+          order_date?: string
+          order_id?: string
+          owner_bd?: string | null
+          partner_rate?: number | null
+          price?: number | null
+          product_id?: string
+          qty?: number
+          rate?: number | null
+          read_at?: string
+          seller_sku?: string | null
+          shop_id?: string
+          sku_id?: string
+          status?: string | null
+          tc_id?: string | null
+        }
+        Relationships: []
+      }
       app_accounts: {
         Row: {
           active: boolean
@@ -2442,6 +2570,75 @@ export type Database = {
         }
         Relationships: []
       }
+      fin_month_facts: {
+        Row: {
+          doc: NonNullable<Json>
+          refreshed_at: string
+          site: string
+          ym: string
+        }
+        ComputedFields: never
+        Insert: {
+          doc: NonNullable<Json>
+          refreshed_at?: string
+          site: string
+          ym: string
+        }
+        Update: {
+          doc?: NonNullable<Json>
+          refreshed_at?: string
+          site?: string
+          ym?: string
+        }
+        Relationships: []
+      }
+      fin_settings: {
+        Row: {
+          id: number
+          last_writeback: Json | null
+          summary_sheet: string
+          tk_sheet: string
+          writeback_enabled: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          id: number
+          last_writeback?: Json | null
+          summary_sheet?: string
+          tk_sheet?: string
+          writeback_enabled?: boolean
+        }
+        Update: {
+          id?: number
+          last_writeback?: Json | null
+          summary_sheet?: string
+          tk_sheet?: string
+          writeback_enabled?: boolean
+        }
+        Relationships: []
+      }
+      fin_shops: {
+        Row: {
+          enabled: boolean
+          shop_id: string
+          site: string
+          tz: string
+        }
+        ComputedFields: never
+        Insert: {
+          enabled?: boolean
+          shop_id: string
+          site: string
+          tz: string
+        }
+        Update: {
+          enabled?: boolean
+          shop_id?: string
+          site?: string
+          tz?: string
+        }
+        Relationships: []
+      }
       gmm_adv: {
         Row: {
           advertiser_id: number
@@ -3130,6 +3327,112 @@ export type Database = {
         }
         Relationships: []
       }
+      im_convs: {
+        Row: {
+          conv_id: number
+          creator_im_id: string | null
+          handle: string
+          last_at: string | null
+          last_in_at: string | null
+          last_out_at: string | null
+          shop_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          conv_id: number
+          creator_im_id?: string | null
+          handle?: string
+          last_at?: string | null
+          last_in_at?: string | null
+          last_out_at?: string | null
+          shop_id: string
+        }
+        Update: {
+          conv_id?: number
+          creator_im_id?: string | null
+          handle?: string
+          last_at?: string | null
+          last_in_at?: string | null
+          last_out_at?: string | null
+          shop_id?: string
+        }
+        Relationships: []
+      }
+      im_messages: {
+        Row: {
+          at: string
+          bd: string | null
+          conv_id: number
+          id: number
+          ref: string | null
+          src: string | null
+          text_id: number | null
+          type: string
+          who: string
+        }
+        ComputedFields: never
+        Insert: {
+          at: string
+          bd?: string | null
+          conv_id: number
+          id: number
+          ref?: string | null
+          src?: string | null
+          text_id?: number | null
+          type: string
+          who: string
+        }
+        Update: {
+          at?: string
+          bd?: string | null
+          conv_id?: number
+          id?: number
+          ref?: string | null
+          src?: string | null
+          text_id?: number | null
+          type?: string
+          who?: string
+        }
+        Relationships: []
+      }
+      im_texts: {
+        Row: {
+          content: string
+          id: number
+        }
+        ComputedFields: never
+        Insert: {
+          content: string
+          id: number
+        }
+        Update: {
+          content?: string
+          id?: number
+        }
+        Relationships: []
+      }
+      key_creator_reminders: {
+        Row: {
+          handle: string
+          owner_bd: string | null
+          sent_at: string
+          shop_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          handle: string
+          owner_bd?: string | null
+          sent_at?: string
+          shop_id: string
+        }
+        Update: {
+          handle?: string
+          owner_bd?: string | null
+          sent_at?: string
+          shop_id?: string
+        }
+        Relationships: []
+      }
       outreach_conflicts: {
         Row: {
           bds: string[]
@@ -3283,6 +3586,43 @@ export type Database = {
           tag?: string
           updated_at?: string
           username?: string | null
+        }
+        Relationships: []
+      }
+      outreach_hub_shops: {
+        Row: {
+          day: string | null
+          done: NonNullable<Json>
+          errors: NonNullable<Json>
+          fails: NonNullable<Json>
+          last_step_at: string | null
+          lock_until: string | null
+          ok_at: NonNullable<Json>
+          shop_id: string
+          state: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          day?: string | null
+          done?: NonNullable<Json>
+          errors?: NonNullable<Json>
+          fails?: NonNullable<Json>
+          last_step_at?: string | null
+          lock_until?: string | null
+          ok_at?: NonNullable<Json>
+          shop_id: string
+          state?: NonNullable<Json>
+        }
+        Update: {
+          day?: string | null
+          done?: NonNullable<Json>
+          errors?: NonNullable<Json>
+          fails?: NonNullable<Json>
+          last_step_at?: string | null
+          lock_until?: string | null
+          ok_at?: NonNullable<Json>
+          shop_id?: string
+          state?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -4789,6 +5129,148 @@ export type Database = {
         }
         Relationships: []
       }
+      tc_plan_creators: {
+        Row: {
+          content: number | null
+          handle: string
+          showcase: number | null
+          status: string | null
+          tc_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          content?: number | null
+          handle: string
+          showcase?: number | null
+          status?: string | null
+          tc_id: string
+        }
+        Update: {
+          content?: number | null
+          handle?: string
+          showcase?: number | null
+          status?: string | null
+          tc_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tc_plan_creators_tc_id_fkey"
+            columns: ["tc_id"]
+            isOneToOne: false
+            referencedRelation: "tc_plans"
+            referencedColumns: ["tc_id"]
+          },
+        ]
+      }
+      tc_plan_products: {
+        Row: {
+          ads_rate: number | null
+          product_id: string
+          rate: number | null
+          status: string | null
+          tc_id: string
+          title: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          ads_rate?: number | null
+          product_id: string
+          rate?: number | null
+          status?: string | null
+          tc_id: string
+          title?: string | null
+        }
+        Update: {
+          ads_rate?: number | null
+          product_id?: string
+          rate?: number | null
+          status?: string | null
+          tc_id?: string
+          title?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tc_plan_products_tc_id_fkey"
+            columns: ["tc_id"]
+            isOneToOne: false
+            referencedRelation: "tc_plans"
+            referencedColumns: ["tc_id"]
+          },
+        ]
+      }
+      tc_plans: {
+        Row: {
+          content: number | null
+          created_at: string | null
+          creator_bd: string
+          creator_src: string
+          detail_at: string | null
+          detail_sig: string | null
+          end_at: string | null
+          has_sample: boolean | null
+          invited: number | null
+          last_seen: string | null
+          live: boolean
+          name: string
+          products: number | null
+          sample_auto: boolean | null
+          shop_id: string
+          showcase: number | null
+          sig: string | null
+          start_at: string | null
+          tc_id: string
+          type: string | null
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          content?: number | null
+          created_at?: string | null
+          creator_bd?: string
+          creator_src?: string
+          detail_at?: string | null
+          detail_sig?: string | null
+          end_at?: string | null
+          has_sample?: boolean | null
+          invited?: number | null
+          last_seen?: string | null
+          live?: boolean
+          name?: string
+          products?: number | null
+          sample_auto?: boolean | null
+          shop_id: string
+          showcase?: number | null
+          sig?: string | null
+          start_at?: string | null
+          tc_id: string
+          type?: string | null
+          updated_at?: string | null
+        }
+        Update: {
+          content?: number | null
+          created_at?: string | null
+          creator_bd?: string
+          creator_src?: string
+          detail_at?: string | null
+          detail_sig?: string | null
+          end_at?: string | null
+          has_sample?: boolean | null
+          invited?: number | null
+          last_seen?: string | null
+          live?: boolean
+          name?: string
+          products?: number | null
+          sample_auto?: boolean | null
+          shop_id?: string
+          showcase?: number | null
+          sig?: string | null
+          start_at?: string | null
+          tc_id?: string
+          type?: string | null
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
       tiktok_comment_sync_state: {
         Row: {
           advertiser_id: string
@@ -5196,6 +5678,54 @@ export type Database = {
           upload_id: string | null
           usd_rate: number | null
           vid: string | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
+      aff_order_calc: {
+        Row: {
+          act_ads: number | null
+          act_base: number | null
+          act_comm: number | null
+          act_partner: number | null
+          ads_rate: number | null
+          ads_usd: number | null
+          base: number | null
+          base_usd: number | null
+          both_comm: boolean | null
+          campaign_id: string | null
+          content_id: string | null
+          content_type: string | null
+          created_at: string | null
+          currency: string | null
+          est_ads: number | null
+          est_base: number | null
+          est_comm: number | null
+          est_partner: number | null
+          fully_return: boolean | null
+          gmv_usd: number | null
+          handle: string | null
+          kind: string | null
+          nat_est: number | null
+          nat_rate: number | null
+          nat_usd: number | null
+          ok: boolean | null
+          open_id: string | null
+          order_date: string | null
+          order_id: string | null
+          owner_bd: string | null
+          partner_rate: number | null
+          price: number | null
+          product_id: string | null
+          qty: number | null
+          rate: number | null
+          read_at: string | null
+          seller_sku: string | null
+          shop_id: string | null
+          sku_id: string | null
+          status: string | null
+          tc_id: string | null
+          usd_rate: number | null
         }
         ComputedFields: never
         Relationships: []
@@ -5675,6 +6205,20 @@ export type Database = {
       cron_log_req: { Args: { _job: string; _req: number }; Returns: number }
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
+      fin_refresh_month: {
+        Args: { p_site: string; p_ym: string }
+        Returns: undefined
+      }
+      fin_refresh_next: { Args: { p_budget_s?: number }; Returns: number }
+      fin_refresh_pending: { Args: { p_site: string }; Returns: undefined }
+      fin_tx_amounts: {
+        Args: { raw: Json }
+        Returns: {
+          amount: number
+          path: string
+        }[]
+      }
+      fin_tx_ref: { Args: { raw: Json }; Returns: string }
       get_gmv_cron_secret: { Args: Record<PropertyKey, never>; Returns: string }
       gmv_api_upload_build: { Args: { _batch_id: string }; Returns: Json }
       gmv_attr_monthly_agg: {
@@ -5732,6 +6276,111 @@ export type Database = {
             }
             Returns: Json
           }
+      oh_chat_creator: { Args: { p_handle: string }; Returns: Json }
+      oh_chat_stats: {
+        Args: { p_from: string; p_group: string; p_shop?: string; p_to: string }
+        Returns: Json
+      }
+      oh_claim: {
+        Args: {
+          p_day: string
+          p_force?: boolean
+          p_n: number
+          p_shops: string[]
+        }
+        Returns: {
+          day: string | null
+          done: NonNullable<Json>
+          errors: NonNullable<Json>
+          fails: NonNullable<Json>
+          last_step_at: string | null
+          lock_until: string | null
+          ok_at: NonNullable<Json>
+          shop_id: string
+          state: NonNullable<Json>
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "outreach_hub_shops"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      oh_comm_check: { Args: { p_from: string; p_to: string }; Returns: Json }
+      oh_im_classify: { Args: { p_shop: string }; Returns: number }
+      oh_im_put: {
+        Args: { p_convs: Json; p_msgs: Json; p_shop: string }
+        Returns: undefined
+      }
+      oh_key_creators: {
+        Args: {
+          p_days: number
+          p_gmv: number
+          p_mode: string
+          p_orders: number
+          p_samples: number
+        }
+        Returns: Json
+      }
+      oh_order_combos: { Args: { p_from: string; p_to: string }; Returns: Json }
+      oh_order_vids: {
+        Args: {
+          p_from: string
+          p_handle: string
+          p_kind: string
+          p_pid: string
+          p_plan: string
+          p_shop: string
+          p_to: string
+        }
+        Returns: Json
+      }
+      oh_orders_day_done: {
+        Args: {
+          p_day: string
+          p_shop: string
+          p_today: string
+          p_total: number
+        }
+        Returns: number
+      }
+      oh_orders_put: {
+        Args: { p_items: Json; p_shop: string }
+        Returns: undefined
+      }
+      oh_plan_detail: {
+        Args: {
+          p_creators: Json
+          p_products: Json
+          p_sig: string
+          p_tc: string
+        }
+        Returns: undefined
+      }
+      oh_plans_close: {
+        Args: { p_day: string; p_shop: string }
+        Returns: undefined
+      }
+      oh_plans_put: {
+        Args: { p_day: string; p_items: Json; p_live: boolean; p_shop: string }
+        Returns: undefined
+      }
+      oh_plans_todo: {
+        Args: { p_limit?: number; p_shop: string }
+        Returns: string[]
+      }
+      oh_purge: { Args: Record<PropertyKey, never>; Returns: Json }
+      oh_save: {
+        Args: {
+          p_done: Json
+          p_errors: Json
+          p_fails: Json
+          p_ok: Json
+          p_shop: string
+          p_state: Json
+        }
+        Returns: undefined
+      }
       review_alert_scan: { Args: { p_commit?: boolean }; Returns: Json }
       review_edit_list: {
         Args: {
