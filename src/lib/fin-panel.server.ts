@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
 import { cellText } from "./fin-panel/config";
+import type { MonthUnits } from "./fin-panel/daily";
 import { refMonth } from "./fin-panel/forecast";
 import { SETTLED_ENOUGH, settleRate, settleText } from "./fin-panel/settle";
 import { computePanel } from "./fin-panel/compute";
@@ -98,19 +99,20 @@ async function readAdBc(db: SupabaseClient, months: string[]): Promise<Record<st
 }
 
 /** 近 30 天（新加坡昨天往前）按日数据：ym 放日期（2026-12-05）；adBc「日期__站点」→ USD */
-export type DayPayload = Pick<PanelPayload, "facts" | "refFacts" | "tables" | "adBc">;
+export type DayPayload = Pick<PanelPayload, "facts" | "refFacts" | "tables" | "adBc"> & { monthUnits: MonthUnits[] };
 export async function loadDays(db: SupabaseClient): Promise<DayPayload> {
   const tokP = feishuToken();
   const day = (n: number) => new Date(Date.now() + 8 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
   const from = day(30), to = day(1);
   const [f, idx] = await Promise.all([
     db.from("fin_day_facts").select("site,d,refreshed_at,doc").gte("d", from).lte("d", to).order("d").order("site"),
-    db.from("fin_month_facts").select("ym").neq("ym", "pending"),
+    db.from("fin_month_facts").select("site,ym,units:doc->orders->units").neq("ym", "pending"),
   ]);
   if (f.error && /fin_day_facts/.test(f.error.message)) throw new Error("按日数据表未建（先执行 migration 20261224010000）");
   const facts = (must(f) as unknown as { site: string; d: string; refreshed_at: string; doc: SiteMonth["doc"] }[]).map(({ d, ...r }) => ({ ...r, ym: d }));
   if (!facts.length) throw new Error("按日数据还没算好，约 5 分钟后再读");
-  const refYm = refMonth([from.slice(0, 7), to.slice(0, 7)], [...new Set((must(idx) as { ym: string }[]).map((r) => r.ym))], Date.now());
+  const monthUnits = (must(idx) as unknown as MonthUnits[]).map((r) => ({ ...r, units: Number(r.units ?? 0) }));
+  const refYm = refMonth([from.slice(0, 7), to.slice(0, 7)], [...new Set(monthUnits.map((r) => r.ym))], Date.now());
   const refFacts = refYm ? (must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").eq("ym", refYm)) as unknown as SiteMonth[]) : [];
   const adBc: Record<string, number> = {};
   for (let at = 0; ; at += 1000) {
@@ -121,7 +123,7 @@ export async function loadDays(db: SupabaseClient): Promise<DayPayload> {
   }
   for (const k of Object.keys(adBc)) adBc[k] = Math.round(adBc[k] * 100) / 100;
   const ids = new Set([...facts, ...refFacts].flatMap((x) => x.doc.lines.map((l) => l[0])));
-  return { facts, refFacts, adBc, tables: await readTables(await tokP, ids) };
+  return { facts, refFacts, adBc, monthUnits, tables: await readTables(await tokP, ids) };
 }
 
 /** months 为空 → 最近 3 个月 */

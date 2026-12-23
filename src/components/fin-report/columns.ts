@@ -72,16 +72,13 @@ const cnt = (key: string, label: string, unit: string, f: (a: Agg) => number, su
   ({ key, group: 2, label, unit, main: (a) => show(f(a), 0), sub, help });
 const base = (a: Agg) => a.orders - a.sample;
 
-/** 只按月登记、分不到日的列 */
-const MONTH_ONLY = ["storage", "tax"];
-
 /** ref：参照月；有值才出「预估毛利」列。daily：按日表 */
 export function summaryColumns(warehouses: string[], ref?: string, daily = false): Col[] {
-  const cols: Col[] = [
+  return [
     usdCol("gmv", "财务GMV", (a) => a.gmv, ["折扣前小计 + 商家折扣"]),
     usdCol("refund", "财务退款", (a) => a.refund),
     usdCol("settlement", "财务回款", (a) => a.settlement, ["TikTok 结算金额", "含运费补贴、调整等全部流水"]),
-    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", daily ? "− 广告费 + 广告费 × 4.5% 返点" : "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点", ...(daily ? ["仓储费、税筹按月登记，不含"] : [])]), bad: (a) => (a.financeProfit ?? 0) < 0 },
+    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点"]), bad: (a) => (a.financeProfit ?? 0) < 0 },
     ...(ref ? [
       { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? money(a.fcProfit) : "-"), full: (a) => (a.fcast ? show(a.fcProfit) : ""), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
         help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
@@ -91,8 +88,8 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
     rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1),
     rmbCol("head", "头程", (a) => a.head, 1, ["海外仓发货件数 × 头程单价"]),
     rmbCol("overs", "海外仓代发", (a) => a.overs, 1),
-    usdCol("storage", "海外仓储费", (a) => a.storage, ["飞书「其他费用」TK仓储费（本币）÷ 汇率"]),
-    rmbCol("tax", "税筹", (a) => a.taxRmb, 1, ["飞书「其他费用」TK税筹"]),
+    usdCol("storage", "海外仓储费", (a) => a.storage, daily ? ["月仓储费 ÷ 当月件数 × 当日件数", "当月没登记 → 用最近登记的月份"] : ["飞书「其他费用」TK仓储费（本币）÷ 汇率"]),
+    rmbCol("tax", "税筹", (a) => a.taxRmb, 1, daily ? ["月税筹 ÷ 当月天数", "当月没登记 → 用最近登记的月份"] : ["飞书「其他费用」TK税筹"]),
     usdCol("platform", "平台费用", (a) => a.fees.platform, ["总费用 − 后面单列的各项"]),
     usdCol("importTax", "进口关税", (a) => a.fees.importTax),
     usdCol("aff", "自然流佣金", (a) => a.fees.affiliateCommission),
@@ -102,7 +99,7 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
     usdCol("ship", "尾程费用", (a) => a.fees.shippingFee),
     usdCol("comp", "平台赔偿", (a) => a.fees.platformCompensation),
     { key: "sGmv", group: 2, label: "销售GMV", unit: "USD/本币", main: (a) => money(a.sGmv), full: (a) => show(a.sGmv), sub: (a) => money(a.sLocal), help: ["折扣前小计 − 商家折扣", "含取消单"] },
-    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => money(a.orderProfit), full: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: ["销售GMV ×（1 − 取消率 − 退货率）+ 平台费用各项", `− 订单侧成本${daily ? "" : " − 仓储费 − 税筹"} − 广告费 + 返点`] },
+    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => money(a.orderProfit), full: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: ["销售GMV ×（1 − 取消率 − 退货率）+ 平台费用各项", "− 订单侧成本 − 仓储费 − 税筹 − 广告费 + 返点"] },
     cnt("orders", "订单量", "数量", (a) => a.orders, undefined, ["含取消、样品"]),
     cnt("units", "件数", "数量/件单比", (a) => a.units, (a) => (a.orders ? show(a.units / a.orders) : "-")),
     cnt("custom", "刻字", "件数/占比", (a) => a.custom, (a) => pct(a.custom, a.nonSample)),
@@ -121,5 +118,4 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
     rmbCol("fTotal", "总成本", (a) => a.fProduct + a.fPkg + a.fOp, 3),
     { key: "fAvg", group: 3, label: "件均", unit: "RMB", main: (a) => (a.fUnits ? show((a.fProduct + a.fPkg + a.fOp) / a.fUnits) : "-") },
   ];
-  return daily ? cols.filter((c) => !MONTH_ONLY.includes(c.key)) : cols;
 }
