@@ -6205,6 +6205,7 @@ export type Database = {
       cron_log_req: { Args: { _job: string; _req: number }; Returns: number }
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
+      fin_panel_init: { Args: Record<PropertyKey, never>; Returns: number }
       fin_refresh_month: {
         Args: { p_site: string; p_ym: string }
         Returns: undefined
