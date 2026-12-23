@@ -9,5 +9,5 @@ export function settleRate(rows: Row[]): number | undefined {
   const base = rows.reduce((a, r) => a + r.o_settleBase, 0);
   return base > 0 ? rows.reduce((a, r) => a + r.f_orders, 0) / base : undefined;
 }
-/** 向下取到 0.1%，避免 98.96% 显示成 99.0% 却没标绿 */
-export const settleText = (v: number | undefined) => (v == null ? "-" : `${(Math.floor(v * 1000 + 1e-9) / 10).toFixed(1)}%`);
+/** 向下取到 0.01%，避免 98.996% 显示成 99.00% 却没标绿 */
+export const settleText = (v: number | undefined) => (v == null ? "-" : `${(Math.floor(v * 10000 + 1e-9) / 100).toFixed(2)}%`);

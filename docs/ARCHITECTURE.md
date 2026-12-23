@@ -261,7 +261,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 店铺数据导出记录（1203.525）：页面生成的文件下载到本机的同时存本浏览器 IndexedDB（库 `tts-export-history`），列表在页面下方，保留 24 小时；过期在打开该页时删除（打开即清 + 打开期间每 10 分钟）。不经服务器（1203.523 的服务器方案已撤回，migration 未执行已删）。
 
 ### TK 财务订单面板（1223.740，migration 20261223040000；专题 docs/FIN_PANEL.md）
-- `tts_orders` + `tts_finance_tx` → pg_cron `fin-panel-refresh`（07:30–07:49）→ `fin_month_facts`（站点 × 订单创建月 JSON）+ `fin_day_facts`（站点 × 日，保留 130 天）→ 服务端路由 `hooks/fin-panel`（现读飞书配置）→ `src/lib/fin-panel/compute.ts` → 页面 `/fin-report`。
+- `tts_orders` + `tts_finance_tx` → pg_cron `fin-panel-refresh`（07:30–07:49）→ `fin_month_facts`（站点 × 订单创建月 JSON）+ `fin_day_facts`（站点 × 日，只留近 35 天）→ 服务端路由 `hooks/fin-panel`（现读飞书配置）→ `src/lib/fin-panel/compute.ts` → 页面 `/fin-report`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 
 ### 刻字订单客服跟进（2026-12-05，migration 20261205120000，1205.558）

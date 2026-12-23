@@ -9,13 +9,14 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { MultiSelect } from "@/components/MultiSelect";
 import { ABOVE_MASK, PageLoading } from "@/components/Loading";
 import { ChecksTable } from "@/components/fin-report/ChecksTable";
+import { DayTable } from "@/components/fin-report/DayTable";
 import { exportPanel } from "@/components/fin-report/export";
 import { LogicTable } from "@/components/fin-report/LogicTable";
 import { SummaryTable } from "@/components/fin-report/SummaryTable";
 import { TkTable } from "@/components/fin-report/TkTable";
 import { WritebackButton } from "@/components/fin-report/WritebackButton";
 import { WritebackTable } from "@/components/fin-report/WritebackTable";
-import { loadFinDays, loadFinPanel } from "@/lib/finPanelApi";
+import { loadFinPanel } from "@/lib/finPanelApi";
 import { computePanel, sortCountry } from "@/lib/fin-panel/compute";
 import { panelLines, TOTAL } from "@/lib/fin-panel/total";
 import { DEFAULT_LAYOUT, parseLayout } from "@/lib/fin-panel/writeback";
@@ -63,14 +64,6 @@ function FinReportPage() {
     }
   }, [data]);
 
-  /** 展开月份行时才读；广告费用 BC 每日花费，标不标「预估」跟当月一致 */
-  const loadDays = React.useCallback(async (ym: string) => {
-    if (!data || !computed || typeof computed === "string") return [];
-    const d = await loadFinDays(ym);
-    const est = new Map(computed.rows.filter((r) => r.ym === ym).map((r) => [r.country, r.adEst]));
-    return computePanel(d.facts, data.tables, d.adBc).rows.map((r) => ({ ...r, adEst: est.get(r.country) }));
-  }, [data, computed]);
-
   const calc = typeof computed === "string" ? null : computed;
   const calcError = typeof computed === "string" ? computed : "";
   const allSites = React.useMemo(() => (data?.shops ?? []).filter((s) => s.enabled).map((s) => s.site).sort(sortCountry), [data]);
@@ -90,6 +83,7 @@ function FinReportPage() {
           <div className={`mb-3 flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
             <TabsList className="w-fit">
               <TabsTrigger value="summary">主汇总</TabsTrigger>
+              <TabsTrigger value="days">近 30 天</TabsTrigger>
               <TabsTrigger value="writeback">分月回写表</TabsTrigger>
               <TabsTrigger value="tk">全站点汇总</TabsTrigger>
               <TabsTrigger value="checks">待核对</TabsTrigger>
@@ -97,23 +91,24 @@ function FinReportPage() {
             </TabsList>
             <div role="group" aria-label="筛选" className="ml-auto flex flex-wrap items-center gap-2">
               {at && <span className="text-xs text-muted-foreground tabular-nums" title="接口数据汇总时间（新加坡）">{sgTime(at)}</span>}
-              <MultiSelect label="月份" hideLabel options={data?.months ?? []} value={months.length ? months : shown} onChange={(v) => setMonths([...v].sort())} />
+              {tab !== "days" && <MultiSelect label="月份" hideLabel options={data?.months ?? []} value={months.length ? months : shown} onChange={(v) => setMonths([...v].sort())} />}
               <MultiSelect label="站点" hideLabel options={[TOTAL, ...allSites]} value={sites} onChange={setSites} />
               <Button size="sm" variant="outline" className="h-8" disabled={loading} onClick={() => setVer((v) => v + 1)} aria-label="重新读取">
                 <RotateCw className="h-4 w-4" />
               </Button>
-              <Button
+              {tab !== "days" && <><Button
                 size="sm" className="h-8" disabled={loading || !lines.length}
                 onClick={() => { try { if (calc) exportPanel(lines, calc.layout, calc.config.params); } catch (e) { toast.error(`导出失败：${(e as Error).message}`); } }}
               >
                 <Download className="mr-1 h-4 w-4" />导出
               </Button>
-              <WritebackButton months={[...new Set(rows.map((r) => r.ym))]} sites={[...new Set(rows.map((r) => r.country))]} disabled={loading} />
+              <WritebackButton months={[...new Set(rows.map((r) => r.ym))]} sites={[...new Set(rows.map((r) => r.country))]} disabled={loading} /></>}
             </div>
           </div>
           {calc && data && (
             <>
-              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} loadDays={loadDays} /></TabsContent>
+              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} /></TabsContent>
+              <TabsContent value="days" className="mt-0"><DayTable key={ver} sites={sites} /></TabsContent>
               <TabsContent value="writeback" className="mt-0"><WritebackTable lines={lines} layout={calc.layout} params={calc.config.params} /></TabsContent>
               <TabsContent value="tk" className="mt-0"><TkTable lines={lines} /></TabsContent>
               <TabsContent value="checks" className="mt-0">

@@ -1,5 +1,5 @@
 -- 财务订单面板：主汇总按日展开 + 结算率。
--- 新表 fin_day_facts（站点 × 下单日，结构同 fin_month_facts.doc，留 130 天）；fin_refresh_month 算月值时顺带写，不多扫一遍订单 / 结算。
+-- 新表 fin_day_facts（站点 × 下单日，结构同 fin_month_facts.doc，只留近 35 天）；fin_refresh_month 算月值时顺带写，不多扫一遍订单 / 结算。
 -- 月值口径不变，doc.orders 只多一个 settle_base。每天 07:30 的 fin-panel-refresh 会一起更新近 3 个月。
 -- 依赖 20261223150000（已执行）。
 
@@ -115,7 +115,7 @@ begin
           from tx cross join lateral jsonb_each_text(tx.amts) a group by 1,2,3) g group by 1,2) p using (d, typ)) q group by q.d) fe using (d)
   ), day_put as (
     insert into public.fin_day_facts(site, d, doc, refreshed_at)
-    select p_site, d, doc, now() from day_doc where d >= current_date - 130
+    select p_site, d, doc, now() from day_doc where d >= current_date - 35
     on conflict (site, d) do update set doc = excluded.doc, refreshed_at = excluded.refreshed_at
   )
   select jsonb_build_object(
@@ -145,13 +145,13 @@ begin
 
   insert into public.fin_month_facts(site, ym, doc, refreshed_at) values (p_site, p_ym, v_doc, now())
   on conflict (site, ym) do update set doc = excluded.doc, refreshed_at = excluded.refreshed_at;
-  delete from public.fin_day_facts where site = p_site and d < current_date - 130;
+  delete from public.fin_day_facts where site = p_site and d < current_date - 35;
 end $$;
 
 revoke all on function public.fin_refresh_month(text, text) from public, anon, authenticated;
 grant execute on function public.fin_refresh_month(text, text) to service_role;
 
--- 首次补近 3 个月的按日数据：每分钟一轮、每轮约 20 秒，约 6 分钟补完后自动删除（最多 1 小时）
+-- 首次补近 30 天涉及的月份：每分钟一轮、每轮约 20 秒，约 4 分钟补完后自动删除（最多 1 小时）
 create or replace function public.fin_day_init()
 returns int language plpgsql security definer set search_path = '' as $$
 declare t0 timestamptz := clock_timestamp(); r record; n int := 0;
@@ -159,9 +159,9 @@ begin
   if not pg_try_advisory_xact_lock(hashtext('fin_refresh_next')) then return -1; end if;
   for r in
     select m.site, m.ym from public.fin_month_facts m join public.fin_shops s on s.site = m.site and s.enabled
-    where m.ym <> 'pending' and m.ym >= to_char((now() at time zone 'Asia/Singapore') - interval '2 months', 'YYYY-MM')
+    where m.ym <> 'pending' and m.ym >= to_char((now() at time zone 'Asia/Singapore') - interval '30 days', 'YYYY-MM')
       and (m.doc->'orders'->>'orders')::int > 0
-      and not exists (select 1 from public.fin_day_facts x where x.site = m.site and to_char(x.d, 'YYYY-MM') = m.ym)
+      and not (m.doc->'orders' ? 'settle_base')  -- 新版函数算过的才有
     order by m.ym desc, m.site
   loop
     perform public.fin_refresh_month(r.site, r.ym);

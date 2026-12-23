@@ -97,20 +97,31 @@ async function readAdBc(db: SupabaseClient, months: string[]): Promise<Record<st
   return out;
 }
 
-/** 一个月的按日数据：ym 放日期（2026-12-05）；adBc「日期__站点」→ USD */
-export type DayPayload = { facts: SiteMonth[]; adBc: Record<string, number> };
-export async function loadDays(db: SupabaseClient, ym: string): Promise<DayPayload> {
-  const [y, m] = ym.split("-").map(Number);
-  const from = `${ym}-01`, next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-  const [f, a] = await Promise.all([
-    db.from("fin_day_facts").select("site,d,refreshed_at,doc").gte("d", from).lt("d", next).order("d").order("site"),
-    db.from("gmv_max_adv_daily").select("country,stat_date,cost").gte("stat_date", from).lt("stat_date", next).order("stat_date").order("advertiser_id"),
+/** 近 30 天（新加坡昨天往前）按日数据：ym 放日期（2026-12-05）；adBc「日期__站点」→ USD */
+export type DayPayload = Pick<PanelPayload, "facts" | "refFacts" | "tables" | "adBc">;
+export async function loadDays(db: SupabaseClient): Promise<DayPayload> {
+  const tokP = feishuToken();
+  const day = (n: number) => new Date(Date.now() + 8 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
+  const from = day(30), to = day(1);
+  const [f, idx] = await Promise.all([
+    db.from("fin_day_facts").select("site,d,refreshed_at,doc").gte("d", from).lte("d", to).order("d").order("site"),
+    db.from("fin_month_facts").select("ym").neq("ym", "pending"),
   ]);
   if (f.error && /fin_day_facts/.test(f.error.message)) throw new Error("按日数据表未建（先执行 migration 20261224010000）");
-  if (!f.error && !f.data?.length) throw new Error(`${ym} 的按日数据还没算好，或早于 130 天`);
+  const facts = (must(f) as unknown as { site: string; d: string; refreshed_at: string; doc: SiteMonth["doc"] }[]).map(({ d, ...r }) => ({ ...r, ym: d }));
+  if (!facts.length) throw new Error("按日数据还没算好，约 5 分钟后再读");
+  const refYm = refMonth([from.slice(0, 7), to.slice(0, 7)], [...new Set((must(idx) as { ym: string }[]).map((r) => r.ym))], Date.now());
+  const refFacts = refYm ? (must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").eq("ym", refYm)) as unknown as SiteMonth[]) : [];
   const adBc: Record<string, number> = {};
-  for (const r of must(a) as { country: string; stat_date: string; cost: number }[]) { const k = `${r.stat_date}__${r.country}`; adBc[k] = Math.round(((adBc[k] ?? 0) + Number(r.cost)) * 100) / 100; }
-  return { facts: (must(f) as unknown as { site: string; d: string; refreshed_at: string; doc: SiteMonth["doc"] }[]).map(({ d, ...r }) => ({ ...r, ym: d })), adBc };
+  for (let at = 0; ; at += 1000) {
+    const rows = must(await db.from("gmv_max_adv_daily").select("country,stat_date,cost").gte("stat_date", from).lte("stat_date", to)
+      .order("stat_date").order("advertiser_id").range(at, at + 999)) as { country: string; stat_date: string; cost: number }[];
+    for (const r of rows) { const k = `${r.stat_date}__${r.country}`; adBc[k] = (adBc[k] ?? 0) + Number(r.cost); }
+    if (rows.length < 1000) break;
+  }
+  for (const k of Object.keys(adBc)) adBc[k] = Math.round(adBc[k] * 100) / 100;
+  const ids = new Set([...facts, ...refFacts].flatMap((x) => x.doc.lines.map((l) => l[0])));
+  return { facts, refFacts, adBc, tables: await readTables(await tokP, ids) };
 }
 
 /** months 为空 → 最近 3 个月 */

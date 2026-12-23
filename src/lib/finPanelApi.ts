@@ -19,7 +19,7 @@ async function post<T>(body: unknown): Promise<T> {
 }
 
 export const loadFinPanel = (months: string[]) => post<PanelPayload>({ action: "load", months });
-export const loadFinDays = (ym: string) => post<DayPayload>({ action: "days", months: [ym] });
+export const loadFinDays = () => post<DayPayload>({ action: "days" });
 
 /** dry = true 只返回会写哪些行 */
 export async function finWriteback(months: string[], sites: string[], dry: boolean): Promise<WritebackDone> {

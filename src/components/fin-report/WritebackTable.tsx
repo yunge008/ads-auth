@@ -6,17 +6,19 @@ import { pairOf, type Line } from "@/lib/fin-panel/total";
 import type { SiteParam } from "@/lib/fin-panel/types";
 import { colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
 import { cn } from "@/lib/utils";
-import { nf } from "./columns";
+import { amt, nf, unit } from "./columns";
 import { SettleHead, SettleRate } from "./SettleRate";
 
-/** 主行：比率列 → %；件数单数 → 整数；其余 2 位。副行：件单比、客单价、汇率 → 2 位；其余 → % */
+/** 主行：比率列 → %；ROI、客单价、件均 → 2 位；件数单数、金额 → 整数（金额小于 1 留 2 位）。副行：件单比、客单价 → 2 位；其余 → % */
 function text(c: Cell, i: number, sub: boolean, g3: number): string {
   if (typeof c.v !== "number") return c.v;
-  if (i === 39) return nf(c.v, 2);
-  if (sub) return [29, 35, g3 + 1].includes(i) ? nf(c.v, 2) : `${nf(c.v * 100, 2)}%`;
+  if (i === 39) return c.v.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  if (sub) return [29, 35, g3 + 1].includes(i) ? unit(c.v) : `${nf(c.v * 100, 2)}%`;
   if ([7, 26, 36].includes(i)) return `${nf(c.v * 100, 2)}%`;
-  return (i >= 28 && i <= 34) || (i >= 40 && i <= g3 + 1) ? nf(c.v, 0) : nf(c.v, 2);
+  return (i >= 28 && i <= 34) || (i >= 40 && i <= g3 + 1) ? nf(c.v, 0) : [9, 27, 35, g3 + 6].includes(i) ? unit(c.v) : amt(c.v);
 }
+/** 悬停：2 位小数的数值 + 飞书公式 */
+const tip = (c: Cell, i: number) => [typeof c.v === "number" && i !== 39 && !Number.isInteger(c.v) && Math.abs(c.v) >= 1 ? nf(c.v, 2) : "", c.f ?? ""].filter(Boolean).join("\n") || undefined;
 const RATE = "sticky left-0 w-[78px] min-w-[78px] border-r text-right";
 const LEFT = ["left-[78px] w-[72px] min-w-[72px]", "left-[150px] w-[64px] min-w-[64px]", "left-[214px] w-[56px] min-w-[56px] border-r"];
 
@@ -47,7 +49,7 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
               <tr key={`${p}-${k}-${sub}`} data-row className={cn(sub === 1 && "text-muted-foreground", total && "bg-muted/50", total && !sub && "font-medium")}>
                 {!sub && <td rowSpan={2} className={cn(RATE, "z-10 border-b px-2 py-1 align-top", total ? "bg-muted" : "bg-background")}><SettleRate rows={rows} /></td>}
                 {cells.map((c, i) => (
-                  <td key={i} title={c.f} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 ${total ? "bg-muted" : "bg-background"} ${LEFT[i]}` : "text-right")}>
+                  <td key={i} title={tip(c, i)} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 ${total ? "bg-muted" : "bg-background"} ${LEFT[i]}` : "text-right")}>
                     {text(c, i, sub === 1, layout.g3)}
                   </td>
                 ))}

@@ -52,30 +52,41 @@ export function sumAgg(list: Agg[]): Agg | null {
 
 export const nf = (v: number, d: number) => (Math.abs(v) < 0.5 / 10 ** d ? 0 : v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 export const show = (v: N, d = 2) => (v == null || !Number.isFinite(v) ? "-" : nf(v, d));
+/** 金额：整数；绝对值小于 1 才留 2 位 */
+export const amt = (v: number) => nf(v, Math.abs(v) >= 0.005 && Math.abs(v) < 1 ? 2 : 0);
+/** 客单价、件均等单价：2 位；上千的本币（VN）小数没有意义，取整 */
+export const unit = (v: number) => nf(v, Math.abs(v) < 1000 ? 2 : 0);
+const money = (v: N) => (v == null || !Number.isFinite(v) ? "-" : amt(v));
+const each = (v: N) => (v == null || !Number.isFinite(v) ? "-" : unit(v));
 export const pct = (a: N, b: N, d = 2) => (a == null || !b ? "-" : `${nf((a / b) * 100, d)}%`);
 
-export type Col = { key: string; group: 1 | 2 | 3; label: string; unit: string; main: (a: Agg) => string; sub?: (a: Agg) => string; help?: string[]; bad?: (a: Agg) => boolean };
+export type Col = { key: string; group: 1 | 2 | 3; label: string; unit: string; main: (a: Agg) => string; sub?: (a: Agg) => string; help?: string[]; bad?: (a: Agg) => boolean;
+  /** 取整的金额列：悬停看 2 位小数 */
+  full?: (a: Agg) => string };
 
 const usdCol = (key: string, label: string, f: (a: Agg) => N, help?: string[]): Col =>
-  ({ key, group: 1, label, unit: "USD/占比", main: (a) => show(f(a)), sub: (a) => pct(f(a), a.gmv), help });
+  ({ key, group: 1, label, unit: "USD/占比", main: (a) => money(f(a)), full: (a) => show(f(a)), sub: (a) => pct(f(a), a.gmv), help });
 const rmbCol = (key: string, label: string, f: (a: Agg) => N, group: 1 | 3, help?: string[]): Col =>
-  ({ key, group, label, unit: "RMB/占比", main: (a) => show(f(a)), sub: (a) => { const v = f(a); return v == null ? "-" : pct(a.costUsd(v), a.gmv); }, help });
+  ({ key, group, label, unit: "RMB/占比", main: (a) => money(f(a)), full: (a) => show(f(a)), sub: (a) => { const v = f(a); return v == null ? "-" : pct(a.costUsd(v), a.gmv); }, help });
 const cnt = (key: string, label: string, unit: string, f: (a: Agg) => number, sub?: (a: Agg) => string, help?: string[]): Col =>
   ({ key, group: 2, label, unit, main: (a) => show(f(a), 0), sub, help });
 const base = (a: Agg) => a.orders - a.sample;
 
-/** ref：参照月；有值才出「预估毛利」列 */
-export function summaryColumns(warehouses: string[], ref?: string): Col[] {
-  return [
+/** 只按月登记、分不到日的列 */
+const MONTH_ONLY = ["storage", "tax"];
+
+/** ref：参照月；有值才出「预估毛利」列。daily：按日表 */
+export function summaryColumns(warehouses: string[], ref?: string, daily = false): Col[] {
+  const cols: Col[] = [
     usdCol("gmv", "财务GMV", (a) => a.gmv, ["折扣前小计 + 商家折扣"]),
     usdCol("refund", "财务退款", (a) => a.refund),
     usdCol("settlement", "财务回款", (a) => a.settlement, ["TikTok 结算金额", "含运费补贴、调整等全部流水"]),
-    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点"]), bad: (a) => (a.financeProfit ?? 0) < 0 },
+    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", daily ? "− 广告费 + 广告费 × 4.5% 返点" : "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点", ...(daily ? ["仓储费、税筹按月登记，不含"] : [])]), bad: (a) => (a.financeProfit ?? 0) < 0 },
     ...(ref ? [
-      { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? show(a.fcProfit) : "-"), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
+      { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? money(a.fcProfit) : "-"), full: (a) => (a.fcast ? show(a.fcProfit) : ""), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
         help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
     ] satisfies Col[] : []),
-    { ...usdCol("ad", "广告费", (a) => a.ad, ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
+    { ...usdCol("ad", "广告费", (a) => a.ad, daily ? ["BC 接口 GMV Max 每日花费"] : ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
     { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-") },
     rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1),
     rmbCol("head", "头程", (a) => a.head, 1, ["海外仓发货件数 × 头程单价"]),
@@ -90,18 +101,18 @@ export function summaryColumns(warehouses: string[], ref?: string): Col[] {
     usdCol("sfp", "SFP服务费", (a) => a.fees.sfpServiceFee),
     usdCol("ship", "尾程费用", (a) => a.fees.shippingFee),
     usdCol("comp", "平台赔偿", (a) => a.fees.platformCompensation),
-    { key: "sGmv", group: 2, label: "销售GMV", unit: "USD/本币", main: (a) => show(a.sGmv), sub: (a) => show(a.sLocal), help: ["折扣前小计 − 商家折扣", "含取消单"] },
-    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: ["销售GMV ×（1 − 取消率 − 退货率）+ 平台费用各项", "− 订单侧成本 − 仓储费 − 税筹 − 广告费 + 返点"] },
+    { key: "sGmv", group: 2, label: "销售GMV", unit: "USD/本币", main: (a) => money(a.sGmv), full: (a) => show(a.sGmv), sub: (a) => money(a.sLocal), help: ["折扣前小计 − 商家折扣", "含取消单"] },
+    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => money(a.orderProfit), full: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: ["销售GMV ×（1 − 取消率 − 退货率）+ 平台费用各项", `− 订单侧成本${daily ? "" : " − 仓储费 − 税筹"} − 广告费 + 返点`] },
     cnt("orders", "订单量", "数量", (a) => a.orders, undefined, ["含取消、样品"]),
     cnt("units", "件数", "数量/件单比", (a) => a.units, (a) => (a.orders ? show(a.units / a.orders) : "-")),
-    cnt("custom", "刻字", "件数/占比", (a) => a.custom, (a) => pct(a.custom, a.nonSample, 1)),
-    cnt("sample", "样品", "订单/占比", (a) => a.sample, (a) => pct(a.sample, a.orders, 1)),
-    cnt("cancel", "总取消", "订单/率", (a) => a.cancel, (a) => pct(a.cancel, base(a), 1), ["率 = ÷（订单量 − 样品）"]),
+    cnt("custom", "刻字", "件数/占比", (a) => a.custom, (a) => pct(a.custom, a.nonSample)),
+    cnt("sample", "样品", "订单/占比", (a) => a.sample, (a) => pct(a.sample, a.orders)),
+    cnt("cancel", "总取消", "订单/率", (a) => a.cancel, (a) => pct(a.cancel, base(a)), ["率 = ÷（订单量 − 样品）"]),
     cnt("cancelShip", "发货后取消", "订单/率", (a) => a.cancelShip, (a) => pct(a.cancelShip, base(a))),
-    cnt("ret", "退货", "订单/率", (a) => a.refundOrders, (a) => pct(a.refundOrders, base(a), 1), ["有退货退款记录且未取消"]),
-    { key: "aov", group: 2, label: "客单价", unit: "USD/本币", main: (a) => (base(a) > 0 ? show(a.sGmv / base(a)) : "-"), sub: (a) => (a.sLocal != null && base(a) > 0 ? show(a.sLocal / base(a)) : "-") },
-    { key: "local", group: 2, label: "本地", unit: "履约率", main: (a) => (a.localRate == null ? "-" : `${nf(a.localRate * 100, 1)}%`), help: ["海外仓发货件数 ÷ 全部发货件数（不含样品）"] },
-    ...warehouses.map((w): Col => ({ key: `wh:${w}`, group: 2, label: w, unit: "发货件/占比", main: (a) => (a.byWh[w] ? show(a.byWh[w], 0) : "-"), sub: (a) => (a.byWh[w] ? pct(a.byWh[w], a.whAll, 1) : "") })),
+    cnt("ret", "退货", "订单/率", (a) => a.refundOrders, (a) => pct(a.refundOrders, base(a)), ["有退货退款记录且未取消"]),
+    { key: "aov", group: 2, label: "客单价", unit: "USD/本币", main: (a) => (base(a) > 0 ? show(a.sGmv / base(a)) : "-"), sub: (a) => (a.sLocal != null && base(a) > 0 ? each(a.sLocal / base(a)) : "-") },
+    { key: "local", group: 2, label: "本地", unit: "履约率", main: (a) => (a.localRate == null ? "-" : `${nf(a.localRate * 100, 2)}%`), help: ["海外仓发货件数 ÷ 全部发货件数（不含样品）"] },
+    ...warehouses.map((w): Col => ({ key: `wh:${w}`, group: 2, label: w, unit: "发货件/占比", main: (a) => (a.byWh[w] ? show(a.byWh[w], 0) : "-"), sub: (a) => (a.byWh[w] ? pct(a.byWh[w], a.whAll) : "") })),
     { key: "fOrders", group: 3, label: "订单量", unit: "数量", main: (a) => show(a.fOrders, 0), help: ["已结算的有效发货订单"] },
     { key: "fUnits", group: 3, label: "件数", unit: "数量/件单比", main: (a) => show(a.fUnits, 0), sub: (a) => (a.fOrders ? show(a.fUnits / a.fOrders) : "-") },
     rmbCol("fProduct", "产品", (a) => a.fProduct, 3, ["件数 × 商品信息表成本"]),
@@ -110,4 +121,5 @@ export function summaryColumns(warehouses: string[], ref?: string): Col[] {
     rmbCol("fTotal", "总成本", (a) => a.fProduct + a.fPkg + a.fOp, 3),
     { key: "fAvg", group: 3, label: "件均", unit: "RMB", main: (a) => (a.fUnits ? show((a.fProduct + a.fPkg + a.fOp) / a.fUnits) : "-") },
   ];
+  return daily ? cols.filter((c) => !MONTH_ONLY.includes(c.key)) : cols;
 }
