@@ -26,6 +26,7 @@ export const vpApi = {
   apps: () => call<{ apps: { code: string; name: string; ready: boolean }[] }>("apps"),
   authStart: (app: string) => call<{ url: string }>("auth_start", { app }),
   authFinish: (app: string, code: string, state: string) => call<{ username: string; warn: string }>("auth_finish", { app, code, state }),
+  authStatus: (state: string) => call<{ status: "waiting" | "saving" | "done" | "failed" }>("auth_status", { state }),
   accounts: () => call<{ accounts: Account[] }>("accounts"),
   saveAccount: (id: string, daily_limit: number | null) => call("account_save", { id, daily_limit }),
   refreshAccount: (id: string) => call("account_refresh", { id }),

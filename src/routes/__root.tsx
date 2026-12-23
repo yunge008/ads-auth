@@ -4,17 +4,19 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppShell } from "../components/AppShell";
 import { Toaster } from "../components/ui/sonner";
 import { PasscodeGate } from "../components/PasscodeGate";
+import { VP_STATE_PREFIX } from "../lib/video-post";
 
 function NotFoundComponent() {
   return (
@@ -121,16 +123,31 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+/** 视频发布的扫码授权回调（state 以 vp_ 开头）：手机上没登录本系统，不走登录页和左侧导航。店铺授权照旧要登录。 */
+function useScanCallback() {
+  const loc = useRouterState({ select: (s) => s.location });
+  const isCallback = loc.pathname.startsWith("/oauth/tts/callback/");
+  const [scan] = useState(() => isCallback && String((loc.search as { state?: unknown }).state ?? "").startsWith(VP_STATE_PREFIX));
+  return scan && isCallback;
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const scanCallback = useScanCallback();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <PasscodeGate>
-        <AppShell>
-          <Outlet />
-        </AppShell>
-      </PasscodeGate>
+      {scanCallback ? (
+        mounted && <Outlet />
+      ) : (
+        <PasscodeGate>
+          <AppShell>
+            <Outlet />
+          </AppShell>
+        </PasscodeGate>
+      )}
       <Toaster />
     </QueryClientProvider>
   );

@@ -116,13 +116,35 @@ export async function authStart(db: SupabaseClient, appCode: string, who: string
   return { url: `${AUTH_PAGE}?${new URLSearchParams({ app_key: app.app_key, state })}` };
 }
 
-export async function authFinish(db: SupabaseClient, appCode: string, code: string, state: string, who: string) {
+/** 授权回调不要求登录本系统（扫码的手机上没登录）：凭据 = 一次性 state，登录过的人才能生成，30 分钟有效、只用一次。
+ *  state 行的去向：成功 = 删除，失败 = used_at 记为 1970，authStatus 靠这个区分。 */
+export async function authFinish(db: SupabaseClient, appCode: string, code: string, state: string) {
   if (!code) throw new VpError("链接里没有授权码");
   const since = new Date(Date.now() - 30 * 60_000).toISOString();
   // 一次性：先占用再换令牌，重复打开回调页不会再换
   const st = must(await db.from("vp_oauth_states").update({ used_at: new Date().toISOString() }).eq("state_token", state).eq("app_code", appCode)
-    .is("used_at", null).gte("created_at", since).select("state_token")) as unknown[];
+    .is("used_at", null).gte("created_at", since).select("created_by")) as { created_by: string }[];
   if (!st.length) throw new VpError("授权链接已用过或超过 30 分钟，重新生成");
+  try {
+    const r = await saveAuth(db, appCode, code, st[0].created_by);
+    await db.from("vp_oauth_states").delete().eq("state_token", state);
+    return r;
+  } catch (e) {
+    await db.from("vp_oauth_states").update({ used_at: new Date(0).toISOString() }).eq("state_token", state);
+    throw e;
+  }
+}
+
+/** 电脑端等扫码结果：waiting 还没扫完 / saving 正在换令牌 / done / failed */
+export async function authStatus(db: SupabaseClient, state: string) {
+  const r = must(await db.from("vp_oauth_states").select("used_at").eq("state_token", state).maybeSingle()) as { used_at: string | null } | null;
+  if (!r) return { status: "done" };
+  if (!r.used_at) return { status: "waiting" };
+  const ms = Date.parse(r.used_at);
+  return { status: ms === 0 || Date.now() - ms > 120_000 ? "failed" : "saving" };
+}
+
+async function saveAuth(db: SupabaseClient, appCode: string, code: string, who: string) {
   const app = await loadApp(db, appCode);
   const d = await tokenCall(app, "get", { auth_code: code, grant_type: "authorized_code" });
   if (d.user_type !== 1) throw new VpError("这是店铺账号的授权，要用 TikTok 达人 / 官号账号登录后授权");

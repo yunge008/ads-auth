@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Copy, ExternalLink, Link2, RotateCw, Unplug } from "lucide-react";
+import { Copy, ExternalLink, Link2, Loader2, RotateCw, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { PageLoading } from "@/components/Loading";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { effectiveLimit, needsAuth, parseQuota, sgStamp, USER_TYPE, type Account } from "@/lib/video-post";
 import { vpApi } from "@/lib/videoPostApi";
+import { encode } from "uqr";
 import { Avatar, BottomPager, Help, PAGER_PX, PANEL, SEL } from "./shared";
 
 function authState(a: Account): { text: string; cls: string; tip: string } {
@@ -108,42 +109,85 @@ export function AccountsPanel({ accounts, busy, error, reload }: { accounts: Acc
   );
 }
 
+/** 二维码：黑模块画成一条 path，四周留 4 格白边 */
+function Qr({ text }: { text: string }) {
+  const { d, n } = React.useMemo(() => {
+    const q = encode(text, { ecc: "M", border: 4 });
+    return { n: q.size, d: q.data.flatMap((row, y) => row.flatMap((on, x) => (on ? `M${x} ${y}h1v1h-1z` : []))).join("") };
+  }, [text]);
+  return (
+    <svg role="img" aria-label="授权二维码" viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" className="h-full w-full"><rect width={n} height={n} fill="#fff" /><path d={d} fill="#000" /></svg>
+  );
+}
+
+const LINK_MS = 30 * 60_000;
+type ScanState = "waiting" | "saving" | "failed" | "expired";
+const SCAN_TEXT: Record<ScanState, string> = { waiting: "等待扫码授权", saving: "正在保存授权", failed: "没授权成功，原因见授权后的页面", expired: "二维码已过期" };
+
 function AuthDialog({ onClose }: { onClose: () => void }) {
   const [apps, setApps] = React.useState<{ code: string; name: string; ready: boolean }[] | null>(null);
   const [app, setApp] = React.useState("");
   const [url, setUrl] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [scan, setScan] = React.useState<ScanState>("waiting");
+  const close = React.useRef(onClose);
+  close.current = onClose;
   React.useEffect(() => {
     vpApi.apps().then((r) => { setApps(r.apps); setApp(r.apps.find((a) => a.ready)?.code ?? ""); }).catch((e) => { toast.error((e as Error).message); setApps([]); });
   }, []);
+  // 只在弹窗开着、页面可见、链接没过期时每 4 秒问一次结果
+  React.useEffect(() => {
+    if (!url) return;
+    const state = new URL(url).searchParams.get("state") ?? "", end = Date.now() + LINK_MS;
+    let off = false, t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (!document.hidden) {
+        const r = await vpApi.authStatus(state).catch(() => null); // 断网：下一轮再问
+        if (off) return;
+        if (r?.status === "done") { toast.success("已授权"); close.current(); return; }
+        if (r?.status === "failed") { setScan("failed"); return; }
+        if (r?.status === "waiting" && Date.now() > end) { setScan("expired"); return; }
+        if (r) setScan(r.status as ScanState);
+      }
+      t = setTimeout(() => void tick(), 4000);
+    };
+    t = setTimeout(() => void tick(), 4000);
+    return () => { off = true; clearTimeout(t); };
+  }, [url]);
   const make = async () => {
     setBusy(true);
-    try { setUrl((await vpApi.authStart(app)).url); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    try { setUrl((await vpApi.authStart(app)).url); setScan("waiting"); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
+  const dead = scan === "failed" || scan === "expired";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent aria-describedby={undefined} className="max-w-md">
         <DialogHeader><DialogTitle className="flex items-center gap-2 text-base">授权账号
           <Help label="授权说明" text={[
             "应用 = 该账号绑定店铺所属的那个",
-            "浏览器先登录要授权的 TikTok 账号",
-            "同一浏览器也要登录本系统，才能保存",
-            "链接 30 分钟有效，一个账号用一次",
+            "授权的是扫码手机上登录的 TikTok 账号",
+            "手机不用登录本系统",
+            "二维码、链接 30 分钟有效，一个账号用一次",
             "应用要先开通 creator.video.write 权限",
           ]} /></DialogTitle></DialogHeader>
         <label className="flex items-center gap-3 text-sm">应用
-          <select className={`${SEL} flex-1`} value={app} disabled={!apps} onChange={(e) => { setApp(e.target.value); setUrl(""); }}>
+          <select className={`${SEL} flex-1`} value={app} disabled={!apps || busy} onChange={(e) => { setApp(e.target.value); setUrl(""); }}>
             {!app && <option value="">{apps ? "没有可用应用" : "读取中…"}</option>}
             {apps?.map((a) => <option key={a.code} value={a.code} disabled={!a.ready}>{a.name}{a.ready ? "" : "（没填密钥）"}</option>)}
           </select>
         </label>
-        {url ? (
-          <div className="flex gap-2">
-            <Button asChild className="flex-1"><a href={url} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" />打开授权页</a></Button>
-            <Button variant="outline" onClick={() => void navigator.clipboard.writeText(url).then(() => toast.success("已复制"), () => toast.error("复制失败"))}><Copy className="h-4 w-4" />复制链接</Button>
+        {url && (
+          <div className="flex flex-col items-center gap-2">
+            <div className={`h-60 w-60 rounded-md border bg-white ${dead ? "opacity-10" : ""}`}><Qr text={url} /></div>
+            <p role="status" className={`flex items-center gap-2 text-sm ${dead ? "text-red-700" : "text-muted-foreground"}`}>{!dead && <Loader2 className="h-4 w-4 animate-spin" />}{SCAN_TEXT[scan]}</p>
           </div>
-        ) : <Button disabled={!app || busy} onClick={() => void make()}>{busy ? "生成中…" : "生成授权链接"}</Button>}
-        {url && <Button variant="ghost" onClick={onClose}>授权好了，刷新列表</Button>}
+        )}
+        {url && !dead ? (
+          <div className="flex gap-2">
+            <Button asChild variant="outline" className="flex-1"><a href={url} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" />本机打开</a></Button>
+            <Button variant="outline" className="flex-1" onClick={() => void navigator.clipboard.writeText(url).then(() => toast.success("已复制"), () => toast.error("复制失败"))}><Copy className="h-4 w-4" />复制链接</Button>
+          </div>
+        ) : <Button disabled={!app || busy} onClick={() => void make()}>{busy ? "生成中…" : url ? "重新生成" : "生成授权二维码"}</Button>}
       </DialogContent>
     </Dialog>
   );
