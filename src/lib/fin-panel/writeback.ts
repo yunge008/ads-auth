@@ -58,6 +58,10 @@ const E: Cell = { v: "" };
 const DASH: Cell = { v: "-" };
 const fx = (v: number | string, f: string): Cell => ({ v, f });
 
+/** 广告费用接口花费时，副行占比前加的字样 */
+export const EST = "预估";
+export const estText = (ratio: number) => `${EST} ${(ratio * 100).toFixed(2)}%`;
+
 /** n = 主行在表里的行号（副行 = n+1） */
 export function buildPair(r: Row, layout: Layout, param: SiteParam | undefined, n: number): [Cell[], Cell[]] {
   const s = n + 1;
@@ -97,7 +101,9 @@ export function buildPair(r: Row, layout: Layout, param: SiteParam | undefined, 
   put(E, E);
   put(E, E);
   // I 广告费 · J 财务ROI · K = I
-  put(r.adCost == null ? E : { v: r.adCost }, fx(div(r.adCost ?? 0, num(3)), `=IF(D${n}=0,0,I${n}/D${n})`));
+  put(r.adCost == null ? E : { v: r.adCost }, r.adEst
+    ? fx(estText(div(r.adCost ?? 0, num(3))), `="${EST} "&TEXT(IF(D${n}=0,0,I${n}/D${n}),"0.00%")`)
+    : fx(div(r.adCost ?? 0, num(3)), `=IF(D${n}=0,0,I${n}/D${n})`));
   put(hasF ? fx(div(num(3), num(8)), `=IF(SUM(I${n})=0,0,D${n}/SUM(I${n}))`) : DASH, E);
   put(fx(r.adCost ?? "", `=I${n}`), E);
   // L 产品+包装+操作 · M 头程 · N 海外仓代发（负 RMB）

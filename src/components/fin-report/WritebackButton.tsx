@@ -92,6 +92,7 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
                     <Rows title="表里没有，需先在飞书新增" keys={t.skipped} warn />
                   </SheetCard>
                 ))}
+                <Rows title="广告费用接口预估" keys={plan.estAd} />
                 <Rows title="飞书没登记广告费，毛利偏高" keys={plan.noAd} warn />
                 <Rows title="数据超过 30 小时未更新" keys={plan.stale} />
               </>

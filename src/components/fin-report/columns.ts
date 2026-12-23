@@ -4,7 +4,7 @@ import type { FeeKey, Row } from "@/lib/fin-panel/types";
 
 type N = number | undefined;
 export type Agg = {
-  n: number; gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
+  n: number; adEst: boolean; gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
   fees: Partial<Record<FeeKey | "platform", number>>;
   sGmv: number; sLocal: N; effective: number; orderProfit: N; orders: number; units: number; custom: number; nonSample: number; sample: number; cancel: number; cancelShip: number; refundOrders: number;
   localRate: N; rate: N; byWh: Record<string, number>; whAll: number;
@@ -18,7 +18,7 @@ export function aggOf(r: Row): Agg {
   const fees: Agg["fees"] = { platform: usd(platformFee(r.fees, r.country)) };
   for (const k of FEE_KEYS) fees[k] = usd(r.fees[k]);
   return {
-    n: 1, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
+    n: 1, adEst: !!r.adEst, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
     productOp: -r.f_total, head: -r.s_head, overs: -r.s_overs, storage: m.storage, taxRmb: r.taxRmb == null ? undefined : -r.taxRmb, costUsd: (v) => (r.cnRate ? v / r.cnRate : 0), fees,
     sGmv: m.orderGmv, sLocal: r.o_gmv, effective: m.effective, orderProfit: m.orderProfit, orders: r.o_orders, units: r.o_units, custom: r.o_customUnits, nonSample: r.o_nonSampleUnits,
     sample: r.o_sample, cancel: r.o_cancel, cancelShip: r.o_cancelShip, refundOrders: r.o_refund, localRate: r.o_localRate, rate: r.rate,
@@ -32,6 +32,7 @@ export function sumAgg(list: Agg[]): Agg | null {
   if (!list.length) return null;
   const s: Agg = { ...list[0], fees: { ...list[0].fees }, byWh: { ...list[0].byWh } };
   for (const x of list.slice(1)) {
+    s.adEst ||= x.adEst;
     for (const k of ["n", "gmv", "refund", "settlement", "ad", "financeProfit", "productOp", "head", "overs", "storage", "taxRmb", "sGmv", "effective", "orderProfit", "orders", "units", "custom", "nonSample", "sample",
       "cancel", "cancelShip", "refundOrders", "whAll", "fOrders", "fUnits", "fProduct", "fPkg", "fOp"] as const) (s as Record<string, unknown>)[k] = add(s[k] as N, x[k] as N);
     for (const k of Object.keys(x.fees) as (keyof Agg["fees"])[]) s.fees[k] = add(s.fees[k], x.fees[k]);
@@ -62,7 +63,7 @@ export function summaryColumns(warehouses: string[]): Col[] {
     usdCol("refund", "财务退款", (a) => a.refund),
     usdCol("settlement", "财务回款", (a) => a.settlement, ["TikTok 结算金额", "含运费补贴、调整等全部流水"]),
     { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点"]), bad: (a) => (a.financeProfit ?? 0) < 0 },
-    usdCol("ad", "广告费", (a) => a.ad, ["飞书「广告费」总计行"]),
+    { ...usdCol("ad", "广告费", (a) => a.ad, ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
     { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-") },
     rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1),
     rmbCol("head", "头程", (a) => a.head, 1, ["海外仓发货件数 × 头程单价"]),

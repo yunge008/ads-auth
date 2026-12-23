@@ -1,6 +1,6 @@
 // 按月「总计」行：全部已接入站点之和（不随站点筛选变化），排在当月各站点最前。只在页面与导出出现，不回写飞书。
 import type { Row, SiteParam } from "./types";
-import { buildPair, COL_AN, type Cell, type Layout } from "./writeback";
+import { buildPair, COL_AN, estText, type Cell, type Layout } from "./writeback";
 import { tkRowOf, type TkRow } from "./tk";
 
 export const TOTAL = "总计";
@@ -18,9 +18,9 @@ export function panelLines(all: Row[], picked: string[]): Line[] {
   });
 }
 
-export function tkLine(l: Line): TkRow {
+export function tkLine(l: Line): TkRow & { adEst: boolean } {
   const list = l.rows.map(tkRowOf);
-  const s = { ...list[0], country: l.country };
+  const s = { ...list[0], country: l.country, adEst: l.rows.some((r) => r.adEst) };
   for (const k of ["financeGmv", "financeProfit", "orderGmv", "orderProfit", "adCost", "orders", "sample"] as const) s[k] = list.reduce((a, b) => a + b[k], 0);
   return s;
 }
@@ -54,6 +54,7 @@ export function pairOf(l: Line, layout: Layout, params: Record<string, SiteParam
 
   for (const i of [3, 4, 5, 8, 14, 16, 17, 18, 19, 20, 21, 22, 23]) sub(i, div(num(i), num(3)));
   for (const i of [11, 12, 13, 15, g3 + 2, g3 + 3, g3 + 4, g3 + 5]) sub(i, div(div(num(i), cn), num(3)));
+  if (l.rows.some((r) => r.adEst)) S[8] = { v: estText(div(num(8), num(3))) };
   sub(27, div(num(8), num(24)));
   sub(28, 1);
   sub(29, div(num(29), num(28)));

@@ -53,7 +53,7 @@ function FinReportPage() {
   const computed = React.useMemo(() => {
     if (!data) return null;
     try {
-      const r = computePanel(data.facts, data.tables);
+      const r = computePanel(data.facts, data.tables, data.adBc);
       let layout = DEFAULT_LAYOUT, layoutError = "";
       try { layout = parseLayout(data.tables.layoutRows); } catch (e) { layoutError = (e as Error).message; }
       return { ...r, layout, layoutError };

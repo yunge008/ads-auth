@@ -20,7 +20,8 @@ export function ChecksTable({ rows, sites, issues, pending, layout, layoutError,
     const out: Item[] = [];
     if (layoutError) out.push({ type: "飞书布局", ym: "", site: "", what: layoutError, amount: "", effect: "回写会停止" });
     for (const s of new Set(rows.filter((r) => !(r.rate > 0)).map((r) => r.country))) out.push({ type: "缺汇率", ym: "", site: s, what: "飞书「默认配置表」没有该站点汇率", amount: "", effect: "USD 金额全为 0" });
-    for (const k of issues.noAd) { const [ym, site] = k.split(" "); if (on(site)) out.push({ type: "缺广告费", ym, site, what: "飞书「广告费」总计行没填或当月全是 0", amount: "", effect: "广告费按 0，毛利偏高" }); }
+    for (const k of issues.noAd) { const [ym, site] = k.split(" "); if (on(site)) out.push({ type: "缺广告费", ym, site, what: "飞书「广告费」总计行没填，接口也没有花费", amount: "", effect: "广告费按 0，毛利偏高" }); }
+    for (const k of issues.estAd) { const [ym, site] = k.split(" "); if (on(site)) out.push({ type: "广告费预估", ym, site, what: "飞书「广告费」还没登记", amount: `${nf(rows.find((r) => r.ym === ym && r.country === site)?.adCost ?? 0, 2)} USD`, effect: "用 BC 接口花费" }); }
     for (const w of missingWarehouses(rows, layout, params)) out.push({ type: "缺仓库列", ym: w.ym, site: w.country, what: w.wh, amount: `${nf(w.units)} 件`, effect: "回写会停止" });
     for (const p of pending) if (p.rows && on(p.site)) out.push({ type: "调整未归月", ym: "", site: p.site, what: `${p.rows} 条调整引用的订单不在库里（多为 2026-08 之前）`, amount: `+${nf(p.pos, 2)} / ${nf(p.neg, 2)} 本币`, effect: "不计入任何月份" });
     const sku = (l: PanelIssues["missingSku"], type: string, effect: string) => {

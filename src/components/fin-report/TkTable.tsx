@@ -30,7 +30,7 @@ export function TkTable({ lines }: { lines: Line[] }) {
               <tr key={t.ym + t.country} data-row className={cn("border-b", t.total ? "bg-muted/50 font-medium" : "hover:bg-muted/40")}>
                 <td className="px-3 py-1.5 tabular-nums">{t.ym}</td><td className="px-3 py-1.5">TK</td><td className="px-3 py-1.5">{t.country}</td>
                 {tkCells(t, 1).map((c, i) => (
-                  <td key={i} className={cn("px-3 py-1.5 text-right tabular-nums", (i === 0 || i === 4) && "border-l", (i === 1 || i === 5) && c.v < 0 && "text-destructive")}>{text(c.v, FMT[i])}</td>
+                  <td key={i} className={cn("px-3 py-1.5 text-right tabular-nums", (i === 0 || i === 4) && "border-l", (i === 1 || i === 5) && c.v < 0 && "text-destructive")}>{text(c.v, FMT[i])}{i === 7 && t.adEst && <div className="text-[11px] font-normal text-muted-foreground">预估</div>}</td>
                 ))}
               </tr>
             ))}

@@ -48,8 +48,10 @@ export type Row = {
   s_head: number; s_overs: number; s_oversUnits: number;
   fees: Fees;
   rate: number; cnRate: number;
-  /** USD；飞书没填为 undefined */
+  /** USD；飞书没填且接口也没有为 undefined */
   adCost?: number;
+  /** 广告费是 BC 接口花费（飞书还没登记） */
+  adEst?: boolean;
   /** 本币正数 */
   storageLocal?: number;
   /** RMB 正数 */

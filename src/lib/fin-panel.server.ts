@@ -62,7 +62,7 @@ export async function readTables(tok: Tok, skuIds: Set<string>): Promise<FeishuT
 export type Shop = { site: string; enabled: boolean };
 export type Pending = PendingDoc & { site: string };
 export type FinSettings = { writeback_enabled: boolean; summary_sheet: string; tk_sheet: string; last_writeback: unknown };
-export type PanelPayload = { months: string[]; shops: Shop[]; facts: SiteMonth[]; pending: Pending[]; tables: FeishuTables; settings: FinSettings };
+export type PanelPayload = { months: string[]; shops: Shop[]; facts: SiteMonth[]; pending: Pending[]; tables: FeishuTables; adBc: Record<string, number>; settings: FinSettings };
 
 const must = <T,>(r: { data: T | null; error: { message: string } | null }): T => {
   if (r.error) throw new Error(/fin_|schema cache|does not exist/i.test(r.error.message) ? `数据表未建（先执行 migration 20261223040000）：${r.error.message}` : r.error.message);
@@ -71,6 +71,26 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
 
 export async function readSettings(db: SupabaseClient): Promise<FinSettings> {
   return must(await db.from("fin_settings").select("writeback_enabled,summary_sheet,tk_sheet,last_writeback").eq("id", 1).single()) as FinSettings;
+}
+
+/**
+ * BC 接口 GMV Max 花费（gmv_max_adv_daily，gmv-api-daily 每天 03:15 起抓当月），「月份__站点」→ USD。
+ * 2026-09～11 各站点与飞书广告费台账逐分一致（PH2 9–10 月无数据）。ECO 接口只有余额和账户累计消耗，拆不到月，不用。
+ */
+async function readAdBc(db: SupabaseClient, months: string[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  await Promise.all(months.map(async (ym) => {
+    const [y, m] = ym.split("-").map(Number);
+    const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+    for (let from = 0; ; from += 1000) {
+      const rows = must(await db.from("gmv_max_adv_daily").select("country,cost").gte("stat_date", `${ym}-01`).lt("stat_date", next)
+        .order("advertiser_id").order("stat_date").range(from, from + 999)) as { country: string; cost: number }[];
+      for (const r of rows) out[`${ym}__${r.country}`] = (out[`${ym}__${r.country}`] ?? 0) + Number(r.cost);
+      if (rows.length < 1000) break;
+    }
+  }));
+  for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 100) / 100;
+  return out;
 }
 
 /** months 为空 → 最近 3 个月 */
@@ -82,13 +102,14 @@ export async function loadPanel(db: SupabaseClient, months?: string[]): Promise<
   const all = [...new Set((must(idx) as { ym: string }[]).map((r) => r.ym).filter((m) => m !== "pending"))].sort().reverse();
   const want = months?.length ? months.filter((m) => all.includes(m)) : all.slice(0, 3);
   const rows = must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").in("ym", [...want, "pending"])) as unknown as (Omit<SiteMonth, "doc"> & { doc: unknown })[];
+  const adBcP = readAdBc(db, want);
   const facts = rows.filter((r) => r.ym !== "pending") as SiteMonth[];
   const ids = new Set<string>();
   for (const f of facts) for (const l of f.doc.lines) ids.add(l[0]);
   return {
     months: all, shops: must(shops) as Shop[], facts, settings,
     pending: rows.filter((r) => r.ym === "pending").map((r) => ({ site: r.site, ...(r.doc as PendingDoc) })),
-    tables: await readTables(await tokP, ids),
+    adBc: await adBcP, tables: await readTables(await tokP, ids),
   };
 }
 
@@ -199,8 +220,10 @@ export type WritebackDone = {
   dataAt: string;
   /** 超过 30 小时没刷新的 月份 店铺；定时回写跳过，手动回写照写并在弹窗提示 */
   stale: string[];
-  /** 飞书「广告费」没填或当月全是 0：毛利偏高 */
+  /** 飞书没登记广告费、接口也没有花费：毛利偏高 */
   noAd: string[];
+  /** 广告费用 BC 接口花费预估 */
+  estAd: string[];
 };
 type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean };
 
@@ -210,7 +233,7 @@ export async function writeback(db: SupabaseClient, { months, sites, dry = false
   const p = await loadPanel(db, months);
   const facts = p.facts.filter((f) => !sites?.length || sites.includes(f.site));
   const stale = facts.filter((f) => Date.now() - Date.parse(f.refreshed_at) > 30 * 3600_000).map((f) => `${f.ym} ${f.site}`);
-  const { rows, config, issues } = computePanel(skipStale ? facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)) : facts, p.tables);
+  const { rows, config, issues } = computePanel(skipStale ? facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)) : facts, p.tables, p.adBc);
   const tok = await feishuToken();
   const summary = await writeSummary(tok, SS_CONFIG, settings.summary_sheet, rows, config.params, dry);
   const tkRows = rows.map((r) => { const x = summary.rates[`${r.ym} ${r.country}`]; return tkRowOf(x ? { ...r, rate: x[0], cnRate: x[1] } : r); });
@@ -220,7 +243,7 @@ export async function writeback(db: SupabaseClient, { months, sites, dry = false
   }
   const done: WritebackDone = {
     at: new Date().toISOString(), dry, months: [...new Set(rows.map((r) => r.ym))].sort(), sites: [...new Set(rows.map((r) => r.country))],
-    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
+    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, estAd: issues.estAd, dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
   };
   if (!dry) await db.from("fin_settings").update({ last_writeback: done }).eq("id", 1);
   return done;
