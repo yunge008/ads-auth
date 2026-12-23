@@ -49,8 +49,9 @@ export function useCurrentAccount(): CurrentAccount | null {
 export function hasTab(account: CurrentAccount | null, tab: string): boolean {
   if (!account) return false;
   if (account.isAdmin) return true;
-  if (TABS.find((t) => t.key === tab)?.adminOnly) return false; // 只给管理员的页面（1221.713）
-  return account.tabs.includes(tab);
+  const def = TABS.find((t) => t.key === tab);
+  if (def?.adminOnly) return false; // 只给管理员的页面（1221.713）
+  return account.tabs.includes(def?.perm ?? tab);
 }
 
 /** 三级权限（1221.713）：管理员 / 站长 / 一般用户。 */

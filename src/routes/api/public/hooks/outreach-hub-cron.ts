@@ -7,7 +7,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { MAX_ITEMS, remindCard, type RemindItem } from "@/lib/key-creator-card";
 
-const PAGE_URL = "https://ads-auth.lovable.app/outreach";
+const PAGE_URL = "https://ads-auth.lovable.app/outreach-plans";
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 

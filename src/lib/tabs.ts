@@ -4,7 +4,7 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Video, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Send, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Video, Zap, type LucideIcon } from "lucide-react";
 
 export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
 
@@ -28,10 +28,14 @@ export type TabDef = {
   position?: "main" | "bottom";
   /** 只给管理员（1221.713）：导航只对管理员显示、账号权限里不能勾；后端 ADMIN_ONLY_TABS 同步 */
   adminOnly?: boolean;
+  /** 沿用另一页的权限键（1223.748）：有那一页权限就能看，账号权限里不单独勾 */
+  perm?: string;
 };
 
 export const TABS: TabDef[] = [
   { key: "outreach", label: "达人建联", to: "/outreach", icon: Handshake, group: "creator" },
+  // 1223.748（负责人 12-23）：从达人建联拆出；后端仍按 outreach 判权限
+  { key: "outreach-plans", label: "群发及定向", to: "/outreach-plans", icon: Send, group: "creator", perm: "outreach" },
   { key: "connection-stats", label: "发样与素材", to: "/connection-stats", icon: Users, group: "creator" },
   { key: "creator-orders", label: "达人出单日报", navLabel: "达人出单", to: "/creator-orders", icon: Flame, group: "creator" },
   // 1221.713（负责人 12-21）：达人侧只给管理员的维护操作（达人标签 / 导入 360 等）
@@ -66,8 +70,8 @@ export const PERMISSION_ONLY: { key: string; label: string }[] = [
 
 export const LEAD_KEY = "site-lead";
 
-/** 给非管理员勾选的页面（去掉只给管理员的）。 */
-export const ASSIGNABLE_TABS = TABS.filter((t) => !t.adminOnly);
+/** 给非管理员勾选的页面（去掉只给管理员的、沿用别页权限的）。 */
+export const ASSIGNABLE_TABS = TABS.filter((t) => !t.adminOnly && !t.perm);
 
 export function tabByPath(path: string): TabDef | undefined {
   // longest-prefix match (so /settings/foo matches /settings)

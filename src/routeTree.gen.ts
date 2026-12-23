@@ -24,6 +24,7 @@ import { Route as GmvMaxCreateRouteImport } from './routes/gmv-max-create'
 import { Route as GmvMaxMonitorRouteImport } from './routes/gmv-max-monitor'
 import { Route as MaterialPerformanceRouteImport } from './routes/material-performance'
 import { Route as OutreachRouteImport } from './routes/outreach'
+import { Route as OutreachPlansRouteImport } from './routes/outreach-plans'
 import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as SeaInventoryRouteImport } from './routes/sea-inventory'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -135,6 +136,11 @@ const MaterialPerformanceRoute = MaterialPerformanceRouteImport.update({
 const OutreachRoute = OutreachRouteImport.update({
   id: '/outreach',
   path: '/outreach',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OutreachPlansRoute = OutreachPlansRouteImport.update({
+  id: '/outreach-plans',
+  path: '/outreach-plans',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReviewsRoute = ReviewsRouteImport.update({
@@ -363,6 +369,7 @@ export interface FileRoutesByFullPath {
   '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
+  '/outreach-plans': typeof OutreachPlansRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -417,6 +424,7 @@ export interface FileRoutesByTo {
   '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
+  '/outreach-plans': typeof OutreachPlansRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -472,6 +480,7 @@ export interface FileRoutesById {
   '/gmv-max-monitor': typeof GmvMaxMonitorRoute
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
+  '/outreach-plans': typeof OutreachPlansRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -528,6 +537,7 @@ export interface FileRouteTypes {
     | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
+    | '/outreach-plans'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -582,6 +592,7 @@ export interface FileRouteTypes {
     | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
+    | '/outreach-plans'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -636,6 +647,7 @@ export interface FileRouteTypes {
     | '/gmv-max-monitor'
     | '/material-performance'
     | '/outreach'
+    | '/outreach-plans'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -691,6 +703,7 @@ export interface RootRouteChildren {
   GmvMaxMonitorRoute: typeof GmvMaxMonitorRoute
   MaterialPerformanceRoute: typeof MaterialPerformanceRoute
   OutreachRoute: typeof OutreachRoute
+  OutreachPlansRoute: typeof OutreachPlansRoute
   ReviewsRoute: typeof ReviewsRoute
   SeaInventoryRoute: typeof SeaInventoryRoute
   SettingsRoute: typeof SettingsRoute
@@ -835,6 +848,13 @@ declare module '@tanstack/react-router' {
       path: '/outreach'
       fullPath: '/outreach'
       preLoaderRoute: typeof OutreachRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/outreach-plans': {
+      id: '/outreach-plans'
+      path: '/outreach-plans'
+      fullPath: '/outreach-plans'
+      preLoaderRoute: typeof OutreachPlansRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reviews': {
@@ -1115,6 +1135,7 @@ const rootRouteChildren: RootRouteChildren = {
   GmvMaxMonitorRoute: GmvMaxMonitorRoute,
   MaterialPerformanceRoute: MaterialPerformanceRoute,
   OutreachRoute: OutreachRoute,
+  OutreachPlansRoute: OutreachPlansRoute,
   ReviewsRoute: ReviewsRoute,
   SeaInventoryRoute: SeaInventoryRoute,
   SettingsRoute: SettingsRoute,

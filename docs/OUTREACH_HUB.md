@@ -7,6 +7,8 @@
 
 `outreach-hub` 只放行 5 个 TikTok 查询接口（代码里 `TT_PATHS` 白名单）：定向计划列表、计划详情、联盟订单、会话列表、会话消息。没有建计划、改计划、建会话、发消息的代码。
 
+页面：左侧「群发及定向」`/outreach-plans`（1223.748 起，从达人建联拆出，权限沿用 `outreach`）。
+
 ## 口径
 
 | 项 | 规则 | 例 |
@@ -38,7 +40,7 @@
 ## 回退
 
 1. SQL Editor：`select cron.unschedule('outreach-hub-sync'); select cron.unschedule('outreach-hub-remind');`
-2. `src/routes/outreach.tsx` 去掉三个 TAB。新表只有本功能在用，留着不影响其他页面。
+2. `src/lib/tabs.ts` 去掉 `outreach-plans`（群发记录 TAB 放回 `outreach.tsx`）。新表只有本功能在用，留着不影响其他页面。
 
 ## 未核验（上线后核）
 
