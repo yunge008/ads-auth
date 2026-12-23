@@ -3,6 +3,8 @@
 > 2026-11-25 claude 立项。状态：🔶 1127.339 listing 名称 + 显示精简 + 切换提速；待跑 `20261127210000_review_titles.sql`、重新部署 `reviews`。
 > UI 原型（示例数据）：https://claude.ai/artifact/7EqAfexGgfr81oi2wEzHHn
 
+> ⛔ 2026-12-23：下文的 `Get Shop Product Performance Detail` 于 2027-01-31 下线。出单 → `GET /analytics/202611/shop_products/metric_performance_details`（取 `metrics.orders`，不是 `sku_orders`）；星级分布无替代接口（253 个查询类接口的响应字段已核：`basic_details` 有均分 + 条数但只限 US），之后只剩紫鸟抓取。
+
 ## 1. 需求（负责人 2026-11-25）
 
 用商店接口监控各 listing 评价，先做一个 TAB：listing 评分走势、每日评价数量、每日评价平均分；按站点、时间段筛选。

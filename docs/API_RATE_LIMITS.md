@@ -119,12 +119,13 @@
 
 | 路径 | 调用方 | 触发 | 每次调用量（估） | 峰值（单店） |
 |---|---|---|---|---|
-| `/analytics/202509/shop_products/{x}/performance` | 评论查看 `reviews` | 每晚北京 00:35/01:35/02:35 + 手动「同步」 | 每商品 1 次（+180 天回补分段）；✅ 2026-11-27 实测 PH 734 次、TH 635 次无报错 | ≈2.8 次/秒（高于 Analytics 参考 0.2–1）⚠️ 目前未触发限流 |
+| `/analytics/202509/shop_products/{x}/performance` | 评论查看 `reviews`（⛔ TikTok 2027-01-31 下线；12-23 起已随机返回 410 / 36009034，同步 13 个商品被拒；新接口模式下只用来取星级） | 每晚北京 00:35/01:35/02:35 + 手动「同步」 | 每商品 1 次（+180 天回补分段）；✅ 2026-11-27 实测 PH 734 次、TH 635 次无报错 | ≈2.8 次/秒（高于 Analytics 参考 0.2–1）⚠️ 目前未触发限流 |
+| `/analytics/202611/shop_products/metric_performance_details` | 评论查看 `reviews`（1223.743，`review_settings.orders_api=new` 时取逐日出单，默认关） | 同上 | 每店 商品数 ÷ 100 次（8 天窗口；商品数 × 天数 ≤ 800，实测 100×8、20×60 可用，200×8 时好时坏、50×60 报 36009003）；全部店约 20 次/晚；首次回补 180 天每商品 3 次 | 1 次约 2–6 秒，串行 |
 | `/analytics/202605/shop_products/performance` | `reviews` | 同上 | 每店数页 | 低 |
 | `/analytics/202605/shop_videos/performance` | 达人出单补名、`gmv-max-material` | 清晨取数后按需续跑 | 每站点 ≤5 页 | **无间隔**，单店 ≤约 1–2 次/秒 ⚠️ |
 | `/analytics/202609/shop_videos/batch_performance` | 达人出单补名 + 页面封面/视频（`media`，打开/翻页时每站点每 100 个 VID 1 次，封面 6 小时过期、页面缓存 5 小时，1209.595）、`gmv-max-material`、`gmv-api-daily`（补 handle / 发布时间，每次 100 个 VID、间隔 1 秒） | 同上；`gmv-api-daily` 新加坡 03:15–05:58，租约内或收尾后跳过 | 每 100 个 VID 1 次；`gmv-api-daily` 只查 co_vid 里缺 handle 且 20 小时内没查过的 VID（首日约每站点几十次，之后只有新 VID） | 同上 ⚠️ |
-| `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低 |
-| `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版） |
+| `/analytics/202409/shop_videos/performance` | `gmv-max-material` | 手动 | 少量 | 低；⛔ 2027-01-31 下线（只有手动探测在用，日常任务已用 202605 / 202609）|
+| `/analytics/202509/shop_videos/{x}/performance` | `gmv-max-material` | 手动 | 每 VID 1 次 | 2.8/s 上限（ttsCall 不适用，Node 版）；⛔ 2027-01-31 下线（只有手动探测在用，日常任务已用 202605 / 202609）|
 | `/customer_service/202309/conversations` | `tts-p0-probe` cs_probe（客服只读实测）；Worker `engrave-ask` 用 POST（Create Conversation，按 buyer_user_id 取/重开对话，1215.626） | 手动；`engrave-ask` 每张待查刻字单 1 次 | 每分钟 ≤6 单（MAX_CONV）；PH 试点组估 ≤200 单/天 | 低；客服查询每店每天 1 万次（45101004） |
 | `/customer_service/202309/conversations/{x}/messages` | `tts-p0-probe` cs_probe；Worker `engrave-ask` 读下单前 3 天至今客户消息 | 手动；`engrave-ask` 每单 1–3 页×10 | 每店 ≤10 次；`engrave-ask` ≤18 次/分钟 | 低 |
 | `/customer_service/202606/conversations/{x}/messages` | Worker `engrave-ask` 发一句刻字询问（POST Send Message；**默认不发**：话术表 B1=发送 且 Worker 变量 ALLOW_SEND=1 才发） | 每单最多 1 次 | ≤6 次/分钟 | 低 |

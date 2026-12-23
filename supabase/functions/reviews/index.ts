@@ -5,6 +5,8 @@
 //   2. TikTok Shop Analytics 商品表现详情 GET /analytics/202509/shop_products/{product_id}/performance
 //      实测（2026-11-25）：ratings[] 不受日期参数影响，是该 listing 截至调用时的全部历史累计；intervals[].sales.orders 按天给出单量
 //      → 每晚每个商品 1 次调用：存累计快照，当日新增 = 今晚快照 − 上一份快照
+//      ⚠️ 该接口 2027-01-31 下线。review_settings.orders_api = 'new' 时出单改走 2.1，星级仍用本接口，下线后星级只剩抓取
+//   2.1 GET /analytics/202611/shop_products/metric_performance_details（批量，只有出单没有星级，见 _shared/review-orders.ts）
 //
 // action：
 //   页面（口令 + 「reviews」页面权限）：meta / series / table / texts / alerts / save_settings
@@ -19,6 +21,8 @@ const REVIEW_UPLOAD_KEY = "review-upload";
 import { cronAuthed } from "../_shared/cron.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { ttsCall, type TtsResult } from "../_shared/tts.ts";
+import { isRetired, type MetricDetails, ordersBatchSize, parseOrders } from "../_shared/review-orders.ts";
+import { siteCode } from "../_shared/sku-catalog.ts";
 
 const PRODUCT_START_LIMIT_MS = 90_000; // 超过 90s 不再开新商品（Edge Function 墙钟 150s；每个商品 1～3 次调用）
 const DETAIL_PATH = (pid: string) => `/analytics/202509/shop_products/${pid}/performance`;
@@ -46,12 +50,14 @@ const localToday = (region: string) => new Date(Date.now() + (REGION_UTC_OFFSET[
 
 // ── 店铺 ────────────────────────────────────────────────────────────────────
 type Shop = { shop_id: string; shop_cipher: string; region: string; app_code: string | null; access_token: string; key: string };
-/** 站点键：MX 三个店按应用区分（MX-AR / MX-NE / MX-SJ），其余用 region；与抓取表文件名、sku_product_map.country 一致 */
-const shopKeyOf = (region: string, app: string | null) => (/^mx-/.test(app ?? "") ? String(app).toUpperCase() : region.toUpperCase());
+/**
+ * 站点键：MX 三店、PH2 按应用区分，其余用 region（siteCode）；与抓取表文件名、sku_product_map.country 一致。
+ * 1223.743 修：原来 PH2（应用 ph2，12-01 授权）也得到「PH」，12-04 起 PH 每晚用 PH2 店的令牌取数，PH 出单写成了 PH2 的。
+ */
 async function loadShops(): Promise<Shop[]> {
   const { data, error } = await admin().from("tts_shops").select("shop_id,shop_cipher,region,app_code,access_token,status").eq("status", "ACTIVE");
   if (error) throw error;
-  return (data ?? []).map((s) => ({ ...s, region: String(s.region ?? "").toUpperCase(), key: shopKeyOf(String(s.region ?? ""), s.app_code) })) as Shop[];
+  return (data ?? []).map((s) => ({ ...s, region: String(s.region ?? "").toUpperCase(), key: siteCode(s.region, s.app_code) })) as Shop[];
 }
 
 // ── 接口：一段日期的星级合计 + 逐日出单 ────────────────────────────────────
@@ -75,6 +81,23 @@ async function detail(shop: Shop, pid: string, from: string, toIncl: string, dai
   if (daily) for (const iv of r.data?.performance?.intervals ?? []) if (iv.start_date) orders.set(iv.start_date, Number(iv.sales?.orders ?? 0) || 0);
   return { stars, orders, latest: r.data?.latest_available_date ?? null };
 }
+// ── 新接口：批量逐日出单（review_settings.orders_api = 'new'）──────────────
+const ORDERS_PATH = "/analytics/202611/shop_products/metric_performance_details";
+async function useNewOrdersApi(): Promise<boolean> {
+  // 列不存在（20261223120000 未执行）= 旧接口
+  const { data, error } = await admin().from("review_settings").select("orders_api").eq("id", 1).maybeSingle();
+  return !error && data?.orders_api === "new";
+}
+async function fetchOrders(shop: Shop, pids: string[], from: string, toIncl: string): Promise<Map<string, Map<string, number>>> {
+  const r = await ttsCall<MetricDetails>({
+    method: "GET", path: ORDERS_PATH, accessToken: shop.access_token, shopCipher: shop.shop_cipher,
+    query: { start_date_ge: from, end_date_lt: addDays(toIncl, 1), granularity: "1D", currency: "LOCAL", product_ids: [...new Set(pids)].join(",") },
+  });
+  if (r.code !== 0) throw new Error(apiErr(`出单 ${pids.length} 个商品 ${from}~${toIncl}`, r));
+  return parseOrders(r.data);
+}
+const daySpan = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400_000) + 1;
+
 const sumStars = (rows: { s1: number; s2: number; s3: number; s4: number; s5: number }[]): Stars =>
   rows.reduce<Stars>((t, r) => [t[0] + r.s1, t[1] + r.s2, t[2] + r.s3, t[3] + r.s4, t[4] + r.s5], [0, 0, 0, 0, 0]);
 
@@ -86,12 +109,15 @@ const sumStars = (rows: { s1: number; s2: number; s3: number; s4: number; s5: nu
  */
 // snapD：快照记账日 = 新加坡日期的昨天（1203.487，负责人：页面统一新加坡时间）。原来按店铺当地昨天记账，
 // 凌晨 00:35（新加坡）跑时 TH/VN 当地还是前一天、MX/US 更早 → 这些站的接口数整体晚一到两天。出单仍按店铺当地日期（end）。
-async function syncProduct(shop: Shop, pid: string, from: string, end: string, crawlUntil: string | null, snapD: string = end): Promise<number> {
+// given：新接口模式下由调用方先取好（orders = 批量出单，stars = 旧接口星级；null = 没取到，那部分不写库）。
+async function syncProduct(shop: Shop, pid: string, from: string, end: string, crawlUntil: string | null, snapD: string = end,
+  given?: { orders: Map<string, number> | null; stars: Stars | null }): Promise<number> {
   const db = admin();
   let calls = 0;
-  let snap: Stars | null = null;
-  const orders = new Map<string, number>();
-  for (let a = from; a <= end; a = addDays(a, MAX_SPAN_DAYS)) {
+  let snap: Stars | null = given?.stars ?? null;
+  const orders = new Map<string, number>(given?.orders ?? []);
+  if (given && !given.orders && !given.stars) return 0;
+  for (let a = from; !given && a <= end; a = addDays(a, MAX_SPAN_DAYS)) {
     const b = [addDays(a, MAX_SPAN_DAYS - 1), end].sort()[0];
     const r = await detail(shop, pid, a, b, true);
     calls++;
@@ -106,24 +132,26 @@ async function syncProduct(shop: Shop, pid: string, from: string, end: string, c
   for (const [d, o] of orders) {
     if (o > 0 || rows.has(d)) rows.set(d, { ...(rows.get(d) ?? { d, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0 }), orders: o });
   }
-  // 快照 → 新增
-  await upsertOrThrow("review_snapshot", [{ shop_key: shop.key, product_id: pid, d: snapD, s1: snap![0], s2: snap![1], s3: snap![2], s4: snap![3], s5: snap![4], fetched_at: new Date().toISOString() }], "shop_key,product_id,d");
-  const { data: prev } = await db.from("review_snapshot").select("d,s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid)
-    .lt("d", snapD).order("d", { ascending: false }).limit(1).maybeSingle();
   let init: Stars | null = null;
-  if (prev) {
-    const delta = snap!.map((v, i) => v - [prev.s1, prev.s2, prev.s3, prev.s4, prev.s5][i]) as Stars;
-    rows.set(snapD, { ...(rows.get(snapD) ?? { d: snapD, orders: orders.get(snapD) ?? 0 }), s1: delta[0], s2: delta[1], s3: delta[2], s4: delta[3], s5: delta[4] });
-  } else {
-    // 已知累计 = 抓取表（≤ crawl_until）+ 已有接口行（> crawl_until 且 < end）
-    const cu = crawlUntil ?? "1900-01-01";
-    const sel = (src: string) => db.from("review_daily").select("s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid).eq("source", src).order("d");
-    const crawlRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("crawl").lte("d", cu).range(f, t));
-    const apiRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("api").gt("d", cu).lt("d", snapD).range(f, t));
-    const known = sumStars([...crawlRows, ...apiRows]);
-    init = snap!.map((v, i) => v - known[i]) as Stars;
-    // end 日的新增并入初始差额；end 日 api 行只留出单
-    rows.set(snapD, { d: snapD, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, orders: (rows.get(snapD)?.orders as number | undefined) ?? orders.get(snapD) ?? 0 });
+  if (snap) {
+    // 快照 → 新增
+    await upsertOrThrow("review_snapshot", [{ shop_key: shop.key, product_id: pid, d: snapD, s1: snap[0], s2: snap[1], s3: snap[2], s4: snap[3], s5: snap[4], fetched_at: new Date().toISOString() }], "shop_key,product_id,d");
+    const { data: prev } = await db.from("review_snapshot").select("d,s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid)
+      .lt("d", snapD).order("d", { ascending: false }).limit(1).maybeSingle();
+    if (prev) {
+      const delta = snap.map((v, i) => v - [prev.s1, prev.s2, prev.s3, prev.s4, prev.s5][i]) as Stars;
+      rows.set(snapD, { ...(rows.get(snapD) ?? { d: snapD, orders: orders.get(snapD) ?? 0 }), s1: delta[0], s2: delta[1], s3: delta[2], s4: delta[3], s5: delta[4] });
+    } else {
+      // 已知累计 = 抓取表（≤ crawl_until）+ 已有接口行（> crawl_until 且 < end）
+      const cu = crawlUntil ?? "1900-01-01";
+      const sel = (src: string) => db.from("review_daily").select("s1,s2,s3,s4,s5").eq("shop_key", shop.key).eq("product_id", pid).eq("source", src).order("d");
+      const crawlRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("crawl").lte("d", cu).range(f, t));
+      const apiRows = await readAll<{ s1: number; s2: number; s3: number; s4: number; s5: number }>((f, t) => sel("api").gt("d", cu).lt("d", snapD).range(f, t));
+      const known = sumStars([...crawlRows, ...apiRows]);
+      init = snap.map((v, i) => v - known[i]) as Stars;
+      // end 日的新增并入初始差额；end 日 api 行只留出单
+      rows.set(snapD, { d: snapD, s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, orders: (rows.get(snapD)?.orders as number | undefined) ?? orders.get(snapD) ?? 0 });
+    }
   }
   const now = new Date().toISOString();
   const up = [...rows.values()].map((r) => ({
@@ -160,6 +188,8 @@ type ShopState = {
   bf_list?: string[];      // 本轮回补的商品（首轮 = products，重试轮 = 上一轮失败的）
   bf_failed?: string[];    // 本轮失败的商品
   bf_round?: number;       // 第几轮（最多 3 轮）
+  stars_410?: number;      // 新接口模式：旧接口星级连续返回「已下线」的次数
+  stars_off?: boolean;     // 连续 STARS_OFF_AFTER 次后本晚不再请求星级
   bf_eff_from?: string;    // 实际取到的最早起点（回看窗口不够时会往后挪）
 };
 const ORDERS_BACKFILL_DAYS = 180; // 出单至少覆盖到截止日往前 180 天（页面最长预设「近 180 天」）
@@ -169,19 +199,19 @@ const ORDERS_BACKFILL_DAYS = 180; // 出单至少覆盖到截止日往前 180 �
  * 接口回看窗口各店不同（2026-11-26 实测 MX / US 店从截止日前 179 天起报 28001022）：
  * 第一段遇到 28001022 时起点依次往后挪 1/2/3/5/7/14/30 天重试。返回调用次数与实际起点。
  */
-async function backfillOrders(shop: Shop, pid: string, from: string, to: string): Promise<{ calls: number; effFrom: string }> {
+async function backfillOrders(shop: Shop, pid: string, from: string, to: string, newApi: boolean): Promise<{ calls: number; effFrom: string }> {
   let calls = 0;
   const rows: Record<string, unknown>[] = [];
   const now = new Date().toISOString();
   let start = from;
   for (let a = from; a <= to; a = addDays(a, MAX_SPAN_DAYS)) {
     const b = [addDays(a, MAX_SPAN_DAYS - 1), to].sort()[0];
-    let r: Detail | null = null;
+    let r: { orders: Map<string, number> } | null = null;
     const shifts = a === from ? [0, 1, 2, 3, 5, 7, 14, 30] : [0];
     for (const sh of shifts) {
       const aa = addDays(a, sh);
       if (aa > b) break;
-      try { r = await detail(shop, pid, aa, b, true); calls++; start = a === from ? aa : start; break; } catch (e) {
+      try { r = newApi ? { orders: (await fetchOrders(shop, [pid], aa, b)).get(pid) ?? new Map() } : await detail(shop, pid, aa, b, true); calls++; start = a === from ? aa : start; break; } catch (e) {
         calls++;
         if (!/28001022/.test((e as Error).message) || sh === shifts[shifts.length - 1]) throw e;
       }
@@ -231,6 +261,7 @@ async function pickProducts(shop: Shop, end: string): Promise<string[]> {
 }
 
 // 连接层瞬断（不是接口/数据库返回的业务错误）：error sending request / http2 / connection reset / fetch failed / 超时
+const STARS_OFF_AFTER = 10; // 旧接口星级连续这么多个商品都报已下线 → 本晚停止请求
 const isTransient = (e: unknown) => /error sending request|http2|connection (error|reset|closed)|ECONNRESET|fetch failed|timed? ?out/i.test(String((e as { message?: string })?.message ?? e));
 type StepResult = { shop: string; done: boolean; idx: number; total: number; calls: number; bf_done: boolean; bf_idx: number; titles_left: number; error?: string };
 async function titlesLeft(key: string): Promise<number> {
@@ -271,8 +302,53 @@ async function stepShop(shop: Shop, started: number): Promise<StepResult> {
     }
     const list = st.products ?? [];
     // ① 每晚快照 + 近 7 天出单
+    const newApi = await useNewOrdersApi();
+    const buf = new Map<string, Map<string, number> | null>(); // 新接口：已取好的出单；null = 没取到
+    let batch = ordersBatchSize(daySpan(st.from!, st.end!)), batchFails = 0;
     while (!st.done && (st.idx ?? 0) < list.length && Date.now() - started < PRODUCT_START_LIMIT_MS) {
       const pid = list[st.idx!];
+      if (newApi) {
+        if (!buf.has(pid)) {
+          const part = list.slice(st.idx!, st.idx! + batch);
+          try {
+            const got = await fetchOrders(shop, part, st.from!, st.end!);
+            st.calls = (st.calls ?? 0) + 1;
+            if (!got.size) note(pid, new Error(`出单接口对这 ${part.length} 个商品没有返回任何数据`));
+            for (const p of part) buf.set(p, got.get(p) ?? null);
+          } catch (e) {
+            // 第一次失败：缩小批量重试；再失败：这批只记出单失败（下一晚回看 7 天会补上），星级照常
+            batchFails++;
+            if (batchFails === 1 && batch > 10) { batch = 10; continue; }
+            note(pid, e);
+            for (const p of batchFails > 2 ? list.slice(st.idx!) : part) buf.set(p, null);
+          }
+          continue; // 回到循环开头重新判断剩余时间
+        }
+        let stars: Stars | null = null;
+        for (let attempt = 1; !st.stars_off; attempt++) {
+          try {
+            stars = (await detail(shop, pid, st.end!, st.end!, false)).stars;
+            st.calls = (st.calls ?? 0) + 1; st.stars_410 = 0;
+            break;
+          } catch (e) {
+            if (attempt < 2 && isRetired(e)) continue; // 下线前随机拒绝，立即再试一次
+            note(pid, e);
+            if (isRetired(e) && (st.stars_410 = (st.stars_410 ?? 0) + 1) >= STARS_OFF_AFTER) {
+              st.stars_off = true;
+              st.errors = [`星级接口已下线：连续 ${STARS_OFF_AFTER} 个商品被拒绝，本晚不再请求；星级以抓取为准`, ...(st.errors ?? [])].slice(0, 20);
+            }
+            break;
+          }
+        }
+        for (let attempt = 1; ; attempt++) {
+          try { await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null, st.snap_d ?? st.end!, { orders: buf.get(pid) ?? null, stars }); break; } catch (e) {
+            if (attempt < 2 && isTransient(e)) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+            note(pid, e); break;
+          }
+        }
+        st.idx = (st.idx ?? 0) + 1;
+        continue;
+      }
       // 网络瞬断（12-17 TH：读 review_daily 时 http2 connection error）隔 3 秒重试一次；syncProduct 整段可重复执行（upsert 覆盖、差额按快照重算）
       for (let attempt = 1; ; attempt++) {
         try { st.calls = (st.calls ?? 0) + await syncProduct(shop, pid, st.from!, st.end!, row?.crawl_until ?? null, st.snap_d ?? st.end!); break; } catch (e) {
@@ -298,7 +374,7 @@ async function stepShop(shop: Shop, started: number): Promise<StepResult> {
     while (st.done && !st.bf_done && (st.bf_idx ?? 0) < bfList.length && Date.now() - started < PRODUCT_START_LIMIT_MS) {
       const pid = bfList[st.bf_idx!];
       try {
-        const r = await backfillOrders(shop, pid, st.bf_from!, st.bf_to!);
+        const r = await backfillOrders(shop, pid, st.bf_from!, st.bf_to!, newApi);
         st.calls = (st.calls ?? 0) + r.calls;
         if (!st.bf_eff_from || r.effFrom > st.bf_eff_from) st.bf_eff_from = r.effFrom;
       } catch (e) { note(pid, e); st.bf_failed = [...(st.bf_failed ?? []), pid]; }
@@ -518,8 +594,8 @@ async function crawlCheck() {
   const items = [];
   for (const sh of shops ?? []) {
     if (!sh.texts_until || sh.texts_until < d) continue;
-    const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", sh.shop_key);
-    if (!snaps) continue;
+    const { count: snaps } = await db.from("review_snapshot").select("product_id", { count: "exact", head: true }).eq("shop_key", sh.shop_key).eq("d", d);
+    if (!snaps) continue; // 当天没有接口快照（无授权店 / 星级接口已下线）就没有可比的数，不报差异
     const { data: rows, error: e2 } = await db.from("review_daily").select("product_id,source,s1,s2,s3,s4,s5")
       .eq("shop_key", sh.shop_key).eq("d", d).in("source", ["crawl", "api", "api_init"]);
     if (e2) throw e2;
