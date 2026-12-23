@@ -51,6 +51,7 @@ import { Route as ApiPublicHooksGmvMaxMaterialRouteImport } from './routes/api/p
 import { Route as ApiPublicHooksGmvMaxMonitorRouteImport } from './routes/api/public/hooks/gmv-max-monitor'
 import { Route as ApiPublicHooksGmvMaxMonitorCronRouteImport } from './routes/api/public/hooks/gmv-max-monitor-cron'
 import { Route as ApiPublicHooksGmvMaxWriteRouteImport } from './routes/api/public/hooks/gmv-max-write'
+import { Route as ApiPublicHooksOutreachHubCronRouteImport } from './routes/api/public/hooks/outreach-hub-cron'
 import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/public/hooks/reviews-cron'
 import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api/public/hooks/sample-digest-cron'
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
@@ -287,6 +288,12 @@ const ApiPublicHooksGmvMaxWriteRoute =
     path: '/api/public/hooks/gmv-max-write',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksOutreachHubCronRoute =
+  ApiPublicHooksOutreachHubCronRouteImport.update({
+    id: '/api/public/hooks/outreach-hub-cron',
+    path: '/api/public/hooks/outreach-hub-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksReviewsCronRoute =
   ApiPublicHooksReviewsCronRouteImport.update({
     id: '/api/public/hooks/reviews-cron',
@@ -383,6 +390,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
+  '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -436,6 +444,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
+  '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -490,6 +499,7 @@ export interface FileRoutesById {
   '/api/public/hooks/gmv-max-monitor': typeof ApiPublicHooksGmvMaxMonitorRoute
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
+  '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
@@ -545,6 +555,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor'
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
+    | '/api/public/hooks/outreach-hub-cron'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -598,6 +609,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor'
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
+    | '/api/public/hooks/outreach-hub-cron'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -651,6 +663,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor'
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
+    | '/api/public/hooks/outreach-hub-cron'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
@@ -705,6 +718,7 @@ export interface RootRouteChildren {
   ApiPublicHooksGmvMaxMonitorRoute: typeof ApiPublicHooksGmvMaxMonitorRoute
   ApiPublicHooksGmvMaxMonitorCronRoute: typeof ApiPublicHooksGmvMaxMonitorCronRoute
   ApiPublicHooksGmvMaxWriteRoute: typeof ApiPublicHooksGmvMaxWriteRoute
+  ApiPublicHooksOutreachHubCronRoute: typeof ApiPublicHooksOutreachHubCronRoute
   ApiPublicHooksReviewsCronRoute: typeof ApiPublicHooksReviewsCronRoute
   ApiPublicHooksSampleDigestCronRoute: typeof ApiPublicHooksSampleDigestCronRoute
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
@@ -1012,6 +1026,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksGmvMaxWriteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/outreach-hub-cron': {
+      id: '/api/public/hooks/outreach-hub-cron'
+      path: '/api/public/hooks/outreach-hub-cron'
+      fullPath: '/api/public/hooks/outreach-hub-cron'
+      preLoaderRoute: typeof ApiPublicHooksOutreachHubCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/reviews-cron': {
       id: '/api/public/hooks/reviews-cron'
       path: '/api/public/hooks/reviews-cron'
@@ -1122,6 +1143,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksGmvMaxMonitorRoute: ApiPublicHooksGmvMaxMonitorRoute,
   ApiPublicHooksGmvMaxMonitorCronRoute: ApiPublicHooksGmvMaxMonitorCronRoute,
   ApiPublicHooksGmvMaxWriteRoute: ApiPublicHooksGmvMaxWriteRoute,
+  ApiPublicHooksOutreachHubCronRoute: ApiPublicHooksOutreachHubCronRoute,
   ApiPublicHooksReviewsCronRoute: ApiPublicHooksReviewsCronRoute,
   ApiPublicHooksSampleDigestCronRoute: ApiPublicHooksSampleDigestCronRoute,
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,

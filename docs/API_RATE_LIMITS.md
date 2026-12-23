@@ -138,7 +138,7 @@
 | `/finance/202309/statements` | `tts-export` | 同上 | 每店每天数页 | ≈2.8/s |
 | `/finance/202501/statements/{x}/statement_transactions` | `tts-export`、`tts-p0-probe` | 同上 | 每结算单数页 | ≈2.8/s |
 | `/return_refund/202602/returns/search` | `tts-export` | 同上 | 每店数页 | ≈2.8/s |
-| `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe` | 手动导出 | 每页 | ≈2.8/s |
+| `/affiliate_seller/202410/orders/search` | `tts-export`、`tts-p0-probe`、`outreach-hub`（1223.744，只读） | 手动导出；每日 08:00–08:58 `outreach-hub-sync`（昨天 + 第 3/7/14/35 天重读，首次 60 天） | 每页 100；同店 350ms 一次 | ≈2.8/s |
 | `/affiliate_seller/202508/sample_applications/search` | `tts-export`、`tts-p0-probe` | 手动；每日 07:10–07:58 `sample-cache-prefetch`（全量，1218.679；读完待审后按 `application_ids` 回查消失的待审单 1218.685、按 `update_time_ge` 增量读全部状态做寄样跟踪 1218.687，首次回看 60 天）；每日 08:40 `sample-digest`（优先读当天缓存，缺的店才 lite 翻 PENDING 页，1216.634） | 每页；申样审核另按达人各查 1 次（`creator_user_oepn_id`，取最近 50 条，串行间隔 120ms，1216.632） | 低 ⚠️ 限额未核验 |
 | `/affiliate_seller/202507/sample_applications/{x}/review` | `outreach-sample-review`（申样审核「批样通过」，1215.629，只允许 APPROVE） | 手动（点「通过」/ 批量） | 每张申样单 1 次，串行，每次请求 ≤50 条 | 低 ⚠️ 限额未核验；写接口超时不重试 |
 | `/affiliate_seller/202608/marketplace_creators/{x}` | `tts-export`；达人出单页头像（`media`，1209.595） | 手动；每日 07:10–07:58 `sample-cache-prefetch`（申样审核预拉，每待审达人 1 次，1218.679）；达人出单 = 打开 / 翻页时 | 每达人 1 次；头像缓存 `co_avatar` 约 48 小时，并发 4、单次 ≤15 秒；申样审核串行 + 每次间隔 120ms（1215.629，MX 109 位达人连续请求报 429 / 36009037） | ≈2.8/s ⚠️ 未实测并发 |
@@ -154,14 +154,14 @@
 | `/product/202309/categories/{x}/rules` | `tts-listing` | 手动 | 少量 | 低 |
 | `/product/202507/products/{x}/replicated_products` | `tts-listing` | 手动 | 少量 | 低 |
 | `/authorization/202309/shops` | `tts-p0-probe`（授权/刷新） | 每日 `tts-token-refresh` | 1/店 | 低 |
-| `/affiliate_seller/202412/conversation/{x}/messages` | `tts-p0-probe`（建联探测/私信） | 手动 | 少量 | 低 |
-| `/affiliate_seller/202412/conversations` | 同上 | 手动 | 少量 | 低 |
+| `/affiliate_seller/202412/conversation/{x}/messages` | `tts-p0-probe`（建联探测/私信）；`outreach-hub`（1223.744，只读） | 手动；每日 08:00–08:58，每个有新消息的会话 1–3 页（PH 约 1,300 会话/天） | 同店 350ms 一次 | ≈2.8/s |
+| `/affiliate_seller/202412/conversations` | 同上；`outreach-hub`（1223.744，只读） | 手动；每日 08:00–08:58，每页 25 | 同店 350ms 一次 | ≈2.8/s |
 | `/affiliate_seller/202412/conversations/{x}/messages` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202412/conversations/messages/list/newest` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202508/conversations` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202508/target_collaborations` | 同上 | 手动 | 少量 | 低 |
-| `/affiliate_seller/202508/target_collaborations/{x}` | 同上 | 手动 | 少量 | 低 |
-| `/affiliate_seller/202508/target_collaborations/search` | 同上 | 手动 | 少量 | 低 |
+| `/affiliate_seller/202508/target_collaborations/{x}` | 同上；`outreach-hub`（1223.744，只读） | 手动；每日 08:00–08:58，只读新建 / 改过的计划 | 同店 350ms 一次 | ≈2.8/s |
+| `/affiliate_seller/202508/target_collaborations/search` | 同上；`outreach-hub`（1223.744，只读） | 手动；每日 08:00–08:58，进行中 + 刚结束的计划 | 同店 350ms 一次 | ≈2.8/s |
 | `/affiliate_seller/202509/target_collaboration/{x}/link` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202605/target_collaborations/conflicts/check` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202607/creator_outreach/quota` | 同上 | 手动 | 少量 | 低 |
@@ -219,6 +219,7 @@
 | 07:30–07:49 每分钟 | `fin-panel-refresh`（1223.740，财务订单面板月事实表；每轮 ≤40 秒，算完即空返回） | `30-49 23 * * *` | 待首跑；本地 3 店 18 个月份共 9.8 秒 | 无外部 | 只占数据库；避开 07:00 归因快照 |
 | 08:20（周一另 08:24） | `fin-writeback-daily` / `-weekly`（1223.740，**未启用**，20261223050000 负责人审核后才跑） | `20 0 * * *` / `24 0 * * 1` | 测试 sheet 实测 10 组约 1.9 秒 | 飞书读约 8 次 + 写 ≤4 次 | 飞书 |
 | 06:00–08:55 每 5 分钟；23:00 / 23:05 / 23:10 | `video-post-morning` / `video-post-night`（1223.741，自有号定时发视频；没有到点任务时约 7 条轻量查询即返回） | `*/5 22,23,0 * * *` / `0,5,10 15 * * *` | 待首跑；单轮上限 200 秒 | Shop 达人接口 `/affiliate_creator/*` | 按账号，与店铺接口不同令牌 |
+| 08:00–08:58 每 2 分钟；08:59 | `outreach-hub-sync` / `outreach-hub-remind`（1223.744，定向计划 + 联盟订单 + 达人聊天只读同步；重点达人飞书提醒默认关） | `0-58/2 0 * * *` / `59 0 * * *` | 待首跑；每步 ≤60 秒、最多 4 店；做完后空步只查 1 行 | Shop `/affiliate_seller/*` 查询 | Shop 各店联盟接口（申样预拉 07:58 已结束，错开） |
 | 08:30 | `authorize-daily-1900-bjt`（1213.612 由 19:00 改，名字未改） | `30 0 * * *` | 1 次，40 秒 | BC `/tt_video/authorize/` + 飞书 | BC 应用桶 |
 | 08:40 | `sample-digest`（1216.634，申样快过期推荐批准飞书） | `40 0 * * *` | 1 次，估 10–40 秒（1218.692 起：当天 07:10–07:58 预拉读完的店直接读库 `sample_applications`，不调 TikTok；只有当天没读完的店才现读 11 店 × 每店 1–3 页 `sample_applications/search`，3 店并发、同店串行） | 库读（sample_review_cache + sample_applications 待审 / 近 3 天已通过）+ TikTok Shop 申样 search（仅兜底）+ 飞书机器人 + 飞书表整表覆盖写（1218.691：token、sheets/query、读 1 次、写 1–2 次，达人建联登记表 sheet ZEdQiY） | 各店铺独立 |
 | 08:50 | `balance-alert-daily`（1213.612 由 10:00 改） | `50 0 * * *` | 1 次，36 秒 | BC 余额 / 报表 + ECO | BC 应用桶 |
@@ -363,7 +364,7 @@
 |---|---|---|
 | 00:35 / 01:35 / 02:35 | `reviews-nightly`（452 秒 + 2 次 ≈8 秒） | 约 23 分钟 |
 | 03:10–04:02 | token 刷新 + `gmv-api-daily` 主窗口 | 约 52 分钟 |
-| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 07:10–07:58 申样预拉（1218.679，窗口内不加时长）+ 07:30–07:49 财务面板重算（1223.740，窗口内不加时长）+ 视频发布检查每 5 分钟（1223.741，窗口内不加时长）+ 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
+| 06:00–09:00 | `creator-orders-step` 每 5 分钟检查到 08:55（实际 06:55 已做完）+ overflow + 06:40 订单入库 + 07:00 快照 + 07:10–07:58 申样预拉（1218.679，窗口内不加时长）+ 08:00–08:59 达人建联同步（1223.744，窗口内不加时长）+ 07:30–07:49 财务面板重算（1223.740，窗口内不加时长）+ 视频发布检查每 5 分钟（1223.741，窗口内不加时长）+ 08:00 U 列 + 08:30 授权 + 08:40 申样快过期飞书 + 08:50 余额 | 约 180 分钟 |
 | 09:00–21:00 每小时 | `xinpin-u-10min`（13 次 × 约 6 分钟） | 约 78 分钟 |
 | 23:00 | `feishu-sync-nightly`（330 秒）+ 视频发布 23:00/23:05/23:10（1223.741，约多 4 分钟 ≈ 0.16 积分/月） | 约 15 分钟 |
 | 07:45 | Worker `engrave-ask` 取令牌（`engrave-ask-token` 读 1 次 `tts_shops`，落在 06:00–09:00 窗口内，不加时长） | 0 |
