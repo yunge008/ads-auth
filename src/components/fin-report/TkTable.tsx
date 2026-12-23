@@ -5,9 +5,13 @@ import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { TK_HEADERS, tkCells } from "@/lib/fin-panel/tk";
 import { tkLine, type Line } from "@/lib/fin-panel/total";
 import { cn } from "@/lib/utils";
+import { Help } from "@/components/reviews/shared";
 import { amt, nf } from "./columns";
+import { NOTE } from "./notes";
 import { SettleHead, SettleRate } from "./SettleRate";
 
+/** TK_HEADERS 列号 → 假设与近似 */
+const HELP: Record<number, string[]> = { 3: NOTE.fgmv, 4: [...NOTE.fprofit, NOTE.noMonthly], 6: NOTE.froi, 8: NOTE.oprofit, 10: NOTE.ad };
 const FMT = ["m", "m", "p", "r", "m", "m", "p", "m", "r", "i", "r"] as const;
 const text = (v: number, k: (typeof FMT)[number]) => (k === "p" ? `${nf(v * 100, 2)}%` : k === "i" ? nf(v, 0) : k === "m" ? amt(v) : nf(v, 2));
 
@@ -24,7 +28,7 @@ export function TkTable({ lines }: { lines: Line[] }) {
           <thead>
             <tr className="border-b">
               <th scope="col" className="whitespace-nowrap border-r px-3 py-2 text-right font-medium"><SettleHead /></th>
-              {TK_HEADERS.map((h, i) => <th key={i} scope="col" className={cn("px-3 py-2 font-medium", i < 3 ? "text-left" : "text-right", (i === 3 || i === 7) && "border-l")}>{h}</th>)}
+              {TK_HEADERS.map((h, i) => <th key={i} scope="col" className={cn("px-3 py-2 font-medium", i < 3 ? "text-left" : "text-right", (i === 3 || i === 7) && "border-l")}>{h}{HELP[i] && <> <Help text={HELP[i]} label={`${h}说明`} /></>}</th>)}
             </tr>
           </thead>
           <tbody>

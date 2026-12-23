@@ -6,7 +6,9 @@ import { pairOf, type Line } from "@/lib/fin-panel/total";
 import type { SiteParam } from "@/lib/fin-panel/types";
 import { colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
 import { cn } from "@/lib/utils";
+import { Help } from "@/components/reviews/shared";
 import { amt, nf, unit } from "./columns";
+import { NOTE } from "./notes";
 import { SettleHead, SettleRate } from "./SettleRate";
 
 /** 主行：比率列 → %；ROI、客单价、件均 → 2 位；件数单数、金额 → 整数（金额小于 1 留 2 位）。副行：件单比、客单价 → 2 位；其余 → % */
@@ -19,6 +21,8 @@ function text(c: Cell, i: number, sub: boolean, g3: number): string {
 }
 /** 悬停：2 位小数的数值 + 飞书公式 */
 const tip = (c: Cell, i: number) => [typeof c.v === "number" && i !== 39 && !Number.isInteger(c.v) && Math.abs(c.v) >= 1 ? nf(c.v, 2) : "", c.f ?? ""].filter(Boolean).join("\n") || undefined;
+/** 列号（D = 3）→ 假设与近似 */
+const HELP: Record<number, string[]> = { 3: NOTE.fgmv, 6: [...NOTE.fprofit, NOTE.noMonthly], 8: NOTE.ad, 9: NOTE.froi, 11: NOTE.product, 12: NOTE.head, 13: NOTE.overs, 14: NOTE.storage, 15: NOTE.tax, 25: NOTE.oprofit };
 const RATE = "sticky left-0 w-[78px] min-w-[78px] border-r text-right";
 const LEFT = ["left-[78px] w-[72px] min-w-[72px]", "left-[150px] w-[64px] min-w-[64px]", "left-[214px] w-[56px] min-w-[56px] border-r"];
 
@@ -39,7 +43,7 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
               <th scope="col" className={cn(RATE, "z-20 whitespace-nowrap border-b bg-background px-2 py-1.5 align-bottom font-medium leading-tight")}><SettleHead /></th>
               {heads.map((h, i) => (
                 <th key={i} scope="col" className={cn("max-w-[120px] whitespace-normal border-b px-2 py-1.5 align-bottom font-medium leading-tight", i < 3 ? `sticky z-20 bg-background text-left ${LEFT[i]}` : "text-right")}>
-                  <div className="text-[10px] font-normal text-muted-foreground">{colName(i)}</div>{h}
+                  <div className="text-[10px] font-normal text-muted-foreground">{colName(i)}</div>{h}{HELP[i] && <> <Help text={HELP[i]} label={`${h}说明`} /></>}
                 </th>
               ))}
             </tr>

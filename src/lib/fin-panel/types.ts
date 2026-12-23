@@ -62,4 +62,6 @@ export type Row = {
   storageLocal?: number;
   /** RMB 正数 */
   taxRmb?: number;
+  /** 按日表：当月没登记，用最近登记月份的金额摊 */
+  storageEst?: boolean; taxEst?: boolean;
 };

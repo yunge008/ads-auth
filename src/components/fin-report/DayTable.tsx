@@ -18,9 +18,8 @@ export function DayTable({ sites }: { sites: string[] }) {
     loadFinDays()
       .then((d) => {
         if (stale) return;
-        // 日广告费一律是 BC 花费，不逐行标「预估」
         const day = computePanel(d.facts, d.tables, d.adBc);
-        const rows = spreadMonthly(day.rows, day.config, d.monthUnits).map((r) => ({ ...r, adEst: false }));
+        const rows = spreadMonthly(day.rows, day.config);
         setData({ rows, refRows: d.refFacts.length ? computePanel(d.refFacts, d.tables, {}).rows : [] });
       })
       .catch((e) => { if (!stale) setErr((e as Error).message); });

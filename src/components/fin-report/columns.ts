@@ -2,10 +2,11 @@
 import { moneyOf, platformFee } from "@/lib/fin-panel/compute";
 import { forecastOf } from "@/lib/fin-panel/forecast";
 import type { FeeKey, Row } from "@/lib/fin-panel/types";
+import { NOTE } from "./notes";
 
 type N = number | undefined;
 export type Agg = {
-  n: number; adEst: boolean;
+  n: number; adEst: boolean; storageEst: boolean; taxEst: boolean;
   /** 没有推算的行 = 实际值，合计才能相加 */
   fcast: boolean; fcGmv: N; fcProfit: N;
   gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
@@ -24,7 +25,7 @@ export function aggOf(r: Row, ref?: Row): Agg {
   const fees: Agg["fees"] = { platform: usd(platformFee(r.fees, r.country)) };
   for (const k of FEE_KEYS) fees[k] = usd(r.fees[k]);
   return {
-    n: 1, adEst: !!r.adEst, fcast: !!fc, fcGmv: fc?.gmv ?? m.gmv, fcProfit: fc?.profit ?? m.financeProfit, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
+    n: 1, adEst: !!r.adEst, storageEst: !!r.storageEst, taxEst: !!r.taxEst, fcast: !!fc, fcGmv: fc?.gmv ?? m.gmv, fcProfit: fc?.profit ?? m.financeProfit, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
     productOp: -r.f_total, head: -r.s_head, overs: -r.s_overs, storage: m.storage, taxRmb: r.taxRmb == null ? undefined : -r.taxRmb, costUsd: (v) => (r.cnRate ? v / r.cnRate : 0), fees,
     sGmv: m.orderGmv, sLocal: r.o_gmv, effective: m.effective, orderProfit: m.orderProfit, orders: r.o_orders, units: r.o_units, custom: r.o_customUnits, nonSample: r.o_nonSampleUnits,
     sample: r.o_sample, cancel: r.o_cancel, cancelShip: r.o_cancelShip, refundOrders: r.o_refund, localRate: r.o_localRate, rate: r.rate,
@@ -39,6 +40,8 @@ export function sumAgg(list: Agg[]): Agg | null {
   const s: Agg = { ...list[0], fees: { ...list[0].fees }, byWh: { ...list[0].byWh } };
   for (const x of list.slice(1)) {
     s.adEst ||= x.adEst;
+    s.storageEst ||= x.storageEst;
+    s.taxEst ||= x.taxEst;
     s.fcast ||= x.fcast;
     for (const k of ["n", "fcGmv", "fcProfit", "gmv", "refund", "settlement", "ad", "financeProfit", "productOp", "head", "overs", "storage", "taxRmb", "sGmv", "effective", "orderProfit", "orders", "units", "custom", "nonSample", "sample",
       "cancel", "cancelShip", "refundOrders", "whAll", "fOrders", "fUnits", "fProduct", "fPkg", "fOp"] as const) (s as Record<string, unknown>)[k] = add(s[k] as N, x[k] as N);
@@ -70,27 +73,28 @@ const rmbCol = (key: string, label: string, f: (a: Agg) => N, group: 1 | 3, help
   ({ key, group, label, unit: "RMB/占比", main: (a) => money(f(a)), full: (a) => show(f(a)), sub: (a) => { const v = f(a); return v == null ? "-" : pct(a.costUsd(v), a.gmv); }, help });
 const cnt = (key: string, label: string, unit: string, f: (a: Agg) => number, sub?: (a: Agg) => string, help?: string[]): Col =>
   ({ key, group: 2, label, unit, main: (a) => show(f(a), 0), sub, help });
+const est = (on: boolean, text: string) => `${on ? "预估 " : ""}${text}`;
 const base = (a: Agg) => a.orders - a.sample;
 
 /** ref：参照月；有值才出「预估毛利」列。daily：按日表 */
 export function summaryColumns(warehouses: string[], ref?: string, daily = false): Col[] {
   return [
-    usdCol("gmv", "财务GMV", (a) => a.gmv, ["折扣前小计 + 商家折扣"]),
+    usdCol("gmv", "财务GMV", (a) => a.gmv, NOTE.fgmv),
     usdCol("refund", "财务退款", (a) => a.refund),
     usdCol("settlement", "财务回款", (a) => a.settlement, ["TikTok 结算金额", "含运费补贴、调整等全部流水"]),
-    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点"]), bad: (a) => (a.financeProfit ?? 0) < 0 },
+    { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, daily ? NOTE.fprofit : [...NOTE.fprofit, NOTE.noMonthly]), bad: (a) => (a.financeProfit ?? 0) < 0 },
     ...(ref ? [
       { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? money(a.fcProfit) : "-"), full: (a) => (a.fcast ? show(a.fcProfit) : ""), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
         help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
     ] satisfies Col[] : []),
-    { ...usdCol("ad", "广告费", (a) => a.ad, daily ? ["BC 接口 GMV Max 每日花费"] : ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
-    { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-") },
-    rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1),
-    rmbCol("head", "头程", (a) => a.head, 1, ["海外仓发货件数 × 头程单价"]),
-    rmbCol("overs", "海外仓代发", (a) => a.overs, 1),
-    usdCol("storage", "海外仓储费", (a) => a.storage, daily ? ["月仓储费 ÷ 当月件数 × 当日件数", "当月没登记 → 用最近登记的月份"] : ["飞书「其他费用」TK仓储费（本币）÷ 汇率"]),
-    rmbCol("tax", "税筹", (a) => a.taxRmb, 1, daily ? ["月税筹 ÷ 当月天数", "当月没登记 → 用最近登记的月份"] : ["飞书「其他费用」TK税筹"]),
-    usdCol("platform", "平台费用", (a) => a.fees.platform, ["总费用 − 后面单列的各项"]),
+    { ...usdCol("ad", "广告费", (a) => a.ad, daily ? NOTE.adDay : NOTE.ad), sub: (a) => est(a.adEst, pct(a.ad, a.gmv)) },
+    { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-"), help: NOTE.froi },
+    rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1, NOTE.product),
+    rmbCol("head", "头程", (a) => a.head, 1, NOTE.head),
+    rmbCol("overs", "海外仓代发", (a) => a.overs, 1, NOTE.overs),
+    { ...usdCol("storage", "海外仓储费", (a) => a.storage, daily ? NOTE.storageDay : NOTE.storage), sub: (a) => est(a.storageEst, pct(a.storage, a.gmv)) },
+    { ...rmbCol("tax", "税筹", (a) => a.taxRmb, 1, daily ? NOTE.taxDay : NOTE.tax), sub: (a) => (a.taxRmb == null ? "-" : est(a.taxEst, pct(a.costUsd(a.taxRmb), a.gmv))) },
+    usdCol("platform", "平台费用", (a) => a.fees.platform, ["总费用 − 后面单列的各项", "只含已结算订单"]),
     usdCol("importTax", "进口关税", (a) => a.fees.importTax),
     usdCol("aff", "自然流佣金", (a) => a.fees.affiliateCommission),
     usdCol("ads", "广告佣金", (a) => a.fees.affiliateAdsCommission),
@@ -99,7 +103,7 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
     usdCol("ship", "尾程费用", (a) => a.fees.shippingFee),
     usdCol("comp", "平台赔偿", (a) => a.fees.platformCompensation),
     { key: "sGmv", group: 2, label: "销售GMV", unit: "USD/本币", main: (a) => money(a.sGmv), full: (a) => show(a.sGmv), sub: (a) => money(a.sLocal), help: ["折扣前小计 − 商家折扣", "含取消单"] },
-    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => money(a.orderProfit), full: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: ["销售GMV ×（1 − 取消率 − 退货率）+ 平台费用各项", "− 订单侧成本 − 仓储费 − 税筹 − 广告费 + 返点"] },
+    { key: "op", group: 2, label: "订单毛利", unit: "USD/占比", main: (a) => money(a.orderProfit), full: (a) => show(a.orderProfit), sub: (a) => pct(a.orderProfit, a.sGmv), bad: (a) => (a.orderProfit ?? 0) < 0, help: NOTE.oprofit },
     cnt("orders", "订单量", "数量", (a) => a.orders, undefined, ["含取消、样品"]),
     cnt("units", "件数", "数量/件单比", (a) => a.units, (a) => (a.orders ? show(a.units / a.orders) : "-")),
     cnt("custom", "刻字", "件数/占比", (a) => a.custom, (a) => pct(a.custom, a.nonSample)),
@@ -112,7 +116,7 @@ export function summaryColumns(warehouses: string[], ref?: string, daily = false
     ...warehouses.map((w): Col => ({ key: `wh:${w}`, group: 2, label: w, unit: "发货件/占比", main: (a) => (a.byWh[w] ? show(a.byWh[w], 0) : "-"), sub: (a) => (a.byWh[w] ? pct(a.byWh[w], a.whAll) : "") })),
     { key: "fOrders", group: 3, label: "订单量", unit: "数量", main: (a) => show(a.fOrders, 0), help: ["已结算的有效发货订单"] },
     { key: "fUnits", group: 3, label: "件数", unit: "数量/件单比", main: (a) => show(a.fUnits, 0), sub: (a) => (a.fOrders ? show(a.fUnits / a.fOrders) : "-") },
-    rmbCol("fProduct", "产品", (a) => a.fProduct, 3, ["件数 × 商品信息表成本"]),
+    rmbCol("fProduct", "产品", (a) => a.fProduct, 3, NOTE.product.slice(1)),
     rmbCol("fPkg", "包装", (a) => a.fPkg, 3, ["SKU 自带包装的不计"]),
     rmbCol("fOp", "操作", (a) => a.fOp, 3),
     rmbCol("fTotal", "总成本", (a) => a.fProduct + a.fPkg + a.fOp, 3),
