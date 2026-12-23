@@ -2,8 +2,9 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
-import type { Row, SiteParam } from "@/lib/fin-panel/types";
-import { buildPair, colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
+import { pairOf, type Line } from "@/lib/fin-panel/total";
+import type { SiteParam } from "@/lib/fin-panel/types";
+import { colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
 import { cn } from "@/lib/utils";
 import { nf } from "./columns";
 
@@ -17,10 +18,10 @@ function text(c: Cell, i: number, sub: boolean, g3: number): string {
 }
 const LEFT = ["left-0 w-[72px] min-w-[72px]", "left-[72px] w-[64px] min-w-[64px]", "left-[136px] w-[56px] min-w-[56px] border-r"];
 
-export function WritebackTable({ rows, layout, params }: { rows: Row[]; layout: Layout; params: Record<string, SiteParam> }) {
+export function WritebackTable({ lines, layout, params }: { lines: Line[]; layout: Layout; params: Record<string, SiteParam> }) {
   const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 26, min: 6 });
   const [page, setPage] = React.useState(0);
-  const pairs = React.useMemo(() => rows.map((r) => buildPair(r, layout, params[r.country], 5)), [rows, layout, params]);
+  const pairs = React.useMemo(() => lines.map((l) => ({ total: l.total, pair: pairOf(l, layout, params, 5) })), [lines, layout, params]);
   const heads = React.useMemo(() => headersOf(layout), [layout]);
   const per = Math.max(3, Math.floor(pageSize / 2));
   const pages = Math.max(1, Math.ceil(pairs.length / per));
@@ -39,10 +40,10 @@ export function WritebackTable({ rows, layout, params }: { rows: Row[]; layout: 
             </tr>
           </thead>
           <tbody>
-            {pairs.slice(p * per, (p + 1) * per).flatMap((pair, k) => pair.map((cells, sub) => (
-              <tr key={`${p}-${k}-${sub}`} data-row className={sub ? "text-muted-foreground" : undefined}>
+            {pairs.slice(p * per, (p + 1) * per).flatMap(({ pair, total }, k) => pair.map((cells, sub) => (
+              <tr key={`${p}-${k}-${sub}`} data-row className={cn(sub === 1 && "text-muted-foreground", total && "bg-muted/50", total && !sub && "font-medium")}>
                 {cells.map((c, i) => (
-                  <td key={i} title={c.f} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 bg-background ${LEFT[i]}` : "text-right")}>
+                  <td key={i} title={c.f} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 ${total ? "bg-muted" : "bg-background"} ${LEFT[i]}` : "text-right")}>
                     {text(c, i, sub === 1, layout.g3)}
                   </td>
                 ))}

@@ -13,9 +13,11 @@ import { exportPanel } from "@/components/fin-report/export";
 import { LogicTable } from "@/components/fin-report/LogicTable";
 import { SummaryTable } from "@/components/fin-report/SummaryTable";
 import { TkTable } from "@/components/fin-report/TkTable";
+import { WritebackButton } from "@/components/fin-report/WritebackButton";
 import { WritebackTable } from "@/components/fin-report/WritebackTable";
 import { loadFinPanel } from "@/lib/finPanelApi";
 import { computePanel, sortCountry } from "@/lib/fin-panel/compute";
+import { panelLines, TOTAL } from "@/lib/fin-panel/total";
 import { DEFAULT_LAYOUT, parseLayout } from "@/lib/fin-panel/writeback";
 import type { PanelPayload } from "@/lib/fin-panel.server";
 
@@ -63,7 +65,11 @@ function FinReportPage() {
   const calc = typeof computed === "string" ? null : computed;
   const calcError = typeof computed === "string" ? computed : "";
   const allSites = React.useMemo(() => (data?.shops ?? []).filter((s) => s.enabled).map((s) => s.site).sort(sortCountry), [data]);
-  const rows = React.useMemo(() => (calc?.rows ?? []).filter((r) => !sites.length || sites.includes(r.country)), [calc, sites]);
+  const lines = React.useMemo(() => panelLines(calc?.rows ?? [], sites), [calc, sites]);
+  /** 显示着的站点行；只选「总计」时为空 */
+  const rows = React.useMemo(() => lines.filter((l) => !l.total).flatMap((l) => l.rows), [lines]);
+  const pickedSites = React.useMemo(() => sites.filter((s) => s !== TOTAL), [sites]);
+  const checkRows = React.useMemo(() => (calc?.rows ?? []).filter((r) => !pickedSites.length || pickedSites.includes(r.country)), [calc, pickedSites]);
   const shown = React.useMemo(() => [...new Set((data?.facts ?? []).map((f) => f.ym))].sort(), [data]);
   const at = data?.facts.map((f) => f.refreshed_at).sort()[0];
 
@@ -83,26 +89,27 @@ function FinReportPage() {
             <div role="group" aria-label="筛选" className="ml-auto flex flex-wrap items-center gap-2">
               {at && <span className="text-xs text-muted-foreground tabular-nums" title="接口数据汇总时间（新加坡）">{sgTime(at)}</span>}
               <MultiSelect label="月份" hideLabel options={data?.months ?? []} value={months.length ? months : shown} onChange={(v) => setMonths([...v].sort())} />
-              <MultiSelect label="站点" hideLabel options={allSites} value={sites} onChange={setSites} />
+              <MultiSelect label="站点" hideLabel options={[TOTAL, ...allSites]} value={sites} onChange={setSites} />
               <Button size="sm" variant="outline" className="h-8" disabled={loading} onClick={() => setVer((v) => v + 1)} aria-label="重新读取">
                 <RotateCw className="h-4 w-4" />
               </Button>
               <Button
-                size="sm" className="h-8" disabled={loading || !rows.length}
-                onClick={() => { try { if (calc) exportPanel(rows, calc.layout, calc.config.params); } catch (e) { toast.error(`导出失败：${(e as Error).message}`); } }}
+                size="sm" className="h-8" disabled={loading || !lines.length}
+                onClick={() => { try { if (calc) exportPanel(lines, calc.layout, calc.config.params); } catch (e) { toast.error(`导出失败：${(e as Error).message}`); } }}
               >
                 <Download className="mr-1 h-4 w-4" />导出
               </Button>
+              <WritebackButton months={[...new Set(rows.map((r) => r.ym))]} sites={[...new Set(rows.map((r) => r.country))]} disabled={loading} />
             </div>
           </div>
           {calc && data && (
             <>
-              <TabsContent value="summary" className="mt-0"><SummaryTable rows={rows} /></TabsContent>
-              <TabsContent value="writeback" className="mt-0"><WritebackTable rows={rows} layout={calc.layout} params={calc.config.params} /></TabsContent>
-              <TabsContent value="tk" className="mt-0"><TkTable rows={rows} /></TabsContent>
+              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} /></TabsContent>
+              <TabsContent value="writeback" className="mt-0"><WritebackTable lines={lines} layout={calc.layout} params={calc.config.params} /></TabsContent>
+              <TabsContent value="tk" className="mt-0"><TkTable lines={lines} /></TabsContent>
               <TabsContent value="checks" className="mt-0">
                 <ChecksTable
-                  rows={rows} sites={sites} issues={calc.issues} pending={data.pending} layout={calc.layout} layoutError={calc.layoutError} params={calc.config.params}
+                  rows={checkRows} sites={pickedSites} issues={calc.issues} pending={data.pending} layout={calc.layout} layoutError={calc.layoutError} params={calc.config.params}
                 />
               </TabsContent>
             </>

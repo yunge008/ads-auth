@@ -1,0 +1,108 @@
+// 回写飞书：先预检（不写），弹窗列出具体范围，确认后才写；只写页面显示的 月份 × 站点
+import * as React from "react";
+import { ExternalLink, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { BlockLoading } from "@/components/Loading";
+import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
+import type { WritebackDone } from "@/lib/fin-panel.server";
+import { finWriteback } from "@/lib/finPanelApi";
+
+const byMonth = (keys: string[]): [string, string[]][] => {
+  const m = new Map<string, string[]>();
+  for (const k of keys) { const [ym, site] = k.split(" "); m.set(ym, [...(m.get(ym) ?? []), site]); }
+  return [...m].sort((a, b) => b[0].localeCompare(a[0]));
+};
+
+function Rows({ title, keys, warn }: { title: string; keys: string[]; warn?: boolean }) {
+  if (!keys.length) return null;
+  return (
+    <div className={warn ? "text-destructive" : undefined}>
+      <div className="font-medium">{title} <span className="tabular-nums">{keys.length}</span></div>
+      {byMonth(keys).map(([ym, sites]) => <div key={ym} className="tabular-nums">{ym} · {sites.join("、")}</div>)}
+    </div>
+  );
+}
+
+function SheetCard({ url, name, id, children }: { url: string; name: string; id: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-2 rounded-md border p-3" aria-label={name}>
+      {id
+        ? <a href={`${url}?sheet=${id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">{name}<ExternalLink className="h-3.5 w-3.5" aria-hidden /></a>
+        : <div className="font-medium text-destructive">飞书没有「{name}」</div>}
+      {children}
+    </section>
+  );
+}
+
+export function WritebackButton({ months, sites, disabled }: { months: string[]; sites: string[]; disabled: boolean }) {
+  const isAdmin = useIsAdmin();
+  const [open, setOpen] = React.useState(false);
+  const [plan, setPlan] = React.useState<WritebackDone | null>(null);
+  const [err, setErr] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const run = React.useRef(0);
+
+  const preview = async () => {
+    const id = ++run.current;
+    setOpen(true); setPlan(null); setErr("");
+    try { const r = await finWriteback(months, sites, true); if (id === run.current) setPlan(r); }
+    catch (e) { if (id === run.current) setErr((e as Error).message); }
+  };
+  const write = async () => {
+    if (!plan) return;
+    setBusy(true);
+    try {
+      const r = await finWriteback(plan.months, plan.sites, false);
+      toast.success(`已回写：${r.summary.sheet} ${r.summary.updated.length + r.summary.appended.length} 组，${r.tk.map((t) => `${t.sheet} ${t.updated.length} 行`).join("，")}`);
+      setOpen(false);
+    } catch (e) {
+      setPlan(null);
+      setErr((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  const s = plan?.summary;
+  const off = disabled || !months.length || !sites.length;
+  return (
+    <>
+      <Button size="sm" variant="outline" className="h-8" disabled={off || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={preview}>
+        <Upload className="mr-1 h-4 w-4" />回写飞书
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => { if (!busy) { setOpen(o); if (!o) run.current++; } }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>回写飞书</DialogTitle>
+            <DialogDescription className="tabular-nums">{[...months].sort().join("、")} · {sites.length} 个站点</DialogDescription>
+          </DialogHeader>
+          <div className="relative min-h-[160px] space-y-3 text-sm">
+            <BlockLoading show={!plan && !err} error={err} onRetry={preview} />
+            {plan && s && (
+              <>
+                {s.blockers.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-destructive">{s.blockers.map((b) => <div key={b}>{b}</div>)}</div>}
+                <SheetCard url={plan.url} name={s.sheet} id={s.sheetId}>
+                  <Rows title="覆盖已有行" keys={s.updated} />
+                  <Rows title="末尾新增" keys={s.appended} />
+                  {s.keptRate.length > 0 && <div><div className="font-medium">保留表内汇率 <span className="tabular-nums">{s.keptRate.length}</span></div>{s.keptRate.map((k) => <div key={k} className="tabular-nums">{k}</div>)}</div>}
+                </SheetCard>
+                {plan.tk.map((t) => (
+                  <SheetCard key={t.sheet} url={plan.url} name={t.sheet} id={t.sheetId}>
+                    <Rows title="覆盖已有行" keys={t.updated} />
+                    <Rows title="表里没有，需先在飞书新增" keys={t.skipped} warn />
+                  </SheetCard>
+                ))}
+                <Rows title="飞书没登记广告费，毛利偏高" keys={plan.noAd} warn />
+                <Rows title="数据超过 30 小时未更新" keys={plan.stale} />
+              </>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
+            <Button disabled={busy || !plan || !!s?.blockers.length} onClick={write}>{busy ? "写入中…" : "确认回写"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

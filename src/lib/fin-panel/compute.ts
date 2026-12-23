@@ -74,6 +74,8 @@ export type PanelIssues = {
   /** 匹配到了但成本为 0 的 SKU */
   zeroCost: Array<{ country: string; ym: string; skuId: string; sellerSku: string; units: number }>;
   blankCost: string[];
+  /** 「月份 站点」：飞书广告费没填，或当月各站点全是 0（还没登记） */
+  noAd: string[];
 };
 export type PanelResult = { rows: Row[]; config: PanelConfig; issues: PanelIssues };
 
@@ -102,7 +104,9 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables): PanelRes
   };
   const hasPack = (spus: string[]) => spus.some((s) => cfg.packSpus.has(s.toUpperCase()));
 
-  const issues: PanelIssues = { missingSku: [], zeroCost: [], blankCost: cfg.blankCost };
+  const issues: PanelIssues = { missingSku: [], zeroCost: [], blankCost: cfg.blankCost, noAd: [] };
+  const monthAd = new Map<string, number>();
+  for (const [k, v] of cfg.adCost) { const m = k.split("__")[0]; monthAd.set(m, (monthAd.get(m) ?? 0) + v); }
   const rows: Row[] = [];
   for (const { site, ym, doc } of facts) {
     const p = cfg.params[site];
@@ -121,6 +125,7 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables): PanelRes
       fees: feesOf(site, doc), rate: p?.rate ?? 0, cnRate: cfg.cnRate,
       adCost: cfg.adCost.get(`${ym}__${site}`), storageLocal: cfg.storage.get(`${ym}__${site}`), taxRmb: cfg.tax.get(`${ym}__${site}`),
     };
+    if (o.orders && (r.adCost == null || !monthAd.get(ym))) issues.noAd.push(`${ym} ${site}`);
     let localAll = 0, localOvers = 0;
     const seen = new Map<string, { sellerSku: string; units: number; zero: boolean }>();
     for (const [skuId, sellerSku, skuName, wh, flags, qty] of doc.lines) {

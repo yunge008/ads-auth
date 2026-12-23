@@ -2,9 +2,10 @@
 import * as XLSX from "xlsx";
 import { exportName } from "@/lib/exportName";
 import { sortCountry } from "@/lib/fin-panel/compute";
-import { TK_HEADERS, tkCells, tkRowOf } from "@/lib/fin-panel/tk";
-import { buildPair, headersOf, type Layout } from "@/lib/fin-panel/writeback";
-import type { Row, SiteParam } from "@/lib/fin-panel/types";
+import { TK_HEADERS, tkCells } from "@/lib/fin-panel/tk";
+import { pairOf, tkLine, type Line } from "@/lib/fin-panel/total";
+import { headersOf, type Layout } from "@/lib/fin-panel/writeback";
+import type { SiteParam } from "@/lib/fin-panel/types";
 
 const cell = (c: { v: number | string; f?: string }): XLSX.CellObject | null => {
   if (c.v === "" && !c.f) return null;
@@ -12,22 +13,22 @@ const cell = (c: { v: number | string; f?: string }): XLSX.CellObject | null => 
   return c.f ? { t, v: c.v, f: c.f.slice(1) } : { t, v: c.v };
 };
 
-export function exportPanel(rows: Row[], layout: Layout, params: Record<string, SiteParam>) {
-  const sorted = [...rows].sort((a, b) => a.ym.localeCompare(b.ym) || sortCountry(a.country, b.country));
+export function exportPanel(lines: Line[], layout: Layout, params: Record<string, SiteParam>) {
+  const sorted = [...lines].sort((a, b) => a.ym.localeCompare(b.ym) || Number(b.total) - Number(a.total) || sortCountry(a.country, b.country));
   const wb = XLSX.utils.book_new();
   const main = XLSX.utils.aoa_to_sheet([[], [], [], headersOf(layout)]);
   const put = (ws: XLSX.WorkSheet, r: number, c0: number, cells: { v: number | string; f?: string }[]) =>
     cells.forEach((c, i) => { const o = cell(c); if (o) ws[XLSX.utils.encode_cell({ r, c: c0 + i })] = o; });
   sorted.forEach((r, i) => {
     const n = 5 + i * 2;
-    buildPair(r, layout, params[r.country], n).forEach((cells, k) => put(main, n - 1 + k, 0, cells));
+    pairOf(r, layout, params, n).forEach((cells, k) => put(main, n - 1 + k, 0, cells));
   });
   main["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 3 + sorted.length * 2, c: layout.g3 + 6 } });
   main["!cols"] = headersOf(layout).map((h) => ({ wch: Math.min(22, Math.max(10, h.length * 2)) }));
   XLSX.utils.book_append_sheet(wb, main, "分月回写表");
   const tk = XLSX.utils.aoa_to_sheet([[], TK_HEADERS]);
   sorted.forEach((r, i) => {
-    const t = tkRowOf(r), n = 3 + i;
+    const t = tkLine(r), n = 3 + i;
     put(tk, n - 1, 0, [{ v: t.ym.replace("-", "") }, { v: "TK" }, { v: t.country }, ...tkCells(t, n)]);
   });
   tk["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 1 + sorted.length, c: TK_HEADERS.length - 1 } });

@@ -2,7 +2,7 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { Help } from "@/components/reviews/shared";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
-import type { Row } from "@/lib/fin-panel/types";
+import type { Line } from "@/lib/fin-panel/total";
 import { cn } from "@/lib/utils";
 import { aggOf, sumAgg, summaryColumns, type Agg, type Col } from "./columns";
 
@@ -14,16 +14,18 @@ const GROUPS: Record<Col["group"], { label: string; bg: string }> = {
 const SITE = "sticky left-0 z-10 w-[72px] min-w-[72px] bg-background";
 const MONTH = "sticky left-[72px] z-10 w-[76px] min-w-[76px] border-r bg-background";
 
-export function SummaryTable({ rows }: { rows: Row[] }) {
+export function SummaryTable({ lines }: { lines: Line[] }) {
   const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 42, pager: 96 });
   const [page, setPage] = React.useState(0);
-  const aggs = React.useMemo(() => rows.map((r) => ({ r, a: aggOf(r) })), [rows]);
-  const total = React.useMemo(() => sumAgg(aggs.map((x) => x.a)), [aggs]);
+  const aggs = React.useMemo(() => lines.flatMap((l) => { const a = sumAgg(l.rows.map(aggOf)); return a ? [{ l, a }] : []; }), [lines]);
+  // 有站点行时合计只加站点行，避免和按月总计重复相加
+  const parts = React.useMemo(() => { const s = aggs.filter((x) => !x.l.total); return s.length ? s : aggs; }, [aggs]);
+  const total = React.useMemo(() => sumAgg(parts.map((x) => x.a)), [parts]);
   const cols = React.useMemo(() => {
     const w = new Map<string, number>();
-    for (const r of rows) for (const [k, u] of Object.entries(r.o_byWh)) if (u) w.set(k, (w.get(k) ?? 0) + u);
+    for (const x of parts) for (const [k, u] of Object.entries(x.a.byWh)) if (u) w.set(k, (w.get(k) ?? 0) + u);
     return summaryColumns([...w].sort((a, b) => b[1] - a[1]).map((x) => x[0]));
-  }, [rows]);
+  }, [parts]);
   const pages = Math.max(1, Math.ceil(aggs.length / pageSize));
   const p = Math.min(page, pages - 1);
   const last = (i: number) => i === cols.length - 1 || cols[i].group !== cols[i + 1].group;
@@ -58,20 +60,20 @@ export function SummaryTable({ rows }: { rows: Row[] }) {
             </tr>
           </thead>
           <tbody>
-            {aggs.slice(p * pageSize, (p + 1) * pageSize).map(({ r, a }) => (
-              <tr key={`${r.ym}${r.country}`} data-row className="hover:bg-muted/40">
-                <th scope="row" className={cn(SITE, "px-2 text-left font-medium")}>{r.country}</th>
-                <td className={cn(MONTH, "px-2 tabular-nums")}>{r.ym}</td>
+            {aggs.slice(p * pageSize, (p + 1) * pageSize).map(({ l, a }) => (
+              <tr key={`${l.ym}${l.country}`} data-row className={l.total ? "bg-muted/50 font-medium" : "hover:bg-muted/40"}>
+                <th scope="row" className={cn(SITE, "px-2 text-left font-medium", l.total && "bg-muted")}>{l.country}</th>
+                <td className={cn(MONTH, "px-2 tabular-nums", l.total && "bg-muted")}>{l.ym}</td>
                 {cells(a)}
               </tr>
             ))}
             {!aggs.length && <tr><td colSpan={cols.length + 2} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
           </tbody>
-          {total && aggs.length > 1 && (
+          {total && parts.length > 1 && (
             <tfoot>
               <tr className="font-medium">
                 <th scope="row" className={cn(SITE, "px-2 text-left font-medium")}>合计</th>
-                <td className={cn(MONTH, "px-2 tabular-nums")}>{aggs.length} 行</td>
+                <td className={cn(MONTH, "px-2 tabular-nums")}>{parts.length} 行</td>
                 {cells(total)}
               </tr>
             </tfoot>

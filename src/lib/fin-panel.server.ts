@@ -102,20 +102,27 @@ async function writeRanges(tok: Tok, ss: string, ranges: { range: string; values
   for (let i = 0; i < ranges.length; i += 100) await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/values_batch_update`, { valueRanges: ranges.slice(i, i + 100) });
 }
 
-export type SummaryResult = { sheet: string; updated: string[]; appended: string[]; keptRate: string[] };
+export type SummaryResult = {
+  sheet: string; sheetId: string; updated: string[]; appended: string[]; keptRate: string[];
+  /** 表内汇率与配置不同的行：[本币汇率, CN汇率]，总表按它换算，两张表一致 */
+  rates: Record<string, [number, number]>;
+  /** 有值就不能写：飞书缺仓库列、缺汇率 */
+  blockers: string[];
+};
 /**
  * 写「汇总数据回写」同布局的 sheet：同 月份+国家 已有 TTS1/TTS2 两行 → 原位覆盖；没有 → 追加到末尾。
  * 不动：AL/AM 人工列、BG 重复提示、已填的汇率 AN、本次算出来为空而表里已有值的格。
- * 有多组重复行时覆盖最后一组。
+ * 有多组重复行时覆盖最后一组。dry = 只算会写哪些行，不写。
  */
-export async function writeSummary(tok: Tok, ss: string, sheetName: string, rows: Row[], params: ReturnType<typeof computePanel>["config"]["params"]): Promise<SummaryResult> {
+export async function writeSummary(tok: Tok, ss: string, sheetName: string, rows: Row[], params: ReturnType<typeof computePanel>["config"]["params"], dry = false): Promise<SummaryResult> {
   const sheet = pick(await sheetsOf(tok, ss), [sheetName]);
   const old = await read(tok, ss, `${sheet.id}!A1:${colName(Math.min(sheet.cols, 90) - 1)}${sheet.rows}`, "Formula");
   const layout = parseLayout(old.slice(2, 4));
   const lost = missingWarehouses(rows, layout, params);
-  if (lost.length) throw new Error(`已停止，飞书缺仓库列：${lost.map((x) => `${x.ym} ${x.country}「${x.wh}」${x.units} 件`).join("；")}`);
+  const blockers = lost.map((x) => `「${sheetName}」缺仓库列「${x.wh}」：${x.ym} ${x.country} ${x.units} 件`);
   const noRate = rows.filter((r) => !(r.rate > 0));
-  if (noRate.length) throw new Error(`已停止，默认配置表没有汇率：${[...new Set(noRate.map((r) => r.country))].join("、")}`);
+  if (noRate.length) blockers.push(`「默认配置表」没有汇率：${[...new Set(noRate.map((r) => r.country))].join("、")}`);
+  if (blockers.length && !dry) throw new Error(`已停止：${blockers.join("；")}`);
 
   const at = new Map<string, number>();
   let last = 4;
@@ -127,7 +134,7 @@ export async function writeSummary(tok: Tok, ss: string, sheetName: string, rows
   });
 
   const out: { range: string; values: unknown[][] }[] = [];
-  const res: SummaryResult = { sheet: sheetName, updated: [], appended: [], keptRate: [] };
+  const res: SummaryResult = { sheet: sheetName, sheetId: sheet.id, updated: [], appended: [], keptRate: [], rates: {}, blockers };
   let next = last + 1;
   for (const r of [...rows].sort((a, b) => a.ym.localeCompare(b.ym))) {
     const key = `${r.ym} ${r.country}`;
@@ -139,7 +146,10 @@ export async function writeSummary(tok: Tok, ss: string, sheetName: string, rows
       const prev = found ? (old[n - 1 + k] ?? []) : [];
       return cells.map((c, i) => {
         if (i === COL_AN && !blank(prev[i])) {
-          if (Math.abs(Number(cellText(prev[i])) - Number(c.v)) > 1e-9) res.keptRate.push(`${key} ${k ? "CN" : "本币"} ${cellText(prev[i])}（配置 ${c.v}）`);
+          if (Math.abs(Number(cellText(prev[i])) - Number(c.v)) > 1e-9) {
+            res.keptRate.push(`${key} ${k ? "CN" : "本币"} ${cellText(prev[i])}（配置 ${c.v}）`);
+            (res.rates[key] ??= [r.rate, r.cnRate])[k] = Number(cellText(prev[i]));
+          }
           return keep(prev[i]);
         }
         return c.v === "" && !c.f && !blank(prev[i]) ? keep(prev[i]) : toFs(c);
@@ -148,15 +158,17 @@ export async function writeSummary(tok: Tok, ss: string, sheetName: string, rows
     out.push({ range: `${sheet.id}!A${n}:AK${n + 1}`, values: values.map((v) => v.slice(0, 37)) });
     out.push({ range: `${sheet.id}!AN${n}:${colName(layout.g3 + 6)}${n + 1}`, values: values.map((v) => v.slice(COL_AN, layout.g3 + 7)) });
   }
+  if (dry) return res;
   if (next - 1 > sheet.rows) await fs(tok, "POST", `/sheets/v2/spreadsheets/${ss}/dimension_range`, { dimension: { sheetId: sheet.id, majorDimension: "ROWS", length: next - 1 - sheet.rows } });
   await writeRanges(tok, ss, out);
   return res;
 }
 
-export type TkResult = { sheet: string; updated: string[]; skipped: string[] };
+export type TkResult = { sheet: string; sheetId: string; updated: string[]; skipped: string[] };
 /** 写「全站点汇总YYYY」：只改已有的 TK 站点行 D:N；表里没有的 月份×站点 跳过并列出 */
-export async function writeTk(tok: Tok, ss: string, sheetName: string, rows: TkRow[]): Promise<TkResult> {
-  const sheet = pick(await sheetsOf(tok, ss), [sheetName]);
+export async function writeTk(tok: Tok, ss: string, sheetName: string, rows: TkRow[], dry = false): Promise<TkResult> {
+  const sheet = (await sheetsOf(tok, ss)).get(sheetName);
+  if (!sheet) return { sheet: sheetName, sheetId: "", updated: [], skipped: rows.map((t) => `${t.ym} ${t.country}`) };
   const old = await read(tok, ss, `${sheet.id}!A1:N${sheet.rows}`);
   const head = (old[1] ?? []).map((v) => cellText(v).replace(/[\s（）()]/g, "").toLowerCase());
   const expect: [number, string][] = [[3, "gmv"], [4, "毛利"], [7, "gmv"], [8, "毛利"], [10, "广告"], [12, "订单量"], [13, "客单"]];
@@ -171,30 +183,45 @@ export async function writeTk(tok: Tok, ss: string, sheetName: string, rows: TkR
     if (p) plat = p.toUpperCase();
     if (ym && plat === "TK" && s && !/小计|总计|合计/.test(s)) at.set(`${ym}|${s.toUpperCase()}`, i + 1);
   });
-  const res: TkResult = { sheet: sheetName, updated: [], skipped: [] };
+  const res: TkResult = { sheet: sheetName, sheetId: sheet.id, updated: [], skipped: [] };
   const out = rows.flatMap((t) => {
     const n = at.get(`${t.ym}|${t.country}`);
     (n ? res.updated : res.skipped).push(`${t.ym} ${t.country}`);
     return n ? [{ range: `${sheet.id}!D${n}:N${n}`, values: [tkCells(t, n).map(toFs)] }] : [];
   });
-  await writeRanges(tok, ss, out);
+  if (!dry) await writeRanges(tok, ss, out);
   return res;
 }
 
-/** 回写指定月份；数据超过 30 小时没刷新的 店铺×月份 不写 */
-export async function writeback(db: SupabaseClient, months: string[]) {
+export type WritebackDone = {
+  at: string; dry: boolean; months: string[]; sites: string[]; url: string; summary: SummaryResult; tk: TkResult[];
+  /** 最早一份数据的汇总时间 */
+  dataAt: string;
+  /** 超过 30 小时没刷新的 月份 店铺；定时回写跳过，手动回写照写并在弹窗提示 */
+  stale: string[];
+  /** 飞书「广告费」没填或当月全是 0：毛利偏高 */
+  noAd: string[];
+};
+type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean };
+
+export async function writeback(db: SupabaseClient, { months, sites, dry = false, skipStale = false }: WritebackOpts): Promise<WritebackDone | { skipped: string }> {
   const settings = await readSettings(db);
   if (!settings.writeback_enabled) return { skipped: "回写未开启（fin_settings.writeback_enabled = false）" };
   const p = await loadPanel(db, months);
-  const stale = p.facts.filter((f) => Date.now() - Date.parse(f.refreshed_at) > 30 * 3600_000).map((f) => `${f.ym} ${f.site}`);
-  const { rows, config } = computePanel(p.facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)), p.tables);
+  const facts = p.facts.filter((f) => !sites?.length || sites.includes(f.site));
+  const stale = facts.filter((f) => Date.now() - Date.parse(f.refreshed_at) > 30 * 3600_000).map((f) => `${f.ym} ${f.site}`);
+  const { rows, config, issues } = computePanel(skipStale ? facts.filter((f) => !stale.includes(`${f.ym} ${f.site}`)) : facts, p.tables);
   const tok = await feishuToken();
-  const summary = await writeSummary(tok, SS_CONFIG, settings.summary_sheet, rows, config.params);
+  const summary = await writeSummary(tok, SS_CONFIG, settings.summary_sheet, rows, config.params, dry);
+  const tkRows = rows.map((r) => { const x = summary.rates[`${r.ym} ${r.country}`]; return tkRowOf(x ? { ...r, rate: x[0], cnRate: x[1] } : r); });
   const tk: TkResult[] = [];
   for (const y of [...new Set(rows.map((r) => r.ym.slice(0, 4)))]) {
-    tk.push(await writeTk(tok, SS_CONFIG, settings.tk_sheet.replace("{yyyy}", y), rows.filter((r) => r.ym.startsWith(y)).map(tkRowOf)));
+    tk.push(await writeTk(tok, SS_CONFIG, settings.tk_sheet.replace("{yyyy}", y), tkRows.filter((r) => r.ym.startsWith(y)), dry));
   }
-  const done = { at: new Date().toISOString(), months, summary, tk, stale };
-  await db.from("fin_settings").update({ last_writeback: done }).eq("id", 1);
+  const done: WritebackDone = {
+    at: new Date().toISOString(), dry, months: [...new Set(rows.map((r) => r.ym))].sort(), sites: [...new Set(rows.map((r) => r.country))],
+    url: `https://lnihysziqd.feishu.cn/sheets/${SS_CONFIG}`, summary, tk, stale, noAd: issues.noAd, dataAt: facts.map((f) => f.refreshed_at).sort()[0] ?? "",
+  };
+  if (!dry) await db.from("fin_settings").update({ last_writeback: done }).eq("id", 1);
   return done;
 }
