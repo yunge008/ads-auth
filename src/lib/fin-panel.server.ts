@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
 import { cellText } from "./fin-panel/config";
+import { refMonth } from "./fin-panel/forecast";
 import { computePanel } from "./fin-panel/compute";
 import { tkCells, tkRowOf, type TkRow } from "./fin-panel/tk";
 import { buildPair, COL_AN, colName, missingWarehouses, parseLayout, type Cell } from "./fin-panel/writeback";
@@ -62,7 +63,9 @@ export async function readTables(tok: Tok, skuIds: Set<string>): Promise<FeishuT
 export type Shop = { site: string; enabled: boolean };
 export type Pending = PendingDoc & { site: string };
 export type FinSettings = { writeback_enabled: boolean; summary_sheet: string; tk_sheet: string; last_writeback: unknown };
-export type PanelPayload = { months: string[]; shops: Shop[]; facts: SiteMonth[]; pending: Pending[]; tables: FeishuTables; adBc: Record<string, number>; settings: FinSettings };
+export type PanelPayload = { months: string[]; shops: Shop[]; facts: SiteMonth[];
+  /** 所选月份有没结算完的 → 最近一个结算完的月份（可能与 facts 重复月份，此时为空，直接用 facts） */
+  refFacts: SiteMonth[]; refYm?: string; pending: Pending[]; tables: FeishuTables; adBc: Record<string, number>; settings: FinSettings };
 
 const must = <T,>(r: { data: T | null; error: { message: string } | null }): T => {
   if (r.error) throw new Error(/fin_|schema cache|does not exist/i.test(r.error.message) ? `数据表未建（先执行 migration 20261223040000）：${r.error.message}` : r.error.message);
@@ -101,13 +104,15 @@ export async function loadPanel(db: SupabaseClient, months?: string[]): Promise<
   ]);
   const all = [...new Set((must(idx) as { ym: string }[]).map((r) => r.ym).filter((m) => m !== "pending"))].sort().reverse();
   const want = months?.length ? months.filter((m) => all.includes(m)) : all.slice(0, 3);
-  const rows = must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").in("ym", [...want, "pending"])) as unknown as (Omit<SiteMonth, "doc"> & { doc: unknown })[];
+  const refYm = refMonth(want, all, Date.now());
+  const rows = must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").in("ym", [...new Set([...want, ...(refYm ? [refYm] : []), "pending"])])) as unknown as (Omit<SiteMonth, "doc"> & { doc: unknown })[];
   const adBcP = readAdBc(db, want);
-  const facts = rows.filter((r) => r.ym !== "pending") as SiteMonth[];
+  const got = rows.filter((r) => r.ym !== "pending") as SiteMonth[];
+  const facts = got.filter((r) => want.includes(r.ym)), refFacts = got.filter((r) => !want.includes(r.ym));
   const ids = new Set<string>();
-  for (const f of facts) for (const l of f.doc.lines) ids.add(l[0]);
+  for (const f of got) for (const l of f.doc.lines) ids.add(l[0]);
   return {
-    months: all, shops: must(shops) as Shop[], facts, settings,
+    months: all, shops: must(shops) as Shop[], facts, refFacts, refYm, settings,
     pending: rows.filter((r) => r.ym === "pending").map((r) => ({ site: r.site, ...(r.doc as PendingDoc) })),
     adBc: await adBcP, tables: await readTables(await tokP, ids),
   };

@@ -41,6 +41,8 @@ export type Row = {
   country: string; ym: string;
   o_orders: number; o_units: number; o_gmv: number; o_avg: number; o_effective: number;
   o_productOp: number; o_head: number; o_overs: number;
+  /** 全部下单商品（含发货前取消）按财务侧口径的成本，RMB；推算未结算毛利用 */
+  o_costAll: number;
   o_nonSampleUnits: number; o_customUnits: number; o_sample: number;
   o_cancel: number; o_cancelRate: number; o_cancelShip: number; o_refund: number; o_refundRate: number; o_localRate: number;
   o_byWh: Record<string, number>;

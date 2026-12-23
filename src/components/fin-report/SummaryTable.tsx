@@ -2,7 +2,9 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { Help } from "@/components/reviews/shared";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { isSettled } from "@/lib/fin-panel/forecast";
 import type { Line } from "@/lib/fin-panel/total";
+import type { Row } from "@/lib/fin-panel/types";
 import { cn } from "@/lib/utils";
 import { aggOf, sumAgg, summaryColumns, type Agg, type Col } from "./columns";
 
@@ -14,18 +16,27 @@ const GROUPS: Record<Col["group"], { label: string; bg: string }> = {
 const SITE = "sticky left-0 z-10 w-[72px] min-w-[72px] bg-background";
 const MONTH = "sticky left-[72px] z-10 w-[76px] min-w-[76px] border-r bg-background";
 
-export function SummaryTable({ lines }: { lines: Line[] }) {
+/** refRows：参照月各站点行，算预估毛利用；没有未结算月份时为空 */
+export function SummaryTable({ lines, refRows }: { lines: Line[]; refRows: Row[] }) {
   const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 42, pager: 96 });
   const [page, setPage] = React.useState(0);
-  const aggs = React.useMemo(() => lines.flatMap((l) => { const a = sumAgg(l.rows.map(aggOf)); return a ? [{ l, a }] : []; }), [lines]);
+  const aggs = React.useMemo(() => {
+    const now = Date.now();
+    const ref = new Map(refRows.map((r) => [r.country, r]));
+    return lines.flatMap((l) => {
+      const open = !isSettled(l.ym, now);
+      const a = sumAgg(l.rows.map((r) => aggOf(r, open ? ref.get(r.country) : undefined)));
+      return a ? [{ l, a }] : [];
+    });
+  }, [lines, refRows]);
   // 有站点行时合计只加站点行，避免和按月总计重复相加
   const parts = React.useMemo(() => { const s = aggs.filter((x) => !x.l.total); return s.length ? s : aggs; }, [aggs]);
   const total = React.useMemo(() => sumAgg(parts.map((x) => x.a)), [parts]);
   const cols = React.useMemo(() => {
     const w = new Map<string, number>();
     for (const x of parts) for (const [k, u] of Object.entries(x.a.byWh)) if (u) w.set(k, (w.get(k) ?? 0) + u);
-    return summaryColumns([...w].sort((a, b) => b[1] - a[1]).map((x) => x[0]));
-  }, [parts]);
+    return summaryColumns([...w].sort((a, b) => b[1] - a[1]).map((x) => x[0]), parts.some((x) => x.a.fcast) ? refRows[0]?.ym : undefined);
+  }, [parts, refRows]);
   const pages = Math.max(1, Math.ceil(aggs.length / pageSize));
   const p = Math.min(page, pages - 1);
   const last = (i: number) => i === cols.length - 1 || cols[i].group !== cols[i + 1].group;

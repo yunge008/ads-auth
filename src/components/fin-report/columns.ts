@@ -1,10 +1,14 @@
 // 主汇总表列定义：每格两行（主值 + 占比 / 本币）。先把行折成可相加的 Agg，合计行与明细行用同一套算法。
 import { moneyOf, platformFee } from "@/lib/fin-panel/compute";
+import { forecastOf } from "@/lib/fin-panel/forecast";
 import type { FeeKey, Row } from "@/lib/fin-panel/types";
 
 type N = number | undefined;
 export type Agg = {
-  n: number; adEst: boolean; gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
+  n: number; adEst: boolean;
+  /** 没有推算的行 = 实际值，合计才能相加 */
+  fcast: boolean; fcGmv: N; fcProfit: N;
+  gmv: N; refund: N; settlement: N; ad: N; financeProfit: N; productOp: number; head: number; overs: number; storage: N; taxRmb: N; costUsd: (rmb: number) => number;
   fees: Partial<Record<FeeKey | "platform", number>>;
   sGmv: number; sLocal: N; effective: number; orderProfit: N; orders: number; units: number; custom: number; nonSample: number; sample: number; cancel: number; cancelShip: number; refundOrders: number;
   localRate: N; rate: N; byWh: Record<string, number>; whAll: number;
@@ -12,13 +16,15 @@ export type Agg = {
 };
 const FEE_KEYS: FeeKey[] = ["importTax", "affiliateCommission", "affiliateAdsCommission", "affiliatePartnerCommission", "sfpServiceFee", "shippingFee", "platformCompensation"];
 
-export function aggOf(r: Row): Agg {
+/** ref：参照月的同站点行；只给没结算完的月份传 */
+export function aggOf(r: Row, ref?: Row): Agg {
   const m = moneyOf(r);
+  const fc = forecastOf(r, ref, m.extra);
   const usd = (v: N) => (v == null || !(r.rate > 0) ? undefined : v / r.rate);
   const fees: Agg["fees"] = { platform: usd(platformFee(r.fees, r.country)) };
   for (const k of FEE_KEYS) fees[k] = usd(r.fees[k]);
   return {
-    n: 1, adEst: !!r.adEst, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
+    n: 1, adEst: !!r.adEst, fcast: !!fc, fcGmv: fc?.gmv ?? m.gmv, fcProfit: fc?.profit ?? m.financeProfit, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), ad: r.adCost, financeProfit: m.financeProfit,
     productOp: -r.f_total, head: -r.s_head, overs: -r.s_overs, storage: m.storage, taxRmb: r.taxRmb == null ? undefined : -r.taxRmb, costUsd: (v) => (r.cnRate ? v / r.cnRate : 0), fees,
     sGmv: m.orderGmv, sLocal: r.o_gmv, effective: m.effective, orderProfit: m.orderProfit, orders: r.o_orders, units: r.o_units, custom: r.o_customUnits, nonSample: r.o_nonSampleUnits,
     sample: r.o_sample, cancel: r.o_cancel, cancelShip: r.o_cancelShip, refundOrders: r.o_refund, localRate: r.o_localRate, rate: r.rate,
@@ -33,7 +39,8 @@ export function sumAgg(list: Agg[]): Agg | null {
   const s: Agg = { ...list[0], fees: { ...list[0].fees }, byWh: { ...list[0].byWh } };
   for (const x of list.slice(1)) {
     s.adEst ||= x.adEst;
-    for (const k of ["n", "gmv", "refund", "settlement", "ad", "financeProfit", "productOp", "head", "overs", "storage", "taxRmb", "sGmv", "effective", "orderProfit", "orders", "units", "custom", "nonSample", "sample",
+    s.fcast ||= x.fcast;
+    for (const k of ["n", "fcGmv", "fcProfit", "gmv", "refund", "settlement", "ad", "financeProfit", "productOp", "head", "overs", "storage", "taxRmb", "sGmv", "effective", "orderProfit", "orders", "units", "custom", "nonSample", "sample",
       "cancel", "cancelShip", "refundOrders", "whAll", "fOrders", "fUnits", "fProduct", "fPkg", "fOp"] as const) (s as Record<string, unknown>)[k] = add(s[k] as N, x[k] as N);
     for (const k of Object.keys(x.fees) as (keyof Agg["fees"])[]) s.fees[k] = add(s.fees[k], x.fees[k]);
     for (const [w, u] of Object.entries(x.byWh)) s.byWh[w] = (s.byWh[w] ?? 0) + u;
@@ -57,12 +64,18 @@ const cnt = (key: string, label: string, unit: string, f: (a: Agg) => number, su
   ({ key, group: 2, label, unit, main: (a) => show(f(a), 0), sub, help });
 const base = (a: Agg) => a.orders - a.sample;
 
-export function summaryColumns(warehouses: string[]): Col[] {
+/** ref：参照月；有值才出「预估毛利」「结算进度」两列 */
+export function summaryColumns(warehouses: string[], ref?: string): Col[] {
   return [
     usdCol("gmv", "财务GMV", (a) => a.gmv, ["折扣前小计 + 商家折扣"]),
     usdCol("refund", "财务退款", (a) => a.refund),
     usdCol("settlement", "财务回款", (a) => a.settlement, ["TikTok 结算金额", "含运费补贴、调整等全部流水"]),
     { ...usdCol("fp", "财务毛利", (a) => a.financeProfit, ["回款 − 产品包装操作 − 头程 − 海外仓代发", "− 仓储费 − 税筹 − 广告费 + 广告费 × 4.5% 返点"]), bad: (a) => (a.financeProfit ?? 0) < 0 },
+    ...(ref ? [
+      { key: "fcp", group: 1, label: "预估毛利", unit: "USD/占比", main: (a) => (a.fcast ? show(a.fcProfit) : "-"), sub: (a) => (a.fcast ? pct(a.fcProfit, a.fcGmv) : ""), bad: (a) => a.fcast && (a.fcProfit ?? 0) < 0,
+        help: [`只算没结算完的月份，取消 / 退款 / 费率取 ${ref} 实际`, "预计GMV = 销售GMV ×（1 − 发货前取消率）", "预计GMV ×（1 − 退款率 − 平台费率）", "− 本月下单商品成本 × 发货比例 − 广告费等", "占比 = ÷ 预计GMV", "SG、US 单量太少，用实际值"] },
+      { key: "prog", group: 1, label: "结算进度", unit: "已结算", main: (a) => (a.fcast ? pct(a.gmv, a.fcGmv, 1) : "-"), help: ["财务GMV ÷ 预计GMV", "月底后满 15 天算结算完，显示 -"] },
+    ] satisfies Col[] : []),
     { ...usdCol("ad", "广告费", (a) => a.ad, ["飞书「广告费」总计行", "没填或当月全是 0 → BC 接口 GMV Max 花费，标「预估」"]), sub: (a) => `${a.adEst ? "预估 " : ""}${pct(a.ad, a.gmv)}` },
     { key: "roi", group: 1, label: "ROI", unit: "GMV÷广告", main: (a) => (a.ad ? show((a.gmv ?? 0) / a.ad) : "-") },
     rmbCol("productOp", "产品包装+操作", (a) => a.productOp, 1),

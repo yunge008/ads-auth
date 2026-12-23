@@ -120,7 +120,7 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
       country: site, ym,
       o_orders: o.orders, o_units: o.units, o_gmv: Number(o.gmv), o_avg: base > 0 ? o.gmv / base : 0,
       o_effective: base > 0 ? o.gmv * (1 - o.cancel / base - o.refund / base) : 0,
-      o_productOp: 0, o_head: 0, o_overs: 0, o_nonSampleUnits: o.nonsample_units, o_customUnits: 0, o_sample: o.sample,
+      o_productOp: 0, o_head: 0, o_overs: 0, o_costAll: 0, o_nonSampleUnits: o.nonsample_units, o_customUnits: 0, o_sample: o.sample,
       o_cancel: o.cancel, o_cancelRate: base > 0 ? o.cancel / base : 0, o_cancelShip: o.cancel_ship,
       o_refund: o.refund, o_refundRate: base > 0 ? o.refund / base : 0, o_localRate: 0, o_byWh: {},
       f_orders: o.settled_orders, f_units: 0, f_product: 0, f_pkg: 0, f_op: 0, f_total: 0, f_avg: 0,
@@ -139,6 +139,8 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
       const canc = !!(flags & F_CANCEL), shipped = !!(flags & F_SHIPPED), sample = !!(flags & F_SAMPLE);
       const overs = !!p && whHit(wh, p.oversWh);
       const c = costOf(skuId, sellerSku, skuName);
+      const finUnit = (c.known ? c.cost : ar000) + (c.known && hasPack(c.spus) ? 0 : (p?.pkgCost ?? 0)) + (p?.domesticFee ?? 0);
+      r.o_costAll += (finUnit + (overs ? p.headRmb + p.oversFee : 0)) * qty;
       if (!(flags & F_ZERO) && isCustomSku(sellerSku)) r.o_customUnits += qty;
       // 订单侧成本：正常、退货、发货后取消、样品；只排除发货前取消
       if (!canc || shipped || flags & F_REFUND) {
@@ -178,6 +180,8 @@ export function computePanel(facts: SiteMonth[], tables: FeishuTables, adBc: Rec
 export type Money = {
   gmv: number; refund: number; settlement: number; platform: number; storage?: number; tax?: number; ad: number;
   financeProfit?: number; orderGmv: number; effective: number; orderProfit?: number;
+  /** 仓储费 + 税筹 − 广告费 + 返点 */
+  extra: number;
 };
 export function moneyOf(r: Row): Money {
   const usd = (v: number | undefined) => (v != null && r.rate > 0 ? v / r.rate : 0);
@@ -187,7 +191,7 @@ export function moneyOf(r: Row): Money {
   const ad = r.adCost ?? 0;
   const extra = (storage ?? 0) + (tax ?? 0) - ad + ad * 0.045;
   return {
-    gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), platform: usd(feeTotal(r.fees, r.country)), storage, tax, ad,
+    extra, gmv: usd(r.fees.gmv), refund: usd(r.fees.refund), settlement: usd(r.fees.settlement), platform: usd(feeTotal(r.fees, r.country)), storage, tax, ad,
     financeProfit: r.fees.gmv == null || r.fees.settlement == null ? undefined
       : usd(r.fees.settlement) - rmb(r.f_total + r.s_head + r.s_overs) + extra,
     orderGmv: usd(r.o_gmv), effective: usd(r.o_effective),

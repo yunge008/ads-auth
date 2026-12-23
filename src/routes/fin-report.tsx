@@ -56,7 +56,8 @@ function FinReportPage() {
       const r = computePanel(data.facts, data.tables, data.adBc);
       let layout = DEFAULT_LAYOUT, layoutError = "";
       try { layout = parseLayout(data.tables.layoutRows); } catch (e) { layoutError = (e as Error).message; }
-      return { ...r, layout, layoutError };
+      const refRows = !data.refYm ? [] : (data.refFacts.length ? computePanel(data.refFacts, data.tables, data.adBc).rows : r.rows).filter((x) => x.ym === data.refYm);
+      return { ...r, refRows, layout, layoutError };
     } catch (e) {
       return (e as Error).message;
     }
@@ -104,7 +105,7 @@ function FinReportPage() {
           </div>
           {calc && data && (
             <>
-              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} /></TabsContent>
+              <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} /></TabsContent>
               <TabsContent value="writeback" className="mt-0"><WritebackTable lines={lines} layout={calc.layout} params={calc.config.params} /></TabsContent>
               <TabsContent value="tk" className="mt-0"><TkTable lines={lines} /></TabsContent>
               <TabsContent value="checks" className="mt-0">
