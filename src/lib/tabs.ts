@@ -4,7 +4,7 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Zap, type LucideIcon } from "lucide-react";
 
 export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
 
@@ -44,6 +44,7 @@ export const TABS: TabDef[] = [
   { key: "balance-alert", label: "账户余额预警", navLabel: "余额预警", to: "/balance-alert", icon: Wallet, group: "gmv-max" },
   { key: "gmv-attribution", label: "GMV 归因", navLabel: "归因结果", to: "/gmv-attribution", icon: Target, group: "attribution" },
   { key: "gmv-attribution-admin", label: "GMV 归因·管理", navLabel: "归因管理", to: "/gmv-attribution-admin", icon: Target, group: "attribution", adminOnly: true },
+  { key: "fin-report", label: "TK 财务订单", navLabel: "财务订单", to: "/fin-report", icon: Calculator, group: "shop" },
   { key: "tts-export", label: "店铺数据导出", navLabel: "数据导出", to: "/tts-export", icon: FileDown, group: "shop" },
   { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText, group: "shop" },
   { key: "sea-inventory", label: "SEA库存监控", navLabel: "SEA 库存", to: "/sea-inventory", icon: Boxes, group: "shop" },

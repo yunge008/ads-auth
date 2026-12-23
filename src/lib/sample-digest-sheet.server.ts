@@ -5,7 +5,7 @@ import { planColumns, sheetRows, SHEET_ID, SHEET_TOKEN, type CreatorRow } from "
 const FS = "https://open.feishu.cn/open-apis";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function feishuToken(): Promise<string> {
+export async function feishuToken(): Promise<string> {
   const app_id = process.env.FEISHU_APP_ID, app_secret = process.env.FEISHU_APP_SECRET;
   if (!app_id || !app_secret) throw new Error("服务端未读到 FEISHU_APP_ID / FEISHU_APP_SECRET");
   const r = await fetch(`${FS}/auth/v3/tenant_access_token/internal`, {
@@ -16,7 +16,7 @@ async function feishuToken(): Promise<string> {
   return j.tenant_access_token;
 }
 
-async function fs<T>(tok: string, method: string, path: string, body?: unknown): Promise<T> {
+export async function fs<T>(tok: string, method: string, path: string, body?: unknown): Promise<T> {
   for (let i = 0; i < 4; i++) {
     const r = await fetch(FS + path, {
       method, headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Bearer ${tok}` },

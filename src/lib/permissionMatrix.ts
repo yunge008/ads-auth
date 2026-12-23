@@ -28,6 +28,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "业绩 · 归因结果", feature: "同事业绩表、目标、无素材达人", user: "自己", lead: "全部", admin: "全部", note: "一般用户「VID 直接 / 达人 / 未登记 VID」占比只算自己" },
   { page: "业绩 · 归因结果", feature: "重算", user: "灰", lead: "灰", admin: "✓" },
   { page: "业绩 · 归因管理", feature: "上传、同步、白名单、审查、回写", user: "—", lead: "—", admin: "✓" },
+  { page: "店铺 · 财务订单", feature: "主汇总、分月回写表、全站点汇总、导出", user: "全部", lead: "全部", admin: "全部", note: "公司整体毛利与成本，默认只有管理员能看；要给谁看在账号里勾" },
   { page: "店铺 · 数据导出", feature: "订单 / 结算 / 联盟订单 / 商品导出", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "趋势、链接、评论内容、差评提示", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓", note: "自动采集脚本上传：服务账号勾 review-upload" },

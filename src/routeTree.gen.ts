@@ -17,6 +17,7 @@ import { Route as ConnectionStatsRouteImport } from './routes/connection-stats'
 import { Route as CreatorAdminRouteImport } from './routes/creator-admin'
 import { Route as CreatorOrdersRouteImport } from './routes/creator-orders'
 import { Route as FeishuDataRouteImport } from './routes/feishu-data'
+import { Route as FinReportRouteImport } from './routes/fin-report'
 import { Route as GmvAttributionRouteImport } from './routes/gmv-attribution'
 import { Route as GmvAttributionAdminRouteImport } from './routes/gmv-attribution-admin'
 import { Route as GmvMaxCreateRouteImport } from './routes/gmv-max-create'
@@ -41,6 +42,8 @@ import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/h
 import { Route as ApiPublicHooksEngraveAskTokenRouteImport } from './routes/api/public/hooks/engrave-ask-token'
 import { Route as ApiPublicHooksEngraveFollowupCronRouteImport } from './routes/api/public/hooks/engrave-followup-cron'
 import { Route as ApiPublicHooksFeishuSyncCronRouteImport } from './routes/api/public/hooks/feishu-sync-cron'
+import { Route as ApiPublicHooksFinPanelRouteImport } from './routes/api/public/hooks/fin-panel'
+import { Route as ApiPublicHooksFinWritebackCronRouteImport } from './routes/api/public/hooks/fin-writeback-cron'
 import { Route as ApiPublicHooksGmvApiDailyCronRouteImport } from './routes/api/public/hooks/gmv-api-daily-cron'
 import { Route as ApiPublicHooksGmvMaxCronRouteImport } from './routes/api/public/hooks/gmv-max-cron'
 import { Route as ApiPublicHooksGmvMaxMaterialRouteImport } from './routes/api/public/hooks/gmv-max-material'
@@ -93,6 +96,11 @@ const CreatorOrdersRoute = CreatorOrdersRouteImport.update({
 const FeishuDataRoute = FeishuDataRouteImport.update({
   id: '/feishu-data',
   path: '/feishu-data',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FinReportRoute = FinReportRouteImport.update({
+  id: '/fin-report',
+  path: '/fin-report',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GmvAttributionRoute = GmvAttributionRouteImport.update({
@@ -224,6 +232,17 @@ const ApiPublicHooksFeishuSyncCronRoute =
     path: '/api/public/hooks/feishu-sync-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksFinPanelRoute = ApiPublicHooksFinPanelRouteImport.update({
+  id: '/api/public/hooks/fin-panel',
+  path: '/api/public/hooks/fin-panel',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicHooksFinWritebackCronRoute =
+  ApiPublicHooksFinWritebackCronRouteImport.update({
+    id: '/api/public/hooks/fin-writeback-cron',
+    path: '/api/public/hooks/fin-writeback-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksGmvApiDailyCronRoute =
   ApiPublicHooksGmvApiDailyCronRouteImport.update({
     id: '/api/public/hooks/gmv-api-daily-cron',
@@ -311,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
+  '/fin-report': typeof FinReportRoute
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
@@ -335,6 +355,8 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
+  '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
@@ -358,6 +380,7 @@ export interface FileRoutesByTo {
   '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
+  '/fin-report': typeof FinReportRoute
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
@@ -382,6 +405,8 @@ export interface FileRoutesByTo {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
+  '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
@@ -406,6 +431,7 @@ export interface FileRoutesById {
   '/creator-admin': typeof CreatorAdminRoute
   '/creator-orders': typeof CreatorOrdersRoute
   '/feishu-data': typeof FeishuDataRoute
+  '/fin-report': typeof FinReportRoute
   '/gmv-attribution': typeof GmvAttributionRoute
   '/gmv-attribution-admin': typeof GmvAttributionAdminRoute
   '/gmv-max-create': typeof GmvMaxCreateRoute
@@ -430,6 +456,8 @@ export interface FileRoutesById {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
+  '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
   '/api/public/hooks/gmv-max-cron': typeof ApiPublicHooksGmvMaxCronRoute
   '/api/public/hooks/gmv-max-material': typeof ApiPublicHooksGmvMaxMaterialRoute
@@ -455,6 +483,7 @@ export interface FileRouteTypes {
     | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
+    | '/fin-report'
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
@@ -479,6 +508,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-panel'
+    | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
@@ -502,6 +533,7 @@ export interface FileRouteTypes {
     | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
+    | '/fin-report'
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
@@ -526,6 +558,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-panel'
+    | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
@@ -549,6 +583,7 @@ export interface FileRouteTypes {
     | '/creator-admin'
     | '/creator-orders'
     | '/feishu-data'
+    | '/fin-report'
     | '/gmv-attribution'
     | '/gmv-attribution-admin'
     | '/gmv-max-create'
@@ -573,6 +608,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-panel'
+    | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
     | '/api/public/hooks/gmv-max-cron'
     | '/api/public/hooks/gmv-max-material'
@@ -597,6 +634,7 @@ export interface RootRouteChildren {
   CreatorAdminRoute: typeof CreatorAdminRoute
   CreatorOrdersRoute: typeof CreatorOrdersRoute
   FeishuDataRoute: typeof FeishuDataRoute
+  FinReportRoute: typeof FinReportRoute
   GmvAttributionRoute: typeof GmvAttributionRoute
   GmvAttributionAdminRoute: typeof GmvAttributionAdminRoute
   GmvMaxCreateRoute: typeof GmvMaxCreateRoute
@@ -621,6 +659,8 @@ export interface RootRouteChildren {
   ApiPublicHooksEngraveAskTokenRoute: typeof ApiPublicHooksEngraveAskTokenRoute
   ApiPublicHooksEngraveFollowupCronRoute: typeof ApiPublicHooksEngraveFollowupCronRoute
   ApiPublicHooksFeishuSyncCronRoute: typeof ApiPublicHooksFeishuSyncCronRoute
+  ApiPublicHooksFinPanelRoute: typeof ApiPublicHooksFinPanelRoute
+  ApiPublicHooksFinWritebackCronRoute: typeof ApiPublicHooksFinWritebackCronRoute
   ApiPublicHooksGmvApiDailyCronRoute: typeof ApiPublicHooksGmvApiDailyCronRoute
   ApiPublicHooksGmvMaxCronRoute: typeof ApiPublicHooksGmvMaxCronRoute
   ApiPublicHooksGmvMaxMaterialRoute: typeof ApiPublicHooksGmvMaxMaterialRoute
@@ -692,6 +732,13 @@ declare module '@tanstack/react-router' {
       path: '/feishu-data'
       fullPath: '/feishu-data'
       preLoaderRoute: typeof FeishuDataRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/fin-report': {
+      id: '/fin-report'
+      path: '/fin-report'
+      fullPath: '/fin-report'
+      preLoaderRoute: typeof FinReportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/gmv-attribution': {
@@ -862,6 +909,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksFeishuSyncCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/fin-panel': {
+      id: '/api/public/hooks/fin-panel'
+      path: '/api/public/hooks/fin-panel'
+      fullPath: '/api/public/hooks/fin-panel'
+      preLoaderRoute: typeof ApiPublicHooksFinPanelRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/fin-writeback-cron': {
+      id: '/api/public/hooks/fin-writeback-cron'
+      path: '/api/public/hooks/fin-writeback-cron'
+      fullPath: '/api/public/hooks/fin-writeback-cron'
+      preLoaderRoute: typeof ApiPublicHooksFinWritebackCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/gmv-api-daily-cron': {
       id: '/api/public/hooks/gmv-api-daily-cron'
       path: '/api/public/hooks/gmv-api-daily-cron'
@@ -965,6 +1026,7 @@ const rootRouteChildren: RootRouteChildren = {
   CreatorAdminRoute: CreatorAdminRoute,
   CreatorOrdersRoute: CreatorOrdersRoute,
   FeishuDataRoute: FeishuDataRoute,
+  FinReportRoute: FinReportRoute,
   GmvAttributionRoute: GmvAttributionRoute,
   GmvAttributionAdminRoute: GmvAttributionAdminRoute,
   GmvMaxCreateRoute: GmvMaxCreateRoute,
@@ -990,6 +1052,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksEngraveFollowupCronRoute:
     ApiPublicHooksEngraveFollowupCronRoute,
   ApiPublicHooksFeishuSyncCronRoute: ApiPublicHooksFeishuSyncCronRoute,
+  ApiPublicHooksFinPanelRoute: ApiPublicHooksFinPanelRoute,
+  ApiPublicHooksFinWritebackCronRoute: ApiPublicHooksFinWritebackCronRoute,
   ApiPublicHooksGmvApiDailyCronRoute: ApiPublicHooksGmvApiDailyCronRoute,
   ApiPublicHooksGmvMaxCronRoute: ApiPublicHooksGmvMaxCronRoute,
   ApiPublicHooksGmvMaxMaterialRoute: ApiPublicHooksGmvMaxMaterialRoute,

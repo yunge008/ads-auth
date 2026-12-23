@@ -1,0 +1,84 @@
+import * as React from "react";
+import { PageNav } from "@/components/PageNav";
+import { Help } from "@/components/reviews/shared";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import type { Row } from "@/lib/fin-panel/types";
+import { cn } from "@/lib/utils";
+import { aggOf, sumAgg, summaryColumns, type Agg, type Col } from "./columns";
+
+const GROUPS: Record<Col["group"], { label: string; bg: string }> = {
+  1: { label: "财务表", bg: "bg-blue-50 dark:bg-blue-950" },
+  2: { label: "订单表", bg: "bg-emerald-50 dark:bg-emerald-950" },
+  3: { label: "财务表 × 飞书成本", bg: "bg-violet-50 dark:bg-violet-950" },
+};
+const SITE = "sticky left-0 z-10 w-[72px] min-w-[72px] bg-background";
+const MONTH = "sticky left-[72px] z-10 w-[76px] min-w-[76px] border-r bg-background";
+
+export function SummaryTable({ rows }: { rows: Row[] }) {
+  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 42, pager: 96 });
+  const [page, setPage] = React.useState(0);
+  const aggs = React.useMemo(() => rows.map((r) => ({ r, a: aggOf(r) })), [rows]);
+  const total = React.useMemo(() => sumAgg(aggs.map((x) => x.a)), [aggs]);
+  const cols = React.useMemo(() => {
+    const w = new Map<string, number>();
+    for (const r of rows) for (const [k, u] of Object.entries(r.o_byWh)) if (u) w.set(k, (w.get(k) ?? 0) + u);
+    return summaryColumns([...w].sort((a, b) => b[1] - a[1]).map((x) => x[0]));
+  }, [rows]);
+  const pages = Math.max(1, Math.ceil(aggs.length / pageSize));
+  const p = Math.min(page, pages - 1);
+  const last = (i: number) => i === cols.length - 1 || cols[i].group !== cols[i + 1].group;
+
+  const cells = (a: Agg) => cols.map((c, i) => (
+    <td key={c.key} className={cn("px-2 py-1 text-right tabular-nums", last(i) && "border-r")}>
+      <div className={c.bad?.(a) ? "text-destructive" : undefined}>{c.main(a)}</div>
+      {c.sub && <div className="text-[11px] text-muted-foreground">{c.sub(a)}</div>}
+    </td>
+  ));
+
+  return (
+    <div>
+      <div ref={wrapRef} className="overflow-x-auto rounded-md border">
+        <table className="w-full min-w-max border-separate border-spacing-0 text-xs [&_td]:border-b [&_tr>th]:border-b">
+          <thead>
+            <tr>
+              <th colSpan={2} className="sticky left-0 z-20 border-r bg-background"><span className="sr-only">站点与月份</span></th>
+              {([1, 2, 3] as const).map((g) => (
+                <th key={g} scope="colgroup" colSpan={cols.filter((c) => c.group === g).length} className={cn("border-r px-2 py-1 text-left font-medium", GROUPS[g].bg)}>{GROUPS[g].label}</th>
+              ))}
+            </tr>
+            <tr className="text-muted-foreground">
+              <th scope="col" className={cn(SITE, "z-20 px-2 text-left font-medium")}>站点</th>
+              <th scope="col" className={cn(MONTH, "z-20 px-2 text-left font-medium")}>月份</th>
+              {cols.map((c, i) => (
+                <th key={c.key} scope="col" className={cn("max-w-[130px] whitespace-normal px-2 py-1.5 text-right align-bottom font-medium leading-tight", last(i) && "border-r")}>
+                  <span className="text-foreground">{c.label}</span>{c.help && <> <Help text={c.help} label={`${c.label}说明`} /></>}
+                  <div className="text-[10px] font-normal">{c.unit}</div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {aggs.slice(p * pageSize, (p + 1) * pageSize).map(({ r, a }) => (
+              <tr key={`${r.ym}${r.country}`} data-row className="hover:bg-muted/40">
+                <th scope="row" className={cn(SITE, "px-2 text-left font-medium")}>{r.country}</th>
+                <td className={cn(MONTH, "px-2 tabular-nums")}>{r.ym}</td>
+                {cells(a)}
+              </tr>
+            ))}
+            {!aggs.length && <tr><td colSpan={cols.length + 2} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+          </tbody>
+          {total && aggs.length > 1 && (
+            <tfoot>
+              <tr className="font-medium">
+                <th scope="row" className={cn(SITE, "px-2 text-left font-medium")}>合计</th>
+                <td className={cn(MONTH, "px-2 tabular-nums")}>{aggs.length} 行</td>
+                {cells(total)}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      <div className="sticky bottom-0 z-10 flex justify-end bg-background py-2"><PageNav page={p} pages={pages} onPage={setPage} /></div>
+    </div>
+  );
+}

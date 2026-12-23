@@ -1,0 +1,58 @@
+// 飞书「汇总数据回写」同布局预览：每个 月份×站点 两行（TTS1 主行、TTS2 副行）
+import * as React from "react";
+import { PageNav } from "@/components/PageNav";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import type { Row, SiteParam } from "@/lib/fin-panel/types";
+import { buildPair, colName, headersOf, type Cell, type Layout } from "@/lib/fin-panel/writeback";
+import { cn } from "@/lib/utils";
+import { nf } from "./columns";
+
+/** 主行：比率列 → %；件数单数 → 整数；其余 2 位。副行：件单比、客单价、汇率 → 2 位；其余 → % */
+function text(c: Cell, i: number, sub: boolean, g3: number): string {
+  if (typeof c.v !== "number") return c.v;
+  if (i === 39) return nf(c.v, 2);
+  if (sub) return [29, 35, g3 + 1].includes(i) ? nf(c.v, 2) : `${nf(c.v * 100, 2)}%`;
+  if ([7, 26, 36].includes(i)) return `${nf(c.v * 100, 2)}%`;
+  return (i >= 28 && i <= 34) || (i >= 40 && i <= g3 + 1) ? nf(c.v, 0) : nf(c.v, 2);
+}
+const LEFT = ["left-0 w-[72px] min-w-[72px]", "left-[72px] w-[64px] min-w-[64px]", "left-[136px] w-[56px] min-w-[56px] border-r"];
+
+export function WritebackTable({ rows, layout, params }: { rows: Row[]; layout: Layout; params: Record<string, SiteParam> }) {
+  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 26, min: 6 });
+  const [page, setPage] = React.useState(0);
+  const pairs = React.useMemo(() => rows.map((r) => buildPair(r, layout, params[r.country], 5)), [rows, layout, params]);
+  const heads = React.useMemo(() => headersOf(layout), [layout]);
+  const per = Math.max(3, Math.floor(pageSize / 2));
+  const pages = Math.max(1, Math.ceil(pairs.length / per));
+  const p = Math.min(page, pages - 1);
+  return (
+    <div>
+      <div ref={wrapRef} className="overflow-x-auto rounded-md border">
+        <table className="w-full min-w-max border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr>
+              {heads.map((h, i) => (
+                <th key={i} scope="col" className={cn("max-w-[120px] whitespace-normal border-b px-2 py-1.5 align-bottom font-medium leading-tight", i < 3 ? `sticky z-20 bg-background text-left ${LEFT[i]}` : "text-right")}>
+                  <div className="text-[10px] font-normal text-muted-foreground">{colName(i)}</div>{h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {pairs.slice(p * per, (p + 1) * per).flatMap((pair, k) => pair.map((cells, sub) => (
+              <tr key={`${p}-${k}-${sub}`} data-row className={sub ? "text-muted-foreground" : undefined}>
+                {cells.map((c, i) => (
+                  <td key={i} title={c.f} className={cn("whitespace-nowrap px-2 py-1 tabular-nums", sub === 1 && "border-b", i < 3 ? `sticky z-10 bg-background ${LEFT[i]}` : "text-right")}>
+                    {text(c, i, sub === 1, layout.g3)}
+                  </td>
+                ))}
+              </tr>
+            )))}
+            {!pairs.length && <tr><td colSpan={heads.length} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="sticky bottom-0 z-10 flex justify-end bg-background py-2"><PageNav page={p} pages={pages} onPage={setPage} /></div>
+    </div>
+  );
+}
