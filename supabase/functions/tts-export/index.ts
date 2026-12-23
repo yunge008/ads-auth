@@ -1204,8 +1204,10 @@ function prune(v: unknown): unknown {
 /** 买家个人信息不入库（与订单导出口径一致：买家用户名/收件人/电话/详细地址不导出）。
  *  只保留收件地址的 postal_code（接口已打码）、region_code、district_info（省市区，用于 Country/Province/District 列）。 */
 const ADDR_KEEP = new Set(["postal_code", "region_code", "district_info"]);
+// 昵称 / 头像 US 订单会返回；cpf 为巴西税号（接口文档有，现有店铺未见）
+const BUYER_PII = new Set(["buyer_email", "user_id", "buyer_nickname", "buyer_avatar", "cpf", "cpf_name"]);
 function stripBuyerPii(o: Order): Order {
-  const { buyer_email: _e, user_id: _u, ...rest } = o as Order & { buyer_email?: unknown; user_id?: unknown };
+  const rest = Object.fromEntries(Object.entries(o).filter(([k]) => !BUYER_PII.has(k)));
   const addr = o.recipient_address as Record<string, unknown> | undefined;
   return {
     ...rest,
@@ -1258,10 +1260,12 @@ const TOP_SEEN = new Set(["id", "status", "create_time", "update_time", "paid_ti
   "cancellation_initiator", "cancel_reason", "fulfillment_type", "tracking_number", "delivery_option_name", "shipping_provider", "buyer_message",
   "payment_method_name", "seller_note", "warehouse_id", "is_sample_order", "is_replacement_order", "payment", "line_items", "packages",
   "recipient_address", "buyer_email", "user_id", "delivery_type", "commerce_platform", "order_type", "shipping_type", "authentication_required",
-  "has_updated_recipient_address", "is_on_hold_order", "is_cod", "is_refundable_sample", "is_buyer_request_cancel", ...TOP_DROP]);
+  "request_cancel_time", "split_or_combine_tag", "delivery_sla_time", "is_exchange_order", "is_subscription_order", "auto_combine_group_id",
+  "fast_delivery_program", "has_updated_recipient_address", "is_on_hold_order", "is_cod", "is_refundable_sample", "is_buyer_request_cancel", ...BUYER_PII, ...TOP_DROP]);
 const LI_SEEN = new Set(["id", "sku_id", "product_id", "seller_sku", "sku_name", "sku_type", "original_price", "sale_price", "seller_discount",
   "platform_discount", "is_gift", "package_id", "rts_time", "display_status", "package_status", "currency", "cancel_reason", "cancel_user",
-  "gift_retail_price", "room_id", ...LINE_ITEM_DROP]);
+  "gift_retail_price", "room_id", "buyer_service_fee", "retail_delivery_fee", "shipping_vat_amount", "shipping_vat_rate",
+  "is_dangerous_good", "is_pod_customized", "item_tax", ...LINE_ITEM_DROP]);
 // 每单必须有的字段：缺了说明接口结构变了（字段改名/挪位置）
 const REQUIRED_TOP = ["id", "status", "create_time", "update_time", "payment"];
 const REQUIRED_LI = ["sku_id", "sale_price", "original_price"];

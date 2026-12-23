@@ -5,11 +5,12 @@
 //   ② 管理员手动：带 x-admin-passcode / x-admin-name，body 可选 {shop_ids?: string[], parts?: ("orders"|"finance")[]}。
 // 范围：tts_shops.daily_sync = true 的店铺（migration 20261125120000 先开 PH、TH）。
 // 每店每部分循环调 Edge Function tts-export kind=sync 直到 finished 或本轮时间用完（下轮从 tts_sync_state.cursor 续跑）。
-// 有报错，或接口出现口径表未登记且非 0 的字段 → 发飞书（FEISHU_BOT_WEBHOOK）；正常不发消息。
+// 飞书（FEISHU_BOT_WEBHOOK）只发需要处理的，规则见 src/lib/sync-alerts.ts；其余写进返回体 problems 与 tts_sync_state.unknown_fields。
 // 空间监控（负责人 2026-11-25：明细永久保存，到 80% 提示）：每轮查数据库大小，≥ 上限 80% 时发飞书，每天最多一次。
 //   上限 = 环境变量 DB_DISK_LIMIT_BYTES，未设时 7.6e9（Lovable Cloud 数据盘 8GB − 约 0.4GB 非数据库开销）。
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { checkCoPasscode } from "@/lib/creator-orders.server";
+import { failAlerts, fieldAlert } from "@/lib/sync-alerts";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -19,6 +20,7 @@ const HARD_BUDGET_MS = 8 * 60 * 1000;
 const DISK_LIMIT_BYTES = Number(process.env.DB_DISK_LIMIT_BYTES) || 7.6e9;
 const DISK_ALERT_RATIO = 0.8;
 const PARTS = ["orders", "finance"] as const;
+const PART_NAME: Record<string, string> = { orders: "订单", finance: "结算" };
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -67,17 +69,19 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
         const started = Date.now();
         const report: Array<{ shop: string; part: string; finished: boolean; rounds: number; summary: string }> = [];
         const problems: string[] = [];
+        const alerts: string[] = [];
         // 1222.738 追平的店先跑：已有 watermark（回补完成、只跑增量）的店铺部分先跑到完成——PH 每天增量要 5–6 次调用、约 5 分钟，
         // 保证当天数据；剩余时间再给回补中的店：先每店每部分最多 FIRST_PASS_MS，再把余下时间给没跑完的。
         // （1222.737 一律 45 秒一轮时，12-23 两轮 PH 订单增量都没跑完。单次 tts-export 调用约 30–40 秒。）
         const FIRST_PASS_MS = 45 * 1000;
-        const { data: marks } = await db.from("tts_sync_state").select("shop_id,kind,watermark").in("kind", [...PARTS]);
+        const { data: marks } = await db.from("tts_sync_state").select("shop_id,kind,watermark,unknown_fields").in("kind", [...PARTS]);
+        const seenFields = new Set((marks ?? []).flatMap((m) => Object.keys((m as { unknown_fields: Record<string, unknown> | null }).unknown_fields ?? {})));
         const caughtUp = new Set(((marks ?? []) as Array<{ shop_id: string; kind: string; watermark: string | null }>)
           .filter((m) => m.watermark).map((m) => `${m.shop_id}|${m.kind}`));
-        type Job = { label: string; shop_id: string; part: string; rounds: number; last: SyncResult | null; done: boolean };
+        type Job = { label: string; shop_id: string; part: string; rounds: number; last: SyncResult | null; done: boolean; error: string };
         const jobs: Job[] = [];
         for (const s of (shops ?? []) as Array<{ shop_id: string; shop_name: string | null; region: string | null }>) {
-          for (const part of parts) jobs.push({ label: `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`, shop_id: s.shop_id, part, rounds: 0, last: null, done: false });
+          for (const part of parts) jobs.push({ label: `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`, shop_id: s.shop_id, part, rounds: 0, last: null, done: false, error: "" });
         }
         const runJob = async (j: Job, untilMs: number) => {
           while (!j.done && Date.now() < untilMs && Date.now() - started < HARD_BUDGET_MS) {
@@ -94,10 +98,16 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
               if (!r.ok || res.error) throw new Error(res.error ?? `HTTP ${r.status}`);
               j.last = res;
               for (const e of res.errors ?? []) problems.push(`${j.label} ${j.part}：${e}`);
-              for (const u of res.new_unknown ?? []) problems.push(`${j.label} ${j.part} 接口字段变化/白名单校验：${u}`); // 新字段 / 缺字段 / 白名单不一致 / 未登记金额字段
+              j.error = res.errors?.[0] ?? "";
+              for (const u of res.new_unknown ?? []) {
+                problems.push(`${j.label} ${j.part} 接口字段变化：${u}`);
+                const a = fieldAlert(u, `${j.label} ${PART_NAME[j.part] ?? j.part}`, seenFields);
+                if (a) alerts.push(a);
+              }
               if (res.finished || (res.errors?.length ?? 0) > 0) j.done = true;
             } catch (e) {
-              problems.push(`${j.label} ${j.part}：${(e as Error).message}`);
+              j.error = (e as Error).message;
+              problems.push(`${j.label} ${j.part}：${j.error}`);
               j.done = true;
             }
           }
@@ -138,13 +148,26 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
         } catch (e) {
           console.error("[tts-sync-cron] 空间检查失败", (e as Error).message);
         }
-        if (problems.length) {
-          await postFeishu("TikTok Shop 订单/财务入库：需处理", [
-            ...problems.slice(0, 30),
-            ...(problems.length > 30 ? [`……共 ${problems.length} 条`] : []),
+        // 连续失败计数只由定时任务累计（手动跑的人直接看返回结果）；回补中的店没跑完是正常的，只算报错
+        if (!passcode) {
+          const { data: fs, error: fsErr } = await db.from("tts_sync_state").select("cursor").eq("shop_id", "_global").eq("kind", "sync_fail").maybeSingle();
+          const f = failAlerts((fs?.cursor ?? {}) as Record<string, number>, jobs.map((j) => ({
+            key: `${j.shop_id}|${j.part}`, label: `${j.label} ${PART_NAME[j.part] ?? j.part}`,
+            failed: !!j.error || (isInc(j) && !j.last?.finished), reason: j.error ? j.error.slice(0, 300) : "时间用完没跑完",
+          })));
+          const { error: saveErr } = await db.from("tts_sync_state").upsert(
+            { shop_id: "_global", kind: "sync_fail", cursor: f.next, last_run_at: new Date().toISOString() }, { onConflict: "shop_id,kind" });
+          alerts.push(...f.alerts);
+          // 计数读写不了就退回「有报错就发」，不静默
+          if (fsErr || saveErr) alerts.push(...jobs.filter((j) => j.error).map((j) => `${j.label} ${PART_NAME[j.part] ?? j.part}：${j.error.slice(0, 300)}`));
+        }
+        if (alerts.length) {
+          await postFeishu("TikTok Shop 订单/结算入库：需处理", [
+            ...alerts.slice(0, 30),
+            ...(alerts.length > 30 ? [`……共 ${alerts.length} 条`] : []),
           ]);
         }
-        return jsonRes({ ok: problems.length === 0, elapsed_ms: Date.now() - started, report, problems, db_usage: dbUsage });
+        return jsonRes({ ok: problems.length === 0, elapsed_ms: Date.now() - started, problems, alerts, report, db_usage: dbUsage });
       },
     },
   },
