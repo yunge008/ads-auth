@@ -2592,6 +2592,74 @@ export type Database = {
         }
         Relationships: []
       }
+      fin_hist_facts: {
+        Row: {
+          check_doc: Json | null
+          doc: Json | null
+          error: string | null
+          locked_at: string | null
+          old_gmv: number | null
+          refreshed_at: string | null
+          site: string
+          tries: number
+          verdict: string | null
+          ym: string
+        }
+        ComputedFields: never
+        Insert: {
+          check_doc?: Json | null
+          doc?: Json | null
+          error?: string | null
+          locked_at?: string | null
+          old_gmv?: number | null
+          refreshed_at?: string | null
+          site: string
+          tries?: number
+          verdict?: string | null
+          ym: string
+        }
+        Update: {
+          check_doc?: Json | null
+          doc?: Json | null
+          error?: string | null
+          locked_at?: string | null
+          old_gmv?: number | null
+          refreshed_at?: string | null
+          site?: string
+          tries?: number
+          verdict?: string | null
+          ym?: string
+        }
+        Relationships: []
+      }
+      fin_hist_jobs: {
+        Row: {
+          done_at: string | null
+          fired_at: string | null
+          part: string
+          site: string
+          tries: number
+          ym: string
+        }
+        ComputedFields: never
+        Insert: {
+          done_at?: string | null
+          fired_at?: string | null
+          part: string
+          site: string
+          tries?: number
+          ym: string
+        }
+        Update: {
+          done_at?: string | null
+          fired_at?: string | null
+          part?: string
+          site?: string
+          tries?: number
+          ym?: string
+        }
+        Relationships: []
+      }
       fin_month_facts: {
         Row: {
           doc: NonNullable<Json>
@@ -6531,6 +6599,13 @@ export type Database = {
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
       fin_day_init: { Args: Record<PropertyKey, never>; Returns: number }
+      fin_hist_calc: { Args: Record<PropertyKey, never>; Returns: string }
+      fin_hist_check_tick: { Args: { p_until: string }; Returns: string }
+      fin_hist_lock_one: {
+        Args: { p_site: string; p_ym: string }
+        Returns: string
+      }
+      fin_hist_tick: { Args: Record<PropertyKey, never>; Returns: string }
       fin_panel_init: { Args: Record<PropertyKey, never>; Returns: number }
       fin_prune_step: { Args: { p_today?: string }; Returns: string }
       fin_refresh_month: {
