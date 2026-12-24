@@ -1,5 +1,7 @@
 // 视频发布：前后端共用的规则（纯函数，单测 video-post.test.ts）。时间一律新加坡时间。
 
+import { skuMatchesAny } from "../../supabase/functions/_shared/skuSearch.ts";
+
 export const VP_TAB = "video-post";
 /** 达人授权链接的 state 前缀：回调页靠它和店铺授权区分 */
 export const VP_STATE_PREFIX = "vp_";
@@ -134,6 +136,33 @@ export function parseQuota(q: string | null | undefined): number | null {
 }
 export const effectiveLimit = (a: { daily_limit: number | null; last_quota: string | null }) => a.daily_limit ?? parseQuota(a.last_quota);
 
+// ---------- 选商品 ----------
+export type ProductSort = "sales" | "new";
+/** SKU 开头的款号：AR303-A17+B4 → 303 */
+const skuNo = (sku: string) => /^[A-Za-z]*-?(\d{3,4})(?!\d)/.exec(sku.trim())?.[1] ?? "";
+/**
+ * 搜索：款号（303、AR303）只认整个款号，不出 3031；带规格（807-1）同「发样与素材」的规则；≥5 位数字 = 商品 ID；其余按标题。
+ * SKU 只看第一个（代表这条 listing）；没有以它开头的，才列出其他 SKU 里含它的。
+ */
+export function findProducts(all: Product[], query: string, sort: ProductSort): Product[] {
+  const q = query.trim();
+  const m = /^(?:[a-z]{1,4}-?)?(\d{3,4})(-?[a-z0-9][a-z0-9-]{0,9})?$/i.exec(/^\d{5,}$/.test(q) ? "" : q);
+  let out = all;
+  if (m) {
+    out = all.filter((p) => { const s = p.skus[0] ?? ""; return m[2] ? skuMatchesAny(s.split("+")[0], [q]) : skuNo(s) === m[1]; });
+    if (!out.length) out = all.filter((p) => p.skus.some((s) => skuMatchesAny(s, [m[2] ? q : m[1]])));
+  } else if (/^\d{5,}$/.test(q)) out = all.filter((p) => p.id.startsWith(q));
+  else if (q) out = all.filter((p) => p.title.toLowerCase().includes(q.toLowerCase()));
+  // 商品 ID 按创建先后递增（都是 19 位），当上架时间用
+  const newer = (a: Product, b: Product) => b.id.length - a.id.length || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+  return [...out].sort((a, b) => (sort === "sales" ? (b.sales ?? 0) - (a.sales ?? 0) : 0) || newer(a, b));
+}
+/** 推荐：接口没有榜单，只能按关键词搜（name = 按钮，q = 搜索词） */
+export const MUSIC_PICKS = [
+  { name: "流行", q: "pop" }, { name: "浪漫", q: "romantic" }, { name: "轻快", q: "happy" }, { name: "舒缓", q: "chill" },
+  { name: "钢琴", q: "piano" }, { name: "原声吉他", q: "acoustic" }, { name: "时尚", q: "fashion" }, { name: "圣诞", q: "christmas" },
+];
+
 // ---------- 报错 ----------
 const ERR: Record<number, string> = {
   105001: "授权无效，重新授权该账号", 105002: "授权已过期，重新授权该账号", 105005: "授权缺少接口权限，在 Partner Center 开通后重新授权",
@@ -165,8 +194,8 @@ export type Job = {
   thumb: string | null; music_id: string | null; music_title: string | null; is_ai: boolean; precheck: Precheck | null; video_id: string | null; error: string | null;
   publish_started_at: string | null; published_at: string | null; published_by: string | null; created_by: string; created_at: string;
 };
-export type Product = { id: string; title: string; price: string; image: string | null; sales: number | null };
-export type Music = { id: string; title: string; author: string; cover: string | null; duration: number; play: string | null };
+export type Product = { id: string; title: string; price: string; image: string | null; sales: number | null; /** 商家 SKU，按店铺后台顺序；第一个代表这条 listing */ skus: string[] };
+export type Music = { id: string; title: string; author: string; cover: string | null; duration: number; play: string | null; /** 直连放不了时走服务器中转 */ relay: string | null };
 export type TagGroup = { id: string; name: string; tags: string[] };
 
 export const USER_TYPE: Record<string, string> = {

@@ -23,7 +23,7 @@ function matchesPart(sku: string, part: string): boolean {
   if (!/\d/.test(part)) return sku.toUpperCase().includes(part);
   if (/^[A-Z]*\d+$/.test(part)) {
     const digits = part.match(/\d+/)![0];
-    return (sku.match(/\d+/g) ?? []).includes(digits);
+    return (sku.match(/\d+/g) ?? ([] as string[])).includes(digits);
   }
   const want = canon(part);
   return segments(sku).some((seg) => {

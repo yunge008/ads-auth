@@ -171,9 +171,9 @@
 | `/affiliate_seller/202608/marketplace_creators/search/filter` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202608/target_collaborations/creator_promotion_details/query` | 同上 | 手动 | 少量 | 低 |
 | `/affiliate_seller/202610/creator_outreach/eligibility/check` | 同上 | 手动 | 少量 | 低 |
-| `/affiliate_creator/202405/showcases/products` | 视频发布 `src/lib/video-post.server.ts`（1223.741，达人令牌，按账号） | 选商品时搜索橱窗 | 每次 1 页 | 低 ⚠️ 限额未核验 |
-| `/affiliate_creator/202509/shop_products` | 同上 | 选商品时搜索店铺商品 | 每次 1 页 | 低 ⚠️ 限额未核验 |
-| `/affiliate_creator/202602/music/search` | 同上 | 选曲库音乐时搜索 | 每次 1 页 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202405/showcases/products` | 视频发布 `src/lib/video-post.server.ts`（1223.741，达人令牌，按账号） | 打开选商品时读全部橱窗（串行，浏览器留 10 分钟） | 商品数 ÷ 20 次 | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202509/shop_products` | 同上 | 打开选商品时读全部店铺商品（串行，浏览器留 10 分钟）；授权 / 刷新账号时认站点 1 次 | 商品数 ÷ 100 次（PH 545 个 = 6 次；接口若只收 20 则 28 次） | 低 ⚠️ 限额未核验 |
+| `/affiliate_creator/202602/music/search` | 同上 | 打开选音乐 / 点风格 / 搜索 | 每次 1 页 | 低 ⚠️ 限额未核验 |
 | `/affiliate_creator/202508/profiles` | 同上 | 授权完成 / 手动刷新账号 | 1 | 低 ⚠️ 限额未核验 |
 | `/affiliate_creator/202511/photos/photo_files` | 同上 | 新建时上传封面（写） | 每条 1 | 低 ⚠️ 限额未核验 |
 | `/affiliate_creator/202505/videos/video_files` | 同上 | 新建时上传 ≤10MB 视频（写） | 每条 1 | 低 ⚠️ 限额未核验 |

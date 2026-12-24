@@ -16,3 +16,11 @@ export function ListingTitle({ title, fallback = "" }: { title: string | null | 
     </>
   );
 }
+
+/** 第一个 SKU 只保留字母前缀 + 3–4 位数字（AR333-A-K → AR333，NE103-C+205-C → NE103）；认不出就用第一个 SKU 原样 */
+export function shortSku(sku: string | null | undefined): string {
+  const first = String(sku ?? "").split(/\s*\/\s*/)[0]?.trim() ?? "";
+  // 先找开头的「字母+3–4 位数字」，再找文本中任意位置的（如「Vòng tay nam AR3120, …」→ AR3120）
+  const m = first.match(/^([A-Za-z]{1,4})(\d{3,4})/) ?? first.match(/\b([A-Za-z]{2,4})(\d{3,4})\b/);
+  return m ? `${m[1].toUpperCase()}${m[2]}` : first;
+}

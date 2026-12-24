@@ -31,7 +31,7 @@ export const vpApi = {
   saveAccount: (id: string, daily_limit: number | null) => call("account_save", { id, daily_limit }),
   refreshAccount: (id: string) => call("account_refresh", { id }),
   disconnect: (id: string) => call("account_disconnect", { id }),
-  products: (b: { account_id: string; q: string; page_token: string }) => call<{ products: Product[]; next: string | null; total: number | null }>("products", b),
+  products: (b: { account_id: string; page_token: string }) => call<{ products: Product[]; next: string | null; total: number | null }>("products", b),
   music: (b: { account_id: string; q: string; page_token: string; search_id: string }) => call<{ music: Music[]; next: string | null; search_id: string }>("music", b),
   jobs: (b: { group: string; account_id: string; from: string; to: string; q: string; page: number; size: number }) =>
     call<{ jobs: Job[]; total: number; counts: Record<string, number> }>("jobs", b),

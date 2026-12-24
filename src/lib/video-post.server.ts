@@ -7,6 +7,7 @@ import {
   PUBLISHABLE, scheduleError, sgDayRange, sgStamp, STATUS_GROUPS, STATUS_LABEL, STUCK_MINUTES, USES_QUOTA, VIDEO_MAX, VIDEO_MIMES, VP_STATE_PREFIX,
   type Account, type Issue, type Job, type JobStatus, type Music, type Precheck, type Product,
 } from "./video-post";
+import { mediaSig } from "./creator-orders.server";
 
 const API = process.env.VP_API_BASE ?? "https://open-api.tiktokglobalshop.com";
 const AUTH = process.env.VP_AUTH_BASE ?? "https://auth.tiktok-shops.com";
@@ -158,12 +159,27 @@ async function saveAuth(db: SupabaseClient, appCode: string, code: string, who: 
   return { username: a.username, warn };
 }
 
+const OWN = ["TIKTOK_SHOP_OFFICIAL_ACCOUNT", "TIKTOK_MARKETING_ACCOUNT"];
+/** 官号 / 渠道号绑定的是哪家店：拿它能挂的商品去 SKU 主表对站点代码，能分清 PH / PH2、MX-AR / MX-NE；对不上返回 null，用 TikTok 给的国家 */
+async function siteOf(db: SupabaseClient, app: App, token: string, userType: string): Promise<string | null> {
+  if (!OWN.includes(userType)) return null;
+  try {
+    const d = await call<{ products?: { id?: string }[] }>(app, token, "GET", "/affiliate_creator/202509/shop_products", { query: { page_size: 20 } });
+    const ids = (d.products ?? []).map((p) => String(p.id ?? "")).filter(Boolean);
+    if (!ids.length) return null;
+    const rows = must(await db.from("sku_catalog").select("country").in("product_id", ids).eq("sku_order", 0)) as { country: string }[];
+    const n = new Map<string, number>();
+    for (const r of rows) n.set(r.country, (n.get(r.country) ?? 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  } catch { return null; }
+}
+
 async function syncProfile(db: SupabaseClient, app: App, a: AccRow) {
   const p = await call<Record<string, unknown>>(app, a.access_token, "GET", "/affiliate_creator/202508/profiles");
   const x = ((p.profile ?? p.creator ?? p) as { avatar?: { url?: string }; username?: string; selection_region?: string; register_region?: string; user_type?: string });
   must(await db.from("vp_accounts").update({
     username: str(x.username, 100) || a.username, avatar_url: httpsUrl(x.avatar?.url), user_type: str(x.user_type, 60) || null,
-    region: str(x.selection_region, 10) || str(x.register_region, 10) || null, last_error: null, updated_at: new Date().toISOString(),
+    region: (await siteOf(db, app, a.access_token, str(x.user_type, 60))) ?? (str(x.selection_region, 10) || str(x.register_region, 10) || null), last_error: null, updated_at: new Date().toISOString(),
   }).eq("id", a.id));
 }
 
@@ -244,25 +260,48 @@ export async function disconnectAccount(db: SupabaseClient, id: unknown) {
 }
 
 // ---------- 商品 / 音乐 ----------
-export async function searchProducts(db: SupabaseClient, b: Record<string, unknown>) {
+/** 商家 SKU（第一个代表 listing）：来自每晚 23:00 从 TikTok 同步的 SKU 主表，当天新上架的次日才有；读不到不影响选商品 */
+async function skusOf(db: SupabaseClient, ids: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  try {
+    for (let from = 0; ids.length; from += 1000) {
+      const rows = must(await db.from("sku_catalog").select("product_id,seller_sku").in("product_id", ids).order("product_id").order("sku_order").order("sku_id").range(from, from + 999)) as { product_id: string; seller_sku: string }[];
+      for (const r of rows) if (r.seller_sku) out.set(r.product_id, [...(out.get(r.product_id) ?? []), r.seller_sku]);
+      if (rows.length < 1000) break;
+    }
+  } catch (e) { console.error("[video-post] SKU", (e as Error).message); }
+  return out;
+}
+
+/** 一次一页；页面连续读完全部商品后，在浏览器里搜索 / 排序（接口不能按 SKU 搜）。page_token = 「每页条数|TikTok 游标」 */
+export async function listProducts(db: SupabaseClient, b: Record<string, unknown>) {
   const { app, acc } = await ctx(db, b.account_id);
-  const own = ["TIKTOK_SHOP_OFFICIAL_ACCOUNT", "TIKTOK_MARKETING_ACCOUNT"].includes(acc.user_type ?? "");
-  const q = str(b.q, 100);
+  const own = OWN.includes(acc.user_type ?? "");
   type Amt = { amount?: string; minimum_amount?: string; currency?: string };
   type P = { id?: string; title?: string; price?: Amt & { original_price?: Amt; seller_discount_price?: Amt }; images?: { url?: string }[]; main_images?: { url?: string }[]; sales_count?: number };
-  const d = own
-    ? await call<{ products?: P[]; next_page_token?: string; total_count?: number }>(app, acc.access_token, "GET", "/affiliate_creator/202509/shop_products", { query: { title_keyword: q, page_size: 10, page_token: str(b.page_token, 500) } })
-    : await call<{ products?: P[]; next_page_token?: string; total_count?: number }>(app, acc.access_token, "GET", "/affiliate_creator/202405/showcases/products", { query: { origin: "SHOWCASE", page_size: q ? 20 : 10, page_token: str(b.page_token, 500) } });
-  const products: Product[] = (d.products ?? []).filter((p) => p.id).map((p) => {
+  type D = { products?: P[]; next_page_token?: string; total_count?: number };
+  const [, s, t] = /^(\d+)\|(.+)$/s.exec(str(b.page_token, 500)) ?? [];
+  let size = s === "100" || (!s && own) ? 100 : 20;
+  const read = () => own
+    ? call<D>(app, acc.access_token, "GET", "/affiliate_creator/202509/shop_products", { query: { sort_field: "SALE", sort_order: "DESC", page_size: size, page_token: t } })
+    : call<D>(app, acc.access_token, "GET", "/affiliate_creator/202405/showcases/products", { query: { origin: "SHOWCASE", page_size: size, page_token: t } });
+  let d: D;
+  try { d = await read(); } catch (e) {
+    // 官方两份文档写的每页上限不同（100 / 20）：第一页被拒就用 20 再试
+    if (t || size === 20 || !(e instanceof TtError) || /^10[56]\d{3}$/.test(String(e.code))) throw e;
+    size = 20;
+    d = await read();
+  }
+  const list = (d.products ?? []).filter((p) => p.id), skus = await skusOf(db, list.map((p) => String(p.id)));
+  const products: Product[] = list.map((p) => {
     // 官号接口 price{amount,currency}；橱窗接口 price{seller_discount_price,original_price}{minimum_amount,currency}
     const a = p.price?.amount ? p.price : p.price?.seller_discount_price?.minimum_amount ? p.price.seller_discount_price : p.price?.original_price;
     return {
       id: String(p.id), title: p.title ?? "", price: [a?.amount ?? a?.minimum_amount, a?.currency].filter(Boolean).join(" "),
-      image: httpsUrl(p.images?.[0]?.url ?? p.main_images?.[0]?.url), sales: p.sales_count ?? null,
+      image: httpsUrl(p.images?.[0]?.url ?? p.main_images?.[0]?.url), sales: p.sales_count ?? null, skus: skus.get(String(p.id)) ?? [],
     };
   });
-  // 橱窗接口不支持关键词：只在本页里筛
-  return { products: own || !q ? products : products.filter((p) => p.id === q || p.title.toLowerCase().includes(q.toLowerCase())), next: d.next_page_token || null, total: own ? (d.total_count ?? null) : null };
+  return { products, next: d.next_page_token ? `${size}|${d.next_page_token}` : null, total: d.total_count ?? null };
 }
 export async function searchMusic(db: SupabaseClient, b: Record<string, unknown>) {
   const { app, acc } = await ctx(db, b.account_id);
@@ -270,12 +309,12 @@ export async function searchMusic(db: SupabaseClient, b: Record<string, unknown>
   if (!q) throw new VpError("输入音乐关键词");
   type M = { id?: string; title?: string; author?: string; cover_thumb?: { url_list?: string[] }; duration?: number; play_url?: { url_list?: string[] } };
   const d = await call<{ music?: M[] | M; next_page_token?: string; has_more?: boolean; search_id?: string }>(app, acc.access_token, "GET", "/affiliate_creator/202602/music/search", {
-    query: { keyword: q, page_size: 10, page_token: str(b.page_token, 500), search_id: str(b.search_id, 200), region: acc.region ?? undefined },
+    query: { keyword: q, page_size: 10, page_token: str(b.page_token, 500), search_id: str(b.search_id, 200), region: acc.region?.slice(0, 2) /* 站点代码 PH2 / MX-AR → 国家 */ },
   });
   const list = Array.isArray(d.music) ? d.music : d.music ? [d.music] : [];
   const music: Music[] = list.filter((m) => m.id).map((m) => ({
-    id: String(m.id), title: m.title ?? "", author: m.author ?? "", cover: httpsUrl(m.cover_thumb?.url_list?.[0]), duration: Number(m.duration) || 0, play: httpsUrl(m.play_url?.url_list?.[0]),
-  }));
+    id: String(m.id), title: m.title ?? "", author: m.author ?? "", cover: httpsUrl(m.cover_thumb?.url_list?.[0]), duration: Number(m.duration) || 0, play: httpsUrl(m.play_url?.url_list?.[0]), relay: null as string | null,
+  })).map((m) => (m.play ? { ...m, relay: `/api/public/hooks/co-media?${new URLSearchParams({ u: m.play, s: mediaSig(m.play) })}` } : m));
   return { music, next: d.has_more === false ? null : d.next_page_token || null, search_id: d.search_id ?? "" };
 }
 

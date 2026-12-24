@@ -7,6 +7,7 @@ import { AccountsPanel } from "@/components/video-post/AccountsPanel";
 import { toast } from "sonner";
 import { ComposePanel, type Tracked } from "@/components/video-post/ComposePanel";
 import { JobsPanel } from "@/components/video-post/JobsPanel";
+import { bySite } from "@/components/video-post/shared";
 import { isLive, STATUS_LABEL, type Account, type Job } from "@/lib/video-post";
 import { vpApi } from "@/lib/videoPostApi";
 
@@ -27,7 +28,7 @@ function VideoPostPage() {
   const [reuse, setReuse] = React.useState<{ job: Job; n: number } | null>(null);
   const load = React.useCallback(async () => {
     setBusy(true); setErr("");
-    try { setAccounts((await vpApi.accounts()).accounts); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try { setAccounts((await vpApi.accounts()).accounts.sort(bySite)); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }, []);
   React.useEffect(() => { void load(); }, [load]);
   const go = React.useCallback((v: string) => { setTab(v); setSeen((x) => new Set(x).add(v)); }, []);

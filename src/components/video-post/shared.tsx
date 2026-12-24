@@ -5,7 +5,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { Account } from "@/lib/video-post";
 
 export const SEL = "h-9 rounded-md border bg-background px-2 text-sm";
-export const accName = (a: Account) => `@${a.username || "未读到用户名"}${a.region ? ` · ${a.region}` : ""}`;
+export const accName = (a: Account) => `${a.region ? `${a.region} - ` : ""}${a.username || "未读到用户名"}`;
+export const bySite = (a: Account, b: Account) => (a.region ?? "~").localeCompare(b.region ?? "~") || a.username.localeCompare(b.username);
 
 /** 翻页条：始终贴在内容区最下方右侧（表格短时被 mt-auto 顶到底，表格长时 sticky） */
 export function BottomPager({ page, pages, onPage, total, disabled }: { page: number; pages: number; onPage: (p: number) => void; total: number; disabled?: boolean }) {

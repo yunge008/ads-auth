@@ -1,15 +1,16 @@
 import * as React from "react";
-import { Pause, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
+import { Loader2, Pause, Pencil, Play, Plus, RotateCw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BlockLoading } from "@/components/Loading";
+import { shortSku, titleMark } from "@/components/ListingTitle";
 import { PageNav } from "@/components/PageNav";
-import { parseTags, type Music, type Product, type TagGroup } from "@/lib/video-post";
+import { findProducts, MUSIC_PICKS, parseTags, type Music, type Product, type ProductSort, type TagGroup } from "@/lib/video-post";
 import { vpApi } from "@/lib/videoPostApi";
-import { Pic } from "./shared";
+import { Help, Pic } from "./shared";
 
 /** 游标翻页的接口 → 可前后翻的页：读过的页留在内存，只往后读一页 */
 function useCursorPages<T>(fetchPage: (token: string) => Promise<{ rows: T[]; next: string | null; total?: number | null }>, key: string, enabled: boolean) {
@@ -50,28 +51,79 @@ function SearchBar({ label, placeholder, onSearch }: { label: string; placeholde
     </form>
   );
 }
-const LIST = "relative h-[min(520px,60vh)] overflow-auto rounded-md border";
+/** 一页放得下几行就几行，不用下滑 */
+const ROW = 52;
+const fitRows = () => Math.max(4, Math.min(10, Math.floor((window.innerHeight - 260) / ROW)));
+const LIST = "relative overflow-auto rounded-md border";
+
+/** 店铺商品读完后留 10 分钟：换搜索词 / 重开弹窗不再请求；没读完的下次接着读 */
+type Shelf = { rows: Product[]; next: string | null; started: boolean; total: number | null; at: number };
+const shelves = new Map<string, Shelf>();
+function useShelf(accountId: string) {
+  const [, tick] = React.useReducer((n: number) => n + 1, 0);
+  const [err, setErr] = React.useState("");
+  const [round, setRound] = React.useState(0);
+  React.useEffect(() => {
+    let off = false;
+    let s = shelves.get(accountId);
+    if (!s || Date.now() - s.at > 10 * 60_000) { s = { rows: [], next: null, started: false, total: null, at: Date.now() }; shelves.set(accountId, s); }
+    const cur = s;
+    setErr("");
+    void (async () => {
+      try {
+        while (!off && (!cur.started || cur.next)) {
+          const r = await vpApi.products({ account_id: accountId, page_token: cur.next ?? "" });
+          if (off) return;
+          const has = new Set(cur.rows.map((p) => p.id));
+          cur.rows = [...cur.rows, ...r.products.filter((p) => !has.has(p.id))];
+          cur.next = r.next === cur.next ? null : r.next;
+          cur.started = true; cur.total = r.total;
+          tick();
+        }
+      } catch (e) { if (!off) setErr((e as Error).message); }
+    })();
+    return () => { off = true; };
+  }, [accountId, round]);
+  const s = shelves.get(accountId);
+  return { rows: s?.rows ?? [], total: s?.total ?? null, first: !s?.started, more: !s?.started || !!s.next, err, retry: () => setRound((n) => n + 1), reload: () => { shelves.delete(accountId); tick(); setRound((n) => n + 1); } };
+}
 
 export function ProductDialog({ accountId, onPick, onClose }: { accountId: string; onPick: (p: Product) => void; onClose: () => void }) {
   const [q, setQ] = React.useState("");
-  const c = useCursorPages<Product>(async (page_token) => { const r = await vpApi.products({ account_id: accountId, q, page_token }); return { rows: r.products, next: r.next, total: r.total }; }, `${accountId}|${q}`, true);
+  const [sort, setSort] = React.useState<ProductSort>("sales");
+  const [page, setPage] = React.useState(0);
+  const [per] = React.useState(fitRows);
+  const c = useShelf(accountId);
+  const found = React.useMemo(() => findProducts(c.rows, q, sort), [c.rows, q, sort]);
+  const pages = Math.max(1, Math.ceil(found.length / per)), p = Math.min(page, pages - 1);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent aria-describedby={undefined} className="max-w-2xl">
-        <DialogHeader><DialogTitle className="text-base">选商品</DialogTitle></DialogHeader>
-        <SearchBar label="商品名或商品 ID" placeholder="商品名 / 商品 ID" onSearch={setQ} />
-        <div className={LIST}>
-          <BlockLoading show={c.busy} error={c.err} onRetry={c.retry} />
-          {c.rows.map((p) => (
-            <button key={p.id} type="button" onClick={() => onPick(p)} className="flex h-[52px] w-full items-center gap-3 border-b px-3 text-left text-sm hover:bg-accent focus-visible:bg-accent">
-              <Pic url={p.image} className="h-10 w-10" />
-              <span className="min-w-0 flex-1"><span className="block truncate" title={p.title}>{p.title}</span><span className="block text-xs text-muted-foreground tabular-nums">{p.id}</span></span>
-              <span className="shrink-0 text-right tabular-nums">{p.price}{p.sales !== null && <span className="block text-xs text-muted-foreground">已售 {p.sales}</span>}</span>
+      <DialogContent aria-describedby={undefined} className="max-w-3xl">
+        <DialogHeader><DialogTitle className="flex items-center gap-2 text-base">选商品
+          <Help label="选商品说明" text={["303 只出 AR303，不出 AR3031；807-1 只出该规格", "SKU = 第一个 SKU，悬停看全部", "没有以它为首的，才列出其他 SKU 里含它的", "最新 = 商品创建先后", "SKU 每晚 23:00 同步，当天新品先显示 —", "已售 0 也可能是 TikTok 没给数"]} /></DialogTitle></DialogHeader>
+        <div className="flex gap-2">
+          <Input autoFocus aria-label="SKU、商品名或商品 ID" placeholder="SKU / 商品名 / 商品 ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+          <div role="radiogroup" aria-label="排序" className="flex shrink-0 gap-1">
+            {([["sales", "销量"], ["new", "最新"]] as const).map(([k, t]) => <Button key={k} type="button" role="radio" aria-checked={sort === k} variant={sort === k ? "default" : "outline"} onClick={() => { setSort(k); setPage(0); }}>{t}</Button>)}
+          </div>
+          <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label="重新读取商品" disabled={c.more && !c.err} onClick={c.reload}><RotateCw className="h-4 w-4" /></Button>
+        </div>
+        <div className={LIST} style={{ height: per * ROW + 2 }}>
+          <BlockLoading show={c.first && !c.err} error={c.err} onRetry={c.retry} />
+          {found.slice(p * per, p * per + per).map((x) => (
+            <button key={x.id} type="button" onClick={() => onPick(x)} className="flex h-[52px] w-full items-center gap-3 border-b px-3 text-left text-sm last:border-b-0 hover:bg-accent focus-visible:bg-accent">
+              <span className="w-20 shrink-0" title={x.skus.join("\n")}><span className="block truncate font-medium">{shortSku(x.skus[0]) || "—"}</span><span className="block truncate text-xs text-amber-600">{titleMark(x.title)}</span></span>
+              <Pic url={x.image} className="h-10 w-10" />
+              <span className="min-w-0 flex-1"><span className="block truncate" title={x.title}>{x.title}</span><span className="block text-xs text-muted-foreground tabular-nums">{x.id}</span></span>
+              <span className="shrink-0 text-right tabular-nums">{x.price}{x.sales !== null && <span className="block text-xs text-muted-foreground">已售 {x.sales}</span>}</span>
             </button>
           ))}
-          {c.loaded && !c.busy && !c.rows.length && <p className="p-10 text-center text-sm text-muted-foreground">没有商品</p>}
+          {!c.first && !c.err && !found.length && <p className="p-10 text-center text-sm text-muted-foreground">{c.more ? "还在读取商品…" : "没有商品"}</p>}
         </div>
-        <div className="flex justify-end"><PageNav page={c.page} pages={c.pages} limit={c.limit} onPage={(p) => c.go(p)} disabled={c.busy} /></div>
+        <div className="flex items-center justify-end gap-3">
+          <span aria-live="polite" className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">{!c.first && c.more && !c.err ? <><Loader2 className="h-3 w-3 animate-spin" />已读 {c.rows.length}{c.total ? ` / ${c.total}` : ""}</> : c.first ? "" : `共 ${found.length} 个`}</span>
+          <PageNav page={p} pages={pages} onPage={setPage} disabled={c.first} />
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -79,7 +131,7 @@ export function ProductDialog({ accountId, onPick, onClose }: { accountId: strin
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 export function MusicDialog({ accountId, onPick, onClose }: { accountId: string; onPick: (m: Music) => void; onClose: () => void }) {
-  const [q, setQ] = React.useState("");
+  const [q, setQ] = React.useState(MUSIC_PICKS[0].q);
   const [playing, setPlaying] = React.useState("");
   const audio = React.useRef<HTMLAudioElement | null>(null);
   const sid = React.useRef("");
@@ -98,14 +150,19 @@ export function MusicDialog({ accountId, onPick, onClose }: { accountId: string;
     a.onended = () => setPlaying("");
     audio.current = a;
     setPlaying(m.id);
-    a.play().catch(() => { if (audio.current === a) { setPlaying(""); toast.error("试听失败"); } });
+    // 直连 TikTok 放不了（网络屏蔽等）→ 走服务器中转再试一次
+    a.play().catch(() => { if (audio.current !== a) return; a.src = m.relay ?? ""; return a.play(); })
+      .catch(() => { if (audio.current === a) { setPlaying(""); toast.error("试听失败"); } });
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent aria-describedby={undefined} className="max-w-2xl">
-        <DialogHeader><DialogTitle className="text-base">选音乐</DialogTitle></DialogHeader>
-        <SearchBar label="歌名 / 歌手 / 风格" placeholder="歌名 / 歌手 / 风格" onSearch={setQ} />
-        <div className={LIST}>
+        <DialogHeader><DialogTitle className="flex items-center gap-2 text-base">选音乐<Help label="选音乐说明" text={["全部来自 TikTok 可商用曲库", "TikTok 不提供热门榜，风格按钮 = 按关键词搜"]} /></DialogTitle></DialogHeader>
+        <SearchBar label="歌名 / 歌手 / 风格" placeholder="歌名 / 歌手 / 风格" onSearch={(x) => x && setQ(x)} />
+        <div role="radiogroup" aria-label="风格" className="flex flex-wrap gap-1.5">
+          {MUSIC_PICKS.map((x) => <Button key={x.q} type="button" role="radio" aria-checked={q === x.q} size="sm" className="h-7" variant={q === x.q ? "default" : "outline"} onClick={() => setQ(x.q)}>{x.name}</Button>)}
+        </div>
+        <div className={LIST} style={{ height: fitRows() * ROW + 2 }}>
           <BlockLoading show={c.busy} error={c.err} onRetry={c.retry} />
           {c.rows.map((m) => (
             <div key={m.id} className="flex h-[52px] items-center gap-3 border-b px-3 text-sm hover:bg-accent">
@@ -117,7 +174,7 @@ export function MusicDialog({ accountId, onPick, onClose }: { accountId: string;
               </button>
             </div>
           ))}
-          {!c.busy && !c.err && !c.rows.length && <p className="p-10 text-center text-sm text-muted-foreground">{c.loaded ? "没有结果" : "输入关键词搜索"}</p>}
+          {c.loaded && !c.busy && !c.err && !c.rows.length && <p className="p-10 text-center text-sm text-muted-foreground">没有结果</p>}
         </div>
         <div className="flex justify-end"><PageNav page={c.page} pages={c.pages} limit={c.limit} onPage={(p) => c.go(p)} disabled={c.busy || !c.loaded} /></div>
       </DialogContent>

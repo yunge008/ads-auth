@@ -4,11 +4,11 @@ import { toast } from "sonner";
 import * as SliderPrimitive from "@radix-ui/react-slider";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ListingTitle, shortSku } from "@/components/ListingTitle";
 import { LoadError } from "@/components/Loading";
 import { editVideo, needsEdit, thumbOf, videoMime } from "@/lib/video-edit";
 import { addTags, ANCHOR_MAX, anchorError, anchorFrom, CAPTION_MAX, captionError, COVER_MAX, isLive, needsAuth, nextSlot, scheduleError, slotIso, STATUS_LABEL, VIDEO_MAX, type Account, type Job, type Music, type Product, type TagGroup } from "@/lib/video-post";
@@ -45,7 +45,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
   const [music, setMusic] = React.useState<Music | null>(null);
   const [cover, setCover] = React.useState<Cover | null>(null);
   const [caption, setCaption] = React.useState("");
-  const [product, setProduct] = React.useState<Pick<Product, "id" | "title" | "image"> | null>(null);
+  const [product, setProduct] = React.useState<(Pick<Product, "id" | "title" | "image"> & { skus?: string[] }) | null>(null);
   const [anchor, setAnchor] = React.useState("");
   const [ai, setAi] = React.useState(false);
   const [mode, setMode] = React.useState<"schedule" | "now">("schedule");
@@ -77,7 +77,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     const same = !!j.account_id && !!accounts?.some((a) => a.id === j.account_id);
     setAcc(same ? j.account_id! : "");
     setCaption(j.caption); setAnchor(j.anchor_title); setAi(j.is_ai); setProduct(same ? { id: j.product_id, title: j.product_title, image: j.product_image } : null);
-    if (j.music_id) { setSound("library"); setMusic({ id: j.music_id, title: j.music_title ?? j.music_id, author: "", cover: null, duration: 0, play: null }); } else { setSound("own"); setMusic(null); }
+    if (j.music_id) { setSound("library"); setMusic({ id: j.music_id, title: j.music_title ?? j.music_id, author: "", cover: null, duration: 0, play: null, relay: null }); } else { setSound("own"); setMusic(null); }
     setDoneId(""); setTried(false);
   };
   // 复制到新建：表单里已有内容先问，正在上传时不动
@@ -279,14 +279,15 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
           <Row label="商品" help={["一个视频挂一个商品", "官号 / 渠道号：绑定店铺的商品", "达人账号：自己橱窗里的商品"]}>
             {product ? (
               <div className="flex items-center gap-3 rounded-md border p-2">
-                <Pic url={product.image} className="h-10 w-10" /><span className="min-w-0 flex-1 text-sm"><span className="block truncate" title={product.title}>{product.title || product.id}</span><span className="block text-xs text-muted-foreground tabular-nums">{product.id}</span></span>
+                <Pic url={product.image} className="h-10 w-10" /><span className="min-w-0 flex-1 text-sm"><span className="block truncate" title={product.title}>{product.skus?.[0] && <b className="mr-2 font-medium" title={product.skus.join("\n")}>{shortSku(product.skus[0])}</b>}<ListingTitle title={product.title} fallback={product.id} /></span><span className="block text-xs text-muted-foreground tabular-nums">{product.id}</span></span>
                 <Button size="sm" variant="outline" disabled={!acc} onClick={() => setDialog("product")}>换</Button>
               </div>
             ) : <Button variant="outline" disabled={!acc} onClick={() => setDialog("product")}><ShoppingBag className="h-4 w-4" />选商品</Button>}
             {E("product")}
           </Row>
           <Row label="挂车文案" help={["视频里商品链接上的字", `最多 ${ANCHOR_MAX} 字，不能有标点和表情`]}>
-            <div className="flex items-center gap-2"><Input aria-label="挂车文案" className="max-w-sm" value={anchor} onChange={(e) => setAnchor(e.target.value)} /><span className={`text-xs tabular-nums ${anchor.trim().length > ANCHOR_MAX ? "text-red-700" : "text-muted-foreground"}`}>{anchor.trim().length} / {ANCHOR_MAX}</span></div>
+            <Textarea aria-label="挂车文案" rows={3} value={anchor} onChange={(e) => setAnchor(e.target.value.replace(/[\r\n]+/g, " "))} />
+            <p className={`mt-1 text-right text-xs tabular-nums ${anchor.trim().length > ANCHOR_MAX ? "text-red-700" : "text-muted-foreground"}`}>{anchor.trim().length} / {ANCHOR_MAX}</p>
             {E("anchor")}
           </Row>
           <Row label="文案">

@@ -165,6 +165,7 @@ function AuthDialog({ onClose }: { onClose: () => void }) {
         <DialogHeader><DialogTitle className="flex items-center gap-2 text-base">授权账号
           <Help label="授权说明" text={[
             "应用 = 该账号绑定店铺所属的那个",
+            "站点自动识别，不用选（SEA 五国、PH / PH2 都能分清）",
             "授权的是扫码手机上登录的 TikTok 账号",
             "手机不用登录本系统",
             "二维码、链接 30 分钟有效，一个账号用一次",

@@ -2,7 +2,7 @@ import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { CircleHelp } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ListingTitle } from "@/components/ListingTitle";
+import { ListingTitle, shortSku } from "@/components/ListingTitle";
 
 // 星级语义色（好→差），两种主题下都可读
 export const STAR_COLORS = ["#dc2626", "#f97316", "#eab308", "#84cc16", "#16a34a"] as const;
@@ -92,14 +92,7 @@ export function Pager({ page, pages, total, onPage }: { page: number; pages: num
   );
 }
 
-/** 第一个 SKU 只保留字母前缀 + 3–4 位数字（AR333-A-K → AR333，NE103-C+205-C → NE103）；认不出就用第一个 SKU 原样 */
-export function shortSku(sku: string | null | undefined): string {
-  const first = String(sku ?? "").split(/\s*\/\s*/)[0]?.trim() ?? "";
-  // 先找开头的「字母+3–4 位数字」，再找文本中任意位置的（如「Vòng tay nam AR3120, …」→ AR3120）
-  const m = first.match(/^([A-Za-z]{1,4})(\d{3,4})/) ?? first.match(/\b([A-Za-z]{2,4})(\d{3,4})\b/);
-  return m ? `${m[1].toUpperCase()}${m[2]}` : first;
-}
-export { titleMark } from "@/components/ListingTitle";
+export { shortSku, titleMark } from "@/components/ListingTitle";
 
 /** 链接标识：简写 SKU（悬停看全部 SKU）+ listing 名称（放不下省略，悬停看全名）+ 商品 ID */
 export function ListingLabel({ sku, title, pid, showPid = true, className = "" }: { sku: string | null; title?: string | null; pid: string; showPid?: boolean; className?: string }) {

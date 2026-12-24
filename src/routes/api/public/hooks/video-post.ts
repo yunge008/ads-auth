@@ -36,7 +36,7 @@ export const Route = createFileRoute("/api/public/hooks/video-post")({
           case "account_save": return vp.saveAccount(db, b.id, b.daily_limit);
           case "account_refresh": return vp.refreshAccount(db, b.id);
           case "account_disconnect": return vp.disconnectAccount(db, b.id);
-          case "products": return vp.searchProducts(db, b);
+          case "products": return vp.listProducts(db, b);
           case "music": return vp.searchMusic(db, b);
           case "upload_init": return vp.uploadInit(db, b, who);
           case "jobs": return vp.listJobs(db, b);
