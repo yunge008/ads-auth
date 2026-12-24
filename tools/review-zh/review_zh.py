@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""库内评论定期翻译：取待译 → 人工（Claude / Codex）译成 TSV → 写回库 → 追加飞书「总评论表」。用法见 README.md。
+"""库内评论定期翻译：取待译 → 人工（Claude / Codex）译成 TSV → 写回库 → 追加飞书「总评论表」→ 标记两列同步进库。用法见 README.md。
 仓库公开：评论原文、译文、口令都只放工作目录 / 环境变量，不进仓库。"""
 import argparse, collections, datetime as dt, glob, hashlib, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -40,11 +40,11 @@ def sql(q):
     return http('POST', SB + '/rest/v1/rpc/ai_db_query', sb_headers(), {'q': q})
 
 
-def pages(cols, where):
+def pages(cols, where, join=''):
     """按评论 ID 翻页（只读通道单次最多 2000 行、3 秒）"""
     out, last = [], ''
     while True:
-        r = sql(f"select {cols} from review_texts r where review_id > '{last}' and {where} order by review_id limit 1000")
+        r = sql(f"select {cols} from review_texts r {join} where review_id > '{last}' and {where} order by review_id limit 1000")
         out += r
         if len(r) < 1000: return out
         last = r[-1]['review_id']
@@ -199,8 +199,38 @@ def feishu(a):
     print(f'追加完成：第 {start}～{start + len(out) - 1} 行（回退 = 删除这些行）')
 
 
+def marks(a):
+    """飞书「分类」「shopify已同步」和原始商家 SKU → 库 review_marks（单向，飞书为准）"""
+    fs = Feishu(); n, _ = fs.rows()
+    if fs.get('A1:Z1')[0] != COLS: sys.exit('飞书表头与 26 列约定不一致，停止')
+    src = {}
+    for s in range(2, n + 1, 5000):
+        e = min(n, s + 4999); ids, yz = fs.get(f'I{s}:K{e}'), fs.get(f'Y{s}:Z{e}')
+        if len(ids) != e - s + 1 or len(yz) != len(ids): sys.exit(f'飞书第 {s}～{e} 行没读全，停止')
+        for (raw, _, rid), (y, z) in zip(ids, yz):
+            if not rid: continue
+            if str(rid) in src: sys.exit(f'飞书评论 ID 重复：{rid}，停止')
+            tags = [t.strip() for t in re.split('[,，]', str(y or '')) if t.strip()]
+            src[str(rid)] = (tags or None, str(z or '').strip() or None, str(raw or '').strip() or None)
+    db = {r['review_id']: (r['tags'], r['shopify_file'], r['merchant_sku'], r['has']) for r in
+          pages('review_id, m.tags, m.shopify_file, m.merchant_sku, m.review_id is not null has', 'true', 'left join review_marks m using (review_id)')}
+    todo = [i for i, v in src.items() if i in db and (db[i][:3] != v or not db[i][3])]
+    wipe = [i for i in todo if any(o and not v for o, v in zip(db[i], src[i][:2]))]
+    print(f'飞书 {len(src)} 条，库内有 {sum(i in db for i in src)} 条，待写 {len(todo)}，其中清空已有标记 {len(wipe)}', wipe[:5] or '')
+    if len(wipe) > 100 and not a.allow_wipe: sys.exit('清空超过 100 条，先核对飞书是否被误删；确认后加 --allow-wipe')
+    if a.dry_run: return
+    tot = collections.Counter()
+    for i in range(0, len(todo), 1000):
+        body = [dict(review_id=x, tags=src[x][0], shopify_file=src[x][1], merchant_sku=src[x][2]) for x in todo[i:i + 1000]]
+        tot.update(http('POST', SB + '/rest/v1/rpc/ai_review_marks_set', sb_headers(), {'p_rows': body}))
+    got = sql('select count(tags) y, count(shopify_file) z, count(*) n from review_marks')[0]
+    print(f"写入 {tot['changed']}，未变 {tot['same']}，库里找不到 {tot['missing']}；库内有分类 {got['y']}、有 shopify {got['z']}、共 {got['n']} 条；"
+          f"飞书有分类 {sum(bool(v[0]) for v in src.values())}、有 shopify {sum(bool(v[1]) for v in src.values())}")
+
+
 ap = argparse.ArgumentParser(); ap.add_argument('--work', required=True, help='工作目录（仓库外）'); sp = ap.add_subparsers(dest='cmd', required=True)
 c = sp.add_parser('pull'); c.add_argument('--chunk', type=int, default=300)
 sp.add_parser('check'); sp.add_parser('save')
 c = sp.add_parser('feishu'); c.add_argument('--since', default=(dt.date.today() - dt.timedelta(days=60)).isoformat()); c.add_argument('--dry-run', action='store_true')
-a = ap.parse_args(); {'pull': pull, 'check': check, 'save': save, 'feishu': feishu}[a.cmd](a)
+c = sp.add_parser('marks'); c.add_argument('--dry-run', action='store_true'); c.add_argument('--allow-wipe', action='store_true')
+a = ap.parse_args(); {'pull': pull, 'check': check, 'save': save, 'feishu': feishu, 'marks': marks}[a.cmd](a)

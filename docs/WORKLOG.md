@@ -865,3 +865,4 @@
 2026-12-24 | claude | [1224.768] 评论翻译恢复（负责人 12-24）：`reviews` 加 `zh_fill`（「AI只读」口令，只填空白 content_zh / reply_zh，原文不一致或已有译文不写，每次 ≤300 条）；`tools/review-zh`（取待译 / 校验 / 写回 / 追加飞书总评论表，先试写 1 行再批量、逐批读回）。变更：飞书只追加有文字或有回复的评论（以前无文字的也逐条写，库里没有逐条数据）。需 Lovable 部署 `reviews`，不需 SQL / Publish。回退：git revert 本提交 + 重新部署 | supabase/functions/reviews/index.ts, tools/review-zh/*, docs/*, src/lib/version.ts
 2026-12-24 | claude | [1224.769] 财务订单面板：2026-07 及更早的月份不能回写（负责人 12-24）——按钮变灰 + 提示「历史数据按飞书为准」，混选只写 2026-08 起，服务端同样拦截。需 Publish
 2026-12-24 | claude | [1224.770] 评论翻译首轮完成（只改文档）：写回 2,723 处、库内待译 0；飞书总评论表追加 3,853 行，183,625 个评论 ID 无重复；覆盖保护实测（已有译文不被改）；每周一新加坡 07:18 定时
+2026-12-24 | claude | [1224.771] 评论标记迁库：`20261224150000_review_marks.sql`（review_marks + ai_review_marks_set）+ `tools/review-zh marks`（飞书「分类」「shopify已同步」「Seller SKU（原始）」→ 库，只写有变化的，清空 >100 条停）。本地 PG16 测口令拦截、新增 / 不变 / 清空、匿名不能直读；飞书只读试跑 81,412 条全部对上。待负责人跑 SQL 后迁入。

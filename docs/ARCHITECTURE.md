@@ -282,6 +282,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 每晚：pg_cron `reviews-nightly`（`35 16,17,18 * * *` = 北京 00:35/01:35/02:35）→ `/api/public/hooks/reviews-cron` → 循环 `reviews` step（每次 ≤ 约 100s，游标续跑）→ 全部完成后 `alert_scan`（新跌破门槛的合并发飞书 FEISHU_BOT_WEBHOOK）。
 - 抓取表自动采集（1130.392）：`tools/review-crawler`（Node + playwright-core，跑在负责人 Windows 电脑）→ 紫鸟 WebDriver 模式打开店铺 → Seller Center 评价页内部接口（复用 webscraper 插件 `tiktok_core.js` / `tiktok_capture_hook.js` 页面内重放）→ 调 `reviews` 的 upload_begin/daily/titles/sku/texts/end（与网页上传同一入口，后端未改）。默认近 14 天，crawl_until 更早时自动补齐；采集不完整不入库。每站点每天结果写 `review_crawl_runs`（action `crawl_log`），页面「数据 → 紫鸟爬取记录」读 `crawl_runs`。
 - 评论翻译（1224.768）：采集入库的 `content_zh` / `reply_zh` 为空；`tools/review-zh`（Claude / Codex 每周）经 `ai_db_query` 取待译、人工译、调 `reviews` 的 `zh_fill` 写回（`x-ai-db-key` 同一口令；只填空、原文须与库内一致），再追加飞书「总评论表」。
+- 评论标记（1224.771）：`review_marks`（tags / shopify_file / merchant_sku，主键 = review_texts.review_id），由 `tools/review-zh marks` 从飞书「总评论表」单向同步；写入走 RPC `ai_review_marks_set`（SECURITY DEFINER + `ai_key_ok`，只写本表）。停写飞书后改为库为准。
 - 接口：Analytics 商品表现列表（选近 90 天有出单的商品）+ 商品表现详情（星级合计 + 逐日出单，整段比对后二分到天）；每周日补 Search Products 全部在售。
 
 ### 归因每晚快照驱动（1126.320 起）
