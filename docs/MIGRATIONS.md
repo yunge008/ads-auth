@@ -50,3 +50,4 @@ git show <提交号>:supabase/migrations/<文件名>
 | 2026-11-27 | `20261127250000_review_list_only_content.sql` | `069205a` | 评论内容「只看有评价内容」（负责人执行；取代未执行的 20261127240000） |
 | 2026-12-23 | `20261223120000_review_orders_api.sql` | `8cace61` | 评论查看：出单接口开关 review_settings.orders_api，默认 old（负责人执行，已核验） |
 | 2026-12-23 | `20261223130000_review_ph2_split.sql` | `8cace61` | 评论查看：PH2 数据从 PH 拆出，2,531 行（负责人执行，已核验） |
+| 2026-12-24 | `20261224150000_review_marks.sql` | `54bbb54` | 评论标记表 review_marks + 写入口 ai_review_marks_set（负责人执行，refresh_grants errors=[]，已迁入 81,412 条） |

@@ -200,7 +200,7 @@ def feishu(a):
 
 
 def marks(a):
-    """飞书「分类」「shopify已同步」和原始商家 SKU → 库 review_marks（单向，飞书为准）"""
+    """飞书「分类」「shopify已同步」和原始商家 SKU → 库 review_marks（单向；「分类」只在首次建行时带入）"""
     fs = Feishu(); n, _ = fs.rows()
     if fs.get('A1:Z1')[0] != COLS: sys.exit('飞书表头与 26 列约定不一致，停止')
     src = {}
@@ -214,6 +214,7 @@ def marks(a):
             src[str(rid)] = (tags or None, str(z or '').strip() or None, str(raw or '').strip() or None)
     db = {r['review_id']: (r['tags'], r['shopify_file'], r['merchant_sku'], r['has']) for r in
           pages('review_id, m.tags, m.shopify_file, m.merchant_sku, m.review_id is not null has', 'true', 'left join review_marks m using (review_id)')}
+    src = {i: (db[i][0], *v[1:]) if i in db and db[i][3] else v for i, v in src.items()}   # 分类已迁完，之后以库为准（网页补 tag 不被飞书覆盖）
     todo = [i for i, v in src.items() if i in db and (db[i][:3] != v or not db[i][3])]
     wipe = [i for i in todo if any(o and not v for o, v in zip(db[i], src[i][:2]))]
     print(f'飞书 {len(src)} 条，库内有 {sum(i in db for i in src)} 条，待写 {len(todo)}，其中清空已有标记 {len(wipe)}', wipe[:5] or '')
@@ -225,7 +226,7 @@ def marks(a):
         tot.update(http('POST', SB + '/rest/v1/rpc/ai_review_marks_set', sb_headers(), {'p_rows': body}))
     got = sql('select count(tags) y, count(shopify_file) z, count(*) n from review_marks')[0]
     print(f"写入 {tot['changed']}，未变 {tot['same']}，库里找不到 {tot['missing']}；库内有分类 {got['y']}、有 shopify {got['z']}、共 {got['n']} 条；"
-          f"飞书有分类 {sum(bool(v[0]) for v in src.values())}、有 shopify {sum(bool(v[1]) for v in src.values())}")
+          f"飞书有 shopify {sum(bool(v[1]) for v in src.values())}")
 
 
 ap = argparse.ArgumentParser(); ap.add_argument('--work', required=True, help='工作目录（仓库外）'); sp = ap.add_subparsers(dest='cmd', required=True)
