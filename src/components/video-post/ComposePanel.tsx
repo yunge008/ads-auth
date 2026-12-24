@@ -298,8 +298,8 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
                 {lib && music?.play && (
                   <div>
                     <div className="mb-2 flex items-center gap-1 text-sm tabular-nums"><span>音乐 {track ? `${t1(from)} – ${t1(Math.min(total, from + len))}` : ""}</span>
-                      <Help label="音乐选段说明" text={["拖框选片段，松手从头试播", "0:00 开始 = 交给 TikTok 配乐", "其他起点 = 音乐合进视频文件再上传", "合进视频后不带曲库编号，TikTok 可能不认授权", "音乐比视频短：后面没有声音"]} />
-                      {mixed && <span className="ml-auto text-xs text-amber-700">合进视频</span>}</div>
+                      <Help label="音乐选段说明" text={["拖框选片段，松手从头试播", "0:00 开始 = 交给 TikTok 配乐", "其他起点 = 音乐合进视频文件再上传", "合进视频后，TikTok 上显示为原声", "音乐比视频短：后面没有声音"]} />
+                      {mixed && <span className="ml-auto text-xs text-muted-foreground">合进视频</span>}</div>
                     {track ? <MusicTrim track={track} len={len} start={from} disabled={locked} onChange={setFrom} onCommit={playFromStart} />
                       : trackErr ? <div role="alert" className="flex h-12 items-center justify-between rounded-md border px-3 text-sm text-amber-700"><span title={trackErr}>读不到音乐，只能从头配</span><Button size="sm" variant="outline" className="h-7" onClick={() => setTrackRound((n) => n + 1)}>重试</Button></div>
                       : <div role="status" aria-label="读取音乐" className="flex h-12 items-center justify-center rounded-md border"><Loader2 className="h-4 w-4 animate-spin" /></div>}
