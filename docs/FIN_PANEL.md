@@ -76,6 +76,13 @@
 - 锁定月份由触发器拦住更新；之后才到的旧单调整进「调整未归月」，不改锁定月份
 - 停止：`select cron.unschedule('fin-prune');`；已删明细只能从 TikTok 重拉
 
+## 历史月份试拉（1224.761，负责人 12-24 选「先试 2 个月，对上再补全部」）
+- 范围：2026-07、2025-12 × 9 站。`tts-export` kind=sync 加 `month`：订单按下单月、结算单取下单月起 4 个月（到 2026-07 为止，2026-08 起库里已有）；进度存 `tts_sync_state` 的 `orders@YYYY-MM` / `finance@YYYY-MM`，不动每日水位
+- `20261224120000`：`fin-hist-tick`（最多 4 个调用同时拉）+ `fin-hist-calc`（拉完的月份算汇总），新加坡 10:00–21:59 每分钟，全部算完自动停；结果在 `fin_hist_facts`，面板不显示
+- `fin_refresh_pending` 改为只看 2026-08 起的结算单，历史结算单不算进「调整未归月」
+- 例：PH 2025-12 的订单 → 拉 12-01～12-31 下单的 + 2025-12～2026-03 的结算单 → 算出 2025-12 → 和飞书「汇总数据回写」比
+- 明细不自动删：负责人看过差异表后，对上的锁定汇总再删，对不上的先留
+
 ## 覆盖范围
 PH / TH / VN / MY / SG / JP / PH2 / US / MX-AR，2026-08 起。MX-NE、MX-SJ 缺订单接口权限（105005），补授权并开 `daily_sync` 后：`update fin_shops set enabled=true where site in ('MX-NE','MX-SJ');`。PHL 无授权店。
 

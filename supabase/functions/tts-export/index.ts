@@ -106,6 +106,11 @@ function statementMonthWindow(month: unknown) {
   const [y, mo] = m.split("-").map(Number);
   return { from: Date.UTC(y, mo - 1, 1) / 1000 - 86400, to: Date.UTC(y, mo, 1) / 1000 - 86400 };
 }
+/** YYYY-MM 往后 n 个月 */
+function addMonths(month: string, n: number): string {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+}
 function fmtDate(ts: unknown, shop: Shop): string {
   const n = Number(ts ?? 0);
   if (!n) return "";
@@ -1355,17 +1360,25 @@ function syncFromSec(shop: Shop): number {
 }
 
 type OrdCur = { ge: number; lt: number; page_token: string; done: number };
-async function syncOrders(shop: Shop, started: number) {
-  const st = await loadState(shop.shop_id, "orders");
+/** month：补历史月份（按订单创建月拉，只拉一遍），进度单独存 kind = orders@YYYY-MM，不影响每日增量的水位 */
+async function syncOrders(shop: Shop, started: number, month = "") {
+  const stKind = month ? `orders@${month}` : "orders";
+  const st = await loadState(shop.shop_id, stKind);
+  if (month && st.watermark) return { part: "orders", month, finished: true, done: 0, errors: [] as string[], new_unknown: [] as string[] };
   const errors: string[] = [];
   const found = new Map<string, string>();
   let cur = st.cursor as OrdCur | null;
+  if (!cur && month) {
+    // 前后各多拉 3 小时：US / MX 夏令时与固定时差不一致，归月由库内按时区算
+    const w = monthWindow(shop, month);
+    cur = { ge: w.from - 3 * 3600, lt: w.to + 3 * 3600, page_token: "", done: 0 };
+  }
   if (!cur) {
     const wm = st.watermark ? Date.parse(st.watermark) / 1000 - ORDER_OVERLAP_S : syncFromSec(shop);
     cur = { ge: Math.floor(wm), lt: Math.floor(Date.now() / 1000) - 60, page_token: "", done: 0 };
   }
   // 仓库 ID → 名称（订单原文只有 warehouse_id；汇总计算的履约率/头程/海外仓件数要用名称）。每轮刷新一次，存 tts_sync_state kind=warehouses
-  {
+  if (!month) {
     const wh = await warehouseNames(shop, errors);
     if (wh.size) {
       const { error } = await admin().from("tts_sync_state").upsert({
@@ -1374,7 +1387,7 @@ async function syncOrders(shop: Shop, started: number) {
       if (error) errors.push(`仓库名写入失败：${error.message}`);
     }
     if (errors.length) {
-      await saveState(shop.shop_id, "orders", st, { last_error: errors.join("；").slice(0, 2000) });
+      await saveState(shop.shop_id, stKind, st, { last_error: errors.join("；").slice(0, 2000) });
       return { part: "orders", finished: false, done: cur.done, window: [iso(cur.ge), iso(cur.lt)], errors, new_unknown: [] as string[] };
     }
   }
@@ -1382,8 +1395,8 @@ async function syncOrders(shop: Shop, started: number) {
   do {
     const r = await ttsCall<{ orders?: Order[]; next_page_token?: string }>({
       method: "POST", path: "/order/202309/orders/search", accessToken: shop.access_token, shopCipher: shop.shop_cipher,
-      query: { page_size: 100, sort_field: "update_time", sort_order: "ASC", page_token: cur.page_token },
-      body: { update_time_ge: cur.ge, update_time_lt: cur.lt },
+      query: { page_size: 100, sort_field: month ? "create_time" : "update_time", sort_order: "ASC", page_token: cur.page_token },
+      body: month ? { create_time_ge: cur.ge, create_time_lt: cur.lt } : { update_time_ge: cur.ge, update_time_lt: cur.lt },
     });
     if (r.code !== 0) { errors.push(apiErr("orders/search", r)); break; }
     const orders = r.data?.orders ?? [];
@@ -1412,20 +1425,28 @@ async function syncOrders(shop: Shop, started: number) {
   } while (!finished && Date.now() - started < SOFT_MS);
   const fresh = mergeUnknown(st, found);
   if (finished) { st.watermark = new Date(cur.lt * 1000).toISOString(); st.cursor = null; } else st.cursor = cur;
-  await saveState(shop.shop_id, "orders", st, errors.length ? { last_error: errors.join("；").slice(0, 2000) } : { last_error: null, ...(finished ? { last_ok_at: new Date().toISOString() } : {}) });
+  await saveState(shop.shop_id, stKind, st, errors.length ? { last_error: errors.join("；").slice(0, 2000) } : { last_error: null, ...(finished ? { last_ok_at: new Date().toISOString() } : {}) });
   return { part: "orders", finished: finished && !errors.length, done: cur.done, window: [iso(cur.ge), iso(cur.lt)], errors, new_unknown: fresh };
 }
 
 type FinSyncCur = { lt: number; pending: Array<{ id: string; time: number; currency: string }>; idx: number; page_token: string; tx: number };
-async function syncFinance(shop: Shop, started: number) {
-  const st = await loadState(shop.shop_id, "finance");
+/** 历史月份的订单要用到之后几个月的结算单：下单月起共 4 个月；2026-08 起的结算单每日入库已有，不重复拉 */
+const HIST_STMT_MONTHS = 4;
+/** month：补历史月份，进度单独存 kind = finance@YYYY-MM */
+async function syncFinance(shop: Shop, started: number, month = "") {
+  const stKind = month ? `finance@${month}` : "finance";
+  const st = await loadState(shop.shop_id, stKind);
+  if (month && st.watermark) return { part: "finance", month, finished: true, done: 0, tx: 0, errors: [] as string[], new_unknown: [] as string[] };
   const errors: string[] = [];
   const found = new Map<string, string>();
   let cur = st.cursor as FinSyncCur | null;
   if (!cur) {
     // 结算日期 = statement_time + 1 天（UTC），回填起点按结算日期 SYNC_FROM 往前 1 天
-    const ge = st.watermark ? Math.floor(Date.parse(st.watermark) / 1000) - STMT_OVERLAP_S : statementMonthWindow(SYNC_FROM.slice(0, 7)).from;
-    const lt = Math.floor(Date.now() / 1000);
+    const hist = month ? statementMonthWindow(month) : null;
+    const ge = hist ? hist.from : st.watermark ? Math.floor(Date.parse(st.watermark) / 1000) - STMT_OVERLAP_S : statementMonthWindow(SYNC_FROM.slice(0, 7)).from;
+    const lt = hist
+      ? Math.min(statementMonthWindow(addMonths(month, HIST_STMT_MONTHS)).from, statementMonthWindow(SYNC_FROM.slice(0, 7)).from)
+      : Math.floor(Date.now() / 1000);
     const list: Stmt[] = [];
     let tok = "";
     do {
@@ -1438,7 +1459,7 @@ async function syncFinance(shop: Shop, started: number) {
       tok = r.data?.next_page_token ?? "";
     } while (tok);
     if (errors.length) {
-      await saveState(shop.shop_id, "finance", st, { last_error: errors.join("；").slice(0, 2000) });
+      await saveState(shop.shop_id, stKind, st, { last_error: errors.join("；").slice(0, 2000) });
       return { part: "finance", finished: false, done: 0, errors, new_unknown: [] as string[] };
     }
     if (list.length) {
@@ -1494,7 +1515,7 @@ async function syncFinance(shop: Shop, started: number) {
   const fresh = mergeUnknown(st, found);
   const finished = cur.idx >= cur.pending.length && !errors.length;
   if (finished) { st.watermark = new Date(cur.lt * 1000).toISOString(); st.cursor = null; } else st.cursor = cur;
-  await saveState(shop.shop_id, "finance", st, errors.length ? { last_error: errors.join("；").slice(0, 2000) } : { last_error: null, ...(finished ? { last_ok_at: new Date().toISOString() } : {}) });
+  await saveState(shop.shop_id, stKind, st, errors.length ? { last_error: errors.join("；").slice(0, 2000) } : { last_error: null, ...(finished ? { last_ok_at: new Date().toISOString() } : {}) });
   return { part: "finance", finished, done: cur.idx, total: cur.pending.length, tx: cur.tx, errors, new_unknown: fresh };
 }
 
@@ -1650,8 +1671,11 @@ Deno.serve(async (req) => {
     }
     const shop = await loadShop(b.shop_id);
     if (kind === "sync") {
-      if (b.part === "orders") return json(await syncOrders(shop, started));
-      if (b.part === "finance") return json(await syncFinance(shop, started));
+      // month：补 SYNC_FROM 之前的历史月份（财务面板，1224.761）
+      const month = b.month === undefined ? "" : String(b.month);
+      if (month && (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month) || month >= SYNC_FROM.slice(0, 7))) bad("month 只能是 2026-08 之前的 YYYY-MM");
+      if (b.part === "orders") return json(await syncOrders(shop, started, month));
+      if (b.part === "finance") return json(await syncFinance(shop, started, month));
       bad("sync 的 part 只能是 orders / finance");
     }
     if (kind === "orders") return json(await exportOrders(shop, b, started));
