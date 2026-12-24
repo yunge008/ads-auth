@@ -863,3 +863,4 @@
 2026-12-24 | claude | [1224.766] 视频发布：负责人定保留音乐选段合进视频 → 去掉授权提醒字样，文档记为已定。需 Publish（同 1224.765 一起） | src/components/video-post/ComposePanel.tsx, docs
 2026-12-24 | claude | [1224.767] 财务面板补历史 2025-01～2026-06（负责人选「分批补，对上的锁定后删明细」）：从近到远拉，算完由新路由 fin-hist-check 与飞书核对（订单总量 / 财务 GMV / 退款 / 销售 GMV），对上的锁定进面板并删明细，对不上的留着；试拉 22 组实测 18 组对上。本地 PG16 走完 拉→算→核→锁→删→自动停；build 通过。待跑 20261224140000 + Publish
 2026-12-24 | claude | [1224.768] 评论翻译恢复（负责人 12-24）：`reviews` 加 `zh_fill`（「AI只读」口令，只填空白 content_zh / reply_zh，原文不一致或已有译文不写，每次 ≤300 条）；`tools/review-zh`（取待译 / 校验 / 写回 / 追加飞书总评论表，先试写 1 行再批量、逐批读回）。变更：飞书只追加有文字或有回复的评论（以前无文字的也逐条写，库里没有逐条数据）。需 Lovable 部署 `reviews`，不需 SQL / Publish。回退：git revert 本提交 + 重新部署 | supabase/functions/reviews/index.ts, tools/review-zh/*, docs/*, src/lib/version.ts
+2026-12-24 | claude | [1224.769] 财务订单面板：2026-07 及更早的月份不能回写（负责人 12-24）——按钮变灰 + 提示「历史数据按飞书为准」，混选只写 2026-08 起，服务端同样拦截。需 Publish

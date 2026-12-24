@@ -5,8 +5,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { BlockLoading } from "@/components/Loading";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
+import { canWriteback, HIST_TIP } from "@/lib/fin-panel/writeback";
 import type { FeeName } from "@/lib/fin-panel/fees";
 import type { WritebackDone } from "@/lib/fin-panel.server";
 import { finWriteback } from "@/lib/finPanelApi";
@@ -39,8 +41,27 @@ function SheetCard({ url, name, id, children }: { url: string; name: string; id:
   );
 }
 
-export function WritebackButton({ months, sites, disabled }: { months: string[]; sites: string[]; disabled: boolean }) {
+/** 选的全是历史月份：按钮变灰；用 aria-disabled 而不是 disabled，悬停、键盘聚焦、点按才能出提示 */
+function LockedButton() {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <TooltipProvider delayDuration={100}>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger asChild>
+          <Button size="sm" variant="outline" className="h-8 cursor-not-allowed text-muted-foreground opacity-50 hover:bg-background hover:text-muted-foreground" aria-disabled onClick={(e) => { e.preventDefault(); setOpen(true); }}>
+            <Upload className="mr-1 h-4 w-4" />回写飞书
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{HIST_TIP}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+export function WritebackButton({ months: shown, sites, disabled }: { months: string[]; sites: string[]; disabled: boolean }) {
   const isAdmin = useIsAdmin();
+  const months = shown.filter(canWriteback);
+  const locked = shown.filter((m) => !canWriteback(m)).sort();
   const [open, setOpen] = React.useState(false);
   const [plan, setPlan] = React.useState<WritebackDone | null>(null);
   const [err, setErr] = React.useState("");
@@ -70,6 +91,7 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
 
   const s = plan?.summary;
   const off = disabled || !months.length || !sites.length;
+  if (locked.length && !months.length) return <LockedButton />;
   return (
     <>
       <Button size="sm" variant="outline" className="h-8" disabled={off || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={preview}>
@@ -80,6 +102,7 @@ export function WritebackButton({ months, sites, disabled }: { months: string[];
           <DialogHeader>
             <DialogTitle>回写飞书</DialogTitle>
             <DialogDescription className="tabular-nums">{[...months].sort().join("、")} · {sites.length} 个站点</DialogDescription>
+            {locked.length > 0 && <p className="text-sm tabular-nums text-muted-foreground">不写 {locked.join("、")}：{HIST_TIP}</p>}
           </DialogHeader>
           <div className="relative min-h-[160px] space-y-3 text-sm">
             <BlockLoading show={!plan && !err} error={err} onRetry={preview} />

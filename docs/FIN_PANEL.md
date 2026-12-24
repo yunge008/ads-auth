@@ -9,6 +9,7 @@
 4. 回写（管理员点「回写飞书」，弹窗列出范围、确认后才写；`fin_settings.writeback_enabled` = true 才能写）：只写页面显示的 月份 × 站点。先 dry 预检再写，两次都由服务端现算
    - 目标 sheet 在 `fin_settings.summary_sheet` / `tk_sheet`。现为测试 sheet「面板回写测试-明细」「面板回写测试-总表」（整表复制自「汇总数据回写」「全站点汇总2026」，格式一致）
    - 切到正式表：`update public.fin_settings set summary_sheet='汇总数据回写', tk_sheet='全站点汇总{yyyy}' where id=1;`，之后提醒负责人删 4 个「面板回写测试-*」sheet
+   - 历史月份（2026-07 及更早，`WRITEBACK_FROM`）锁住（负责人 12-24）：只选历史月份 → 按钮变灰、悬停提示「历史数据按飞书为准」；与 2026-08 起的月份一起选 → 只写后者；服务端同样拦截
    - 定时回写不启用（负责人 12-23 改为手动，**变更**）：`20261223050000` 不要跑，`fin-writeback-cron` 路由保留未排定时
 
 ## 按月「总计」行（1223.750）

@@ -4,6 +4,11 @@ import { cellText } from "./config";
 import { isFixedDomestic, platformFee, whHit } from "./compute";
 import type { Row, SiteParam } from "./types";
 
+/** 这个月之前是历史月份：飞书为准，不回写（负责人 12-24 定） */
+export const WRITEBACK_FROM = "2026-08";
+export const HIST_TIP = "历史数据按飞书为准";
+export const canWriteback = (ym: string): boolean => ym >= WRITEBACK_FROM;
+
 export type Cell = { v: number | string; f?: string };
 export type Layout = { whStart: number; wh: string[]; g3: number; dup: number };
 

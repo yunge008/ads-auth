@@ -7,7 +7,7 @@ import { refMonth } from "./fin-panel/forecast";
 import { SETTLED_ENOUGH, settleRate, settleText } from "./fin-panel/settle";
 import { computePanel } from "./fin-panel/compute";
 import { tkCells, tkRowOf, type TkRow } from "./fin-panel/tk";
-import { buildPair, COL_AN, colName, missingWarehouses, parseLayout, type Cell } from "./fin-panel/writeback";
+import { buildPair, canWriteback, COL_AN, HIST_TIP, colName, missingWarehouses, parseLayout, type Cell } from "./fin-panel/writeback";
 import type { FeishuTables, PendingDoc, Row, SiteMonth } from "./fin-panel/types";
 
 /** 商品信息表 + SKU匹配表-TK（wiki WOVdw1QOSiW4iVk1bYoclPEDnRe） */
@@ -261,7 +261,10 @@ export type WritebackDone = {
 };
 type WritebackOpts = { months: string[]; /** 不传 = 全部站点 */ sites?: string[]; /** 只返回会写哪些行 */ dry?: boolean; skipStale?: boolean; allowMissing?: boolean };
 
-export async function writeback(db: SupabaseClient, { months, sites, dry = false, skipStale = false, allowMissing = false }: WritebackOpts): Promise<WritebackDone | { skipped: string }> {
+export async function writeback(db: SupabaseClient, { months: asked, sites, dry = false, skipStale = false, allowMissing = false }: WritebackOpts): Promise<WritebackDone | { skipped: string }> {
+  // 页面已锁，这里再拦一次：历史月份任何入口都不写
+  const months = asked.filter(canWriteback);
+  if (!months.length) return { skipped: `${asked.join("、")} 不能回写：${HIST_TIP}` };
   const settings = await readSettings(db);
   if (!settings.writeback_enabled) return { skipped: "回写未开启（fin_settings.writeback_enabled = false）" };
   const p = await loadPanel(db, months);
