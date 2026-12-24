@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, Copy } from "lucide-react";
 import { toast } from "sonner";
@@ -97,6 +98,8 @@ function TtsExportPage() {
   const [activityIds, setActivityIds] = React.useState<Record<string, string>>(loadActivityIds);
   const [busy, setBusy] = React.useState<RunKey | null>(null);
   const [history, setHistory] = React.useState<ExportRun[]>([]);
+  // 导出记录在页面下方，固定每页 10 条；多页时空行占位（全站规范 12-24）
+  const hp = usePagedRows(history, { size: 10, padSingle: false });
   const refreshHistory = React.useCallback(() => { listExportRuns().then(setHistory).catch(() => setHistory([])); }, []);
   React.useEffect(() => {
     refreshHistory();
@@ -323,7 +326,7 @@ function TtsExportPage() {
               </thead>
               <tbody>
                 {history.length === 0 && <tr><td colSpan={6} className="py-4 text-center text-muted-foreground">—</td></tr>}
-                {history.map((r) => (
+                {hp.rows.map((r) => (
                   <tr key={r.id} className="border-b align-top last:border-0">
                     <td className="py-2 pr-3 whitespace-nowrap tabular-nums" title={`${Math.max(0, Math.ceil((r.at + EXPORT_TTL_MS - Date.now()) / 3600000))} 小时后过期`}>
                       {new Date(r.at).toLocaleString("zh-CN", { hour12: false })}
@@ -357,8 +360,10 @@ function TtsExportPage() {
                     </td>
                   </tr>
                 ))}
+                <PadRows n={hp.pad} cols={6} h={33} />
               </tbody>
             </table>
+            <PagerBar {...hp.nav} info={`共 ${history.length} 条`} />
           </CardContent>
         </Card>
       </div>

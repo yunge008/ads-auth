@@ -592,14 +592,13 @@ function ConnectionStatsPage() {
                 </div>
               ))}
               {!sortedRows.length && (
-                <div className="h-full flex items-center justify-center text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>
+                <div className="h-8 flex items-center justify-center border-b text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>
               )}
+              {/* 不满一页用空行占位（负责人 2026-12-24） */}
+              {Array.from({ length: Math.max(0, pageSize - Math.max(1, pageRows.length)) }, (_, i) => (
+                <div key={`pad${i}`} aria-hidden="true" className="h-8 border-b" />
+              ))}
             </div>
-            {pageCount > 1 && (
-              <div className="flex-none flex items-center justify-end px-3 py-1 border-t">
-                <PageNav compact label="回收明细分页" page={page} pages={pageCount} onPage={setPage} />
-              </div>
-            )}
             <div className="flex-none flex items-center gap-2 px-3 py-2 bg-muted/50 border-t text-sm font-semibold">
               <div style={{ flex: `${cols[0].flex} 1 0` }}>合计</div>
               {groupCountry && <div style={{ flex: "0.8 1 0" }} />}
@@ -613,6 +612,9 @@ function ConnectionStatsPage() {
                     : (s ? fmtPct(s.bd_piece_recover_rate) : "—")}
                 </div>
               ))}
+            </div>
+            <div className="flex-none flex items-center justify-end px-3 py-1 border-t">
+              <PageNav compact label="回收明细分页" page={page} pages={pageCount} onPage={setPage} />
             </div>
           </CardContent>
         </Card>

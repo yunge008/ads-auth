@@ -2,7 +2,7 @@
 // 默认按**当月**（也就是所选月份）GMV 降序——补建联要先看这个月谁在花钱，
 // 按 12 个月合计排序会把早就不投的老达人顶到前面。20 行一页。
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LoadingText } from "@/components/Loading";
@@ -14,7 +14,6 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
   const [rows, setRows] = React.useState<UnmatchedTrendRow[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [country, setCountry] = React.useState("__all__");
-  const [page, setPage] = React.useState(1);
 
   const load = React.useCallback(async () => {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
@@ -40,11 +39,8 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
     );
   }, [rows, country, month]);
 
-  const PAGE_SIZE = 20;
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const current = Math.min(page, pageCount);
-  const pageRows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  React.useEffect(() => { setPage(1); }, [country, month, rows]);
+  const pg = usePagedRows(filtered, { fallbackRow: 37, reset: [country, month, rows] });
+  const pageRows = pg.rows;
 
   return (
     <div className="space-y-2">
@@ -60,12 +56,8 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
           共 {filtered.length} 个达人 · 按 {month} GMV 降序
         </span>
       </div>
-      {loading ? (
-        <div className="text-sm text-muted-foreground text-center py-10"><LoadingText /></div>
-      ) : filtered.length === 0 ? (
-        <div className="text-sm text-muted-foreground text-center py-10">暂无数据</div>
-      ) : (
-        <div className="border rounded-md overflow-x-auto">
+      {(
+        <div ref={pg.wrapRef} className="border rounded-md overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -76,6 +68,13 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {!pageRows.length && (
+                <TableRow>
+                  <TableCell colSpan={months.length + 3} className="py-6 text-center text-sm text-muted-foreground">
+                    {loading ? <LoadingText /> : "暂无数据"}
+                  </TableCell>
+                </TableRow>
+              )}
               {pageRows.map((r) => (
                 <TableRow key={`${r.country}|${r.account_name}`}>
                   <TableCell className="sticky left-0 bg-background text-xs">{r.country}</TableCell>
@@ -90,18 +89,15 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
                   ))}
                 </TableRow>
               ))}
+              <PadRows n={pg.pad} cols={months.length + 3} h={pg.rowHeight} />
             </TableBody>
           </Table>
         </div>
       )}
-      {!loading && pageCount > 1 ? (
-        <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          <span>
-            第 {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, filtered.length)} 条
-          </span>
-          <PageNav page={current - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
-        </div>
-      ) : null}
+      <PagerBar
+        {...pg.nav}
+        info={pageRows.length ? `第 ${pg.offset + 1}–${pg.offset + pageRows.length} 条` : undefined}
+      />
     </div>
   );
 }

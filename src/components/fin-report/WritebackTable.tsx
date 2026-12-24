@@ -1,5 +1,6 @@
 // 飞书「汇总数据回写」同布局预览：每个 月份×站点 两行（TTS1 主行、TTS2 副行）
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { pairOf, type Line } from "@/lib/fin-panel/total";
@@ -28,7 +29,7 @@ const RATE = "sticky left-0 w-[78px] min-w-[78px] border-r text-right";
 const LEFT = ["left-[78px] w-[72px] min-w-[72px]", "left-[150px] w-[64px] min-w-[64px]", "left-[214px] w-[56px] min-w-[56px] border-r"];
 
 export function WritebackTable({ lines, layout, params }: { lines: Line[]; layout: Layout; params: Record<string, SiteParam> }) {
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 26, min: 6 });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 26, min: 6 });
   const [page, setPage] = React.useState(0);
   const pairs = React.useMemo(() => lines.map((l) => ({ total: l.total, rows: l.rows, pair: pairOf(l, layout, params, 5) })), [lines, layout, params]);
   const heads = React.useMemo(() => headersOf(layout), [layout]);
@@ -63,6 +64,7 @@ export function WritebackTable({ lines, layout, params }: { lines: Line[]; layou
               </tr>
             )))}
             {!pairs.length && <tr><td colSpan={heads.length + 1} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+            <PadRows n={(per - Math.max(1, shown.length)) * 2} cols={heads.length + 1} h={rowHeight} />
           </tbody>
         </table>
       </div>

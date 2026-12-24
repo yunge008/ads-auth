@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { invokeFn } from "@/lib/api";
 import { exportName } from "@/lib/exportName";
 import { PageLoading } from "@/components/Loading";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
@@ -63,7 +64,9 @@ export function TouchesPanel() {
   }
   React.useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rows = res?.rows ?? [];
+  const rows = React.useMemo(() => res?.rows ?? [], [res]);
+  // 分页（全站规范 12-19 / 12-24）：原为最多 2,000 行整表滚动
+  const pg = usePagedRows(rows, { fallbackRow: 37, reset: [rows] });
   const sites = [...new Set(rows.map((r) => r.site_pool))].sort();
   const bds = [...new Set(rows.map((r) => r.bd))].sort();
   const sum = (k: Touch["result"]) => rows.filter((r) => r.result === k).length;
@@ -110,14 +113,14 @@ export function TouchesPanel() {
           </span>
         )}
       </div>
-      <div className="overflow-auto border rounded-md">
+      <div ref={pg.wrapRef} className="overflow-x-auto border rounded-md">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
             <tr><th className="p-2">时间</th><th className="p-2">站点</th><th className="p-2">BD</th><th className="p-2">达人</th><th className="p-2">结果</th><th className="p-2">话术 / 原因</th></tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={i} className="border-t align-top">
+            {pg.rows.map((r, j) => { const i = pg.offset + j; return (
+              <tr key={i} data-row className="border-t align-top">
                 <td className="p-2 whitespace-nowrap tabular-nums">{sgTime(r.touched_at)}</td>
                 <td className="p-2">{r.site_pool}</td>
                 <td className="p-2 whitespace-nowrap">{r.bd}</td>
@@ -130,11 +133,13 @@ export function TouchesPanel() {
                   </button>
                 </td>
               </tr>
-            ))}
+            ); })}
             {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
+            {open === null && <PadRows n={pg.pad} cols={6} h={pg.rowHeight} className="border-t" />}
           </tbody>
         </table>
       </div>
+      <PagerBar {...pg.nav} info={`共 ${rows.length.toLocaleString("en-US")} 行`} />
     </div>
   );
 }

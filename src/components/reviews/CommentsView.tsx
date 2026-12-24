@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -74,7 +75,6 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
           只看有评价内容
         </label>
         <Help label="评论内容说明" text={["正文：上传的抓取表（有留言或回复的评价）", "原文下一行：中文译文", "待导入评论：接口新增、还没有内容；×N = 条数", "只看有评价内容：去掉待导入、只有回复的行", "悬停看全文 · 点图放大 · 点 SKU 看趋势"]} />
-        <div className="ml-auto"><Pager page={page} pages={pages} total={data?.total ?? 0} onPage={setPage} /></div>
       </div>
 
       <div className="overflow-x-auto rounded-md border">
@@ -121,9 +121,11 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
                 <TableCell><Thumbs imgs={r.imgs} count={r.img_count} max={3} size={36} /></TableCell>
               </TableRow>
             ))}
+            <PadRows n={per - Math.max(1, data?.rows.length ?? 0)} cols={7} h={58} />
           </TableBody>
         </Table>
       </div>
+      <Pager page={page} pages={pages} total={data?.total ?? 0} onPage={setPage} />
     </div>
   );
 }

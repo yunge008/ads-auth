@@ -1,6 +1,7 @@
 // 设置 → 定时任务（1203.470，负责人 2026-12-03）：每天的 pg_cron 任务，按新加坡时间从早 8 点排起。
 // 数据：服务端路由 /api/public/hooks/cron-overview → 库函数 cron_overview()（仅管理员）。
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -193,6 +194,8 @@ export function CronJobsPanel() {
         .sort((a, b) => a.key - b.key || a.j.jobname.localeCompare(b.j.jobname)),
     [jobs],
   );
+  // 分页（全站规范 12-19 / 12-24）
+  const pg = usePagedRows(rows, { fallbackRow: 49 });
 
   return (
     <TooltipProvider delayDuration={120}>
@@ -206,7 +209,8 @@ export function CronJobsPanel() {
           </Button>
         </div>
         {!err && (
-          <div className="overflow-x-auto">
+          <>
+          <div ref={pg.wrapRef} className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:text-left [&>th]:font-medium">
@@ -218,7 +222,8 @@ export function CronJobsPanel() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ j, mins, prefix, note }, i) => {
+                {pg.rows.map(({ j, mins, prefix, note }, k) => {
+                  const i = pg.offset + k;
                   const ok = j.last_status === "succeeded";
                   const runMs = j.http && !j.http.expired ? selfReportedMs(j.http.content) : null;
                   return (
@@ -271,9 +276,12 @@ export function CronJobsPanel() {
                   );
                 })}
                 {!rows.length && <tr><td colSpan={5} className="py-10 text-center text-muted-foreground">{loading ? "" : "没有任务"}</td></tr>}
+                <PadRows n={pg.pad} cols={5} h={pg.rowHeight} className="border-t" />
               </tbody>
             </table>
           </div>
+          <PagerBar {...pg.nav} className="border-t px-3 pb-2" info={`共 ${rows.length} 个任务`} />
+          </>
         )}
       </div>
     </TooltipProvider>

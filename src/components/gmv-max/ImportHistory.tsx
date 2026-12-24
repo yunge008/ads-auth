@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { callGmvMaxWrite } from "@/lib/api";
 import { LogHelp } from "@/components/gmv-max/HelpTip";
 import { exportName } from "@/lib/exportName";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { BlockLoading } from "@/components/Loading";
 
 export type ProductResult = { item_group_id: string; status: string; reason: string };
@@ -64,6 +65,8 @@ function AdvBc({ name, id, bcName, bcId }: { name?: string; id?: string; bcName?
 // advNames：页面已有的广告户名（库里 advertiser_name 为空时兜底）
 export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: number; advNames?: Record<string, string> }) {
   const [batches, setBatches] = React.useState<Batch[]>([]);
+  // 分页（全站规范 12-19 / 12-24）：原为 max-h-80 内滚动
+  const pg = usePagedRows(batches, { fallbackRow: 53, reset: [batches] });
   const [loading, setLoading] = React.useState(false);
   const [err, setErr] = React.useState("");
 
@@ -104,10 +107,9 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
       <CardContent>
         {err ? (
           <p role="alert" className="text-xs text-destructive">{/relation|does not exist|schema cache/i.test(err) ? "导入记录表未创建（需先执行 migration 20261124120000）" : err}</p>
-        ) : !batches.length ? (
-          <p className="text-xs text-muted-foreground">{loading ? "" : "近 30 天无记录"}</p>
         ) : (
-          <div className="max-h-80 overflow-auto border rounded">
+          <>
+          <div ref={pg.wrapRef} className="overflow-x-auto border rounded">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -124,7 +126,10 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {batches.map((b) => (
+                {!batches.length && (
+                  <TableRow><TableCell colSpan={10} className="py-6 text-center text-xs text-muted-foreground">{loading ? "" : "近 30 天无记录"}</TableCell></TableRow>
+                )}
+                {pg.rows.map((b) => (
                   <TableRow key={b.batch_id}>
                     <TableCell className="text-xs whitespace-nowrap">{new Date(b.last_at).toLocaleString()}</TableCell>
                     <TableCell className="text-xs">{KIND_LABEL[b.kind] ?? b.kind}</TableCell>
@@ -148,9 +153,12 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
                     </TableCell>
                   </TableRow>
                 ))}
+                <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />
               </TableBody>
             </Table>
           </div>
+          <PagerBar {...pg.nav} info={`共 ${batches.length} 批`} />
+          </>
         )}
       </CardContent>
     </Card>

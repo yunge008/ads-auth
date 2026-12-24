@@ -8,7 +8,7 @@
 //   · 判定下拉必须有内容，且冲突双方 + 忽略排最前 —— 九成的判定就是在这三项里选一个；
 //   · 1201.441 起改为表格：主行 = 谁和谁冲突、冲突在 VID 还是达人；点开看候选明细与判定。每页 25 条。
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -20,7 +20,6 @@ import { type ReviewRec, REVIEW_TYPE_LABELS, feishuAction } from "@/lib/attribut
 import { ReviewExcelPanel } from "./ReviewExcelPanel";
 import { PageLoading } from "@/components/Loading";
 
-const PAGE_SIZE = 25;
 
 /** 一个候选归属：谁、凭什么、哪个站点、什么时候。表格里一行。 */
 type ConflictRow = {
@@ -342,7 +341,7 @@ function ReviewRow({ r, staff, onSubmitted, open, onToggle }: { r: ReviewRec; st
   const def = rows.find((c) => c.isDefault)?.staff;
   return (
     <>
-      <tr className={`border-t cursor-pointer hover:bg-muted/40 [&>td]:px-2 [&>td]:py-1.5 ${open ? "bg-muted/30" : ""}`} onClick={onToggle}>
+      <tr data-row className={`border-t cursor-pointer hover:bg-muted/40 [&>td]:px-2 [&>td]:py-1.5 ${open ? "bg-muted/30" : ""}`} onClick={onToggle}>
         <td className="w-6">
           <button type="button" aria-expanded={open} aria-label={`${open ? "收起" : "展开"} ${r.subject}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} className="text-muted-foreground hover:text-foreground">
             {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -434,7 +433,6 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   const [busy, setBusy] = React.useState<{ action: string; label: string } | null>(null);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("PENDING");
   const [typeFilter, setTypeFilter] = React.useState("");
-  const [page, setPage] = React.useState(1);
   const [expanded, setExpanded] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
@@ -494,11 +492,9 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
   }, [reviews, statusFilter, typeFilter]);
   const filtered = statusFilter !== "PENDING" || !!typeFilter;
 
-  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
-  const curPage = Math.min(page, pageCount);
-  const pageRows = visible.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
   // 换筛选条件后停在第 7 页会看到空白，统一回第一页
-  React.useEffect(() => { setPage(1); }, [statusFilter, typeFilter]);
+  const pg = usePagedRows(visible, { fallbackRow: 37, reset: [statusFilter, typeFilter] });
+  const pageRows = pg.rows;
 
   return (
     <TooltipProvider delayDuration={120}>
@@ -554,7 +550,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
             </Button>
           </span>
         </div>
-        <div className="overflow-x-auto">
+        <div ref={pg.wrapRef} className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left [&>th]:font-medium [&>th]:whitespace-nowrap">
@@ -581,15 +577,15 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
                     open={expanded === r.review_key} onToggle={() => setExpanded(expanded === r.review_key ? null : r.review_key)} />
                 ))
               )}
+              {!expanded && <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />}
             </tbody>
           </table>
         </div>
-        {visible.length > PAGE_SIZE && (
-          <div className="flex items-center justify-end gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
-            <span>{(curPage - 1) * PAGE_SIZE + 1}–{Math.min(curPage * PAGE_SIZE, visible.length)} / {visible.length}</span>
-            <PageNav page={curPage - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
-          </div>
-        )}
+        <PagerBar
+          {...pg.nav}
+          className="border-t px-3 pb-1.5 pt-1.5"
+          info={`${pg.offset + (pageRows.length ? 1 : 0)}–${pg.offset + pageRows.length} / ${visible.length}`}
+        />
       </div>
     </TooltipProvider>
   );

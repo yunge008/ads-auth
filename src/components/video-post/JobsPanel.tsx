@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { Ban, Check, Copy, ExternalLink, Pencil, RotateCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -52,7 +53,7 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
   const [ask, setAsk] = React.useState<Ask | null>(null);
   const [edit, setEdit] = React.useState<Job | null>(null);
   const [acting, setActing] = React.useState("");
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 81, pager: PAGER_PX });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 81, pager: PAGER_PX });
 
   React.useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(t); }, [q]);
   React.useEffect(() => { setPage(0); }, [group, acc, query, from, to]);
@@ -207,10 +208,11 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
               );
             })}
             {!jobs.length && <tr><td colSpan={11} className="p-10 text-center text-muted-foreground">{res ? "没有记录" : ""}</td></tr>}
+            <PadRows n={pageSize - Math.max(1, jobs.length)} cols={11} h={rowHeight} />
           </tbody>
         </table>
       </div>
-      {res && <BottomPager page={page} pages={pages} onPage={setPage} total={res.total} disabled={busy} />}
+      <BottomPager page={page} pages={pages} onPage={setPage} total={res?.total ?? 0} disabled={busy || !res} />
 
       <AlertDialog open={!!ask} onOpenChange={(o) => !o && setAsk(null)}>
         <AlertDialogContent>

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, HelpCircle } from "lucid
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { PadRows } from "@/components/PagedTable";
 import { exportName } from "@/lib/exportName";
 import { cn } from "@/lib/utils";
 import { hub, sgDay, sgTime, type SyncRow } from "@/lib/outreachHub";
@@ -71,7 +72,7 @@ export function HubTable<T>({ cols, rows, rowKey, initSort = "", expand, empty =
   const [sort, setSort] = React.useState(initSort);
   const [page, setPage] = React.useState(0);
   const [open, setOpen] = React.useState<string | null>(null);
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 52, pager: 56 });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 52, pager: 56 });
   const n = size ?? pageSize;
   const key = sort.replace(/^-/, ""), asc = sort.startsWith("-");
   const by = cols.find((c) => c.k === key)?.sort;
@@ -134,15 +135,15 @@ export function HubTable<T>({ cols, rows, rowKey, initSort = "", expand, empty =
               );
             })}
             {!shown.length && <tr><td colSpan={span} className="p-6 text-center text-muted-foreground">{empty}</td></tr>}
+            {/* 不满一页用空行占位（负责人 12-24）；展开区小表只在多页时补 */}
+            {!open && (!size || pages > 1) && <PadRows n={n - Math.max(1, shown.length)} cols={span} h={size ? 37 : rowHeight} />}
           </tbody>
         </table>
       </div>
-      {(pages > 1 || !size) && (
-        <div className={cn("flex items-center justify-end gap-3", size ? "pt-2" : "sticky -bottom-6 z-10 mt-auto bg-background py-2")}>
-          <span className="text-xs tabular-nums text-muted-foreground">共 {rows.length.toLocaleString("en-US")} 行</span>
-          <PageNav page={page} pages={pages} onPage={setPage} compact={!!size} />
-        </div>
-      )}
+      <div className={cn("flex items-center justify-end gap-3", size ? "pt-2" : "sticky -bottom-6 z-10 mt-auto bg-background py-2")}>
+        <span className="text-xs tabular-nums text-muted-foreground">共 {rows.length.toLocaleString("en-US")} 行</span>
+        <PageNav page={page} pages={pages} onPage={setPage} compact={!!size} />
+      </div>
     </div>
   );
 }

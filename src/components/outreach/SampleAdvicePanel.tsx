@@ -21,6 +21,7 @@ import {
   type CreatorDetail, type Classified, type Mark, type RegItem, type ReviewResult, type SampleCreatorRow, type SampleRaw, type SampleRules,
 } from "@/lib/sampleAdvice";
 import { PageLoading } from "@/components/Loading";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 
 const ADVICE_STYLE: Record<string, string> = {
   "推荐批准": "bg-green-600 text-white", "待审核": "bg-amber-500 text-white", "不批准": "bg-red-600 text-white",
@@ -196,6 +197,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
   };
   const shown = filter === "全部" ? [...sorter(live), ...sorter(reviewedRows), ...sorter(expiredRows)] : filter === "已过期" ? sorter(expiredRows)
     : filter === "已处理" ? sorter(reviewedRows) : sorter(live.filter((r) => r.advice === filter));
+  // 分页（全站规范 12-19 / 12-24）：整屏行数、不满一页空行占位、翻页条在右下角；原为整表滚动
+  const pg = usePagedRows(shown, { fallbackRow: 64, reset: [filter, sort, rows] });
   const openApps = (r: SampleCreatorRow) => approvableApps(r).filter((a) => !isReviewed(a) && !busy.has(a.appId) && !isExpired(a));
   /** 本账号可批的单（没有批样权限的站点为空 → 勾选、按钮都变灰） */
   const pendingApps = (r: SampleCreatorRow) => (mayApprove ? openApps(r) : []);
@@ -327,7 +330,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
         {diag.missing.length > 0 && <p className="text-xs text-red-600">「设置 → 汇率设置」缺少或未启用这些币种的汇率：{diag.missing.join("、")}，对应达人的 GMV 无法折美元（表里显示本币，标黄）。</p>}
         {errors.length > 0 && <p className="text-xs text-red-600">有 {errors.length} 处读取失败，首条：{errors[0]}</p>}
 
-        <div className="overflow-auto rounded-md border max-h-[70vh]">
+        <div ref={pg.wrapRef} className="overflow-x-auto rounded-md border">
           <table className="w-full text-xs">
             {/* 表头不透明 + 置顶层：之前半透明，滚动时与数据行重叠（负责人 12-15） */}
             <thead className="bg-muted text-muted-foreground sticky top-0 z-10 shadow-[0_1px_0_hsl(var(--border))]">
@@ -355,8 +358,8 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => (
-                <tr key={r.appIds[0]} className="border-t align-top hover:bg-muted/30">
+              {pg.rows.map((r) => (
+                <tr key={r.appIds[0]} data-row className="border-t align-top hover:bg-muted/30">
                   <td className="px-2 py-1.5">
                     <Checkbox aria-label={`选择 ${r.username} 全部 SKU`} disabled={!pendingApps(r).length}
                       checked={pendingApps(r).length > 0 && pendingApps(r).every((a) => picked.has(a.appId)) ? true : pendingApps(r).some((a) => picked.has(a.appId)) ? "indeterminate" : false}
@@ -430,9 +433,11 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                 </tr>
               ))}
               {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "" : loadErr ? "读取失败" : "暂无数据"}</td></tr>}
+              <PadRows n={pg.pad} cols={14} h={pg.rowHeight} className="border-t" />
             </tbody>
           </table>
         </div>
+        <PagerBar {...pg.nav} info={`共 ${shown.length.toLocaleString("en-US")} 个达人`} />
       </CardContent>
       <AlertDialog open={!!confirm} onOpenChange={(o) => { if (!o) setConfirm(null); }}>
         <AlertDialogContent>

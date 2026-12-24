@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import * as XLSX from "xlsx";
 import { createFileRoute } from "@tanstack/react-router";
 import { Play, Upload, Download, AlertTriangle } from "lucide-react";
@@ -105,6 +106,7 @@ async function runBatch(rows: BatchRow[], log?: Record<string, unknown>): Promis
 }
 
 function ResultsTable({ results }: { results: ResultRow[] }) {
+  const pg = usePagedRows(results, { size: 20, padSingle: false, reset: [results] });
   if (!results.length) return null;
   const okCount = results.filter((r) => r.ok).length;
   return (
@@ -127,7 +129,7 @@ function ResultsTable({ results }: { results: ResultRow[] }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {results.map((r) => (
+              {pg.rows.map((r) => (
                 <TableRow key={r.row}>
                   <TableCell className="text-xs text-muted-foreground">{r.row}</TableCell>
                   <TableCell className="font-mono text-xs">{r.advertiser_id}</TableCell>
@@ -142,9 +144,11 @@ function ResultsTable({ results }: { results: ResultRow[] }) {
                   </TableCell>
                 </TableRow>
               ))}
+              <PadRows n={pg.pad} cols={5} h={41} />
             </TableBody>
           </Table>
         </div>
+        <PagerBar {...pg.nav} />
       </CardContent>
     </Card>
   );
@@ -156,6 +160,8 @@ function BatchPreviewTable({
   rows: BatchRowState[];
   statusLabel: (s: BatchRowStatus) => string;
 }) {
+  // 表单下方的次要表：固定每页 20 行，多页时空行占位，翻页在右下（全站规范 12-24；原为 max-h 内滚动）
+  const pg = usePagedRows(rows, { size: 20, padSingle: false, reset: [rows.length] });
   if (!rows.length) return null;
   const statusClass: Record<BatchRowStatus, string> = {
     invalid: "text-amber-600",
@@ -166,7 +172,8 @@ function BatchPreviewTable({
     error: "text-destructive",
   };
   return (
-    <div className="border rounded-md overflow-auto max-h-96">
+    <div>
+    <div className="border rounded-md overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow>
@@ -183,7 +190,7 @@ function BatchPreviewTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((r) => (
+          {pg.rows.map((r) => (
             <TableRow key={r.rowNo}>
               <TableCell className="text-xs text-muted-foreground">{r.rowNo}</TableCell>
               <TableCell className="font-mono text-xs">{r.advertiser_id}</TableCell>
@@ -203,8 +210,11 @@ function BatchPreviewTable({
               </TableCell>
             </TableRow>
           ))}
+          <PadRows n={pg.pad} cols={10} h={41} />
         </TableBody>
       </Table>
+    </div>
+    <PagerBar {...pg.nav} info={`共 ${rows.length} 行`} />
     </div>
   );
 }

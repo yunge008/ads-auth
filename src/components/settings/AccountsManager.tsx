@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { Plus, Trash2, Save, Pencil, X, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -149,6 +150,8 @@ export function AccountsManager() {
     }
   };
 
+  // 分页（全站规范 12-19 / 12-24）
+  const pg = usePagedRows(accounts, { fallbackRow: 53 });
   return (
     <Card>
       <PageLoading show={loading} />
@@ -166,7 +169,8 @@ export function AccountsManager() {
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="border rounded-md">
+        <div>
+        <div ref={pg.wrapRef} className="border rounded-md">
           <Table>
             <TableHeader>
               <TableRow>
@@ -191,7 +195,7 @@ export function AccountsManager() {
                   </TableCell>
                 </TableRow>
               ) : (
-                accounts.map((a) => (
+                pg.rows.map((a) => (
                   <TableRow key={a.id}>
                     <TableCell className="font-medium">{a.name}</TableCell>
                     <TableCell>
@@ -250,8 +254,11 @@ export function AccountsManager() {
                   </TableRow>
                 ))
               )}
+              {!editing && <PadRows n={pg.pad} cols={5} h={pg.rowHeight} />}
             </TableBody>
           </Table>
+        </div>
+        <PagerBar {...pg.nav} info={`共 ${accounts.length} 个账号`} />
         </div>
 
         {editing && (

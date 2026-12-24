@@ -9,6 +9,7 @@ import { Help } from "@/components/reviews/shared";
 import { feishuAction } from "@/lib/attributionApi";
 import { SITE_ORDER } from "@/lib/sites";
 import { LoadingText, PageLoading } from "@/components/Loading";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 
 type Dim = "VID" | "NICKNAME" | "HANDLE";
 type Act = "ASSIGN" | "EXCLUDE";
@@ -142,6 +143,8 @@ export function WhitelistPanel() {
   ) : null;
 
   // Help 用的是 Radix Tooltip，必须包在 TooltipProvider 里（缺了整页报错，1201.425 线上事故）
+  // 分页（全站规范 12-19 / 12-24）
+  const pg = usePagedRows(rows, { fallbackRow: 45, reset: [rows.length] });
   return (
     <TooltipProvider delayDuration={150}>
     <div className="space-y-3">
@@ -172,7 +175,7 @@ export function WhitelistPanel() {
           {lastSync?.last_synced_at ? `上次同步 ${new Date(lastSync.last_synced_at).toLocaleString("zh-CN", { hour12: false })} · ${lastSync.note ?? ""}` : "尚未同步"}
         </span>
       </div>
-      <div className="overflow-x-auto rounded-md border">
+      <div ref={pg.wrapRef} className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow>
@@ -182,7 +185,7 @@ export function WhitelistPanel() {
           </TableHeader>
           <TableBody>
             {edit?.key === null && editor}
-            {rows.map((r) =>
+            {pg.rows.map((r) =>
               edit?.key === nk(r) ? <React.Fragment key={nk(r)}>{editor}</React.Fragment> : (
                 <TableRow key={nk(r)} className={r.enabled ? "" : "opacity-50"}>
                   <TableCell>{DIM_LABEL[r.dim]}</TableCell>
@@ -205,9 +208,11 @@ export function WhitelistPanel() {
             {!rows.length && !edit && (
               <TableRow><TableCell colSpan={10} className="py-8 text-center text-sm text-muted-foreground">暂无规则</TableCell></TableRow>
             )}
+            {!pv && !edit && <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />}
           </TableBody>
         </Table>
       </div>
+      <PagerBar {...pg.nav} info={`共 ${rows.length} 条`} />
       {pv && (
         <section aria-label="预览命中" className="space-y-2 rounded-md border p-3">
           <div className="flex items-center gap-2 text-sm">

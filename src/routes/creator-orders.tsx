@@ -1,5 +1,6 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
+import { PadRows } from "@/components/PagedTable";
 import { bySiteOrder } from "@/lib/sites";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
@@ -1634,6 +1635,15 @@ function CreatorOrdersPage() {
                                 : "未选站点"}
                           </td>
                         </tr>
+                      )}
+                      {/* 不满一页用空行占位，页脚位置不变（负责人 2026-12-24）；有展开行时不补 */}
+                      {!open.size && (
+                        <PadRows
+                          n={pageSize - Math.max(1, groups.slice(cur * pageSize, (cur + 1) * pageSize).length)}
+                          cols={COLS.length}
+                          h={42}
+                          className="co-child"
+                        />
                       )}
                     </tbody>
                   </table>

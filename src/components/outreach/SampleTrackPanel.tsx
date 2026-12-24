@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { PadRows, PagerBar } from "@/components/PagedTable";
 import * as XLSX from "xlsx";
 import { Download, HelpCircle, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -115,7 +116,7 @@ export function SampleTrackPanel() {
   const [q, setQ] = React.useState("");
   const [page, setPage] = React.useState(0);
   // 1219.704 分页规范（负责人 12-19）：一页 = 整屏放得下的行数，不用下滑
-  const { wrapRef, pageSize: PAGE } = useFitPageSize();
+  const { wrapRef, pageSize: PAGE, rowHeight } = useFitPageSize();
 
   async function load() {
     setBusy(true);
@@ -284,10 +285,11 @@ export function SampleTrackPanel() {
               );
             })}
             {!shown.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
+            <PadRows n={PAGE - Math.max(1, shown.length)} cols={10} h={rowHeight} />
           </tbody>
         </table>
       </div>
-      {pages > 1 && <PageNav page={page} pages={pages} onPage={setPage} />}
+      <PagerBar page={page} pages={pages} onPage={setPage} />
     </div>
   );
 }

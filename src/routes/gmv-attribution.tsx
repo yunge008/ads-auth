@@ -3,6 +3,7 @@
 // 数据全部来自归因快照（每天 07:00 算当月，每月 5 号 07:20 重算上月）（attribution-upload report），不在前端重算归因。
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
+import { PadRows } from "@/components/PagedTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -600,6 +601,7 @@ function GmvAttributionPage() {
                       </tr>
                     ))}
                     {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : ""}</td></tr>}
+                    <PadRows n={listSize - Math.max(nvAll.length ? 0 : 3, nvShow.length)} cols={4} h={26} className="border-t" />
                   </tbody>
                 </table>
               ) : (
@@ -627,6 +629,7 @@ function GmvAttributionPage() {
                     </tr>
                   ))}
                   {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : listErr.unmatched ? <ListError msg={listErr.unmatched} onRetry={() => loadUnmatched(anchor)} /> : ""}</td></tr>}
+                  <PadRows n={listSize - Math.max(unShow.length ? 0 : 3, unShow.length)} cols={4} h={26} className="border-t" />
                 </tbody>
               </table>
               )}
@@ -638,9 +641,7 @@ function GmvAttributionPage() {
                     ? `共 ${fmtInt(unRows.length)} 个达人`
                     : `共 ${fmtInt(nvAll.length)} 个 · ${fmtMoney(nvAll.reduce((a, r) => a + r.gmv, 0))}`}
                 </span>
-                {listPages > 1 && (
-                  <PageNav compact className="ml-auto" page={listCur} pages={listPages} onPage={setListPage} />
-                )}
+                <PageNav compact className="ml-auto" page={listCur} pages={listPages} onPage={setListPage} />
               </div>
             </div>
           </div>

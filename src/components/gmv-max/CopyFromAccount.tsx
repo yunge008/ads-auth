@@ -3,6 +3,7 @@
 // 复制：名称 / 商品 / ROI / 预算 / identity_list / affiliate_posts_enabled。
 // 不复制、标「手动」：手选视频组。全店商品组以 商品ID=ALL 复制。商品 >50 / 视频账号 >20 由服务端先降级建组再 update 补全。
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import * as XLSX from "xlsx";
 import { Copy, Download, Play, RotateCcw, Users } from "lucide-react";
 import { MultiSelect } from "@/components/MultiSelect";
@@ -288,6 +289,8 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
   const selectedCount = rows.filter((r) => r.selected && r.status === "pending").length;
   const failedCount = rows.filter((r) => r.status === "error").length;
   const visible = rows.filter((r) => showAll || matchFilter(r, filters) || r.status !== "pending");
+  // 分页（全站规范 12-19 / 12-24）：原为 max-h-[480px] 内滚动；表单下方的表固定每页 20 行
+  const pg = usePagedRows(visible, { size: 20, padSingle: false, reset: [filters, showAll, rows.length] });
 
   // retryFailed：把上次失败的组恢复为待复制并只勾它们，直接再跑一遍（不用重新读取）
   const run = async (retryFailed = false) => {
@@ -484,7 +487,8 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
         <FailureList items={rows.filter((r) => r.status === "error" || r.status === "partial" || (r.status === "manual" && r.srcStatus === "ENABLE"))
           .map((r) => ({ key: r.srcId, name: r.name, label: statusLabel[r.status], reason: r.note }))} />
         {rows.length > 0 && (
-          <div className="max-h-[480px] overflow-auto border rounded">
+          <>
+          <div className="overflow-x-auto border rounded">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -503,7 +507,7 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((r, i) => [r, i] as const).filter(([r]) => visible.includes(r)).map(([r, i]) => (
+                {pg.rows.map((r) => [r, rows.indexOf(r)] as const).map(([r, i]) => (
                   <TableRow key={r.srcId}>
                     <TableCell>
                       <input type="checkbox" aria-label={`选择 ${r.name}`} checked={r.selected}
@@ -527,9 +531,12 @@ export function CopyFromAccount({ advOptions, onDone }: { advOptions: AdvOption[
                     </TableCell>
                   </TableRow>
                 ))}
+                <PadRows n={pg.pad} cols={11} h={41} />
               </TableBody>
             </Table>
           </div>
+          <PagerBar {...pg.nav} />
+          </>
         )}
       </CardContent>
     </Card>

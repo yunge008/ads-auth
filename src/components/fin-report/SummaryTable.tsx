@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { PageNav } from "@/components/PageNav";
 import { Help } from "@/components/reviews/shared";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
@@ -21,7 +22,7 @@ const MONTH = "sticky left-[150px] z-10 w-[76px] min-w-[76px] border-r bg-backgr
 
 /** refRows：参照月各站点行，算预估毛利用；没有未结算月份时为空。daily：按日表，Line.ym = 日期 */
 export function SummaryTable({ lines, refRows, daily = false }: { lines: Line[]; refRows: Row[]; daily?: boolean }) {
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 42, pager: 96 });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 42, pager: 96 });
   const [page, setPage] = React.useState(0);
   const aggs = React.useMemo(() => {
     const now = Date.now();
@@ -86,6 +87,7 @@ export function SummaryTable({ lines, refRows, daily = false }: { lines: Line[];
               </tr>
             ))}
             {!aggs.length && <tr><td colSpan={cols.length + 3} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+            <PadRows n={pageSize - Math.max(1, aggs.slice(p * pageSize, (p + 1) * pageSize).length)} cols={cols.length + 3} h={rowHeight} />
           </tbody>
           {total && parts.length > 1 && (
             <tfoot>

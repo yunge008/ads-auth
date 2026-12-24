@@ -1,5 +1,6 @@
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar } from "@/components/PagedTable";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { createFileRoute } from "@tanstack/react-router";
 import { RefreshCw, Database, RotateCw, CheckCircle2, XCircle, Clock, Loader2, StopCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -74,24 +75,26 @@ function FeishuDataPage() {
 }
 
 export function StaffVidPreview() {
-  const { rows, count, page, loading, reload, setPage } = usePreview<StaffVidRow>("staff_vid_map");
+  const fit = useFitPageSize({ fallbackRow: 49, max: 100 });
+  const { rows, count, page, loading, reload, setPage } = usePreview<StaffVidRow>("staff_vid_map", fit.pageSize);
   return (
-    <PreviewCard title={`素材映射（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage}>
+    <PreviewCard title={`素材映射（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage} size={fit.pageSize} wrapRef={fit.wrapRef}>
       <Table>
         <TableHeader><TableRow><TableHead>国家</TableHead><TableHead>人员</TableHead><TableHead>VID</TableHead><TableHead>来源</TableHead><TableHead>Sheet</TableHead><TableHead>更新时间</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map((r, i) => <TableRow key={`${r.vid}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell>{r.staff_name ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.vid}</TableCell><TableCell>{r.source_type}</TableCell><TableCell>{r.source_sheet ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}</TableBody>
+        <TableBody>{rows.map((r, i) => <TableRow key={`${r.vid}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell>{r.staff_name ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.vid}</TableCell><TableCell>{r.source_type}</TableCell><TableCell>{r.source_sheet ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}<PadRows n={fit.pageSize - Math.max(1, rows.length)} cols={6} h={fit.rowHeight} /></TableBody>
       </Table>
     </PreviewCard>
   );
 }
 
 export function SkuPreview() {
-  const { rows, count, page, loading, reload, setPage } = usePreview<SkuRow>("sku_product_map");
+  const fit = useFitPageSize({ fallbackRow: 49, max: 100 });
+  const { rows, count, page, loading, reload, setPage } = usePreview<SkuRow>("sku_product_map", fit.pageSize);
   return (
-    <PreviewCard title={`SKU匹配（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage}>
+    <PreviewCard title={`SKU匹配（${count} 条）`} loading={loading} reload={reload} page={page} count={count} setPage={setPage} size={fit.pageSize} wrapRef={fit.wrapRef}>
       <Table>
         <TableHeader><TableRow><TableHead>国家</TableHead><TableHead>商品ID</TableHead><TableHead>商品名称</TableHead><TableHead>SKU ID</TableHead><TableHead>商家SKU</TableHead><TableHead>更新时间</TableHead></TableRow></TableHeader>
-        <TableBody>{rows.map((r, i) => <TableRow key={`${r.product_id}-${r.merchant_sku}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.product_id}</TableCell><TableCell><ListingTitle title={r.product_name} fallback="—" /></TableCell><TableCell className="font-mono text-xs">{r.sku_id ?? "—"}</TableCell><TableCell>{r.merchant_sku ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}</TableBody>
+        <TableBody>{rows.map((r, i) => <TableRow key={`${r.product_id}-${r.merchant_sku}-${i}`}><TableCell>{r.country ?? "—"}</TableCell><TableCell className="font-mono text-xs">{r.product_id}</TableCell><TableCell><ListingTitle title={r.product_name} fallback="—" /></TableCell><TableCell className="font-mono text-xs">{r.sku_id ?? "—"}</TableCell><TableCell>{r.merchant_sku ?? "—"}</TableCell><TableCell className="text-xs">{r.updated_at?.slice(0, 19).replace("T", " ")}</TableCell></TableRow>)}<PadRows n={fit.pageSize - Math.max(1, rows.length)} cols={6} h={fit.rowHeight} /></TableBody>
       </Table>
     </PreviewCard>
   );
@@ -373,7 +376,25 @@ function GmvMaxSection() {
   );
 }
 
-function usePreview<T>(table: string) {
+/**
+ * 页面每页行数按屏幕算（可能 < 20），但接口 page_size 最少 20：按 100 一块向接口取，
+ * 取出 [start, start+n) 这一段（跨块时取两块），接口不用改。
+ */
+async function fetchRange<T>(get: (page: number, size: number) => Promise<{ rows: T[]; count: number }>, start: number, n: number) {
+  const P = 100;
+  const a = Math.floor(start / P), b = Math.floor((start + Math.max(1, n) - 1) / P);
+  const rows: T[] = [];
+  let count = 0;
+  for (let k = a; k <= b; k++) {
+    const r = await get(k + 1, P);
+    rows.push(...(r.rows ?? []));
+    count = r.count ?? 0;
+    if ((r.rows ?? []).length < P) break;
+  }
+  return { rows: rows.slice(start - a * P, start - a * P + n), count };
+}
+
+function usePreview<T>(table: string, size: number) {
   const [rows, setRows] = React.useState<T[]>([]);
   const [count, setCount] = React.useState(0);
   const [page, setPage] = React.useState(1);
@@ -381,19 +402,20 @@ function usePreview<T>(table: string) {
   const reload = React.useCallback(async () => {
     setLoading(true);
     try {
-      const r = await invokeFn<{ rows: T[]; count: number }>("data-preview", { table, page, page_size: 100 });
+      const r = await fetchRange((pg, ps) => invokeFn<{ rows: T[]; count: number }>("data-preview", { table, page: pg, page_size: ps }), (page - 1) * size, size);
       setRows(r.rows ?? []);
       setCount(r.count ?? 0);
     } catch (e) { toast.error(`加载失败：${(e as Error).message}`); }
     finally { setLoading(false); }
-  }, [table, page]);
+  }, [table, page, size]);
+  React.useEffect(() => setPage(1), [size]);
   React.useEffect(() => { reload(); }, [reload]);
   return { rows, count, page, loading, reload, setPage };
 }
 
-function PreviewCard({ title, loading, reload, page, count, setPage, children }: { title: string; loading: boolean; reload: () => void; page: number; count: number; setPage: (v: number) => void; children: React.ReactNode }) {
-  const pageCount = Math.max(1, Math.ceil(count / 100));
-  return <Card className="relative"><BlockLoading show={loading} /><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div className="border rounded-md overflow-x-auto">{children}</div><div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground"><PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} /></div></CardContent></Card>;
+function PreviewCard({ title, loading, reload, page, count, setPage, size, wrapRef, children }: { title: string; loading: boolean; reload: () => void; page: number; count: number; setPage: (v: number) => void; size: number; wrapRef: React.Ref<HTMLDivElement>; children: React.ReactNode }) {
+  const pageCount = Math.max(1, Math.ceil(count / size));
+  return <Card className="relative"><BlockLoading show={loading} /><CardHeader className="flex flex-row items-center justify-between space-y-0"><CardTitle className="text-base">{title}</CardTitle><Button size="sm" variant="outline" onClick={reload} disabled={loading}><RefreshCw className={`h-4 w-4 mr-1 ${loading ? "animate-spin" : ""}`} />刷新</Button></CardHeader><CardContent><div ref={wrapRef} className="border rounded-md overflow-x-auto">{children}</div><PagerBar page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} /></CardContent></Card>;
 }
 
 type DailyReportRow = {
@@ -422,6 +444,7 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
   const [end, setEnd] = React.useState(yesterday);
   const [country, setCountry] = React.useState("");
   const [page, setPage] = React.useState(1);
+  const fit = useFitPageSize({ fallbackRow: 49, max: 100 });
   const [rows, setRows] = React.useState<DailyReportRow[]>([]);
   const [count, setCount] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
@@ -437,19 +460,20 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
     const e = (end || today).trim();
     setLoading(true);
     try {
-      const r = await invokeFn<{ rows: DailyReportRow[]; count: number }>("gmv-max-daily-report", {
-        start_date: s, end_date: e, country: country || undefined, page, page_size: 100,
-      });
+      const r = await fetchRange((pg, ps) => invokeFn<{ rows: DailyReportRow[]; count: number }>("gmv-max-daily-report", {
+        start_date: s, end_date: e, country: country || undefined, page: pg, page_size: ps,
+      }), (page - 1) * fit.pageSize, fit.pageSize);
       setRows(r.rows ?? []);
       setCount(r.count ?? 0);
     } catch (e) { toast.error(`加载失败：${(e as Error).message}`); }
     finally { setLoading(false); }
-  }, [start, end, country, page, ago7, today]);
+  }, [start, end, country, page, ago7, today, fit.pageSize]);
+  React.useEffect(() => setPage(1), [fit.pageSize]);
 
   React.useEffect(() => { reload(); }, [reload]);
   React.useEffect(() => { reportRef.current.reload = reload; }, [reload, reportRef]);
 
-  const pageCount = Math.max(1, Math.ceil(count / 100));
+  const pageCount = Math.max(1, Math.ceil(count / fit.pageSize));
 
   return (
     <Card className="relative">
@@ -471,7 +495,7 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
             </select>
           </div>
         </div>
-        <div className="border rounded-md overflow-x-auto">
+        <div ref={fit.wrapRef} className="border rounded-md overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -511,12 +535,11 @@ function GmvDailyReport({ advertisers, reportRef }: { advertisers: AdvertiserRow
               {!rows.length && !loading && (
                 <TableRow><TableCell colSpan={8 + DELIVERY_STATUSES.length} className="text-center text-xs text-muted-foreground py-6">暂无数据</TableCell></TableRow>
               )}
+              <PadRows n={fit.pageSize - Math.max(1, rows.length)} cols={8 + DELIVERY_STATUSES.length} h={fit.rowHeight} />
             </TableBody>
           </Table>
         </div>
-        <div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          <PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
-        </div>
+        <PagerBar page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
       </CardContent>
     </Card>
   );

@@ -163,6 +163,7 @@
 - ✅ 2026-12-18 [claude] 1218.691 申样快过期飞书通知只报各站点数量，明细整表覆盖写飞书 sheet ZEdQiY（最急在上）。待 Publish。 | src/routes/api/public/hooks/sample-digest-cron.ts、src/lib/sample-digest{,.test}.ts、src/lib/sample-digest-sheet.server.ts
 - ✅ 2026-12-19 [claude] 1219.700 申样快过期：未授权站点（105005，如 US）不报读取失败，卡片底部一行小字「未授权申样接口：…　·　无到期：…」。待 Publish。 | src/lib/sample-digest.ts, src/routes/api/public/hooks/sample-digest-cron.ts
 - ✅ 2026-12-18 [claude] 1218.692 申样快过期第 2 版：群卡片按站点表格（24小时内｜24–48小时｜总数）+ 文字超链接「去批样」「飞书明细表」；飞书表一行一个达人，SKU 格「已通过：…\n待审批：…」；修上轮遗漏（读已删的 sample_review_cache.rows）；1218.693 卡片一律绿色。待 Publish；首轮 12-19 08:40 新加坡核群卡片与表。 | src/lib/sample-digest.ts, src/lib/sample-digest-sheet.server.ts, src/routes/api/public/hooks/sample-digest-cron.ts
+- ✅ 2026-12-25 [claude] 1225.778 全站表格翻页复核（负责人 12-24）：翻页一律右下角、只有 1 页也显示；不足一页用空行占位，翻页位置固定；通用件 `src/components/PagedTable.tsx`（usePagedRows / PadRows / PagerBar）。**变更**：申样审核、群发记录、GMV Max 导入记录、账户复制、建组结果、定时任务、监控告警、库存风险、导出记录、账号、人员表由滚动改分页；素材列表、数据查阅预览每页行数改按屏幕高度；修权限对照首页显示「2」
 - ✅ 2026-12-18 [claude] 1218.676 全部表格翻页统一为 `src/components/PageNav.tsx`：首页 · 上一页 · 页码框 / 总页数 · 下一页 · 末页（负责人 12-18 要求）。页码框回车/失焦跳页，超范围夹到首末页，Esc 还原；达人出单首屏未加载完时只能翻到已加载页、末页禁用。覆盖 13 个文件 19 处翻页（执行授权素材+日志、发样统计、评论查看 4 处、评论翻译、数据查阅 2 处、素材成效 3 张表、GMV 归因列表、归因明细/查询/上传记录/审查/未归因走势、达人出单主表+展开行）。纯前端。 | src/components/PageNav.tsx 等
 
 - ✅ 2026-12-13 [codex] 1213.606 定时降频。线上已顺序执行 20261213010000、20261213011000 并回读配置。后者按最新要求覆盖前者的达人调度，新加坡 06:00 每日一轮、08:55 最后续跑。停 GMV MAX 自动监控，建联 U 列 08–21 点整点更新，GMV API 租约内和收尾后停止请求。涉及 supabase/migrations、creator-orders、gmv-api-daily、定时任务及页面说明。首轮真实数据待早晨运行。

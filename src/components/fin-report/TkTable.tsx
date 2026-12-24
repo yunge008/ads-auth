@@ -1,5 +1,6 @@
 // 飞书「全站点汇总YYYY」TK 部分：月份 × 站点，每月总计在最前
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { MISSING, missingCols } from "@/lib/fin-panel/fees";
@@ -17,7 +18,7 @@ const FMT = ["m", "m", "p", "r", "m", "m", "p", "m", "r", "i", "r"] as const;
 const text = (v: number, k: (typeof FMT)[number]) => (k === "p" ? `${nf(v * 100, 2)}%` : k === "i" ? nf(v, 0) : k === "m" ? amt(v) : nf(v, 2));
 
 export function TkTable({ lines }: { lines: Line[] }) {
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 32, pager: 76 });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 32, pager: 76 });
   const [page, setPage] = React.useState(0);
   const list = React.useMemo(() => lines.map((l) => ({ ...tkLine(l), total: l.total, rows: l.rows })), [lines]);
   const pages = Math.max(1, Math.ceil(list.length / pageSize));
@@ -43,6 +44,7 @@ export function TkTable({ lines }: { lines: Line[] }) {
               </tr>
             ))}
             {!list.length && <tr><td colSpan={15} className="py-10 text-center text-muted-foreground">没有数据</td></tr>}
+            <PadRows n={pageSize - Math.max(1, list.slice(p * pageSize, (p + 1) * pageSize).length)} cols={15} h={rowHeight} />
           </tbody>
         </table>
       </div>

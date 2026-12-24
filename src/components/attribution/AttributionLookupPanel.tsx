@@ -7,7 +7,7 @@
 //
 // 只查最新一次月度快照：同一个月重算过多次的话，不去重会同一条数据出好几行。
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar } from "@/components/PagedTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -144,15 +144,17 @@ export function AttributionLookupPanel() {
                             <td className="text-right tabular-nums">{money(r.gmv_usd)}</td>
                           </tr>
                         ))}
+                        <PadRows n={PAGE_SIZE - res.rows.length} cols={10} h={25} />
                       </tbody>
                     </table>
                   </div>
-                  <div className="flex items-center justify-between pt-2">
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      第 {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} 条 / 共 {total} 条
-                    </span>
-                    <PageNav page={page - 1} pages={pageCount} disabled={loading} onPage={(p) => void search(lastQ, p + 1)} />
-                  </div>
+                  <PagerBar
+                    page={page - 1}
+                    pages={pageCount}
+                    disabled={loading}
+                    onPage={(p) => void search(lastQ, p + 1)}
+                    info={`第 ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)} 条 / 共 ${total} 条`}
+                  />
                 </>
               )}
             </CardContent>

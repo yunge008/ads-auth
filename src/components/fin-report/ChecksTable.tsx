@@ -1,5 +1,6 @@
 // 会影响数字、需要人处理的项目：缺成本 SKU、待核验调整、飞书缺仓库列、缺汇率
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { PageNav } from "@/components/PageNav";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import type { PanelIssues } from "@/lib/fin-panel/compute";
@@ -15,7 +16,7 @@ const nf = (v: number, d = 0) => v.toLocaleString("en-US", { minimumFractionDigi
 export function ChecksTable({ rows, sites, issues, pending, layout, layoutError, params }: {
   rows: Row[]; sites: string[]; issues: PanelIssues; pending: Pending[]; layout: Layout; layoutError: string; params: Record<string, SiteParam>;
 }) {
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 34, pager: 76 });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 34, pager: 76 });
   const [page, setPage] = React.useState(0);
   const items = React.useMemo(() => {
     const on = (s: string) => !sites.length || sites.includes(s);
@@ -52,6 +53,7 @@ export function ChecksTable({ rows, sites, issues, pending, layout, layoutError,
               </tr>
             ))}
             {!items.length && <tr><td colSpan={6} className="py-10 text-center text-muted-foreground">没有待核对项</td></tr>}
+            <PadRows n={pageSize - Math.max(1, items.slice(p * pageSize, (p + 1) * pageSize).length)} cols={6} h={rowHeight} />
           </tbody>
         </table>
       </div>

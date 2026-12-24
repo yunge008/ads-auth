@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -95,6 +96,7 @@ export function AlertsPanel({ ver, active, sites, q, meta, onSaved, onPick }: { 
                 <TableCell className="text-right text-xs text-muted-foreground">{x.new ? "待下次同步" : x.alerted_at?.slice(0, 10) ?? "—"}</TableCell>
               </TableRow>
             ))}
+            <PadRows n={per - Math.max(1, items?.slice(page * per, page * per + per).length ?? 0)} cols={7} h={52} />
           </TableBody>
         </Table>
       </div>

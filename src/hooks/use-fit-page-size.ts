@@ -7,16 +7,20 @@ import * as React from "react";
  * - 行高取已渲染行的平均值，与上次结果各半平滑（防翻页时行数来回跳）；还没渲染行时用 fallbackRow。
  *   1222：原取历史最大值，一行特别高（多 SKU 备注）后整表只剩几行、下方大片空白（负责人 12-22）。
  * 用法：const { wrapRef, pageSize } = useFitPageSize(); <div ref={wrapRef}>（包住 table）…
+ * rowHeight = 当前行高，给 PadRows 补空行用（不足一页时用空行占位，翻页条位置不变，负责人 2026-12-24）。
+ * 一般直接用 usePagedRows（分页 + 补空行一起给）。
  */
 export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min?: number; max?: number } = {}) {
   const { fallbackRow = 56, pager = 48, min = 5, max = 200 } = opts;
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const rowH = React.useRef(0);
   const [pageSize, setPageSize] = React.useState(20);
+  const [rowHeight, setRowHeight] = React.useState(fallbackRow);
 
   const measure = React.useCallback(() => {
     const el = wrapRef.current;
     if (!el || typeof window === "undefined") return;
+    if (!el.offsetParent && getComputedStyle(el).position !== "fixed") return; // 隐藏中的 TAB 不算，显示后 ResizeObserver 再量
     const vh = window.innerHeight;
     // 距页面顶部的偏移：rect.top + 所有滚动祖先已滚的距离
     let scrolled = window.scrollY;
@@ -25,12 +29,16 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
     let avail = vh - top - pager;
     if (avail < vh / 2) avail = vh - pager;
     const head = el.querySelector("thead")?.getBoundingClientRect().height ?? 40;
-    const hs = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]")].map((tr) => tr.getBoundingClientRect().height);
+    // 量真实数据行：优先 tr[data-row]（排除展开子行）；表格没标 data-row 时量 tbody 直属行，占位行 data-pad 一律不量
+    let trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]")];
+    if (!trs.length) trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody > tr:not([data-pad])")].filter((tr) => !tr.querySelector("td[colspan]"));
+    const hs = trs.map((tr) => tr.getBoundingClientRect().height);
     if (hs.length) {
       const avg = hs.reduce((a, b) => a + b, 0) / hs.length;
       rowH.current = rowH.current ? (rowH.current + avg) / 2 : avg;
     }
     const h = rowH.current || fallbackRow;
+    setRowHeight((prev) => (Math.abs(prev - h) < 0.5 ? prev : h));
     const n = Math.max(min, Math.min(max, Math.floor((avail - head - 4) / h)));
     setPageSize((prev) => (prev === n ? prev : n));
   }, [fallbackRow, pager, min, max]);
@@ -44,5 +52,5 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
     return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
   }, [measure]);
 
-  return { wrapRef, pageSize };
+  return { wrapRef, pageSize, rowHeight };
 }

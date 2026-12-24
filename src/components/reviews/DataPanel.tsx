@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { toast } from "sonner";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -231,10 +232,11 @@ function CrawlRuns({ ver }: { ver: number }) {
                 {CRAWL_SITES.map((k) => <TableCell key={k} className="text-center p-1"><CrawlCell site={k} d={d} c={m.get(k)} connected={connected.has(k)} /></TableCell>)}
               </TableRow>
             ))}
+            <PadRows n={per - Math.max(1, shown.length)} cols={CRAWL_SITES.length + 1} h={37} />
           </TableBody>
         </Table>
       </div>
-      <div className="flex justify-end"><Pager page={page} pages={pages} total={days.length} onPage={setPage} /></div>
+      <Pager page={page} pages={pages} total={days.length} onPage={setPage} />
     </div>
   );
 }

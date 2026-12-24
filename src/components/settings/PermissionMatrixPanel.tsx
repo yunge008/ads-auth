@@ -1,6 +1,5 @@
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
-import { useFitPageSize } from "@/hooks/use-fit-page-size";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { PERMISSION_MATRIX, type Cell } from "@/lib/permissionMatrix";
 
 const tone: Record<Cell, string> = {
@@ -13,11 +12,9 @@ const tone: Record<Cell, string> = {
 
 /** 设置 → 权限对照：一般用户 / 站长 / 管理员 × 页面功能（1221.713） */
 export function PermissionMatrixPanel() {
-  const { wrapRef, pageSize } = useFitPageSize({ fallbackRow: 37 });
-  const [page, setPage] = React.useState(1);
-  const pages = Math.max(1, Math.ceil(PERMISSION_MATRIX.length / pageSize));
-  React.useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
-  const rows = PERMISSION_MATRIX.slice((page - 1) * pageSize, page * pageSize);
+  // 上轮遗漏：原把 1 起算的页码传给 PageNav（0 起算），第 1 页显示成「2」
+  const pg = usePagedRows(PERMISSION_MATRIX, { fallbackRow: 37 });
+  const { wrapRef, rows } = pg;
   return (
     <div className="space-y-2">
       <div ref={wrapRef} className="overflow-auto rounded-md border">
@@ -44,10 +41,11 @@ export function PermissionMatrixPanel() {
                 <td className="text-xs text-muted-foreground">{r.note ?? ""}</td>
               </tr>
             ))}
+            <PadRows n={pg.pad} cols={6} h={pg.rowHeight} />
           </tbody>
         </table>
       </div>
-      {pages > 1 && <PageNav page={page} pages={pages} onPage={setPage} />}
+      <PagerBar {...pg.nav} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // Excel 上传归因：多文件选择（文件名「站点 MAX yyyymm.xlsx」）→ 解析预览 → 分批上传 → 归因汇总。
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,7 +31,6 @@ import { ApiReconcilePanel } from "./ApiReconcilePanel";
 import { BlockLoading } from "@/components/Loading";
 
 
-const HISTORY_PAGE_SIZE = 10;
 
 /** 逐个币种要求用户填「1 美元 = 多少本币」并落库；用户取消或输入无效返回 false。 */
 async function promptMissingRates(missing: string[]): Promise<boolean> {
@@ -67,7 +66,6 @@ export function UploadView({
   const [mergeMonth, setMergeMonth] = React.useState(lastMonth());
   const [selectedCountries, setSelectedCountries] = React.useState<string[]>([]);
   const [refinalizing, setRefinalizing] = React.useState<string | null>(null);
-  const [historyPage, setHistoryPage] = React.useState(1);
   const [clearing, setClearing] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [deleting, setDeleting] = React.useState(false);
@@ -85,7 +83,6 @@ export function UploadView({
     try {
       const r = await uploadApi.list();
       setHistory(r.uploads ?? []);
-      setHistoryPage(1);
     } catch (e) {
       toast.error(`加载上传历史失败：${(e as Error).message}`);
     } finally {
@@ -110,9 +107,8 @@ export function UploadView({
     if (selectedCountries.length) list = list.filter((u) => selectedCountries.includes(u.country));
     return list;
   }, [history, mergeMonth, selectedCountries]);
-  const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / HISTORY_PAGE_SIZE));
-  const pagedHistory = filteredHistory.slice((historyPage - 1) * HISTORY_PAGE_SIZE, historyPage * HISTORY_PAGE_SIZE);
-  React.useEffect(() => { setHistoryPage(1); }, [mergeMonth, selectedCountries]);
+  const hp = usePagedRows(filteredHistory, { fallbackRow: 45, reset: [mergeMonth, selectedCountries, history] });
+  const pagedHistory = hp.rows;
 
   // 选中集合始终只保留仍在当前筛选结果里的批次，避免「删除选中」误删被筛掉的记录
   const visibleIds = React.useMemo(() => new Set(filteredHistory.map((u) => u.id)), [filteredHistory]);
@@ -548,7 +544,7 @@ export function UploadView({
               <TabsTrigger value="api">接口对账</TabsTrigger>
             </TabsList>
             <TabsContent value="list" className="mt-3 space-y-2">
-              <div className="border rounded-md overflow-x-auto">
+              <div ref={hp.wrapRef} className="border rounded-md overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -619,18 +615,14 @@ export function UploadView({
                         </TableCell>
                       </TableRow>
                     ))}
+                    <PadRows n={hp.pad} cols={9} h={hp.rowHeight} />
                   </TableBody>
                 </Table>
               </div>
-              {history.length > HISTORY_PAGE_SIZE && (
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <div>
-                    第 {(historyPage - 1) * HISTORY_PAGE_SIZE + 1}-{Math.min(historyPage * HISTORY_PAGE_SIZE, filteredHistory.length)} / 共 {filteredHistory.length} 条
-                    {selectedIds.length ? ` · 已选 ${selectedIds.length} 条（跨页）` : ""}
-                  </div>
-                  <PageNav page={historyPage - 1} pages={historyPageCount} onPage={(p) => setHistoryPage(p + 1)} />
-                </div>
-              )}
+              <PagerBar
+                {...hp.nav}
+                info={`第 ${hp.offset + (pagedHistory.length ? 1 : 0)}-${hp.offset + pagedHistory.length} / 共 ${filteredHistory.length} 条${selectedIds.length ? ` · 已选 ${selectedIds.length} 条（跨页）` : ""}`}
+              />
             </TabsContent>
             <TabsContent value="matrix" className="mt-3">
               <UploadStatusMatrix history={history} />

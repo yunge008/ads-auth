@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { reviewsApi, type EditItem } from "@/lib/reviewsApi";
 import { addDays, Help, ListingLabel, Pager, STAR_COLORS, useFitRows } from "./shared";
@@ -58,6 +59,7 @@ export function EditsView({ ver, active, sites, from, to, q, onPick }: Props) {
               </TableRow>
             ))}
             {data && !data.rows.length && <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground">无修改记录</TableCell></TableRow>}
+            <PadRows n={per - Math.max(1, data?.rows.length ?? 0)} cols={9} h={64} />
           </TableBody>
         </Table>
       </div>

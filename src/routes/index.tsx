@@ -1,5 +1,6 @@
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar } from "@/components/PagedTable";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Card,
@@ -200,16 +201,16 @@ function AuthorizeLogPanel({ refreshKey }: { refreshKey: number }) {
                         </TableCell>
                       </TableRow>
                     ))}
+                    {logPageCount > 1 && <PadRows n={LOG_PAGE_SIZE - pagedLogs.length} cols={7} h={41} />}
                   </TableBody>
                 </Table>
-                {logs.length > LOG_PAGE_SIZE && (
-                  <div className="flex items-center justify-between mt-3 text-xs text-muted-foreground">
-                    <div>
-                      第 {(logPage - 1) * LOG_PAGE_SIZE + 1}-{Math.min(logPage * LOG_PAGE_SIZE, logs.length)} / 共 {logs.length} 条
-                    </div>
-                    <PageNav page={logPage - 1} pages={logPageCount} onPage={(p) => setLogPage(p + 1)} />
-                  </div>
-                )}
+                <PagerBar
+                  className="mt-1"
+                  page={logPage - 1}
+                  pages={logPageCount}
+                  onPage={(p) => setLogPage(p + 1)}
+                  info={`第 ${(logPage - 1) * LOG_PAGE_SIZE + 1}-${Math.min(logPage * LOG_PAGE_SIZE, logs.length)} / 共 ${logs.length} 条`}
+                />
               </div>
             )}
           </CardContent>
@@ -408,26 +409,13 @@ function AuthorizePage() {
     [],
   );
 
-  // 分页：固定每页 20 行；表格区高度 = 表头 + 20 × 实测行高，正好放下 20 行，
-  // 不出现表格内纵向滚动，最后一页不足 20 行时高度不变、翻页条不跳动。
-  const pageSize = 20;
-  const tableBoxRef = React.useRef<HTMLDivElement>(null);
-  const [tableMinH, setTableMinH] = React.useState<number | undefined>(undefined);
+  // 分页：每页行数按整屏算（全站规范 12-19）；不满一页用空行占位，翻页条不跳动（12-24）
+  const { wrapRef: tableBoxRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: MATERIAL_ROW_PX });
   const [page, setPage] = React.useState(1);
   const pageCount = Math.max(1, Math.ceil(visibleMaterials.length / pageSize));
   // 只在筛选变化或条数变化时回第 1 页；授权过程中状态刷新不跳页
   React.useEffect(() => { setPage(1); }, [fStaff, fCountry, fStatus, fVid, fAuth, materials.length]);
   React.useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
-  const hasRows = visibleMaterials.length > 0;
-  React.useLayoutEffect(() => {
-    const el = tableBoxRef.current;
-    if (!el) return;
-    const head = el.querySelector("thead")?.getBoundingClientRect().height ?? 40;
-    const firstRow = hasRows ? el.querySelector("tbody tr") : null;
-    const row = firstRow?.getBoundingClientRect().height || MATERIAL_ROW_PX;
-    const h = Math.ceil(head + row * pageSize + 2);
-    setTableMinH((p) => (p === h ? p : h));
-  }, [hasRows]);
   const pagedMaterials = React.useMemo(
     () => visibleMaterials.slice((page - 1) * pageSize, page * pageSize),
     [visibleMaterials, page, pageSize],
@@ -1239,7 +1227,7 @@ function AuthorizePage() {
         </CardHeader>
 
         <CardContent className="pb-3">
-          <div ref={tableBoxRef} className="border rounded-md overflow-x-auto" style={{ minHeight: tableMinH }}>
+          <div ref={tableBoxRef} className="border rounded-md overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1287,17 +1275,17 @@ function AuthorizePage() {
                     />
                   ))
                 )}
+                <PadRows n={pageSize - Math.max(1, pagedMaterials.length)} cols={10} h={rowHeight} />
               </TableBody>
             </Table>
           </div>
-          {visibleMaterials.length > pageSize && (
-            <div className="flex items-center justify-between pt-2 text-xs text-muted-foreground">
-              <div className="tabular-nums">
-                {(page - 1) * pageSize + 1}-{Math.min(page * pageSize, visibleMaterials.length)} / {visibleMaterials.length}
-              </div>
-              <PageNav label="素材分页" page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
-            </div>
-          )}
+          <PagerBar
+            label="素材分页"
+            page={page - 1}
+            pages={pageCount}
+            onPage={(p) => setPage(p + 1)}
+            info={`${visibleMaterials.length ? (page - 1) * pageSize + 1 : 0}-${Math.min(page * pageSize, visibleMaterials.length)} / ${visibleMaterials.length}`}
+          />
         </CardContent>
       </Card>
     </div>

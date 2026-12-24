@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ChevronRight } from "lucide-react";
 import { addS, avgS, reviewsApi, sumS, type SkuTable, type TableRow as Row } from "@/lib/reviewsApi";
@@ -105,6 +106,7 @@ export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: strin
             {open.has(key) && <SkuRows site={x.site} pid={x.r.pid} from={from} to={to} cols={COLS.length + 1} />}
             </React.Fragment>);
           })}
+          {!open.size && <PadRows n={per - Math.max(1, shown.length)} cols={COLS.length + 1} h={52} />}
         </TableBody>
       </Table>
     </div>

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows } from "@/components/PagedTable";
 import { Copy, ExternalLink, Link2, Loader2, RotateCw, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -38,7 +39,7 @@ export function AccountsPanel({ accounts, busy, error, reload }: { accounts: Acc
   const [adding, setAdding] = React.useState(false);
   const [gone, setGone] = React.useState<Account | null>(null);
   const [acting, setActing] = React.useState("");
-  const { wrapRef, pageSize } = useFitPageSize({ pager: PAGER_PX });
+  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ pager: PAGER_PX });
   const all = accounts ?? [];
   const pages = Math.max(1, Math.ceil(all.length / pageSize)), p = Math.min(page, pages - 1);
 
@@ -88,10 +89,11 @@ export function AccountsPanel({ accounts, busy, error, reload }: { accounts: Acc
               );
             })}
             {!all.length && <tr><td colSpan={8} className="p-10 text-center text-muted-foreground">{accounts ? "还没有授权账号" : ""}</td></tr>}
+            <PadRows n={pageSize - Math.max(1, all.slice(p * pageSize, p * pageSize + pageSize).length)} cols={8} h={rowHeight} />
           </tbody>
         </table>
       </div>
-      {accounts && <BottomPager page={p} pages={pages} onPage={setPage} total={all.length} />}
+      <BottomPager page={p} pages={pages} onPage={setPage} total={all.length} disabled={!accounts} />
       {adding && <AuthDialog onClose={() => { setAdding(false); reload(); }} />}
       <AlertDialog open={!!gone} onOpenChange={(o) => !o && setGone(null)}>
         <AlertDialogContent>

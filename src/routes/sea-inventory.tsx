@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -295,6 +296,8 @@ function RiskCard({ plan, whName }: { plan: PlanRow; whName: (c: string) => stri
   const groups = (plan.summary?.risk_groups as RiskGroup[] | undefined) ?? [];
   const missingRisk = Number(plan.summary?.missing_risk ?? 0);
   const rows = groups.flatMap((g) => g.risk.map((r) => ({ g, r }))).sort((a, b) => (a.r.kind === b.r.kind ? b.r.online - a.r.online : a.r.kind === "oversold" ? -1 : 1));
+  // 页面内的次要表：固定每页 10 行，多页时空行占位，翻页在右下（全站规范 12-24；原为 max-h 内滚动）
+  const pg = usePagedRows(rows, { size: 10, padSingle: false, reset: [plan] });
   if (!rows.length && !missingRisk) return null;
   return (
     <Card className="border-red-300">
@@ -306,14 +309,15 @@ function RiskCard({ plan, whName }: { plan: PlanRow; whName: (c: string) => stri
           <span className="rounded-full bg-red-100 text-red-700 px-2 py-0.5 text-xs">仓库没有该 SKU 但线上有货 {missingRisk}（见下方清单）</span>
         </div>
         {rows.length > 0 && (
-          <div className="max-h-72 overflow-auto border rounded">
+          <>
+          <div className="overflow-x-auto border rounded">
             <table className="w-full text-xs">
-              <thead className="bg-muted/50 text-muted-foreground sticky top-0"><tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left">
+              <thead className="bg-muted/50 text-muted-foreground"><tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left">
                 <th>类型</th><th>仓库</th><th>SKU</th><th className="text-right">线上合计</th><th className="text-right">仓库可分配</th><th className="text-right">仓库够卖（天）</th>
               </tr></thead>
               <tbody>
-                {rows.map(({ g, r }, i) => (
-                  <tr key={i} className="border-t [&>td]:px-2 [&>td]:py-1">
+                {pg.rows.map(({ g, r }, i) => (
+                  <tr key={pg.offset + i} className="border-t [&>td]:px-2 [&>td]:py-1">
                     <td className={r.kind === "oversold" ? "text-red-600 font-medium" : "text-orange-600 font-medium"}>{r.kind === "oversold" ? "超卖" : "库存不足"}</td>
                     <td className="whitespace-nowrap">{whName(g.warehouse_code)}</td>
                     <td className="font-mono">{g.wh_sku}{g.wh_sku !== r.sku && <span className="text-muted-foreground">（单品 {r.sku}）</span>}</td>
@@ -322,9 +326,12 @@ function RiskCard({ plan, whName }: { plan: PlanRow; whName: (c: string) => stri
                     <td className="text-right tabular-nums">{r.wh_days ?? "无销量"}</td>
                   </tr>
                 ))}
+                <PadRows n={pg.pad} cols={6} h={25} className="border-t" />
               </tbody>
             </table>
           </div>
+          <PagerBar {...pg.nav} className="pt-0" />
+          </>
         )}
       </CardContent>
     </Card>
@@ -349,6 +356,7 @@ function MissingTable({ plan, shopName, whName }: { plan: PlanRow; shopName: (id
   const withCand = all.filter((g) => g.candidates?.length).length;
   const shopsIn = [...new Set(all.flatMap((g) => (g.listings ?? []).map((l) => l.shop_id)))];
   const rows = all.filter((g) => (!onlyRisk || (g.listing_qty ?? 0) > 0) && (!whF || g.warehouse_code === whF) && (!shopF || (g.listings ?? []).some((l) => l.shop_id === shopF)));
+  const pg = usePagedRows(rows, { size: 10, padSingle: false, reset: [plan, onlyRisk, whF, shopF] });
   const adopt = async (g: MissingGroup, wh: string) => {
     try {
       await seaApi.setOverrideMany((g.listings ?? []).map((l) => ({ shop_id: l.shop_id, sku_id: l.sku_id, product_id: l.product_id, seller_sku: l.seller_sku })), wh);
@@ -382,13 +390,13 @@ function MissingTable({ plan, shopName, whName }: { plan: PlanRow; shopName: (id
               </select>
               <span className="text-xs text-muted-foreground">{rows.length} 个</span>
             </div>
-            <div className="max-h-96 overflow-auto border rounded">
+            <div className="overflow-x-auto border rounded">
               <table className="w-full text-xs">
-                <thead className="bg-muted/50 text-muted-foreground sticky top-0"><tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left">
+                <thead className="bg-muted/50 text-muted-foreground"><tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:text-left">
                   <th>仓库</th><th>listing SKU</th><th>店铺</th><th className="text-right">listing 数</th><th className="text-right">TikTok 当前可售</th><th>原因</th><th>建议映射到仓库 SKU</th>
                 </tr></thead>
                 <tbody>
-                  {rows.map((g) => {
+                  {pg.rows.map((g) => {
                     const key = `${g.warehouse_code}|${g.wh_sku}`;
                     return (
                       <tr key={key} className="border-t align-top [&>td]:px-2 [&>td]:py-1">
@@ -410,9 +418,11 @@ function MissingTable({ plan, shopName, whName }: { plan: PlanRow; shopName: (id
                       </tr>
                     );
                   })}
+                  <PadRows n={pg.pad} cols={7} h={33} className="border-t" />
                 </tbody>
               </table>
             </div>
+            <PagerBar {...pg.nav} className="pt-0" />
           </>
         )}
       </CardContent>
@@ -446,6 +456,7 @@ function ItemTable({ title, hint, items, editable, shopName, whName, onPatch, on
       return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "zh")) * sort.dir;
     });
   }, [items, sort, shopName, whName]);
+  const pg = usePagedRows(rows, { size: 20, padSingle: false, reset: [items.length, sort] });
   const Th = ({ k, children, right }: { k: SortKey; children: React.ReactNode; right?: boolean }) => (
     <th className={`cursor-pointer select-none hover:text-foreground ${right ? "text-right" : ""}`}
       onClick={() => setSort((p) => (p?.key === k ? (p.dir === 1 ? { key: k, dir: -1 } : null) : { key: k, dir: 1 }))}>
@@ -476,7 +487,7 @@ function ItemTable({ title, hint, items, editable, shopName, whName, onPatch, on
               </tr>
             </thead>
             <tbody>
-              {rows.map((it) => (
+              {pg.rows.map((it) => (
                 <tr key={it.id} className="border-t align-top [&>td]:px-2 [&>td]:py-1.5">
                   <td><Checkbox checked={it.selected} disabled={!editable || it.exec_status !== "PENDING"} onCheckedChange={(v) => onPatch(it, { selected: v === true })} /></td>
                   <td className="font-mono whitespace-nowrap" title={it.title ?? ""}>{it.seller_sku || it.sku_id}{it.new_link && <Badge className="ml-1" variant="secondary">新仓首次</Badge>}</td>
@@ -503,9 +514,11 @@ function ItemTable({ title, hint, items, editable, shopName, whName, onPatch, on
                   </td>
                 </tr>
               ))}
+              <PadRows n={pg.pad} cols={12} h={45} className="border-t" />
             </tbody>
           </table>
         )}
+        {items.length > 0 && <PagerBar {...pg.nav} className="px-2 pb-2" />}
       </CardContent>
     </Card>
   );

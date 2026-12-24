@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -229,6 +230,8 @@ function MonitorPage() {
 
   const alerts = data?.alerts ?? [];
   const shown = rule ? alerts.filter((a) => a.rule === rule) : alerts;
+  // 分页（全站规范 12-19 / 12-24）：原为整表滚动
+  const pg = usePagedRows(shown, { fallbackRow: 41, reset: [rule, data] });
   const counts = new Map<number, number>();
   for (const a of alerts) counts.set(a.rule, (counts.get(a.rule) ?? 0) + 1);
 
@@ -322,9 +325,9 @@ function MonitorPage() {
                 </button>
               ))}
             </div>
-            <div className="overflow-auto rounded-lg border">
+            <div ref={pg.wrapRef} className="overflow-x-auto rounded-lg border">
               <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-muted/60">
+                <thead className="bg-muted/60">
                   <tr>
                     <th className={th}>规则</th>
                     <th className={th}>广告组</th>
@@ -347,8 +350,8 @@ function MonitorPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((a, i) => (
-                    <tr key={i} className="border-t hover:bg-muted/30">
+                  {pg.rows.map((a, i) => (
+                    <tr key={pg.offset + i} className="border-t hover:bg-muted/30">
                       <td className={td}>
                         <span className={`whitespace-nowrap rounded px-1.5 py-px ${RULES[a.rule]?.cls ?? ""}`}>{RULES[a.rule]?.name}</span>
                       </td>
@@ -390,9 +393,11 @@ function MonitorPage() {
                       </td>
                     </tr>
                   )}
+                  <PadRows n={pg.pad} cols={12} h={pg.rowHeight} className="border-t" />
                 </tbody>
               </table>
             </div>
+            <PagerBar {...pg.nav} info={`共 ${shown.length} 条`} />
           </>
         )}
 

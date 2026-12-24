@@ -3,6 +3,8 @@
 // 1201.439 改版：站点 / 素材 / 商品 三个 TAB；站点行展开下钻 广告组 / 达人 / 素材；商品行展开到 VID。
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
+import { PadRows } from "@/components/PagedTable";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download, RefreshCw } from "lucide-react";
 import { DateRangePicker } from "@/components/DateRangePicker";
@@ -251,11 +253,11 @@ function MetricCells({ m, vids = false }: { m: Metrics; vids?: boolean }) {
   );
 }
 function Pager({ page, total, setPage, size = PAGE }: { page: number; total: number; setPage: (p: number) => void; size?: number }) {
-  const pages = Math.ceil(total / size);
-  if (pages <= 1) return null;
+  // 固定在表格下方右侧，只有 1 页也显示（负责人 2026-12-24）
+  const pages = Math.max(1, Math.ceil(total / size));
   return (
     <div className="flex items-center justify-end gap-2 px-3 py-1.5 text-xs text-muted-foreground">
-      <span>{page * size + 1}–{Math.min(total, (page + 1) * size)} / {fmtInt(total)}</span>
+      <span>{total ? page * size + 1 : 0}–{Math.min(total, (page + 1) * size)} / {fmtInt(total)}</span>
       <PageNav compact page={page} pages={pages} onPage={setPage} />
     </div>
   );
@@ -389,6 +391,7 @@ function CampaignTable({ resp, loading, size, site, base, nonce }: { resp: ListR
             </React.Fragment>
           ))}
           {!rows.length && <tr><td colSpan={10} className="py-6 text-center text-xs text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
+          {rows.length > size && !open && <PadRows n={size - rows.slice(page * size, (page + 1) * size).length} cols={10} h={34} />}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
@@ -447,6 +450,7 @@ function CreatorTable({ resp, loading, size, site, base, nonce }: { resp: ListRe
             </React.Fragment>
           ))}
           {!rows.length && <tr><td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
+          {rows.length > size && !open && <PadRows n={size - rows.slice(page * size, (page + 1) * size).length} cols={8} h={34} />}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
@@ -498,11 +502,13 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size
   const [open, setOpen] = React.useState<string | null>(null);
   const rows = resp?.rows ?? [];
   React.useEffect(() => { setPage(0); setOpen(null); }, [resp]);
-  const size = sizeProp ?? (nested ? PAGE : 50);
+  // 顶层素材 / 商品表：每页行数按整屏算；下钻内的表沿用传入行数
+  const fit = useFitPageSize({ fallbackRow: 46, max: 100 });
+  const size = sizeProp ?? (nested ? PAGE : fit.pageSize);
   const cols = 13;
   const site = (r: ItemRow) => (r.sites > 1 ? `${r.sites} 个站点` : r.country);
   return (
-    <div className={nested ? "" : "rounded-lg border"}>
+    <div ref={nested ? undefined : fit.wrapRef} className={nested ? "" : "rounded-lg border"}>
       <table className="w-full text-sm tabular-nums">
         <thead className="text-xs text-muted-foreground">
           {kind === "vid" ? (
@@ -554,6 +560,7 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size
             </React.Fragment>
           ))}
           {!rows.length && <tr><td colSpan={cols} className="py-10 text-center text-muted-foreground">{loading ? <LoadingText className="text-xs" /> : "没有数据"}</td></tr>}
+          {(!nested || rows.length > size) && !open && <PadRows n={size - Math.max(1, rows.slice(page * size, (page + 1) * size).length)} cols={cols} h={nested ? 34 : fit.rowHeight} />}
         </tbody>
       </table>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />

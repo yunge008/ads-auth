@@ -1,5 +1,5 @@
 import * as React from "react";
-import { PageNav } from "@/components/PageNav";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,12 +42,10 @@ function CommentsPage() {
   const [kw, setKw] = React.useState("");
   const [fCountry, setFCountry] = React.useState<string[]>([]);
   const [fAdv, setFAdv] = React.useState<string[]>([]);
-  const [page, setPage] = React.useState(1);
   const today = new Date().toISOString().slice(0, 10);
   const ago90 = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
   const [startDate, setStartDate] = React.useState(ago90);
   const [endDate, setEndDate] = React.useState(today);
-  const PAGE_SIZE = 50;
 
   const load = async () => {
     setLoading(true);
@@ -69,9 +67,8 @@ function CommentsPage() {
     if (kw && !(r.text ?? "").toLowerCase().includes(kw.toLowerCase()) && !(r.text_zh ?? "").includes(kw)) return false;
     return true;
   }), [rows, fCountry, fAdv, kw]);
-  React.useEffect(() => { setPage(1); }, [fCountry, fAdv, kw]);
-  const paged = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const pg = usePagedRows(visible, { fallbackRow: 49, reset: [fCountry, fAdv, kw] });
+  const paged = pg.rows;
 
   const handleSync = async () => {
     setBusy("sync");
@@ -178,15 +175,11 @@ function CommentsPage() {
                     </TableCell>
                   </TableRow>
                 ))}
+                <PadRows n={pg.pad} cols={11} h={pg.rowHeight} />
               </TableBody>
             </Table>
           </div>
-          {visible.length > PAGE_SIZE && (
-            <div className="flex items-center justify-between mt-3 text-xs text-muted-foreground">
-              <div>第 {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, visible.length)} / 共 {visible.length} 条</div>
-              <PageNav page={page - 1} pages={pageCount} onPage={(p) => setPage(p + 1)} />
-            </div>
-          )}
+          <PagerBar {...pg.nav} info={`第 ${pg.offset + (paged.length ? 1 : 0)}-${pg.offset + paged.length} / 共 ${visible.length} 条`} />
         </CardContent>
       </Card>
     </div>

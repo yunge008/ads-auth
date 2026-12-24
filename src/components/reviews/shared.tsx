@@ -84,11 +84,11 @@ export function useFitRows(ref: React.RefObject<HTMLElement | null>, rowH = 52, 
 }
 
 export function Pager({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (p: number) => void }) {
-  if (pages <= 1) return <div className="text-xs text-muted-foreground tabular-nums px-1">共 {total.toLocaleString()} 条</div>;
+  // 固定在表格下方右侧，只有 1 页也显示（负责人 2026-12-24）
   return (
-    <div className="flex items-center gap-1 text-xs tabular-nums">
+    <div className="flex items-center justify-end gap-1 text-xs tabular-nums">
       <span className="text-muted-foreground mr-2">共 {total.toLocaleString()} 条</span>
-      <PageNav page={page} pages={pages} onPage={onPage} />
+      <PageNav page={page} pages={Math.max(1, pages)} onPage={onPage} />
     </div>
   );
 }

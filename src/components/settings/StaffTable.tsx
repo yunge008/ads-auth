@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { Plus, Trash2, Save, Pencil, Check, X, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +44,7 @@ export function StaffTable() {
       role: "BD",
     };
     setDrafts([...(drafts ?? staff), next]);
+    pg.setPage(Number.MAX_SAFE_INTEGER); // 新行在最后，翻到末页
     setEditingId(next.id);
   };
 
@@ -76,6 +78,8 @@ export function StaffTable() {
     }
   };
 
+  // 分页（全站规范 12-19 / 12-24）
+  const pg = usePagedRows(rows, { fallbackRow: 53 });
   return (
     <Card className="h-full">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -87,7 +91,7 @@ export function StaffTable() {
       </CardHeader>
       <CardContent className="space-y-4">
         <PageLoading show={loading} error={error} onRetry={() => void refreshStaff().catch(() => {})} />
-        <div className="border rounded-md">
+        <div ref={pg.wrapRef} className="border rounded-md">
           <Table>
             <TableHeader>
               <TableRow>
@@ -108,7 +112,7 @@ export function StaffTable() {
                 </TableRow>
               ) : (
 
-                rows.map((row) => {
+                pg.rows.map((row) => {
                   const isEditing = editingId === row.id;
                   return (
                     <TableRow key={row.id}>
@@ -214,9 +218,11 @@ export function StaffTable() {
                   );
                 })
               )}
+              <PadRows n={pg.pad} cols={6} h={pg.rowHeight} />
             </TableBody>
           </Table>
         </div>
+        <PagerBar {...pg.nav} className="pt-0" info={`共 ${rows.length} 人`} />
 
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
