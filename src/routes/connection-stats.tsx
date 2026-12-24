@@ -618,7 +618,7 @@ function ConnectionStatsPage() {
         </Card>
 
         {/* 国家占比 */}
-        <Card className="flex flex-col min-h-0 overflow-hidden">
+        <Card className="@container flex flex-col min-h-0 overflow-hidden">
           <CardHeader className="pb-1.5 flex-none">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
@@ -638,8 +638,8 @@ function ConnectionStatsPage() {
               </div>
             </div>
           </CardHeader>
-          <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0">
-            <div className="relative flex-none h-full aspect-square" style={{ maxWidth: "48%" }}>
+          <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0 @max-xl:px-3 @max-xl:pb-2">
+            <div className="relative min-w-0 shrink h-full aspect-square" style={{ maxWidth: "48%" }}>
               <svg viewBox="0 0 150 150" className="w-full h-full block">
                 {countrySlices.map((sl, i) => (
                   <circle key={i} cx={75} cy={75} r={sl.r} fill="none" stroke={sl.color} strokeWidth={sl.sw}
@@ -649,17 +649,19 @@ function ConnectionStatsPage() {
                 ))}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <div className="font-mono text-lg font-semibold">{fmtNum(countryPieTotal)}</div>
+                <div className="font-mono text-lg @max-xl:text-sm @max-md:text-[10px] font-semibold">{fmtNum(countryPieTotal)}</div>
               </div>
             </div>
+            {/* 图例按内容宽度占位不收缩，空间不够时缩饼图 → 不会压到图例；卡片窄时图例收紧，再窄隐藏数量（悬停可见） */}
             <div
-              className="grid gap-x-3 gap-y-1 min-w-0 flex-1 content-center justify-center text-[12.5px]"
+              className="grid gap-x-3 gap-y-1 @max-xl:gap-x-1.5 @max-xl:gap-y-0 grow shrink-0 basis-auto content-center justify-center text-[12.5px] @max-xl:text-[11px]"
               style={{ gridTemplateColumns: `repeat(${countryPieItems.length > 6 ? 2 : 1}, 10px auto auto auto)` }}
             >
               {countryPieItems.map((it) => (
                 <button type="button" key={it.country}
                   aria-pressed={pieCountryDrill === it.country}
-                  className="grid items-center px-1 py-0.5 rounded cursor-pointer text-left"
+                  title={`${it.country} · ${fmtNum(it.count)}`}
+                  className="grid items-center px-1 @max-xl:px-0 py-0.5 @max-xl:py-0 rounded cursor-pointer text-left"
                   style={{
                     gridColumn: "span 4",
                     gridTemplateColumns: "subgrid",
@@ -671,7 +673,7 @@ function ConnectionStatsPage() {
                   <span className="w-2.5 h-2.5 rounded-sm" style={{ background: countryColor(it.country) }} />
                   <span className="whitespace-nowrap">{it.country}</span>
                   <span className="text-right font-mono tabular-nums">{fmtPct(countryPieTotal ? it.count / countryPieTotal : null)}</span>
-                  <span className="text-right font-mono tabular-nums text-muted-foreground">{fmtNum(it.count)}</span>
+                  <span className="text-right font-mono tabular-nums text-muted-foreground @max-md:hidden">{fmtNum(it.count)}</span>
                 </button>
               ))}
               {!countryPieItems.length && <div className="col-span-full text-xs text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无数据"}</div>}
