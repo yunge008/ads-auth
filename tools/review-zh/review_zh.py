@@ -183,17 +183,17 @@ def feishu(a):
     if left - len(out) < 3000: print('⚠️ 飞书剩余不到 3,000 行，提醒负责人停写飞书或另开工作表')
     if a.dry_run or not out: return
 
-    def add(rows):
-        fs('POST', f'/sheets/v2/spreadsheets/{fs.st}/values_append?insertDataOption=INSERT_ROWS', {'valueRange': {'range': f'{SHEET}!A{n}:Z{n}', 'values': rows}})
+    def add(rows, s):                                   # range 行数须 ≥ 写入行数；从最后一行数据起算，接在其后
+        fs('POST', f'/sheets/v2/spreadsheets/{fs.st}/values_append?insertDataOption=INSERT_ROWS', {'valueRange': {'range': f'{SHEET}!A{s - 1}:Z{s + len(rows) - 2}', 'values': rows}})
     def verify(s, rows):
         back = fs.get(f'A{s}:Z{s + len(rows) - 1}')
         bad = [i for i, (x, y) in enumerate(zip(back, rows)) if [str(x[k] or '').strip() for k in (0, 1, 10, 11, 12, 13)] != [str(y[k]).strip() for k in (0, 1, 10, 11, 12, 13)]
                or re.sub(r'[\s\\]', '', str(x[3] or '')) != re.sub(r'[\s\\]', '', y[3]) or bool(x[18]) != bool(y[18])]
         if len(back) != len(rows) or bad: sys.exit(f'读回不一致：第 {s} 行起 {len(rows)} 行，异常 {len(bad)} 行，例 {back[bad[0]] if bad else ""}')
     start = n + 1
-    add(out[:1]); verify(start, out[:1]); print(f'试写第 {start} 行读回一致')
+    add(out[:1], start); verify(start, out[:1]); print(f'试写第 {start} 行读回一致')
     for i in range(1, len(out), 400):
-        add(out[i:i + 400]); verify(start + i, out[i:i + 400]); print(f'已写 {min(i + 400, len(out))} / {len(out)}', flush=True)
+        add(out[i:i + 400], start + i); verify(start + i, out[i:i + 400]); print(f'已写 {min(i + 400, len(out))} / {len(out)}', flush=True)
     for s in range(start, start + len(out), 5000):
         fs('PUT', f'/sheets/v2/spreadsheets/{fs.st}/style', {'appendStyle': {'range': f'{SHEET}!Q{s}:Q{min(s + 4999, start + len(out) - 1)}', 'style': {'formatter': 'yyyy/MM/dd'}}})
     print(f'追加完成：第 {start}～{start + len(out) - 1} 行（回退 = 删除这些行）')
