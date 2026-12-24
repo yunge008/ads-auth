@@ -2570,9 +2570,32 @@ export type Database = {
         }
         Relationships: []
       }
+      fin_day_facts: {
+        Row: {
+          d: string
+          doc: NonNullable<Json>
+          refreshed_at: string
+          site: string
+        }
+        ComputedFields: never
+        Insert: {
+          d: string
+          doc: NonNullable<Json>
+          refreshed_at?: string
+          site: string
+        }
+        Update: {
+          d?: string
+          doc?: NonNullable<Json>
+          refreshed_at?: string
+          site?: string
+        }
+        Relationships: []
+      }
       fin_month_facts: {
         Row: {
           doc: NonNullable<Json>
+          locked_at: string | null
           refreshed_at: string
           site: string
           ym: string
@@ -2580,12 +2603,14 @@ export type Database = {
         ComputedFields: never
         Insert: {
           doc: NonNullable<Json>
+          locked_at?: string | null
           refreshed_at?: string
           site: string
           ym: string
         }
         Update: {
           doc?: NonNullable<Json>
+          locked_at?: string | null
           refreshed_at?: string
           site?: string
           ym?: string
@@ -3855,6 +3880,7 @@ export type Database = {
           crawl_check_d: string | null
           id: number
           min_reviews: number
+          orders_api: string
           threshold: number
           updated_at: string
           updated_by: string | null
@@ -3864,6 +3890,7 @@ export type Database = {
           crawl_check_d?: string | null
           id?: number
           min_reviews?: number
+          orders_api?: string
           threshold?: number
           updated_at?: string
           updated_by?: string | null
@@ -3872,6 +3899,7 @@ export type Database = {
           crawl_check_d?: string | null
           id?: number
           min_reviews?: number
+          orders_api?: string
           threshold?: number
           updated_at?: string
           updated_by?: string | null
@@ -5654,6 +5682,303 @@ export type Database = {
         }
         Relationships: []
       }
+      vp_accounts: {
+        Row: {
+          access_expires_at: string | null
+          access_token: string
+          app_code: string
+          authorized_by: string
+          avatar_url: string | null
+          created_at: string
+          daily_limit: number | null
+          granted_scopes: string[]
+          id: string
+          last_error: string | null
+          last_quota: string | null
+          open_id: string
+          refresh_expires_at: string | null
+          refresh_token: string
+          region: string | null
+          updated_at: string
+          user_type: string | null
+          username: string
+        }
+        ComputedFields: never
+        Insert: {
+          access_expires_at?: string | null
+          access_token: string
+          app_code: string
+          authorized_by?: string
+          avatar_url?: string | null
+          created_at?: string
+          daily_limit?: number | null
+          granted_scopes?: string[]
+          id?: string
+          last_error?: string | null
+          last_quota?: string | null
+          open_id: string
+          refresh_expires_at?: string | null
+          refresh_token: string
+          region?: string | null
+          updated_at?: string
+          user_type?: string | null
+          username?: string
+        }
+        Update: {
+          access_expires_at?: string | null
+          access_token?: string
+          app_code?: string
+          authorized_by?: string
+          avatar_url?: string | null
+          created_at?: string
+          daily_limit?: number | null
+          granted_scopes?: string[]
+          id?: string
+          last_error?: string | null
+          last_quota?: string | null
+          open_id?: string
+          refresh_expires_at?: string | null
+          refresh_token?: string
+          region?: string | null
+          updated_at?: string
+          user_type?: string | null
+          username?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vp_accounts_app_code_fkey"
+            columns: ["app_code"]
+            isOneToOne: false
+            referencedRelation: "tts_apps"
+            referencedColumns: ["code"]
+          },
+        ]
+      }
+      vp_jobs: {
+        Row: {
+          account_id: string | null
+          anchor_title: string
+          caption: string
+          client_key: string
+          cover_ms: number | null
+          cover_uri: string | null
+          created_at: string
+          created_by: string
+          duration_ms: number | null
+          error: string | null
+          file_id: string
+          file_name: string
+          id: string
+          is_ai: boolean
+          mode: string
+          music_id: string | null
+          music_title: string | null
+          precheck: Json | null
+          precheck_task_id: string | null
+          product_id: string
+          product_image: string | null
+          product_title: string
+          publish_started_at: string | null
+          published_at: string | null
+          published_by: string | null
+          scheduled_at: string | null
+          status: string
+          thumb: string | null
+          updated_at: string
+          upload_id: string | null
+          username: string
+          video_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          account_id?: string | null
+          anchor_title: string
+          caption?: string
+          client_key: string
+          cover_ms?: number | null
+          cover_uri?: string | null
+          created_at?: string
+          created_by?: string
+          duration_ms?: number | null
+          error?: string | null
+          file_id: string
+          file_name?: string
+          id?: string
+          is_ai?: boolean
+          mode: string
+          music_id?: string | null
+          music_title?: string | null
+          precheck?: Json | null
+          precheck_task_id?: string | null
+          product_id: string
+          product_image?: string | null
+          product_title?: string
+          publish_started_at?: string | null
+          published_at?: string | null
+          published_by?: string | null
+          scheduled_at?: string | null
+          status: string
+          thumb?: string | null
+          updated_at?: string
+          upload_id?: string | null
+          username?: string
+          video_id?: string | null
+        }
+        Update: {
+          account_id?: string | null
+          anchor_title?: string
+          caption?: string
+          client_key?: string
+          cover_ms?: number | null
+          cover_uri?: string | null
+          created_at?: string
+          created_by?: string
+          duration_ms?: number | null
+          error?: string | null
+          file_id?: string
+          file_name?: string
+          id?: string
+          is_ai?: boolean
+          mode?: string
+          music_id?: string | null
+          music_title?: string | null
+          precheck?: Json | null
+          precheck_task_id?: string | null
+          product_id?: string
+          product_image?: string | null
+          product_title?: string
+          publish_started_at?: string | null
+          published_at?: string | null
+          published_by?: string | null
+          scheduled_at?: string | null
+          status?: string
+          thumb?: string | null
+          updated_at?: string
+          upload_id?: string | null
+          username?: string
+          video_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vp_jobs_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "vp_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "vp_jobs_upload_id_fkey"
+            columns: ["upload_id"]
+            isOneToOne: true
+            referencedRelation: "vp_uploads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      vp_oauth_states: {
+        Row: {
+          app_code: string
+          created_at: string
+          created_by: string
+          state_token: string
+          used_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          app_code: string
+          created_at?: string
+          created_by?: string
+          state_token: string
+          used_at?: string | null
+        }
+        Update: {
+          app_code?: string
+          created_at?: string
+          created_by?: string
+          state_token?: string
+          used_at?: string | null
+        }
+        Relationships: []
+      }
+      vp_tag_groups: {
+        Row: {
+          id: string
+          name: string
+          tags: string[]
+          updated_at: string
+          updated_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          name: string
+          tags?: string[]
+          updated_at?: string
+          updated_by?: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          tags?: string[]
+          updated_at?: string
+          updated_by?: string
+        }
+        Relationships: []
+      }
+      vp_uploads: {
+        Row: {
+          account_id: string
+          chunks: number
+          chunks_done: number
+          created_at: string
+          created_by: string
+          file_id: string | null
+          file_name: string
+          id: string
+          mime: string
+          size_bytes: number
+          upload_token: string | null
+          upload_url: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          chunks: number
+          chunks_done?: number
+          created_at?: string
+          created_by?: string
+          file_id?: string | null
+          file_name: string
+          id?: string
+          mime: string
+          size_bytes: number
+          upload_token?: string | null
+          upload_url?: string | null
+        }
+        Update: {
+          account_id?: string
+          chunks?: number
+          chunks_done?: number
+          created_at?: string
+          created_by?: string
+          file_id?: string | null
+          file_name?: string
+          id?: string
+          mime?: string
+          size_bytes?: number
+          upload_token?: string | null
+          upload_url?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vp_uploads_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "vp_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       ad_upload_agg: {
@@ -6205,7 +6530,9 @@ export type Database = {
       cron_log_req: { Args: { _job: string; _req: number }; Returns: number }
       cron_overview: { Args: Record<PropertyKey, never>; Returns: Json }
       db_size_bytes: { Args: Record<PropertyKey, never>; Returns: number }
+      fin_day_init: { Args: Record<PropertyKey, never>; Returns: number }
       fin_panel_init: { Args: Record<PropertyKey, never>; Returns: number }
+      fin_prune_step: { Args: { p_today?: string }; Returns: string }
       fin_refresh_month: {
         Args: { p_site: string; p_ym: string }
         Returns: undefined
@@ -6493,6 +6820,11 @@ export type Database = {
       }
       swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
       verify_gmv_cron_key: { Args: { _key: string }; Returns: boolean }
+      vp_claim: {
+        Args: { p_by: string; p_id: string; p_kind: string; p_limit: number }
+        Returns: string
+      }
+      vp_disconnect: { Args: { p_id: string }; Returns: number }
     }
     Enums: {
       [_ in never]: never
