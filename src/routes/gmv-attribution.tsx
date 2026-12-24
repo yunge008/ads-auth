@@ -441,8 +441,8 @@ function GmvAttributionPage() {
           </div>
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
             <span className={`inline-block h-2 w-2 rounded-full ${run?.status === "READY" ? "bg-emerald-500" : "bg-amber-500"}`} />
-            {run?.finished_at ? `快照 ${new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "无快照"}
-            <Help label="快照说明" text={["来源：归因快照，每天 07:00 只算当月；每月 5 号 07:20 重算上月", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
+            {run?.finished_at ? `上次刷新 ${new Date(run.finished_at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "尚未刷新"}
+            <Help label="刷新说明" text={["来源：归因快照，每天 07:00 只算当月；每月 5 号 07:20 重算上月", "输入：上传的 GMV MAX 导出表 + 飞书建联/剪辑登记 + 人工白名单", "「重新计算」只算所选月份里最近的一个月", ...(missing.length ? [`${missing.join("、")} 没有快照`] : [])]} />
           </span>
           <Button size="sm" variant="outline" className="h-8" onClick={refresh} disabled={loading || refreshing || !canRefresh} title={canRefresh ? undefined : ADMIN_ONLY_TIP}>
             <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />{refreshing ? `计算中 ${view.refreshProgress?.total ? `${Math.round(((view.refreshProgress.total - view.refreshProgress.remaining) / view.refreshProgress.total) * 100)}%` : ""}` : "重算"}

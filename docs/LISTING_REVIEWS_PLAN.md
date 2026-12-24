@@ -198,3 +198,4 @@ UI 原型 v3（示例数据）：同一链接 https://claude.ai/artifact/7EqAfex
 - 负责人定方案 B：不再手动点插件，`tools/review-crawler` 在常开 Windows 电脑上每天跑：紫鸟 WebDriver 打开店铺 → 评价页 → 页面内重放评论请求 → 直接调 `reviews` 的 upload_*（与网页上传同口径、同整段替换）。部署与命令见该目录 README。
 - 评论时间口径 = 插件口径（页面所在时区格式化）；紫鸟环境时区是否等于店铺站点时区 ⚠️ 未核验（与此前手动导出同一浏览器，口径一致）。
 - 不完整不入库：请求里没有时间字段且总数 > 1 万、结果又不是时间倒序时，本次跳过并发飞书。
+- 1225.774：TAB 改名「差评提示」→「低分链接」、「数据」→「同步记录」；筛选支持 SKU ID / seller SKU（趋势 / 链接 / 低分链接显示 SKU 所在链接，评论内容 / 修改记录只留该 SKU），映射取 sku_catalog + sku_product_map + review_skus；ID 类需 ≥6 位纯数字。

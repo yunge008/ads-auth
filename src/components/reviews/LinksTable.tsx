@@ -2,13 +2,13 @@ import * as React from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ChevronRight } from "lucide-react";
 import { addS, avgS, reviewsApi, sumS, type SkuTable, type TableRow as Row } from "@/lib/reviewsApi";
-import { f2, Help, ListingLabel, Pager, pct, StarBar, useFitRows } from "./shared";
+import { CopyId, f2, Help, ListingLabel, Pager, pct, StarBar, useFitRows } from "./shared";
 import { LoadingText } from "@/components/Loading";
 
 type K = "site" | "sku" | "cum" | "delta" | "cnt" | "avg" | "bad" | "badr" | "ord" | "revr" | "obadr";
 const COLS: { k: K; label: string; help?: string[]; left?: boolean }[] = [
   { k: "site", label: "站点", left: true },
-  { k: "sku", label: "SKU / 名称 / 商品 ID", left: true },
+  { k: "sku", label: "SKU / 名称 / SPU ID", left: true },
   { k: "cum", label: "累计平均分", help: ["截至结束日全部评价的加权平均", "= listing 显示分"] },
   { k: "delta", label: "区间变化", help: ["累计平均分在区间内的变化"] },
   { k: "cnt", label: "评价数" },
@@ -20,7 +20,7 @@ const COLS: { k: K; label: string; help?: string[]; left?: boolean }[] = [
   { k: "obadr", label: "订单差评率", help: ["差评数 ÷ 出单量", "统计日子同留评率"] },
 ];
 
-export function LinksTable({ rows, onPick, picked, from, to }: { rows: Row[] | null; onPick: (pid: string) => void; picked: string | null; from: string; to: string }) {
+export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: string; to: string }) {
   const [sort, setSort] = React.useState<{ k: K; dir: 1 | -1 }>({ k: "badr", dir: -1 });
   const [open, setOpen] = React.useState<Set<string>>(new Set());
   React.useEffect(() => setOpen(new Set()), [from, to]);
@@ -75,18 +75,16 @@ export function LinksTable({ rows, onPick, picked, from, to }: { rows: Row[] | n
           {shown.map((x) => {
             const key = `${x.site}|${x.r.pid}`;
             return (<React.Fragment key={key}>
-            <TableRow tabIndex={0} aria-selected={picked === x.r.pid}
-              className="cursor-pointer aria-selected:bg-muted" onClick={() => onPick(x.r.pid)}
-              onKeyDown={(e) => { if (e.key === "Enter") onPick(x.r.pid); }}>
+            <TableRow>
               <TableCell className="whitespace-nowrap">
                 <button type="button" aria-expanded={open.has(key)} aria-label={`${open.has(key) ? "收起" : "展开"} SKU`}
-                  onClick={(e) => { e.stopPropagation(); toggle(key); }} className="mr-1 inline-flex align-middle text-muted-foreground hover:text-foreground">
+                  onClick={() => toggle(key)} className="mr-1 inline-flex align-middle text-muted-foreground hover:text-foreground">
                   <ChevronRight className={`h-4 w-4 transition-transform ${open.has(key) ? "rotate-90" : ""}`} />
                 </button>
                 {x.site}
               </TableCell>
               <TableCell className="overflow-hidden">
-                <ListingLabel sku={x.r.sku} title={x.r.title} pid={x.r.pid} />
+                <ListingLabel sku={x.r.sku} title={x.r.title} pid={x.r.pid} copyPid />
               </TableCell>
               <TableCell className="text-right">
                 {f2(x.cum)}
@@ -139,7 +137,7 @@ function SkuRows({ site, pid, from, to, cols }: { site: string; pid: string; fro
             <TableCell />
             <TableCell className="pl-6 max-w-[420px]">
               <div className="truncate" title={k.spec ?? ""}>{k.spec ?? "—"}</div>
-              <div className="font-mono text-[11px] text-muted-foreground">{k.sku_id}</div>
+              <div className="leading-4"><CopyId id={k.sku_id} label="SKU ID" /></div>
             </TableCell>
             <TableCell className="text-right">{f2(cum)}<span className="ml-1 text-[11px] text-muted-foreground">{sumS(end)}</span></TableCell>
             <TableCell className={`text-right ${delta == null || Math.abs(delta) < 0.0005 ? "text-muted-foreground" : delta > 0 ? "text-green-600" : "text-red-600"}`}>

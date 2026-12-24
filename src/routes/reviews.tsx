@@ -36,6 +36,9 @@ function ReviewsPage() {
   const [from, setFrom] = React.useState(addDays(yesterday(), -29));
   const [q, setQ] = React.useState("");
   const [qDeb, setQDeb] = React.useState("");
+  // 修改记录另搜订单号 / 评论内容 / 买家，关键字单独一份
+  const [eq, setEq] = React.useState("");
+  const [eqDeb, setEqDeb] = React.useState("");
   const [series, setSeries] = React.useState<Series | null>(null);
   const [rows, setRows] = React.useState<TableRow[] | null>(null);
   const [texts, setTexts] = React.useState<ReviewText[] | null>(null);
@@ -48,6 +51,7 @@ function ReviewsPage() {
   }, []);
   React.useEffect(loadMeta, [loadMeta]);
   React.useEffect(() => { const t = setTimeout(() => setQDeb(q.trim()), 300); return () => clearTimeout(t); }, [q]);
+  React.useEffect(() => { const t = setTimeout(() => setEqDeb(eq.trim()), 300); return () => clearTimeout(t); }, [eq]);
 
   // 全选时传空数组（= 全部站点，查询更快）；一个都没选时不查
   const allOn = sites.size === SITES.length;
@@ -105,11 +109,11 @@ function ReviewsPage() {
           <TabsTrigger value="links">链接</TabsTrigger>
           <TabsTrigger value="comments">评论内容</TabsTrigger>
           <TabsTrigger value="edits">修改记录</TabsTrigger>
-          <TabsTrigger value="alerts">差评提示</TabsTrigger>
-          <TabsTrigger value="data">数据</TabsTrigger>
+          <TabsTrigger value="alerts">低分链接</TabsTrigger>
+          <TabsTrigger value="data">同步记录</TabsTrigger>
         </TabsList>
 
-        {(tab === "trend" || tab === "links" || tab === "comments" || tab === "edits") && (
+        {tab !== "data" && (
           <div className={`grid gap-2 ${ABOVE_MASK}`} role="group" aria-label="筛选">
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-site">站点</span>
@@ -122,17 +126,19 @@ function ReviewsPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-date">日期</span>
-              <DateRangePicker start={from} end={to} max={yesterday()} extra={extraPresets} onChange={(s, e) => { setFrom(s); setTo(e); }} />
-            </div>
-            {tab !== "edits" && <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="rv-q" className="w-8 shrink-0 text-xs text-muted-foreground">筛选</label>
-              <Input id="rv-q" type="search" placeholder="商品 ID / SKU / 名称" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 w-64" autoComplete="off" />
+              {tab !== "alerts" && <>
+                <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-date">日期</span>
+                <DateRangePicker start={from} end={to} max={yesterday()} extra={extraPresets} onChange={(s, e) => { setFrom(s); setTo(e); }} />
+              </>}
+              <label htmlFor="rv-q" className={`shrink-0 text-xs text-muted-foreground ${tab === "alerts" ? "w-8" : "ml-2"}`}>筛选</label>
+              {tab === "edits"
+                ? <Input id="rv-q" key="edits" type="search" placeholder="SPU ID / SKU ID / seller SKU / 订单号 / 内容 / 买家" value={eq} onChange={(e) => setEq(e.target.value)} className="h-8 w-96" autoComplete="off" />
+                : <Input id="rv-q" key="main" type="search" placeholder="SPU ID / SKU ID / seller SKU / 名称" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 w-72" autoComplete="off" />}
               <button type="button" aria-label="刷新数据" title="刷新数据" onClick={() => { setVer((v) => v + 1); loadMeta(); }}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground">
                 <RotateCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               </button>
-              <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-live="polite">
+              {tab !== "edits" && tab !== "alerts" && <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-live="polite">
                 {noSite && <span>未选站点</span>}
                 {qDeb && !noSite && rows?.length === 0 && <span>无匹配</span>}
                 {skus.map((r) => (
@@ -141,8 +147,8 @@ function ReviewsPage() {
                   </span>
                 ))}
                 {qDeb && (rows?.length ?? 0) > skus.length && <span>等 {rows!.length} 个</span>}
-              </div>
-            </div>}
+              </div>}
+            </div>
           </div>
         )}
 
@@ -152,16 +158,16 @@ function ReviewsPage() {
           <TrendView series={series} from={from} to={to} texts={single ? texts : null} stars={stars} onStars={setStars} />
         </TabsContent>
         <TabsContent value="links" forceMount className="mt-0 data-[state=inactive]:hidden">
-          <LinksTable rows={rows} onPick={pickListing} picked={single?.pid ?? null} from={from} to={to} />
+          <LinksTable rows={rows} from={from} to={to} />
         </TabsContent>
         <TabsContent value="comments" forceMount className="mt-0 data-[state=inactive]:hidden">
           <CommentsView ver={ver} active={tab === "comments"} sites={siteList} from={from} to={to} q={qDeb} onPick={pickListing} />
         </TabsContent>
         <TabsContent value="edits" forceMount className="mt-0 data-[state=inactive]:hidden">
-          <EditsView ver={ver} active={tab === "edits"} sites={siteList} from={from} to={to} onPick={pickListing} />
+          <EditsView ver={ver} active={tab === "edits"} sites={siteList} from={from} to={to} q={eqDeb} onPick={pickListing} />
         </TabsContent>
         <TabsContent value="alerts" forceMount className="mt-0 data-[state=inactive]:hidden">
-          <AlertsPanel ver={ver} meta={meta} onSaved={loadMeta} onPick={pickListing} />
+          <AlertsPanel ver={ver} active={tab === "alerts"} sites={siteList} q={qDeb} meta={meta} onSaved={loadMeta} onPick={pickListing} />
         </TabsContent>
         <TabsContent value="data" forceMount className="mt-0 data-[state=inactive]:hidden">
           <DataPanel meta={meta} onChanged={() => { loadMeta(); setVer((v) => v + 1); }} />

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { CircleHelp } from "lucide-react";
+import { toast } from "sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ListingTitle, shortSku } from "@/components/ListingTitle";
 
@@ -94,8 +95,17 @@ export function Pager({ page, pages, total, onPage }: { page: number; pages: num
 
 export { shortSku, titleMark } from "@/components/ListingTitle";
 
+/** 点击复制的编号（SPU ID / SKU ID） */
+export function CopyId({ id, label }: { id: string; label: string }) {
+  return (
+    <button type="button" title="点击复制" aria-label={`复制 ${label} ${id}`}
+      onClick={() => void navigator.clipboard.writeText(id).then(() => toast.success(`已复制 ${id}`), () => toast.error("复制失败"))}
+      className="font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline">{id}</button>
+  );
+}
+
 /** 链接标识：简写 SKU（悬停看全部 SKU）+ listing 名称（放不下省略，悬停看全名）+ 商品 ID */
-export function ListingLabel({ sku, title, pid, showPid = true, className = "" }: { sku: string | null; title?: string | null; pid: string; showPid?: boolean; className?: string }) {
+export function ListingLabel({ sku, title, pid, showPid = true, copyPid = false, className = "" }: { sku: string | null; title?: string | null; pid: string; showPid?: boolean; copyPid?: boolean; className?: string }) {
   return (
     <div className={`min-w-0 ${className}`}>
       <div className="flex min-w-0 items-baseline gap-1.5">
@@ -106,7 +116,7 @@ export function ListingLabel({ sku, title, pid, showPid = true, className = "" }
           </span>
         )}
       </div>
-      {showPid && <div className="font-mono text-[11px] text-muted-foreground">{pid}</div>}
+      {showPid && (copyPid ? <div className="leading-4"><CopyId id={pid} label="SPU ID" /></div> : <div className="font-mono text-[11px] text-muted-foreground">{pid}</div>)}
     </div>
   );
 }

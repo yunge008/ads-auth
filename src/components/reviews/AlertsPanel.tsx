@@ -5,17 +5,21 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { reviewsApi, type AlertItem, type Meta } from "@/lib/reviewsApi";
-import { f2, Help, ListingLabel, Pager, useFitRows } from "./shared";
+import { f2, Help, ListingLabel, Pager, useFitRows, yesterday } from "./shared";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { PageLoading } from "@/components/Loading";
 
-/** 差评提示：门槛设置 + 当前低于门槛的链接（每晚同步后，新跌破的合并发一条飞书） */
-export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta: Meta | null; onSaved: () => void; onPick: (pid: string) => void }) {
+/** 低分链接：门槛设置 + 当前低于门槛的链接（每晚同步后，新跌破的合并发一条飞书） */
+export function AlertsPanel({ ver, active, sites, q, meta, onSaved, onPick }: { ver: number; active: boolean; sites: string[]; q: string; meta: Meta | null; onSaved: () => void; onPick: (pid: string) => void }) {
   const [min, setMin] = React.useState("10");
   const [thr, setThr] = React.useState("4.0");
-  const [items, setItems] = React.useState<AlertItem[] | null>(null);
+  const [all, setAll] = React.useState<AlertItem[] | null>(null);
+  const [hit, setHit] = React.useState<{ q: string; keys: Set<string> } | null>(null);
   const [err, setErr] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const [retry, setRetry] = React.useState(0);
+  const searching = !!q && hit?.q !== q;
+  const items = React.useMemo(() => all && all.filter((x) => (!sites.length || sites.includes(x.site)) && (!q || !hit || hit.keys.has(`${x.site}|${x.pid}`))), [all, sites, q, hit]);
   const boxRef = React.useRef<HTMLDivElement>(null);
   const per = useFitRows(boxRef);
   const [page, setPage] = React.useState(0);
@@ -25,11 +29,20 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
     if (meta?.settings) { setMin(String(meta.settings.min_reviews)); setThr(Number(meta.settings.threshold).toFixed(1)); }
   }, [meta?.settings]);
   const load = React.useCallback(() => {
-    setItems(null);
+    setAll(null);
     setErr("");
-    reviewsApi.alerts().then((r) => setItems(r.items)).catch((e) => setErr((e as Error).message));
+    reviewsApi.alerts().then((r) => setAll(r.items)).catch((e) => setErr((e as Error).message));
   }, []);
   React.useEffect(load, [load, ver]);
+  // 关键字匹配走链接表同一套规则（SKU ID / seller SKU 要查库），再与低分名单取交集
+  React.useEffect(() => {
+    if (!active || !q) return;
+    let stale = false;
+    setErr("");
+    reviewsApi.table({ sites: [], from: yesterday(), to: yesterday(), q })
+      .then((r) => { if (!stale) setHit({ q, keys: new Set(r.rows.map((x) => `${x.site}|${x.pid}`)) }); }).catch((e) => { if (!stale) setErr((e as Error).message); });
+    return () => { stale = true; };
+  }, [active, q, ver, retry]);
 
   const isAdmin = useIsAdmin();
   const save = async () => {
@@ -45,7 +58,7 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
 
   return (
     <div className="grid gap-3">
-      <PageLoading show={items === null && !err} error={err} onRetry={load} />
+      <PageLoading show={active && (all === null || searching) && !err} error={err} onRetry={() => { load(); setRetry((n) => n + 1); }} />
       <Card><CardContent className="p-3 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">评价数门槛<Help label="评价数门槛说明" text={["累计评价少于此数不提示", "避免新链接 1 条低分就触发"]} /></span>
@@ -64,7 +77,7 @@ export function AlertsPanel({ ver, meta, onSaved, onPick }: { ver: number; meta:
         <Table className="table-fixed min-w-[900px] tabular-nums text-sm">
           <colgroup><col style={{ width: 84 }} /><col /><col style={{ width: 110 }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 120 }} /><col style={{ width: 110 }} /></colgroup>
           <TableHeader><TableRow>
-            <TableHead>站点</TableHead><TableHead>SKU / 名称 / 商品 ID</TableHead>
+            <TableHead>站点</TableHead><TableHead>SKU / 名称 / SPU ID</TableHead>
             <TableHead className="text-right">累计平均分</TableHead><TableHead className="text-right">累计评价</TableHead>
             <TableHead className="text-right">近 30 天评论</TableHead><TableHead className="text-right">近 30 天差评</TableHead>
             <TableHead className="text-right">已提示</TableHead>
