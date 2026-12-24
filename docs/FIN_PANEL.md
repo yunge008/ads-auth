@@ -84,7 +84,7 @@
 - 明细不自动删：负责人看过差异表后，对上的锁定汇总再删，对不上的先留
 
 ## 覆盖范围
-PH / TH / VN / MY / SG / JP / PH2 / US / MX-AR，2026-08 起。MX-NE、MX-SJ 缺订单接口权限（105005），补授权并开 `daily_sync` 后：`update fin_shops set enabled=true where site in ('MX-NE','MX-SJ');`。PHL 无授权店。
+PH / TH / VN / MY / SG / JP / PH2 / US / MX-AR，2026-08 起。MX-NE、MX-SJ 12-24 重新授权，跑 `20261224130000` 后接入（回补 2026-08 起，追平后次日早晨进面板；历史试拉一起补，最早结算单 NE 2025-11-19、SJ 2025-09-22）。PHL 无授权店。
 
 ## 核对结果
 见 docs/WORKLOG.md 1223.740 起各条。
