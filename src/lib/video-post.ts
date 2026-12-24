@@ -14,7 +14,7 @@ export const STATUS_LABEL: Record<JobStatus, string> = {
   prechecking: "预审中", blocked: "预审未过", ready: "待发布", scheduled: "已排程", publishing: "提交中", processing: "发布中",
   published: "已发布", failed: "失败", unknown: "待核对", missed: "错过时间", cancelled: "已取消",
 };
-/** 列表筛选：一个按钮 = 一组状态 */
+/** 列表筛选：一个按钮 = 一组状态（「全部」不含已取消，在列表里另外处理） */
 export const STATUS_GROUPS = [
   { k: "todo", label: "待发布", s: ["prechecking", "ready", "scheduled", "publishing", "processing"] },
   { k: "alert", label: "需处理", s: ["blocked", "failed", "unknown", "missed"] },
@@ -83,16 +83,10 @@ export function anchorError(s: string): string | null {
   if (!/^[\p{L}\p{M}\p{N} ]+$/u.test(t)) return "挂车文案不能有标点和表情";
   return null;
 }
-/** 商品标题 → 默认挂车文案：标点换空格，按词截到 30 字 */
-export function anchorFrom(title: string): string {
-  let out = "";
-  for (const w of title.replace(/[^\p{L}\p{M}\p{N} ]+/gu, " ").split(/\s+/).filter(Boolean)) {
-    const next = out ? `${out} ${w}` : w;
-    if (next.length > ANCHOR_MAX) break;
-    out = next;
-  }
-  return out || [...title.replace(/[^\p{L}\p{M}\p{N} ]+/gu, "").trim()].slice(0, ANCHOR_MAX).join("");
-}
+/** 默认挂车文案 =「Click to buy」的当地语言；没列的站点用英文 */
+const ANCHOR_LOCAL: Record<string, string> = { TH: "คลิกเพื่อซื้อ", VN: "Nhấn để mua", MY: "Klik untuk beli", ID: "Klik untuk beli", JP: "クリックして購入", MX: "Haz clic para comprar" };
+export const anchorDefault = (region: string | null | undefined) => ANCHOR_LOCAL[(region ?? "").slice(0, 2)] ?? "Click to buy";
+export const isAnchorDefault = (s: string) => s === "Click to buy" || Object.values(ANCHOR_LOCAL).includes(s);
 /** 「#a b，#c」→ ["a","b","c"]，去重（不分大小写） */
 export function parseTags(s: string): string[] {
   const out: string[] = [], seen = new Set<string>();
@@ -162,6 +156,22 @@ export const MUSIC_PICKS = [
   { name: "流行", q: "pop" }, { name: "浪漫", q: "romantic" }, { name: "轻快", q: "happy" }, { name: "舒缓", q: "chill" },
   { name: "钢琴", q: "piano" }, { name: "原声吉他", q: "acoustic" }, { name: "时尚", q: "fashion" }, { name: "圣诞", q: "christmas" },
 ];
+
+// ---------- 成效 ----------
+/** 发布后成效：发布日起累计（最多近 180 天），数据到 asOf 那天为止。金额是店铺当地币种 */
+export type Stat = { views: number; likes: number; comments: number; shares: number; followers: number; impressions: number; clicks: number; items: number; gmv: number; currency: string; asOf: string };
+/** 接口一次最多查 60 天、最早 180 天前 → 切成几段（新→旧，[起, 止)）；from / today = YYYY-MM-DD */
+export function statWindows(from: string, today: string): [string, string][] {
+  const day = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+  const first = [from, day(today, -179)].sort()[1];
+  const out: [string, string][] = [];
+  for (let end = today; first < end;) {
+    const a = [first, day(end, -59)].sort()[1];
+    out.push([a, end]);
+    end = a;
+  }
+  return out;
+}
 
 // ---------- 报错 ----------
 const ERR: Record<number, string> = {

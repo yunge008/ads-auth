@@ -5,9 +5,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   anchorError, captionError, chunkRanges, COVER_MAX, DIRECT_MAX, EDITABLE, effectiveLimit, errText, isDefiniteReject, isLive, MISS_MINUTES, NEED_SCOPES,
   PUBLISHABLE, scheduleError, sgDayRange, sgStamp, STATUS_GROUPS, STATUS_LABEL, STUCK_MINUTES, USES_QUOTA, VIDEO_MAX, VIDEO_MIMES, VP_STATE_PREFIX,
-  type Account, type Issue, type Job, type JobStatus, type Music, type Precheck, type Product,
+  type Account, type Issue, type Job, type JobStatus, type Music, type Precheck, type Product, type Stat, statWindows,
 } from "./video-post";
-import { mediaSig } from "./creator-orders.server";
+import { mediaSig, shopsByCountry } from "./creator-orders.server";
 
 const API = process.env.VP_API_BASE ?? "https://open-api.tiktokglobalshop.com";
 const AUTH = process.env.VP_AUTH_BASE ?? "https://auth.tiktok-shops.com";
@@ -15,6 +15,7 @@ const AUTH_PAGE = "https://shop.tiktok.com/alliance/creator/auth";
 
 /** 只允许调用这些接口；写接口只有 上传 / 预审 / 发布 */
 const ALLOW: RegExp[] = [
+  /^GET \/analytics\/202609\/shop_videos\/batch_performance$/, // 唯一用店铺令牌的：发布后成效，只读
   /^GET \/affiliate_creator\/202508\/profiles$/,
   /^GET \/affiliate_creator\/202509\/shop_products$/,
   /^GET \/affiliate_creator\/202405\/showcases\/products$/,
@@ -573,25 +574,74 @@ export async function listJobs(db: SupabaseClient, b: Record<string, unknown>) {
   type G = (typeof STATUS_GROUPS)[number];
   // 日期只筛已发布（提交时间）、已取消（取消时间）；待发布 / 需处理永远全部显示，免得漏看
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- supabase-js 链式类型过深，tsc 推不出
-  const apply = (q: any, g: G) => {
+  const apply = (q: any, g: G | typeof ALL) => {
     q = q.in("status", g.s);
     if (isUuid(b.account_id)) q = q.eq("account_id", b.account_id);
     if (text) q = q.or([...["caption", "product_title", "username"].map((c) => `${c}.ilike."*${text.replace(/^@/, "")}*"`), `product_id.eq."${text}"`].join(","));
+    // 「全部」里日期也只筛已发布的
+    if (g.k === "all") return isDay(from) && isDay(to) ? q.or(`status.neq.published,and(publish_started_at.gte."${sgDayRange(from)[0]}",publish_started_at.lt."${sgDayRange(to)[1]}")`) : q;
     const col = g.k === "done" ? "publish_started_at" : g.k === "cancelled" ? "updated_at" : null;
     return col && isDay(from) && isDay(to) ? q.gte(col, sgDayRange(from)[0]).lt(col, sgDayRange(to)[1]) : q;
   };
-  const g = STATUS_GROUPS.find((x) => x.k === b.group) ?? STATUS_GROUPS[0];
+  const ALL = { k: "all", s: STATUS_GROUPS.filter((x) => x.k !== "cancelled").flatMap((x) => [...x.s]) } as const;
+  const g = STATUS_GROUPS.find((x) => x.k === b.group) ?? ALL;
   const q = apply(db.from("vp_jobs").select(JOB_COLS), g);
-  // 待发布按时间近→远（立即发布的在最前），其余新→旧
-  const sorted = g.k === "todo" ? q.order("scheduled_at", { ascending: true, nullsFirst: true }) : q.order(g.k === "done" ? "publish_started_at" : "updated_at", { ascending: false });
+  // 待发布按时间近→远（立即发布的在最前），其余新→旧；全部 = 没提交过的在前（近→远），提交过的在后（新→旧）
+  const sorted = g.k === "all" ? q.order("publish_started_at", { ascending: false, nullsFirst: true }).order("scheduled_at", { ascending: true, nullsFirst: true }) : g.k === "todo" ? q.order("scheduled_at", { ascending: true, nullsFirst: true }) : q.order(g.k === "done" ? "publish_started_at" : "updated_at", { ascending: false });
   const [rows, ns] = await Promise.all([
     sorted.order("id").range(page * size, page * size + size - 1) as Promise<{ data: unknown[] | null; error: { message: string; code?: string } | null }>,
     Promise.all(STATUS_GROUPS.map((x) => count(apply(db.from("vp_jobs").select("id", { count: "exact", head: true }), x)))),
   ]);
-  const counts = Object.fromEntries(STATUS_GROUPS.map((x, i) => [x.k, ns[i]]));
+  const counts: Record<string, number> = Object.fromEntries(STATUS_GROUPS.map((x, i) => [x.k, ns[i]]));
+  counts.all = counts.todo + counts.alert + counts.done;
   // 翻到超出范围的页：PostgREST 报 PGRST103，当空页处理，前端会回到最后一页
   if (rows.error && rows.error.code !== "PGRST103") must(rows);
   return { jobs: (rows.data ?? []) as unknown as Job[], total: counts[g.k] as number, counts };
+}
+
+/** 已发布视频的成效：店铺令牌查 TikTok Shop 视频分析，每站点每 60 天一次调用，不落库（页面留 10 分钟缓存） */
+export async function jobStats(db: SupabaseClient, ids: unknown) {
+  const list = (Array.isArray(ids) ? ids : []).filter(isUuid).slice(0, 100);
+  if (!list.length) return { stats: {}, notes: [] };
+  const rows = must(await db.from("vp_jobs").select("video_id,published_at,vp_accounts(region)").in("id", list).eq("status", "published").not("video_id", "is", null).not("published_at", "is", null)) as unknown as { video_id: string; published_at: string; vp_accounts: { region: string | null } | null }[];
+  const bySite = new Map<string, { id: string; from: string }[]>(), notes = new Set<string>();
+  for (const r of rows) {
+    const c = r.vp_accounts?.region;
+    if (!c) { notes.add("账号已断开，查不到成效"); continue; }
+    const from = sgStamp(new Date(Date.parse(r.published_at) - 86400_000).toISOString()).slice(0, 10); // 早一天：站点当地日期可能比新加坡早
+    bySite.set(c, [...(bySite.get(c) ?? []), { id: r.video_id, from }]);
+  }
+  const stats: Record<string, Stat> = {};
+  if (!bySite.size) return { stats, notes: [...notes] };
+  const shops = await shopsByCountry(db), today = sgToday(), n = (x: unknown) => Number(x) || 0;
+  type Perf = { sales?: { overall?: Record<string, unknown> & { gmv?: { amount?: string; currency?: string } } }; traffic?: Record<string, unknown> };
+  await Promise.all([...bySite].map(async ([site, vids]) => {
+    const shop = shops.get(site);
+    if (!shop) return void notes.add(`${site} 没有店铺授权，查不到成效`);
+    const mine: Record<string, Stat> = {};
+    for (const [i, [a, b]] of statWindows(vids.map((v) => v.from).sort()[0], today).entries()) {
+      const part = [...new Set(vids.filter((v) => v.from < b).map((v) => v.id))];
+      if (!part.length) continue;
+      if (i) await sleep(1000);
+      let r: { latest_available_date?: string; videos?: { video_id?: string; video?: { id?: string }; performance?: { intervals?: Perf[] } }[] };
+      try {
+        r = await call({ code: site, app_key: shop.app_key, app_secret: shop.app_secret }, shop.access_token, "GET", "/analytics/202609/shop_videos/batch_performance", { query: { shop_cipher: shop.shop_cipher ?? undefined, video_ids: part.join(","), start_date_ge: a, end_date_lt: b, currency: "LOCAL" } });
+      } catch (e) { return void notes.add(`${site} 成效读取失败：${(e as Error).message}`); } // 缺一段就整站不给数，免得把部分当累计
+      for (const v of r.videos ?? []) {
+        const id = String(v.video_id ?? v.video?.id ?? "");
+        for (const x of v.performance?.intervals ?? []) { // 这段时间没数据的视频返回 VIDEO_NOT_FOUND，没有 performance
+          const s = x.sales?.overall ?? {}, t = x.traffic ?? {}, o = mine[id];
+          mine[id] = {
+            views: n(o?.views) + n(t.views), likes: n(o?.likes) + n(t.likes), comments: n(o?.comments) + n(t.comments), shares: n(o?.shares) + n(t.shares), followers: n(o?.followers) + n(t.new_followers),
+            impressions: n(o?.impressions) + n(s.product_impressions), clicks: n(o?.clicks) + n(s.product_clicks), items: n(o?.items) + n(s.items_sold), gmv: n(o?.gmv) + n(s.gmv?.amount),
+            currency: s.gmv?.currency ?? o?.currency ?? "", asOf: o?.asOf ?? r.latest_available_date ?? "",
+          };
+        }
+      }
+    }
+    Object.assign(stats, mine);
+  }));
+  return { stats, notes: [...notes] };
 }
 
 export async function updateJob(db: SupabaseClient, b: Record<string, unknown>) {

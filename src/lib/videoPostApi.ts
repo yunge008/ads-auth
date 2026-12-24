@@ -1,6 +1,6 @@
 // 视频发布页 → 服务端路由 /api/public/hooks/video-post（只需 Publish，不用部署 Edge Function）
 import { getAdminName, getPasscode } from "@/lib/api";
-import { chunkRanges, type Account, type Job, type JobStatus, type Music, type Product, type TagGroup } from "@/lib/video-post";
+import { chunkRanges, type Account, type Job, type JobStatus, type Music, type Product, type Stat, type TagGroup } from "@/lib/video-post";
 
 const URL_ = "/api/public/hooks/video-post";
 const auth = () => ({ "x-admin-passcode": getPasscode(), "x-admin-name": encodeURIComponent(getAdminName()) });
@@ -37,6 +37,7 @@ export const vpApi = {
     call<{ jobs: Job[]; total: number; counts: Record<string, number> }>("jobs", b),
   createJob: (b: JobInput) => call<{ id: string }>("job_create", b),
   syncJobs: (ids: string[]) => call<{ jobs: Job[] }>("job_sync", { ids }),
+  stats: (ids: string[]) => call<{ stats: Record<string, Stat>; notes: string[] }>("job_stats", { ids }),
   updateJob: (id: string, caption: string, scheduled_at?: string) => call("job_update", { id, caption, scheduled_at }),
   cancelJob: (id: string) => call("job_cancel", { id }),
   publishJob: (id: string) => call<{ status: JobStatus }>("job_publish", { id }),

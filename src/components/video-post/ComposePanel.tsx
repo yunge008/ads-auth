@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import * as SliderPrimitive from "@radix-ui/react-slider";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -11,11 +12,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { ListingTitle, shortSku } from "@/components/ListingTitle";
 import { LoadError } from "@/components/Loading";
 import { editVideo, needsEdit, thumbOf, videoMime } from "@/lib/video-edit";
-import { addTags, ANCHOR_MAX, anchorError, anchorFrom, CAPTION_MAX, captionError, COVER_MAX, isLive, needsAuth, nextSlot, scheduleError, slotIso, STATUS_LABEL, VIDEO_MAX, type Account, type Job, type Music, type Product, type TagGroup } from "@/lib/video-post";
+import { addMusic, canAddMusic, loadTrack, type Track } from "@/lib/video-music";
+import { addTags, ANCHOR_MAX, anchorDefault, anchorError, CAPTION_MAX, captionError, COVER_MAX, isAnchorDefault, isLive, needsAuth, nextSlot, scheduleError, slotIso, STATUS_LABEL, VIDEO_MAX, type Account, type Job, type Music, type Product, type TagGroup } from "@/lib/video-post";
 import { uploadVideo, vpApi, type JobInput } from "@/lib/videoPostApi";
 import { videoUrl } from "./JobsPanel";
+import { MusicTrim } from "./MusicTrim";
 import { MusicDialog, ProductDialog, TagDialog } from "./PickDialogs";
-import { accName, Help, Pic, SEL } from "./shared";
+import { accName, Help, SEL, ZoomPic } from "./shared";
 import { SlotPicker } from "./SlotPicker";
 
 type Video = { file: File; mime: string; url: string; /** 秒；0 = 浏览器解不了这个编码，只能原样上传 */ duration: number };
@@ -43,10 +46,16 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
   const [sound, setSound] = React.useState<"own" | "library">("own");
   const [volume, setVolume] = React.useState(100);
   const [music, setMusic] = React.useState<Music | null>(null);
+  /** 解码好的音乐（能选段、能跟视频同步放）；读不到就只能整首交给 TikTok 配 */
+  const [track, setTrack] = React.useState<Track | null>(null);
+  const [trackErr, setTrackErr] = React.useState("");
+  const [trackRound, setTrackRound] = React.useState(0);
+  const [from, setFrom] = React.useState(0);
+  const song = React.useRef<HTMLAudioElement | null>(null);
   const [cover, setCover] = React.useState<Cover | null>(null);
   const [caption, setCaption] = React.useState("");
   const [product, setProduct] = React.useState<(Pick<Product, "id" | "title" | "image"> & { skus?: string[] }) | null>(null);
-  const [anchor, setAnchor] = React.useState("");
+  const [anchor, setAnchor] = React.useState(anchorDefault(null));
   const [ai, setAi] = React.useState(false);
   const [mode, setMode] = React.useState<"schedule" | "now">("schedule");
   const [at, setAt] = React.useState(() => nextSlot());
@@ -70,6 +79,35 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     if (!accounts) return;
     if (!accounts.some((a) => a.id === acc)) setAcc(accounts.length === 1 ? accounts[0].id : "");
   }, [accounts, acc]);
+  // 小黄车文案默认当地语言；用户自己改过的不动
+  const region = account?.region;
+  React.useEffect(() => { if (region !== undefined) setAnchor((x) => (isAnchorDefault(x) ? anchorDefault(region) : x)); }, [region]);
+  // 选了曲库音乐：读下来解码
+  const lib = sound === "library";
+  React.useEffect(() => {
+    setTrack(null); setTrackErr(""); setFrom(0);
+    if (!lib || !music?.play) return;
+    const ac = new AbortController();
+    let url = "";
+    loadTrack(music, ac.signal).then((t) => { url = t.url; if (ac.signal.aborted) URL.revokeObjectURL(url); else { song.current = new Audio(url); setTrack(t); } })
+      .catch((e) => { if (!ac.signal.aborted) setTrackErr((e as Error).message || "读取失败"); });
+    return () => { ac.abort(); song.current?.pause(); song.current = null; if (url) URL.revokeObjectURL(url); };
+  }, [lib, music, trackRound]);
+  const len = trim[1] - trim[0], total = track?.buf.duration ?? 0;
+  React.useEffect(() => { setFrom((x) => Math.min(x, Math.max(0, Math.floor((total - len) * 10) / 10))); }, [len, total]);
+  /** 选了起点 → 音乐合进视频；从头开始 → 交给 TikTok 按 music_id 配 */
+  const mixed = lib && !!track && !!video?.duration && from >= 0.1;
+  /** 音乐跟着视频走：位置差 0.2 秒以上才拉回，免得卡顿 */
+  const follow = (force = false) => {
+    const el = player.current, a = song.current;
+    if (!el || !a) return;
+    const want = from + el.currentTime - trim[0];
+    if (el.paused || want < 0 || want >= a.duration) return a.pause();
+    if (force || Math.abs(a.currentTime - want) > 0.2) a.currentTime = want;
+    if (a.paused) void a.play().catch(() => {});
+  };
+  const playFromStart = () => { const el = player.current; if (el) { el.currentTime = trim[0]; void el.play().catch(() => {}); } };
+
   const loadTags = React.useCallback(async () => { try { setGroups((await vpApi.tags()).groups); } catch { /* 标签组读不到不影响发布 */ } }, []);
   React.useEffect(() => { void loadTags(); }, [loadTags]);
 
@@ -77,7 +115,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     const same = !!j.account_id && !!accounts?.some((a) => a.id === j.account_id);
     setAcc(same ? j.account_id! : "");
     setCaption(j.caption); setAnchor(j.anchor_title); setAi(j.is_ai); setProduct(same ? { id: j.product_id, title: j.product_title, image: j.product_image } : null);
-    if (j.music_id) { setSound("library"); setMusic({ id: j.music_id, title: j.music_title ?? j.music_id, author: "", cover: null, duration: 0, play: null, relay: null }); } else { setSound("own"); setMusic(null); }
+    if (j.music_id) { setSound("library"); setMusic({ id: j.music_id, title: j.music_title ?? j.music_id, author: "", cover: null, duration: 0, play: null, relay: null }); } else { setSound(j.music_title ? "library" : "own"); setMusic(null); } // 有歌名没 ID = 当时合进了视频，要重选音乐
     setDoneId(""); setTried(false);
   };
   // 复制到新建：表单里已有内容先问，正在上传时不动
@@ -86,7 +124,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     if (!reuse || !accounts || reuse.n === seenReuse.current) return;
     seenReuse.current = reuse.n;
     if (abort.current) toast.error("正在上传，等这条提交完再复制");
-    else if (!doneId && (caption.trim() || product || anchor.trim())) setPending(reuse.job);
+    else if (!doneId && (caption.trim() || product || !isAnchorDefault(anchor))) setPending(reuse.job);
     else applyReuse(reuse.job);
   }, [reuse, accounts]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -136,8 +174,9 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
       } catch { /* 预览音量失败不影响成片 */ }
     }
     void gain.current?.ctx.resume();
+    follow(true);
   };
-  const onTime = () => { const el = player.current; if (el && !el.paused && trim[1] && el.currentTime >= trim[1]) { el.pause(); el.currentTime = trim[1]; } };
+  const onTime = () => { const el = player.current; follow(); if (el && !el.paused && trim[1] && el.currentTime >= trim[1]) { el.pause(); el.currentTime = trim[1]; } };
   const setRange = (v: number[]) => {
     const [a, b] = v;
     if (b - a < 1) return;
@@ -164,7 +203,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     video: !video ? "选视频" : null,
     caption: captionError(caption),
     product: !product ? "选商品" : null,
-    anchor: product ? anchorError(anchor) : null,
+    anchor: anchorError(anchor),
     music: sound === "library" && !music ? "选音乐" : null,
     time: mode === "schedule" ? scheduleError(slotIso(at.date, at.slot)) : null,
   };
@@ -179,14 +218,17 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
     player.current?.pause();
     try {
       const spec = { start: trim[0], end: trim[1], duration: v.duration, volume: sound === "library" ? 100 : volume };
-      const editing = v.duration > 0 && needsEdit(spec);
-      const key = JSON.stringify([a.id, v.url, editing ? spec : null]);
+      const mix = mixed && track ? { buf: track.buf, from } : null;
+      const editing = v.duration > 0 && (needsEdit(spec) || !!mix);
+      const key = JSON.stringify([a.id, v.url, editing ? spec : null, mix ? [music?.id, from] : null]);
       let upId = sent.current?.key === key ? sent.current.id : "";
       if (!upId) {
         let f = v.file, mime = v.mime;
         if (editing) {
           setStep({ text: "处理视频", p: 0 });
-          f = await editVideo(v.file, spec, (x) => setStep({ text: "处理视频", p: x * 100 }), ac.signal);
+          if (mix && !(await canAddMusic())) throw new Error("这个浏览器不能把音乐合进视频：音乐从 0:00 开始，或换 Windows / Mac 的新版 Chrome");
+          f = await editVideo(v.file, mix ? { ...spec, volume: 0 } : spec, (x) => setStep({ text: "处理视频", p: x * 100 }), ac.signal);
+          if (mix) f = await addMusic(f, mix.buf, mix.from, ac.signal);
           mime = "video/mp4";
           if (f.size > VIDEO_MAX) throw new Error("处理后的视频超过 500MB");
         }
@@ -199,7 +241,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
         client_key: formKey.current, account_id: a.id, upload_id: upId, mode, caption, product_id: p.id, product_title: p.title, product_image: p.image, anchor_title: anchor.trim(), is_ai: ai, thumb: cover?.thumb,
         duration_ms: v.duration ? Math.floor((trim[1] - trim[0]) * 1000) : null,
         ...(mode === "schedule" ? { scheduled_at: slotIso(at.date, at.slot) } : {}),
-        ...(sound === "library" && music ? { music_id: music.id, music_title: [music.title, music.author].filter(Boolean).join(" · ") } : {}),
+        ...(sound === "library" && music ? { ...(mix ? {} : { music_id: music.id }), music_title: `${[music.title, music.author].filter(Boolean).join(" · ")}${mix ? `（${t1(from)} 起，已合进视频）` : ""}` } : {}),
       };
       if (cover?.kind === "image") body.cover_uri = (await vpApi.cover(a.id, cover.file, ac.signal)).cover_uri;
       else if (cover) body.cover_ms = Math.min(body.duration_ms ?? 0, Math.max(0, Math.round((cover.at - trim[0]) * 1000)));
@@ -222,7 +264,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
   const reset = (keepVideo: boolean) => {
     setDoneId(""); setTried(false);
     if (keepVideo) { setAcc(""); setProduct(null); return; }
-    setVideo(null); setCover(null); setCaption(""); setProduct(null); setAnchor(""); setMusic(null); setSound("own"); setVolume(100); setAi(false);
+    setVideo(null); setCover(null); setCaption(""); setProduct(null); setAnchor(anchorDefault(region)); setMusic(null); setSound("own"); setVolume(100); setAi(false);
   };
 
   if (accounts && !accounts.length) return <div className="flex flex-col items-center gap-3 rounded-md border bg-card p-16 text-sm text-muted-foreground">还没有授权账号<Button onClick={onGoAccounts}>去授权</Button></div>;
@@ -243,7 +285,8 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
             <div className="relative mx-auto w-fit">
               {/* key：换视频时重建元素，WebAudio 才能重新接 */}
               <video key={video.url} ref={(el) => { if (el !== player.current) { void gain.current?.ctx.close(); gain.current = null; } (player as React.MutableRefObject<HTMLVideoElement | null>).current = el; }}
-                src={video.url} controls playsInline preload="auto" onLoadedMetadata={onMeta} onLoadedData={onFrame} onSeeked={onFrame} onPlay={onPlay} onTimeUpdate={onTime} className="max-h-[56vh] rounded-md bg-black" />
+                src={video.url} controls playsInline preload="auto" onLoadedMetadata={onMeta} onLoadedData={onFrame} onSeeked={(e) => { onFrame(e); follow(true); }} onPlay={onPlay} onPause={() => song.current?.pause()} onWaiting={() => song.current?.pause()} onTimeUpdate={onTime}
+                onVolumeChange={(e) => { if (lib && !e.currentTarget.muted) e.currentTarget.muted = true; }} className="max-h-[56vh] rounded-md bg-black" />
               <Button size="icon" variant="secondary" className="absolute right-2 top-2 h-7 w-7" disabled={locked} aria-label="换视频" title="换视频" onClick={() => { setVideo(null); setCover(null); sent.current = null; }}><X className="h-4 w-4" /></Button>
             </div>
             {video.duration > 0 ? (
@@ -252,6 +295,16 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
                   <div className="mb-2 flex justify-between text-sm tabular-nums"><span>裁剪 {t1(trim[0])} – {t1(trim[1])}</span><span className="text-muted-foreground">{t1(trim[1] - trim[0])}</span></div>
                   <TrimSlider max={video.duration} value={trim} onChange={setRange} disabled={locked} />
                 </div>
+                {lib && music?.play && (
+                  <div>
+                    <div className="mb-2 flex items-center gap-1 text-sm tabular-nums"><span>音乐 {track ? `${t1(from)} – ${t1(Math.min(total, from + len))}` : ""}</span>
+                      <Help label="音乐选段说明" text={["拖框选片段，松手从头试播", "0:00 开始 = 交给 TikTok 配乐", "其他起点 = 音乐合进视频文件再上传", "合进视频后不带曲库编号，TikTok 可能不认授权", "音乐比视频短：后面没有声音"]} />
+                      {mixed && <span className="ml-auto text-xs text-amber-700">合进视频</span>}</div>
+                    {track ? <MusicTrim track={track} len={len} start={from} disabled={locked} onChange={setFrom} onCommit={playFromStart} />
+                      : trackErr ? <div role="alert" className="flex h-12 items-center justify-between rounded-md border px-3 text-sm text-amber-700"><span title={trackErr}>读不到音乐，只能从头配</span><Button size="sm" variant="outline" className="h-7" onClick={() => setTrackRound((n) => n + 1)}>重试</Button></div>
+                      : <div role="status" aria-label="读取音乐" className="flex h-12 items-center justify-center rounded-md border"><Loader2 className="h-4 w-4 animate-spin" /></div>}
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
                   {cover?.thumb ? <img src={cover.kind === "image" ? cover.url : cover.thumb} alt="封面" className="h-16 w-12 rounded border object-cover" /> : <span className="flex h-16 w-12 items-center justify-center rounded border text-xs text-muted-foreground">首帧</span>}
                   <Button size="sm" variant="outline" disabled={locked} onClick={grab}>当前画面作封面</Button>
@@ -279,15 +332,15 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
           <Row label="商品" help={["一个视频挂一个商品", "官号 / 渠道号：绑定店铺的商品", "达人账号：自己橱窗里的商品"]}>
             {product ? (
               <div className="flex items-center gap-3 rounded-md border p-2">
-                <Pic url={product.image} className="h-10 w-10" /><span className="min-w-0 flex-1 text-sm"><span className="block truncate" title={product.title}>{product.skus?.[0] && <b className="mr-2 font-medium" title={product.skus.join("\n")}>{shortSku(product.skus[0])}</b>}<ListingTitle title={product.title} fallback={product.id} /></span><span className="block text-xs text-muted-foreground tabular-nums">{product.id}</span></span>
+                <ZoomPic url={product.image} className="h-10 w-10" /><span className="min-w-0 flex-1 text-sm"><span className="block truncate" title={product.title}>{product.skus?.[0] && <b className="mr-2 font-medium" title={product.skus.join("\n")}>{shortSku(product.skus[0])}</b>}<ListingTitle title={product.title} fallback={product.id} /></span><span className="block text-xs text-muted-foreground tabular-nums">{product.id}</span></span>
                 <Button size="sm" variant="outline" disabled={!acc} onClick={() => setDialog("product")}>换</Button>
               </div>
             ) : <Button variant="outline" disabled={!acc} onClick={() => setDialog("product")}><ShoppingBag className="h-4 w-4" />选商品</Button>}
             {E("product")}
           </Row>
-          <Row label="挂车文案" help={["视频里商品链接上的字", `最多 ${ANCHOR_MAX} 字，不能有标点和表情`]}>
-            <Textarea aria-label="挂车文案" rows={3} value={anchor} onChange={(e) => setAnchor(e.target.value.replace(/[\r\n]+/g, " "))} />
-            <p className={`mt-1 text-right text-xs tabular-nums ${anchor.trim().length > ANCHOR_MAX ? "text-red-700" : "text-muted-foreground"}`}>{anchor.trim().length} / {ANCHOR_MAX}</p>
+          <Row label="小黄车文案" help={["视频里小黄车上的字，只露出前几个字", "默认 = Click to buy 的当地语言", `最多 ${ANCHOR_MAX} 字，不能有标点和表情`]}>
+            <div className="flex items-center gap-3"><Input aria-label="小黄车文案" className="max-w-sm" value={anchor} onChange={(e) => setAnchor(e.target.value)} />
+              <span className={`text-xs tabular-nums ${anchor.trim().length > ANCHOR_MAX ? "text-red-700" : "text-muted-foreground"}`}>{anchor.trim().length} / {ANCHOR_MAX}</span></div>
             {E("anchor")}
           </Row>
           <Row label="文案">
@@ -298,7 +351,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
               <span className={`ml-auto text-xs tabular-nums ${caption.length > CAPTION_MAX ? "text-red-700" : "text-muted-foreground"}`}>{caption.length} / {CAPTION_MAX}</span>
             </div>{E("caption")}
           </Row>
-          <Row label="声音" help={["原声：0% = 静音，>100% = 放大", "曲库音乐 = TikTok 可商用曲库", "选曲库后原声整段被替换，不能混合"]}>
+          <Row label="声音" help={["原声：0% = 静音，>100% = 放大", "曲库音乐 = TikTok 可商用曲库", "选曲库后原声整段被替换，不能混合", "选好音乐在视频下方选片段"]}>
             <div className="flex min-h-9 flex-wrap items-center gap-3">
               <div role="radiogroup" aria-label="声音" className="flex gap-1">
                 {([["own", "原声"], ["library", "曲库音乐"]] as const).map(([k, l]) => <Button key={k} type="button" size="sm" role="radio" aria-checked={sound === k} variant={sound === k ? "default" : "outline"} onClick={() => setSound(k)}>{l}</Button>)}
@@ -341,7 +394,7 @@ export function ComposePanel({ accounts, error, onRetry, reuse, tracked, onCreat
           <AlertDialogFooter><AlertDialogCancel>返回</AlertDialogCancel><AlertDialogAction onClick={() => { if (pending) applyReuse(pending); setPending(null); }}>覆盖</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {dialog === "product" && <ProductDialog accountId={acc} onClose={() => setDialog("")} onPick={(p) => { setProduct(p); if (!anchor.trim() || anchor === anchorFrom(product?.title ?? "")) setAnchor(anchorFrom(p.title)); setDialog(""); }} />}
+      {dialog === "product" && <ProductDialog accountId={acc} onClose={() => setDialog("")} onPick={(p) => { setProduct(p); setDialog(""); }} />}
       {dialog === "music" && <MusicDialog accountId={acc} onClose={() => setDialog("")} onPick={(m) => { setMusic(m); setDialog(""); }} />}
       {dialog === "tags" && <TagDialog groups={groups} reload={loadTags} onClose={() => setDialog("")} />}
       <AlertDialog open={dialog === "confirm"} onOpenChange={(o) => !o && setDialog("")}>

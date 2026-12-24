@@ -38,9 +38,21 @@ describe("文案", () => {
     expect(v.anchorError("a".repeat(31))).toContain("31");
     expect(v.anchorError("  ")).toContain("必填");
   });
-  test("由商品标题生成的挂车文案总能通过校验", () => {
-    for (const t of ["ARTPHRO [Free Engraving] Couple's Ring, 925 Silver & Gold", "ネックレス・ペンダント／レディース｜プレゼントに最適なシルバーアクセサリー決定版セット", "กำไล-ข้อมือ (แถมกล่อง)"])
-      expect(v.anchorError(v.anchorFrom(t))).toBeNull();
+  test("各站点默认挂车文案是当地语言且能通过校验", () => {
+    for (const r of ["PH", "PH2", "PHL", "SG", "US", "TH", "VN", "MY", "JP", "MX-AR", "BR", null]) {
+      expect(v.anchorError(v.anchorDefault(r))).toBeNull();
+      expect(v.isAnchorDefault(v.anchorDefault(r))).toBe(true);
+    }
+    expect(v.anchorDefault("PH2")).toBe("Click to buy");
+    expect(v.anchorDefault("MX-NE")).toBe("Haz clic para comprar");
+  });
+  test("成效按 60 天切段：不重叠、不超 180 天", () => {
+    expect(v.statWindows("2026-12-20", "2026-12-24")).toEqual([["2026-12-20", "2026-12-24"]]);
+    expect(v.statWindows("2026-12-24", "2026-12-24")).toEqual([]);
+    const w = v.statWindows("2026-01-01", "2026-12-24");
+    expect(w[0][1]).toBe("2026-12-24");
+    expect(w[w.length - 1][0]).toBe("2026-06-28");
+    w.forEach(([a, b], i) => { expect((Date.parse(b) - Date.parse(a)) / 86400_000).toBeLessThanOrEqual(59); if (i) expect(b).toBe(w[i - 1][0]); });
   });
   test("标签去重、不重复加", () => {
     expect(v.parseTags("#a b，#A c#d-e")).toEqual(["a", "b", "c", "de"]);

@@ -10,7 +10,7 @@ import { DateRangePicker } from "@/components/DateRangePicker";
 import { PageLoading } from "@/components/Loading";
 import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { sgToday, shiftDay } from "@/lib/date-range";
-import { captionError, EDITABLE, isLive, LIVE, nextSlot, PUBLISHABLE, scheduleError, sgStamp, slotIso, STATUS_GROUPS, STATUS_LABEL, type Account, type Job, type JobStatus } from "@/lib/video-post";
+import { captionError, EDITABLE, isLive, LIVE, nextSlot, PUBLISHABLE, scheduleError, sgStamp, slotIso, STATUS_GROUPS, STATUS_LABEL, type Account, type Job, type JobStatus, type Stat } from "@/lib/video-post";
 import { vpApi } from "@/lib/videoPostApi";
 import { accName, BottomPager, Help, PAGER_PX, PANEL, Pic, SEL } from "./shared";
 import { SlotPicker } from "./SlotPicker";
@@ -30,12 +30,19 @@ function reasons(j: Job): string[] {
   return out;
 }
 
+/** 成效：按任务记在页面内存里，10 分钟内不重复查 */
+const statCache = new Map<string, { at: number; s: Stat | null }>();
+const FRESH = 10 * 60_000;
+const num = (n: number) => n.toLocaleString("en-US");
+const money = (s: Stat) => { try { return new Intl.NumberFormat("en-US", { style: "currency", currency: s.currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 }).format(s.gmv); } catch { return `${num(Math.round(s.gmv))} ${s.currency}`; } };
+const statTip = (s: Stat) => [`累计到 ${s.asOf}`, `GMV ${num(s.gmv)} ${s.currency}`, `商品曝光 ${num(s.impressions)} · 点击率 ${s.impressions ? ((s.clicks / s.impressions) * 100).toFixed(2) + "%" : "—"}`, `赞 ${num(s.likes)} · 评论 ${num(s.comments)} · 分享 ${num(s.shares)} · 涨粉 ${num(s.followers)}`].join("\n");
+
 type Ask = { job: Job; kind: "publish" | "cancel" | "yes" | "no" };
 export function JobsPanel({ active, accounts, version, onReuse }: { active: boolean; accounts: Account[]; version: number; onReuse: (j: Job) => void }) {
   const [res, setRes] = React.useState<{ jobs: Job[]; total: number; counts: Record<string, number> } | null>(null);
   const [busy, setBusy] = React.useState(true);
   const [err, setErr] = React.useState("");
-  const [group, setGroup] = React.useState<string>("todo");
+  const [group, setGroup] = React.useState<string>("all");
   const [acc, setAcc] = React.useState("");
   const [q, setQ] = React.useState("");
   const [query, setQuery] = React.useState("");
@@ -52,6 +59,7 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
 
   // 只认最后一次请求的结果（快速切换筛选时旧结果不能盖掉新的）
   const seq = React.useRef(0);
+  const [statRound, setStatRound] = React.useState(0);
   const load = React.useCallback(async (quiet = false) => {
     const n = ++seq.current;
     if (!quiet) { setBusy(true); setErr(""); }
@@ -68,6 +76,23 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
     }
   }, [group, acc, from, to, query, page, pageSize]);
   React.useEffect(() => { if (active) void load(); }, [load, active, version]);
+
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0);
+  const [statBusy, setStatBusy] = React.useState(false);
+  const shown = (res?.jobs ?? []).filter((j) => j.status === "published" && j.video_id).map((j) => j.id).join(",");
+  React.useEffect(() => {
+    if (!active || !shown) return;
+    const ids = shown.split(",").filter((id) => Date.now() - (statCache.get(id)?.at ?? 0) > FRESH);
+    if (!ids.length) return;
+    let off = false;
+    setStatBusy(true);
+    vpApi.stats(ids).then((r) => {
+      const vid = new Map((res?.jobs ?? []).map((j) => [j.id, j.video_id!]));
+      for (const id of ids) statCache.set(id, { at: r.notes.length ? 0 : Date.now(), s: r.stats[vid.get(id)!] ?? null });
+      if (!off && r.notes.length) toast.error(r.notes.join("；"));
+    }).catch((e) => { if (!off) toast.error(`成效读取失败：${(e as Error).message}`); }).finally(() => { setStatBusy(false); redraw(); });
+    return () => { off = true; };
+  }, [active, shown, statRound]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 预审 / 发布中的每 6 秒查一次，最多 10 分钟；页面不可见时不查
   const live = (res?.jobs ?? []).filter((j) => isLive(j)).map((j) => j.id).join(",");
@@ -105,7 +130,7 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
   };
 
   const jobs = res?.jobs ?? [], pages = Math.max(1, Math.ceil((res?.total ?? 0) / pageSize));
-  const dated = group === "done" || group === "cancelled";
+  const dated = group === "all" || group === "done" || group === "cancelled";
   const btn = (label: string, icon: React.ReactNode, on: () => void, j: Job) => (
     <Button size="icon" variant="outline" className="h-7 w-7" title={label} aria-label={`${label} @${j.username} ${j.product_title.slice(0, 20)}`} disabled={!!acting} onClick={on}>{icon}</Button>
   );
@@ -115,7 +140,7 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
       <PageLoading show={busy && active} error={err} onRetry={() => void load()} />
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="状态" className="flex gap-1">
-          {STATUS_GROUPS.map((g) => (
+          {[{ k: "all", label: "全部" }, ...STATUS_GROUPS].map((g) => (
             <Button key={g.k} size="sm" variant={group === g.k ? "default" : "outline"} aria-pressed={group === g.k} onClick={() => setGroup(g.k)}
               className={group !== g.k && g.k === "alert" && res?.counts.alert ? "border-red-300 text-red-700" : ""}>{g.label} {res ? res.counts[g.k] : "—"}</Button>
           ))}
@@ -125,26 +150,30 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
         </select>
         {dated && <DateRangePicker className="h-9" start={from} end={to} onChange={(s, e) => { setFrom(s); setTo(e); }} />}
         <Input aria-label="搜索文案 / 商品 / 商品 ID" placeholder="文案 / 商品" value={q} onChange={(e) => setQ(e.target.value)} className="w-44" />
-        <Button size="sm" variant="outline" aria-label="刷新" disabled={busy} onClick={() => void load()}><RotateCw className="h-4 w-4" /></Button>
+        <Button size="sm" variant="outline" aria-label="刷新" disabled={busy} onClick={() => { statCache.clear(); setStatRound((n) => n + 1); void load(); }}><RotateCw className="h-4 w-4" /></Button>
         <Help label="排程说明" text={[
           "定时：06:00–08:45、23:00（新加坡）",
           "预审 = TikTok 违规检查，没过的不会发",
           "错过时间 = 超 30 分钟没发出，不自动补发",
           "待核对 = 可能已发出，去 TikTok 看过再标",
           "失败的视频文件作废，要复制后重新上传",
-          "待发布、需处理不受日期筛选",
+          "日期只筛已发布、已取消",
+          "全部 = 除已取消外",
+          "成效 = 发布后累计（最多近 180 天），到昨天为止",
+          "成效「—」= TikTok 还没出数，一般次日有",
+          "GMV = 当地币种；悬停看点击率、赞评转",
           "定时时段内出问题会发飞书群",
         ]} />
       </div>
       <div ref={wrapRef} className="overflow-auto rounded-md border">
-        <table className="w-full min-w-[960px] table-fixed text-sm">
-          <colgroup>{["64px", "15%", "33%", "13%", "19%", "8%", "150px"].map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+        <table className="w-full min-w-[1120px] table-fixed text-sm">
+          <colgroup>{["64px", "12%", "auto", "104px", "14%", "72px", "72px", "64px", "92px", "72px", "150px"].map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
           <thead className="bg-muted/50 text-left"><tr>
-            <th className="p-2"><span className="sr-only">封面</span></th><th className="p-2">账号</th><th className="p-2">文案 · 商品</th><th className="p-2">时间</th><th className="p-2">状态</th><th className="p-2">创建人</th><th className="p-2">操作</th>
+            <th className="p-2"><span className="sr-only">封面</span></th><th className="p-2">账号</th><th className="p-2">文案 · 商品</th><th className="p-2">时间</th><th className="p-2">状态</th>{["播放", "点击", "成交件", "GMV"].map((h) => <th key={h} className="whitespace-nowrap p-2 text-right">{h}</th>)}<th className="p-2">创建人</th><th className="p-2">操作</th>
           </tr></thead>
           <tbody>
             {jobs.map((j) => {
-              const why = reasons(j), when = j.status === "published" ? j.published_at : j.scheduled_at;
+              const why = reasons(j), pub = j.status === "published", when = pub ? j.published_at : j.scheduled_at, hit = pub ? statCache.get(j.id) : undefined, s = hit?.s;
               return (
                 <tr key={j.id} data-row className="h-20 border-t">
                   <td className="p-2"><Pic url={j.thumb} className="h-16 w-9" /></td>
@@ -153,11 +182,14 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
                     <div className="line-clamp-2 break-words" title={j.caption}>{j.caption || <span className="text-muted-foreground">无文案</span>}</div>
                     <div className="truncate text-xs text-muted-foreground" title={`${j.anchor_title}\n${j.product_title}\n${j.product_id}${j.music_title ? `\n音乐 ${j.music_title}` : ""}`}>{j.product_title || j.product_id}</div>
                   </td>
-                  <td className="p-2 tabular-nums">{when ? sgStamp(when).slice(5) : j.mode === "now" ? "立即" : "—"}</td>
+                  <td className="whitespace-nowrap p-2 tabular-nums" title={pub ? "发布时间" : when ? "排期" : undefined}>{when ? sgStamp(when).slice(5) : j.mode === "now" ? "立即" : "—"}</td>
                   <td className="p-2">
                     <div className={`font-medium ${CLS[j.status]}`}>{STATUS_LABEL[j.status]}{acting === j.id ? "…" : ""}</div>
                     {!!why.length && <div className="line-clamp-2 break-words text-xs text-muted-foreground" title={why.join("\n")}>{why.join("；")}</div>}
                   </td>
+                  {(s ? [num(s.views), num(s.clicks), num(s.items), money(s)] : ["", "", "", ""]).map((x, i) => (
+                    <td key={i} className="truncate p-2 text-right tabular-nums" title={s ? statTip(s) : undefined}>{x || (pub ? <span className="text-muted-foreground">{!hit && statBusy ? "…" : "—"}</span> : "")}</td>
+                  ))}
                   <td className="truncate p-2" title={`创建 ${sgStamp(j.created_at)}${j.published_by ? `\n发布 ${j.published_by}` : ""}`}>{j.created_by}</td>
                   <td className="p-2"><div className="flex gap-1">
                     {canPublish(j) && btn("马上发布", <Send className="h-3.5 w-3.5" />, () => setAsk({ job: j, kind: "publish" }), j)}
@@ -174,7 +206,7 @@ export function JobsPanel({ active, accounts, version, onReuse }: { active: bool
                 </tr>
               );
             })}
-            {!jobs.length && <tr><td colSpan={7} className="p-10 text-center text-muted-foreground">{res ? "没有记录" : ""}</td></tr>}
+            {!jobs.length && <tr><td colSpan={11} className="p-10 text-center text-muted-foreground">{res ? "没有记录" : ""}</td></tr>}
           </tbody>
         </table>
       </div>

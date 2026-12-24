@@ -10,7 +10,7 @@ import { shortSku, titleMark } from "@/components/ListingTitle";
 import { PageNav } from "@/components/PageNav";
 import { findProducts, MUSIC_PICKS, parseTags, type Music, type Product, type ProductSort, type TagGroup } from "@/lib/video-post";
 import { vpApi } from "@/lib/videoPostApi";
-import { Help, Pic } from "./shared";
+import { Help, Pic, ZoomPic } from "./shared";
 
 /** 游标翻页的接口 → 可前后翻的页：读过的页留在内存，只往后读一页 */
 function useCursorPages<T>(fetchPage: (token: string) => Promise<{ rows: T[]; next: string | null; total?: number | null }>, key: string, enabled: boolean) {
@@ -113,7 +113,7 @@ export function ProductDialog({ accountId, onPick, onClose }: { accountId: strin
           {found.slice(p * per, p * per + per).map((x) => (
             <button key={x.id} type="button" onClick={() => onPick(x)} className="flex h-[52px] w-full items-center gap-3 border-b px-3 text-left text-sm last:border-b-0 hover:bg-accent focus-visible:bg-accent">
               <span className="w-20 shrink-0" title={x.skus.join("\n")}><span className="block truncate font-medium">{shortSku(x.skus[0]) || "—"}</span><span className="block truncate text-xs text-amber-600">{titleMark(x.title)}</span></span>
-              <Pic url={x.image} className="h-10 w-10" />
+              <ZoomPic url={x.image} className="h-10 w-10" />
               <span className="min-w-0 flex-1"><span className="block truncate" title={x.title}>{x.title}</span><span className="block text-xs text-muted-foreground tabular-nums">{x.id}</span></span>
               <span className="shrink-0 text-right tabular-nums">{x.price}{x.sales !== null && <span className="block text-xs text-muted-foreground">已售 {x.sales}</span>}</span>
             </button>

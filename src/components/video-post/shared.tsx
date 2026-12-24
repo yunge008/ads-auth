@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { PageNav } from "@/components/PageNav";
 import { CircleHelp } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -31,6 +32,36 @@ export function Avatar({ url, name }: { url: string | null; name: string }) {
 export function Pic({ url, className }: { url: string | null; className: string }) {
   const [bad, setBad] = React.useState(false);
   return url && !bad ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} className={`${className} shrink-0 rounded object-cover`} /> : <span aria-hidden className={`${className} shrink-0 rounded bg-muted`} />;
+}
+
+/** 可放大的小图：鼠标悬停 / 键盘聚焦所在行 / 手机点图，旁边显示 320px 大图，放在按钮里时跟着按钮的键盘聚焦 */
+export function ZoomPic({ url, className }: { url: string | null; className: string }) {
+  const [at, setAt] = React.useState<{ left: number; top: number } | null>(null);
+  const ref = React.useRef<HTMLSpanElement>(null), touch = React.useRef(false);
+  const open = React.useCallback(() => {
+    const r = ref.current!.getBoundingClientRect(), S = 320, G = 8;
+    setAt({ left: r.right + G + S <= window.innerWidth ? r.right + G : Math.max(G, r.left - G - S), top: Math.min(Math.max(G, r.top + r.height / 2 - S / 2), Math.max(G, window.innerHeight - S - G)) });
+  }, []);
+  React.useEffect(() => {
+    const row = ref.current?.closest("button");
+    if (!row || !url) return;
+    const on = () => { if (row.matches(":focus-visible")) open(); }, off = () => setAt(null);
+    row.addEventListener("focus", on); row.addEventListener("blur", off);
+    return () => { row.removeEventListener("focus", on); row.removeEventListener("blur", off); };
+  }, [url, open]);
+  React.useEffect(() => {
+    if (!at) return;
+    const off = () => setAt(null);
+    window.addEventListener("scroll", off, true);
+    return () => window.removeEventListener("scroll", off, true);
+  }, [at]);
+  return (
+    <span ref={ref} className="shrink-0" onPointerEnter={(e) => { if (url && e.pointerType === "mouse") open(); }} onPointerLeave={(e) => { if (e.pointerType === "mouse") setAt(null); }}
+      onPointerDown={(e) => { touch.current = e.pointerType !== "mouse"; }} onClick={(e) => { if (touch.current && url) { e.stopPropagation(); if (at) setAt(null); else open(); } }}>
+      <Pic url={url} className={className} />
+      {at && url && createPortal(<img src={url} alt="" referrerPolicy="no-referrer" className="pointer-events-none fixed z-[100] h-80 w-80 rounded-md border bg-background object-contain shadow-lg" style={at} />, document.body)}
+    </span>
+  );
 }
 
 /** 「?」说明：悬停、聚焦、点按都能显示；每点一行不折行 */

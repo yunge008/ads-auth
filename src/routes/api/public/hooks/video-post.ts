@@ -42,6 +42,7 @@ export const Route = createFileRoute("/api/public/hooks/video-post")({
           case "jobs": return vp.listJobs(db, b);
           case "job_create": return vp.createJob(db, b, who);
           case "job_sync": return vp.syncJobs(db, b.ids, who);
+          case "job_stats": return vp.jobStats(db, b.ids);
           case "job_update": return vp.updateJob(db, b);
           case "job_cancel": return vp.cancelJob(db, b.id);
           case "job_publish": return { status: await vp.publishJob(db, String(b.id ?? ""), who, "user", 16_000) };
