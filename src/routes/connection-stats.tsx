@@ -682,7 +682,7 @@ function ConnectionStatsPage() {
         </Card>
 
         {/* 粉丝分层 */}
-        <Card className="flex flex-col min-h-0 overflow-hidden">
+        <Card className="@container flex flex-col min-h-0 overflow-hidden">
           <CardHeader className="pb-1.5 flex-none">
             <div className="flex items-center gap-1">
               <CardTitle className="text-sm">粉丝量分布（BD{pieCountryDrill ? ` · ${pieCountryDrill}` : " · 全部国家"}）</CardTitle>
@@ -691,8 +691,8 @@ function ConnectionStatsPage() {
               </HelpTip>
             </div>
           </CardHeader>
-          <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0">
-            <div className="relative flex-none h-full aspect-square" style={{ maxWidth: "48%" }}>
+          <CardContent className="flex-1 min-h-0 flex items-center gap-2 overflow-hidden pt-0 @max-xl:px-3 @max-xl:pb-2">
+            <div className="relative min-w-0 shrink h-full aspect-square" style={{ maxWidth: "48%" }}>
               <svg viewBox="0 0 150 150" className="w-full h-full block">
                 {tierSlices.map((sl, i) => (
                   <circle key={i} cx={75} cy={75} r={sl.r} fill="none" stroke={sl.color} strokeWidth={sl.sw}
@@ -700,24 +700,24 @@ function ConnectionStatsPage() {
                 ))}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <div className="font-mono text-lg font-semibold">{fmtNum(tierTotal)}</div>
+                <div className="font-mono text-lg @max-xl:text-sm @max-md:text-[10px] font-semibold">{fmtNum(tierTotal)}</div>
               </div>
             </div>
-            <div className="grid gap-x-3 gap-y-1 min-w-0 flex-1 content-center justify-center items-center text-[12.5px]" style={{ gridTemplateColumns: "10px auto auto auto auto auto" }}>
+            <div className="grid grid-cols-[10px_repeat(5,auto)] @max-md:grid-cols-[10px_repeat(4,auto)] gap-x-3 gap-y-1 @max-xl:gap-x-1.5 @max-xl:gap-y-0.5 grow shrink-0 basis-auto content-center justify-center items-center text-[12.5px] @max-xl:text-[11px]">
               <span /><span />
-              <span className="text-right text-[11px] text-muted-foreground">其他</span>
+              <span className="text-right text-[11px] text-muted-foreground whitespace-nowrap">其他</span>
               <span className="text-right text-[11px] text-muted-foreground">MX</span>
-              <span /><span />
+              <span /><span className="@max-md:hidden" />
               {tierSource.map((it) => {
                 const th = data?.fan_tier_pie.thresholds[it.tier];
                 return (
                   <React.Fragment key={it.tier}>
                     <span className="w-2.5 h-2.5 rounded-sm" style={{ background: TIER_COLOR[it.tier] }} />
                     <span className="font-semibold whitespace-nowrap">{it.tier}</span>
-                    <span className="text-right font-mono tabular-nums text-[11.5px] text-muted-foreground whitespace-nowrap">{th?.其他 ?? ""}</span>
-                    <span className="text-right font-mono tabular-nums text-[11.5px] text-muted-foreground whitespace-nowrap">{th?.MX ?? ""}</span>
-                    <span className="text-right font-mono tabular-nums">{fmtPct(tierTotal ? it.count / tierTotal : null)}</span>
-                    <span className="text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">{fmtNum(it.count)}</span>
+                    <span className="text-right font-mono tabular-nums text-[11.5px] @max-xl:text-[10px] text-muted-foreground whitespace-nowrap">{th?.其他 ?? ""}</span>
+                    <span className="text-right font-mono tabular-nums text-[11.5px] @max-xl:text-[10px] text-muted-foreground whitespace-nowrap">{th?.MX ?? ""}</span>
+                    <span title={fmtNum(it.count)} className="text-right font-mono tabular-nums">{fmtPct(tierTotal ? it.count / tierTotal : null)}</span>
+                    <span className="text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap @max-md:hidden">{fmtNum(it.count)}</span>
                   </React.Fragment>
                 );
               })}
