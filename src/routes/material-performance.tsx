@@ -117,6 +117,7 @@ function GmvMaxDailyPage() {
           : [r.k, r.title, r.sku, r.sites > 1 ? `${r.sites} 个站点` : r.country, ...metricCsv(r), r.vids]));
     }
   };
+  const { boxRef, box } = useChartBox(tab === "country" ? (data?.rows.length ?? 0) : null);
   const canExport = tab === "country" ? !!data?.rows.length : !!list.data?.rows.length;
 
   return (
@@ -175,9 +176,9 @@ function GmvMaxDailyPage() {
           ))}
         </div>
 
-        <div className="rounded-lg border px-3 py-1">
+        <div ref={boxRef} className="overflow-hidden rounded-lg border px-3 py-1">
           {data?.days.length ? (
-            <TrendChart months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} />
+            <TrendChart roomy months={data.days.map((d) => d.d.slice(5))} gmv={data.days.map((d) => d.gmv)} cost={data.days.map((d) => d.cost)} width={box.w} height={box.h} fontScale={1.15} />
           ) : (
             <div className="py-16 text-center text-sm text-muted-foreground">{top.loading ? "" : top.error ? "读取失败" : "所选日期没有数据"}</div>
           )}
@@ -194,6 +195,32 @@ function GmvMaxDailyPage() {
 }
 
 /* ---------------- 通用小件 ---------------- */
+
+/** 图表尺寸（1225.777 负责人：图太小，宽高都有富裕）：宽 = 容器实际宽度（1:1 不缩放）；
+ *  高 = 站点 TAB 下把一屏剩余高度用满（站点表仍一屏放下），200–520；素材 / 商品 TAB 表很长，固定 260。展开下钻不改变图高。 */
+function useChartBox(siteRows: number | null) {
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const [box, setBox] = React.useState({ w: 1240, h: 260 });
+  React.useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      if (!el.clientWidth) return; // 页面保活隐藏时宽度为 0，不更新
+      let top = el.getBoundingClientRect().top + window.scrollY;
+      for (let p = el.parentElement; p; p = p.parentElement) top += p.scrollTop;
+      // 图下方：站点表（表头 32 + 每行约 33）+ 间距与边框 28 + 页面下边距 24
+      const h = siteRows == null ? 260 : Math.max(200, Math.min(520, Math.floor(window.innerHeight - top - 32 - siteRows * 33 - 28 - 24)));
+      const w = Math.max(480, el.clientWidth - 24);
+      setBox((b) => (b.w === w && b.h === h ? b : { w, h }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { ro.disconnect(); window.removeEventListener("resize", measure); };
+  }, [siteRows]);
+  return { boxRef, box };
+}
 
 const TH = "sticky top-0 z-10 bg-muted px-3 py-2 font-medium";
 function MetricHeads({ vids = false }: { vids?: boolean }) {
@@ -308,7 +335,7 @@ function SiteDrill({ site, base, nonce, size }: { site: string; base: Record<str
         {(Object.keys(DRILL_LABEL) as Drill[]).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={d === k} className={`rounded px-2.5 py-0.5 text-xs ${d === k ? "bg-secondary font-medium" : "text-muted-foreground hover:bg-muted"}`} onClick={() => setD(k)}>{DRILL_LABEL[k]}</button>
         ))}
-        {d === "campaign" && <Help label="广告组说明" text={["全部组（含已关闭），状态 = 最近一次同步时的启用 / 停用", "所选日期没数据的组也列出（数值 0）", "组归属：达人出单同步时记下；一个素材×商品落在多个组 → 归花费最大的组", "12-03 前同步的日期没有组 id → 「未记录组」"]} />}
+        {d === "campaign" && <Help label="广告组说明" text={["全部组（含已关闭），状态 = 最近一次同步时的启用 / 停用", "所选日期没数据的组也列出（数值 0）", "组归属：达人出单同步时记下；一个素材×商品落在多个组 → 归花费最大的组", "12-25 前同步的日期没有组 id → 「未记录组」"]} />}
       </div>
       {res.error ? (
         <div className="px-3 py-4 text-xs text-destructive">{res.error}</div>

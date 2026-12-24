@@ -232,3 +232,6 @@
 - 🔶 1215.621：负责人 12-14 批准计划（https://claude.ai/artifact/1H63J3MKo7LQqPC6m3uBxr），先平行跑一个月、每周报告状态。已做：`sku_catalog` / `sku_sync_state` 表（`20261215010000_sku_catalog.sql`）、新函数 `sku-catalog-sync`（api / compare / status）、每晚 23:00 飞书同步首步「SKU 主表比对（平行期）」+ 新 PID 发飞书群。平行期不写源表、不改 `sku_product_map`。
 - 负责人定：Q1 商家 SKU 以后台为准；Q2 除已删除外都同步；Q3 不删行，SKU ID 重复的才删；Q4 发飞书群；Q5 上线后比对 sheet 只留 30 天日志；Q6 skill T2 改只读（切换时做，平行期 skill 照旧维护源表）；Q7 比对一个月，每周报告。
 - 剩余：①平行期看比对结果 ②「同步到源表」预览 + 写入 ③开关 `sku_source=api` → `sku_product_map` 从 `sku_catalog` 重建 ④skill T2 只读 ⑤`feishu-read-sku` 保留一个月后下线。涉及文件：`supabase/functions/sku-catalog-sync/`、`_shared/sku-catalog.ts`、`src/routes/api/public/hooks/feishu-sync-cron.ts`。
+
+## Claude 2026-12-25：GMV Max 日报报错 + 图表放大
+- ✅ 1225.777 代码完成；🔧 跑 `20261225010000_co_campaign_fix.sql` + Publish（见 ROADMAP G73）。涉及 `ResultCharts.tsx`（TrendChart 加 roomy，归因页不受影响）、`material-performance.tsx`

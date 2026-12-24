@@ -67,24 +67,32 @@ export function Sparkline({ values, width = 72, height = 18, color = "currentCol
  * 同事月度图：左轴 GMV / 消耗柱，右轴 ROI 线。
  * 柱子只占下方约 62%，ROI 画在上方 34% 的带里 → 数据标签互不遮挡；ROI 轴按数据范围取，不从 0 起。
  */
-export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 196, fontScale = 1 }: { months: string[]; gmv: number[]; cost: number[]; /** 每月 GMV 柱按站点堆叠（自下而上，颜色同站点分布条） */ stacks?: StackSeg[][]; width?: number; height?: number; fontScale?: number }) {
+export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 196, fontScale = 1, roomy = false }: { months: string[]; gmv: number[]; cost: number[]; /** 每月 GMV 柱按站点堆叠（自下而上，颜色同站点分布条） */ stacks?: StackSeg[][]; width?: number; height?: number; fontScale?: number; /** 大图模式（GMV Max 日报）：柱更宽、ROI 带随图高放大、天数多时自动省略放不下的标签 */ roomy?: boolean }) {
   const W = width, L = 70, R = width - 55, top = 26, base = height - 28, fs = fontScale;
   const bmax = Math.max(...gmv, ...cost, 1);
   // 轴顶取「好看的整数」（1/2/2.5/5 × 10^n），不再按 10^n 取整导致柱子只占一半高
   const raw = bmax * 1.6;
   const p10 = Math.pow(10, Math.floor(Math.log10(raw)));
-  const gmx = ([1, 2, 2.5, 5, 10].find((m) => m * p10 >= raw) ?? 10) * p10;
+  const gmx = ((roomy ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] : [1, 2, 2.5, 5, 10]).find((m) => m * p10 >= raw) ?? 10) * p10;
   const rois = gmv.map((g, i) => (cost[i] > 0 ? g / cost[i] : null));
   const rv = rois.filter((x): x is number => x != null);
   const rlo = rv.length ? Math.max(0, Math.floor((Math.min(...rv) - 0.5) * 2) / 2) : 0;
   const rhi = rv.length ? Math.ceil((Math.max(...rv) + 0.3) * 2) / 2 : 1;
   // ROI 带紧贴最高柱的数据标签上方（留 16px 给柱标签），带高 24px（1202.453 再压低，ROI 标签仍在柱标签之上）
   const hmax = (bmax / gmx) * (base - top);
-  const bandBot = Math.max(top + 20, base - hmax - 16), bandTop = Math.max(top, bandBot - 24);
+  const bandBot = Math.max(top + 20, base - hmax - 16), bandTop = roomy ? Math.max(top + 14, bandBot - (base - top) * 0.22) : Math.max(top, bandBot - 24);
   const ry = (r: number) => bandBot - ((r - rlo) / (rhi - rlo || 1)) * (bandBot - bandTop);
   const st = (R - L) / Math.max(1, months.length);
-  const bw = Math.min(34, st * 0.2);
-  const pts: Array<[number, number, number]> = [];
+  const bw = roomy ? Math.min(64, st * 0.4) : Math.min(34, st * 0.2);
+  // 大图模式的标签取舍：估算字宽（约 0.6em），放不下的不画，数值仍可悬停看
+  const tw = (t: string, size: number) => t.length * size * fs * 0.6 + 4;
+  const wG = Math.max(0, ...gmv.map((v) => tw(fmtMoney(v), 9.5))), wC = Math.max(0, ...cost.map((v) => tw(fmtMoney(v), 9.5)));
+  const showCost = !roomy || wC <= bw + 4;
+  const every = (w: number) => (roomy ? Math.max(1, Math.ceil(w / st)) : 1);
+  const eG = every(wG), eR = every(tw("0.00", 9.5) + 8), eM = every(tw("00-00", 10.5));
+  // 从最后一天往前数，保证最新一天有标签
+  const at = (i: number, e: number) => (months.length - 1 - i) % e === 0;
+  const pts: Array<[number, number, number, number]> = [];
   const [hov, setHov] = React.useState<number | null>(null);
   // 悬停浮层：按站点分行，GMV 降序；消耗列跟同一行站点（GMV 与消耗柱共用）
   const hovRows = hov != null && stacks?.[hov]?.length ? [...stacks[hov]].sort((a, b) => b.gmv - a.gmv || b.cost - a.cost) : null;
@@ -109,7 +117,7 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
       {months.map((m, i) => {
         const x = L + i * st + st / 2;
         const hg = (gmv[i] / gmx) * (base - top), hc = (cost[i] / gmx) * (base - top);
-        if (rois[i] != null) pts.push([x, ry(rois[i] as number), rois[i] as number]);
+        if (rois[i] != null) pts.push([x, ry(rois[i] as number), rois[i] as number, i]);
         return (
           <g key={m}>
             {stacks?.[i]?.some((sg) => sg.gmv > 0) ? (() => {
@@ -124,9 +132,12 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
               <rect x={x - bw - 2} y={base - hg} width={bw} height={hg} rx={2} fill="#16675a">{!stacks && <title>{`GMV ${fmtMoney(gmv[i])}`}</title>}</rect>
             )}
             <rect x={x + 2} y={base - hc} width={bw} height={hc} rx={2} fill="#5b7fd6" opacity={0.7}>{!stacks && <title>{`消耗 ${fmtMoney(cost[i])}`}</title>}</rect>
-            <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>
-            <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>
-            <text x={x} y={base + 15 * fs} fontSize={10.5 * fs} textAnchor="middle" className="fill-muted-foreground">{m}</text>
+            {eG <= 2 && at(i, eG) && <text x={x - bw / 2 - 2} y={base - hg - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-foreground">{fmtMoney(gmv[i])}</text>}
+            {showCost && <text x={x + bw / 2 + 2} y={base - hc - 4} fontSize={9.5 * fs} textAnchor="middle" className="fill-muted-foreground">{fmtMoney(cost[i])}</text>}
+            {at(i, eM) && <text x={x} y={base + 15 * fs} fontSize={10.5 * fs} textAnchor="middle" className="fill-muted-foreground">{m}</text>}
+            {roomy && !stacks && (
+              <rect x={x - st / 2} y={top} width={st} height={base - top} fill="transparent"><title>{`${m}\nGMV ${fmtMoney(gmv[i])}\n消耗 ${fmtMoney(cost[i])}\nROI ${rois[i] == null ? "—" : (rois[i] as number).toFixed(2)}`}</title></rect>
+            )}
             {stacks && (
               // 透明热区盖住两根柱（含柱顶标签）：悬停 / 键盘聚焦 / 点按都弹站点浮层
               <rect x={x - bw - 4} y={Math.min(base - hg, base - hc) - 16} width={bw * 2 + 8} height={Math.max(hg, hc) + 16} fill="transparent" tabIndex={0} role="button"
@@ -140,7 +151,7 @@ export function TrendChart({ months, gmv, cost, stacks, width = 1240, height = 1
       {pts.map((p) => (
         <g key={p[0]}>
           <circle cx={p[0]} cy={p[1]} r={3} fill="#c2560f" />
-          <text x={p[0]} y={p[1] - 7} fontSize={9.5 * fs} textAnchor="middle" fill="#c2560f">{p[2].toFixed(2)}</text>
+          {at(p[3], eR) && <text x={p[0]} y={p[1] - 7} fontSize={9.5 * fs} textAnchor="middle" fill="#c2560f">{p[2].toFixed(2)}</text>}
         </g>
       ))}
     </svg>
