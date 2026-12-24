@@ -13,6 +13,7 @@
 //     upload_begin / upload_daily / upload_texts / upload_end（抓取表入库）
 //     crawl_log（自动采集脚本记每站点结果）/ crawl_runs（数据 → 紫鸟爬取记录）
 //   管理员：reconcile（接口当前累计 vs 本系统累计，逐商品）/ step（手动同步某站点）
+//   AI 译文写回（x-ai-db-key，1224.768）：zh_fill，只能把空白的 content_zh / reply_zh 填上，不能改原文、不能覆盖已有译文、不能删
 //   cron（x-cron-key）：step（每晚同步，时间预算内分片续跑）/ alert_scan（提交差评提示状态，返回新跌破的 listing）/ crawl_check（3 天前抓取 vs 接口条数核对）
 import { admin, requireAdmin, verifyPasscode } from "../_shared/auth.ts";
 
@@ -621,6 +622,57 @@ async function crawlCheck() {
   return { d, items };
 }
 
+// ── AI 译文写回（负责人 2026-12-24 选定；调用方 tools/review-zh）──────────────
+/** 与数据库 ai_key_ok() 同一校验：「AI只读」账号、启用、非管理员；停用该账号即同时停掉查询和写回 */
+async function aiAuthed(req: Request): Promise<boolean> {
+  const k = req.headers.get("x-ai-db-key") ?? "";
+  if (!k) return false;
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(k));
+  const hex = [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const { data } = await admin().from("app_accounts").select("id").eq("name", "AI只读").eq("active", true)
+    .eq("is_admin", false).eq("passcode_hash", hex).limit(1);
+  return !!data?.length;
+}
+/**
+ * rows: [{ id, content?, content_zh?, reply?, reply_zh? }]，每次 ≤300 条。content / reply = 翻译时看到的原文，
+ * 与库内现在的原文不同（买家改过）→ 不写，算 changed，下次重译；已有译文 → 不覆盖，算 kept。
+ */
+async function zhFill(b: Record<string, unknown>) {
+  const rows = (Array.isArray(b.rows) ? b.rows : []) as Record<string, unknown>[];
+  if (!rows.length || rows.length > 300) bad("rows 需 1～300 条");
+  const db = admin();
+  const byId = new Map(rows.map((r) => [String(r.id ?? ""), r]));
+  const cur = new Map<string, Record<string, string | null>>();
+  const ids = [...byId.keys()];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await db.from("review_texts").select("review_id,content,content_zh,reply,reply_zh").in("review_id", ids.slice(i, i + 100));
+    if (error) throw error;
+    for (const r of data ?? []) cur.set(r.review_id, r);
+  }
+  const out = { filled: 0, kept: 0, changed: 0, missing: 0 };
+  const jobs: { id: string; src: "content" | "reply"; zh: string }[] = [];
+  for (const [id, r] of byId) {
+    const c = cur.get(id);
+    if (!c) { out.missing++; continue; }
+    for (const src of ["content", "reply"] as const) {
+      const zh = String(r[`${src}_zh`] ?? "").trim().slice(0, 4000);
+      if (!zh) continue;
+      if (c[`${src}_zh`]) out.kept++;
+      else if (!c[src] || c[src] !== r[src]) out.changed++;
+      else jobs.push({ id, src, zh });
+    }
+  }
+  for (let i = 0; i < jobs.length; i += 10) {
+    await Promise.all(jobs.slice(i, i + 10).map(async ({ id, src, zh }) => {
+      const { data, error } = await db.from("review_texts").update({ [`${src}_zh`]: zh })
+        .eq("review_id", id).is(`${src}_zh`, null).select("review_id");
+      if (error) throw error;
+      if (data?.length) out.filled++; else out.kept++;
+    }));
+  }
+  return out;
+}
+
 // ── 紫鸟爬取记录（tools/review-crawler 每站点每天的结果）──────────────────────
 async function crawlLog(b: Record<string, unknown>) {
   const key = String(b.shop_key ?? "").toUpperCase();
@@ -670,6 +722,10 @@ Deno.serve(async (req) => {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(b.action ?? "");
     const db = admin();
+    if (action === "zh_fill") {
+      if (!(await aiAuthed(req))) return json({ error: "未授权" }, 401);
+      return json(await zhFill(b));
+    }
     // cron 只放行 step / alert_scan
     if ((action === "step" || action === "alert_scan" || action === "crawl_check") && (await cronAuthed(req))) {
       if (action === "step") return json(await step(b, started));
