@@ -1,4 +1,4 @@
-// 财务订单页取数：服务端返回月度事实 + 飞书配置，合并计算在浏览器做（src/lib/fin-panel/compute.ts）
+// 营收利润表页取数：服务端返回月度事实 + 飞书配置，合并计算在浏览器做（src/lib/fin-panel/compute.ts）
 import { getAdminName, getPasscode, setPasscode } from "@/lib/api";
 import type { DayPayload, PanelPayload, WritebackDone } from "@/lib/fin-panel.server";
 

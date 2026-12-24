@@ -60,7 +60,7 @@ export async function buildPanelBook(lines: Line[], layout: Layout, params: Reco
   const g3 = layout.g3;
 
   const main = wb.addWorksheet("分月回写表", { views: [{ state: "frozen", xSplit: 3, ySplit: 4, showGridLines: false }] });
-  title(main, `TK 财务订单 · 分月回写表　${span}`);
+  title(main, `TK 营收利润表 · 分月回写表　${span}`);
   const groups: Array<[string, number, number]> = [["财务（结算）", 3, 15], ["平台费用", 16, 23], ["订单", 24, COL_AN], ["发货仓件数", COL_AN + 1, g3 - 1], ["财务件数与成本（RMB）", g3, g3 + 6]];
   groups.forEach(([name, a, b], k) => {
     // 不合并单元格：冻结 + 筛选时合并格会错位，用同色底 + 首格文字表示分组
@@ -91,7 +91,7 @@ export async function buildPanelBook(lines: Line[], layout: Layout, params: Reco
   });
 
   const tk = wb.addWorksheet("全站点汇总", { views: [{ state: "frozen", xSplit: 3, ySplit: 2, showGridLines: false }] });
-  title(tk, `TK 财务订单 · 全站点汇总（USD）　${span}`);
+  title(tk, `TK 营收利润表 · 全站点汇总（USD）　${span}`);
   header(tk, 2, TK_HEADERS);
   tk.getRow(2).height = 28;
   TK_HEADERS.forEach((_, i) => { tk.getColumn(i + 1).width = i < 3 ? 9 : i === 10 ? 17 : 12.5; });
@@ -120,7 +120,7 @@ export async function exportPanel(lines: Line[], layout: Layout, params: Record<
   const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = exportName(`TK财务订单_${months.length > 1 ? `${months[0]}-${months[months.length - 1]}` : months[0]}.xlsx`);
+  a.download = exportName(`TK营收利润表_${months.length > 1 ? `${months[0]}-${months[months.length - 1]}` : months[0]}.xlsx`);
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

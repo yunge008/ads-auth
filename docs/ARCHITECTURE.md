@@ -260,7 +260,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 原文去空值/0 存 jsonb；每轮订单同步先刷新仓库 ID→名称，存 `tts_sync_state`（kind=`warehouses`，cursor 为映射）；**订单原文入库前剔除买家个人信息**（`stripBuyerPii`：去 buyer_email、user_id，收件地址只留 postal_code/region_code/district_info）；口径映射在汇总计算层。未登记且非 0 的字段（结算分项、订单 payment / line_item 金额字段）记入 `tts_sync_state.unknown_fields`，首次出现时路由发飞书；有报错也发飞书。
 - 店铺数据导出记录（1203.525）：页面生成的文件下载到本机的同时存本浏览器 IndexedDB（库 `tts-export-history`），列表在页面下方，保留 24 小时；过期在打开该页时删除（打开即清 + 打开期间每 10 分钟）。不经服务器（1203.523 的服务器方案已撤回，migration 未执行已删）。
 
-### TK 财务订单面板（1223.740，migration 20261223040000；专题 docs/FIN_PANEL.md）
+### 营收利润表（原 TK 财务订单面板）（1223.740，migration 20261223040000；专题 docs/FIN_PANEL.md）
 - `tts_orders` + `tts_finance_tx` → pg_cron `fin-panel-refresh`（07:30–07:49）→ `fin_month_facts`（站点 × 订单创建月 JSON）+ `fin_day_facts`（站点 × 日，只留近 35 天）→ 服务端路由 `hooks/fin-panel`（现读飞书配置）→ `src/lib/fin-panel/compute.ts` → 页面 `/fin-report`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 

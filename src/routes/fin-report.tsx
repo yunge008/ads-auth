@@ -1,4 +1,4 @@
-// TK 财务订单（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等实时读飞书，口径同 finance-order 主汇总
+// TK 营收利润表（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等实时读飞书，口径同 finance-order 主汇总
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, RotateCw } from "lucide-react";

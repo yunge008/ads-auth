@@ -1,4 +1,4 @@
-// TK 财务订单面板服务端：读库内月度事实 + 飞书配置；回写飞书（默认关闭，fin_settings.writeback_enabled）。
+// TK 营收利润表面板服务端：读库内月度事实 + 飞书配置；回写飞书（默认关闭，fin_settings.writeback_enabled）。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
 import { cellText } from "./fin-panel/config";

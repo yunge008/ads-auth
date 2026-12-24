@@ -1,4 +1,4 @@
-// TK 财务订单面板：load = 库内月度事实 + 飞书配置（只读）；days = 近 30 天按日事实 + 飞书配置；writeback = 回写指定 月份×站点（仅管理员，且 fin_settings 开启后才写；dry = 只返回会写哪些行）
+// TK 营收利润表面板：load = 库内月度事实 + 飞书配置（只读）；days = 近 30 天按日事实 + 飞书配置；writeback = 回写指定 月份×站点（仅管理员，且 fin_settings 开启后才写；dry = 只返回会写哪些行）
 import { createFileRoute } from "@tanstack/react-router";
 import { adminDb, checkCoPasscode } from "@/lib/creator-orders.server";
 import { loadDays, loadPanel, writeback } from "@/lib/fin-panel.server";
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/api/public/hooks/fin-panel")({
           const b = (await request.json().catch(() => ({}))) as { action?: string; months?: string[]; sites?: string[]; dry?: boolean; allowMissing?: boolean };
           const months = (Array.isArray(b.months) ? b.months : []).filter((m) => /^20\d{2}-\d{2}$/.test(m)).slice(0, 24);
           const db = adminDb();
-          const err = await checkCoPasscode(db, request, b.action === "writeback" ? "" : "fin-report", "财务订单");
+          const err = await checkCoPasscode(db, request, b.action === "writeback" ? "" : "fin-report", "营收利润表");
           if (err) return jsonRes({ error: err }, 401);
           if (b.action === "writeback") {
             if (!months.length) return jsonRes({ error: "没有选月份" }, 400);

@@ -1,4 +1,4 @@
-// TK 财务订单回写飞书（pg_cron，带 x-cron-key）：body {scope:"current"} 本月 / {scope:"previous2"} 上 2 个月。
+// TK 营收利润表回写飞书（pg_cron，带 x-cron-key）：body {scope:"current"} 本月 / {scope:"previous2"} 上 2 个月。
 // 未排定时：2026-12-23 负责人定只在页面点「回写」、弹窗确认后写。
 // fin_settings.writeback_enabled = false 时直接返回，不读不写飞书。
 import { createFileRoute } from "@tanstack/react-router";

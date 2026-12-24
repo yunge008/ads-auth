@@ -1,4 +1,4 @@
-// TK 财务订单面板：数据结构。口径同 finance-order 主汇总（按订单创建时间）。
+// TK 营收利润表面板：数据结构。口径同 finance-order 主汇总（按订单创建时间）。
 
 /** [sku_id, seller_sku, sku_name(仅 seller_sku 为空时), 仓库名, flags, 件数]，由库函数 fin_refresh_month 生成 */
 export type FactLine = [string, string, string, string, number, number];
