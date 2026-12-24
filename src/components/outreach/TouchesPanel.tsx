@@ -135,7 +135,7 @@ export function TouchesPanel() {
               </tr>
             ); })}
             {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
-            {open === null && <PadRows n={pg.pad} cols={6} h={pg.rowHeight} className="border-t" />}
+            {open === null && <PadRows n={pg.pad} cols={6} h={pg.padH} className="border-t" />}
           </tbody>
         </table>
       </div>

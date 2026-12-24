@@ -22,7 +22,7 @@ export function AlertsPanel({ ver, active, sites, q, meta, onSaved, onPick }: { 
   const searching = !!q && hit?.q !== q;
   const items = React.useMemo(() => all && all.filter((x) => (!sites.length || sites.includes(x.site)) && (!q || !hit || hit.keys.has(`${x.site}|${x.pid}`))), [all, sites, q, hit]);
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const per = useFitRows(boxRef);
+  const { n: per, pad } = useFitRows(boxRef, 53);
   const [page, setPage] = React.useState(0);
   React.useEffect(() => setPage(0), [items, per]);
   const pages = Math.max(1, Math.ceil((items?.length ?? 0) / per));
@@ -96,7 +96,7 @@ export function AlertsPanel({ ver, active, sites, q, meta, onSaved, onPick }: { 
                 <TableCell className="text-right text-xs text-muted-foreground">{x.new ? "待下次同步" : x.alerted_at?.slice(0, 10) ?? "—"}</TableCell>
               </TableRow>
             ))}
-            <PadRows n={per - Math.max(1, items?.slice(page * per, page * per + per).length ?? 0)} cols={7} h={52} />
+            <PadRows {...pad(items?.slice(page * per, page * per + per).length ?? 0)} cols={7} />
           </TableBody>
         </Table>
       </div>

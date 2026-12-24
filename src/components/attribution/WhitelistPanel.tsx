@@ -208,7 +208,7 @@ export function WhitelistPanel() {
             {!rows.length && !edit && (
               <TableRow><TableCell colSpan={10} className="py-8 text-center text-sm text-muted-foreground">暂无规则</TableCell></TableRow>
             )}
-            {!pv && !edit && <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />}
+            {!pv && !edit && <PadRows n={pg.pad} cols={10} h={pg.padH} />}
           </TableBody>
         </Table>
       </div>

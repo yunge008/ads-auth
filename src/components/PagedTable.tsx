@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
  *   const pg = usePagedRows(rows, { fallbackRow: 37, reset: [filterA, filterB] });
  *   <div ref={pg.wrapRef}><table><tbody>
  *     {pg.rows.map((r) => <tr data-row …/>)}
- *     <PadRows n={pg.pad} cols={8} h={pg.rowHeight} />
+ *     <PadRows n={pg.pad} cols={8} h={pg.padH} />
  *   </tbody></table></div>
  *   <PagerBar {...pg.nav} info={`共 ${rows.length} 条`} />
  */
@@ -33,28 +33,45 @@ export function usePagedRows<T>(
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(() => setPage(0), reset);
   const rows = items.slice(cur * pageSize, (cur + 1) * pageSize);
+  const padN = !padSingle && pages <= 1 ? 0 : Math.max(0, pageSize - Math.max(1, rows.length));
+  const padH = rowHeight;
   return {
     wrapRef,
     pageSize,
     rowHeight,
+    /** 空行高度（= 行高）；无数据那一行比数据行高的部分由 PadRows 自己扣 */
+    padH,
     page: cur,
     pages,
     setPage,
     rows,
     offset: cur * pageSize,
-    pad: !padSingle && pages <= 1 ? 0 : Math.max(0, pageSize - Math.max(rows.length, items.length ? 0 : 1)),
+    pad: padN,
     nav: { page: cur, pages, onPage: setPage },
   };
 }
 
-/** 空行占位：n 行、每行高 h，跨 cols 列；屏幕阅读器忽略，不参与行高测量 */
+/**
+ * 空行占位：n 行、每行高 h，跨 cols 列；屏幕阅读器忽略，不参与行高测量。
+ * 无数据时（tbody 里只有一行「暂无数据」/ 读取中）那一行通常比数据行高，多出的高度从空行里扣掉，翻页条位置不变
+ */
 export function PadRows({ n, cols, h, className }: { n: number; cols: number; h: number; className?: string }) {
+  const ref = React.useRef<HTMLTableRowElement>(null);
+  const [extra, setExtra] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const tb = ref.current?.parentElement;
+    if (!tb) return;
+    const real = [...tb.children].filter((el) => el.tagName === "TR" && !el.hasAttribute("data-pad"));
+    const v = real.length === 1 && real[0].querySelector("td[colspan]") ? Math.max(0, Math.round(real[0].getBoundingClientRect().height - h)) : 0;
+    setExtra((p) => (Math.abs(p - v) < 1 ? p : v));
+  });
   if (n <= 0) return null;
+  const each = Math.max(1, h - extra / n);
   return (
     <>
       {Array.from({ length: n }, (_, i) => (
-        <tr key={`pad${i}`} data-pad aria-hidden="true" className={cn("border-b last:border-0 hover:bg-transparent", className)}>
-          <td colSpan={cols} style={{ height: h }} className="p-0" />
+        <tr key={`pad${i}`} ref={i === 0 ? ref : undefined} data-pad aria-hidden="true" className={cn("border-b last:border-0 hover:bg-transparent", className)}>
+          <td colSpan={cols} style={{ height: each }} className="p-0" />
         </tr>
       ))}
     </>

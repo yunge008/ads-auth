@@ -65,22 +65,38 @@ export function StarBar({ s }: { s: number[] }) {
  * 表格分页：每页行数按视口剩余高度算，保证整页不用上下滚动。
  * ref 指向表格外层；rowH = 单行高度（两行文字约 52px）；reserve = 表头 + 分页条 + 底部留白。
  */
+/**
+ * 每页行数 = 整屏放得下（rowH 只是初值，渲染后按真实行高重算）。
+ * pad(本页行数) → 给 PadRows 的 { n, h }：不足一页补空行（无数据那一行多出的高度由 PadRows 扣）
+ */
 export function useFitRows(ref: React.RefObject<HTMLElement | null>, rowH = 52, reserve = 110) {
   const [n, setN] = React.useState(10);
+  const [h, setH] = React.useState(rowH);
+  const calc = React.useCallback(() => {
+    const el = ref.current;
+    if (!el || !el.offsetParent) return; // 隐藏中的 TAB 不算
+    const trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr:not([data-pad])")];
+    const data = trs.filter((tr) => !tr.querySelector("td[colspan]"));
+    let hh = h;
+    if (data.length) {
+      hh = Math.round(data.reduce((a, tr) => a + tr.getBoundingClientRect().height, 0) / data.length);
+      if (Math.abs(hh - h) >= 1) setH(hh); else hh = h;
+    }
+    const top = el.getBoundingClientRect().top;
+    setN(Math.max(5, Math.floor((window.innerHeight - top - reserve) / hh)));
+  }, [ref, reserve, h]);
   React.useLayoutEffect(() => {
-    const calc = () => {
-      const el = ref.current;
-      if (!el || !el.offsetParent) return; // 隐藏中的 TAB 不算
-      const top = el.getBoundingClientRect().top;
-      setN(Math.max(5, Math.floor((window.innerHeight - top - reserve) / rowH)));
-    };
     calc();
     window.addEventListener("resize", calc);
     const ro = new ResizeObserver(calc);
     if (ref.current?.parentElement) ro.observe(ref.current.parentElement);
     return () => { window.removeEventListener("resize", calc); ro.disconnect(); };
-  }, [ref, rowH, reserve]);
-  return n;
+  }, [ref, calc]);
+  const pad = (len: number) => {
+    const k = Math.max(0, n - Math.max(1, len));
+    return { n: k, h };
+  };
+  return { n, h, pad };
 }
 
 export function Pager({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (p: number) => void }) {

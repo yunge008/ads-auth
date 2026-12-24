@@ -19,7 +19,7 @@ export function EditsView({ ver, active, sites, from, to, q, onPick }: Props) {
   const [err, setErr] = React.useState("");
   const [retry, setRetry] = React.useState(0);
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const per = useFitRows(boxRef, 64, 120);
+  const { n: per, pad } = useFitRows(boxRef, 53, 120);
   React.useEffect(() => setPage(0), [sites, from, to, q, per]);
   React.useEffect(() => {
     if (!active) return;
@@ -59,7 +59,7 @@ export function EditsView({ ver, active, sites, from, to, q, onPick }: Props) {
               </TableRow>
             ))}
             {data && !data.rows.length && <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground">无修改记录</TableCell></TableRow>}
-            <PadRows n={per - Math.max(1, data?.rows.length ?? 0)} cols={9} h={64} />
+            <PadRows {...pad(data?.rows.length ?? 0)} cols={9} />
           </TableBody>
         </Table>
       </div>

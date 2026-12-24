@@ -39,10 +39,20 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
     }
     const h = rowH.current || fallbackRow;
     setRowHeight((prev) => (Math.abs(prev - h) < 0.5 ? prev : h));
-    const n = Math.max(min, Math.min(max, Math.floor((avail - head - 4) / h)));
+    // 横向滚动条（宽表 overflow-x-auto）占的高度也要扣掉
+    const cs = getComputedStyle(el);
+    const sb = Math.max(0, el.offsetHeight - el.clientHeight - parseFloat(cs.borderTopWidth || "0") - parseFloat(cs.borderBottomWidth || "0"));
+    const n = Math.max(min, Math.min(max, Math.floor((avail - head - 4 - sb) / h)));
     setPageSize((prev) => (prev === n ? prev : n));
+    // 表格区固定占满可用高度：行高取整剩下的零头、「暂无数据」行比数据行高等差异都不再让翻页条上下跳（负责人 2026-12-24）
+    if (n > min || avail - head - 4 - sb >= n * h) {
+      const want = `${Math.floor(avail)}px`;
+      if (el.style.minHeight !== want) el.style.minHeight = want;
+    }
   }, [fallbackRow, pager, min, max]);
 
+  // 每次渲染后再量一次：表格上方的提示 / 进度条出现或消失时表格整体上下移，自身尺寸不变，ResizeObserver 不会触发
+  React.useLayoutEffect(() => { measure(); });
   React.useLayoutEffect(() => {
     measure();
     const el = wrapRef.current;

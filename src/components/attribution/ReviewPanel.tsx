@@ -577,7 +577,7 @@ export function ReviewPanel({ staffNames = [] }: { staffNames?: string[] }) {
                     open={expanded === r.review_key} onToggle={() => setExpanded(expanded === r.review_key ? null : r.review_key)} />
                 ))
               )}
-              {!expanded && <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />}
+              {!expanded && <PadRows n={pg.pad} cols={10} h={pg.padH} />}
             </tbody>
           </table>
         </div>

@@ -615,7 +615,7 @@ export function UploadView({
                         </TableCell>
                       </TableRow>
                     ))}
-                    <PadRows n={hp.pad} cols={9} h={hp.rowHeight} />
+                    <PadRows n={hp.pad} cols={9} h={hp.padH} />
                   </TableBody>
                 </Table>
               </div>

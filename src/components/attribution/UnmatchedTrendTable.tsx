@@ -89,7 +89,7 @@ export function UnmatchedTrendTable({ month }: { month: string }) {
                   ))}
                 </TableRow>
               ))}
-              <PadRows n={pg.pad} cols={months.length + 3} h={pg.rowHeight} />
+              <PadRows n={pg.pad} cols={months.length + 3} h={pg.padH} />
             </TableBody>
           </Table>
         </div>

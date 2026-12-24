@@ -185,7 +185,7 @@ function CrawlRuns({ ver }: { ver: number }) {
   const [err, setErr] = React.useState("");
   const [data, setData] = React.useState<{ rows: CrawlRun[]; uploads: UploadRec[] } | null>(null);
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const per = useFitRows(boxRef, 37, 100);
+  const { n: per, pad } = useFitRows(boxRef, 37, 100);
   const [page, setPage] = React.useState(0);
   const load = React.useCallback(() => {
     setErr("");
@@ -232,7 +232,7 @@ function CrawlRuns({ ver }: { ver: number }) {
                 {CRAWL_SITES.map((k) => <TableCell key={k} className="text-center p-1"><CrawlCell site={k} d={d} c={m.get(k)} connected={connected.has(k)} /></TableCell>)}
               </TableRow>
             ))}
-            <PadRows n={per - Math.max(1, shown.length)} cols={CRAWL_SITES.length + 1} h={37} />
+            <PadRows {...pad(shown.length)} cols={CRAWL_SITES.length + 1} />
           </TableBody>
         </Table>
       </div>

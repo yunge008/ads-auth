@@ -433,7 +433,7 @@ export function SampleAdvicePanel({ shops }: { shops: TtsShop[] }) {
                 </tr>
               ))}
               {!shown.length && <tr><td colSpan={14} className="px-2 py-6 text-center text-muted-foreground">{loading ? "" : loadErr ? "读取失败" : "暂无数据"}</td></tr>}
-              <PadRows n={pg.pad} cols={14} h={pg.rowHeight} className="border-t" />
+              <PadRows n={pg.pad} cols={14} h={pg.padH} className="border-t" />
             </tbody>
           </table>
         </div>

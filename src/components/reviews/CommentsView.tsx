@@ -26,7 +26,7 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
   const [err, setErr] = React.useState("");
   const [retry, setRetry] = React.useState(0);
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const per = useFitRows(boxRef, 58, 120);
+  const { n: per, pad } = useFitRows(boxRef, 57, 120);
   React.useEffect(() => setPage(0), [sites, from, to, q, opt, per, sort, only]);
 
   // 只在本 TAB 可见时取数；同一条件的结果缓存；取新数据时保留旧内容
@@ -121,7 +121,7 @@ export function CommentsView({ ver, active, sites, from, to, q, onPick }: Props)
                 <TableCell><Thumbs imgs={r.imgs} count={r.img_count} max={3} size={36} /></TableCell>
               </TableRow>
             ))}
-            <PadRows n={per - Math.max(1, data?.rows.length ?? 0)} cols={7} h={58} />
+            <PadRows {...pad(data?.rows.length ?? 0)} cols={7} />
           </TableBody>
         </Table>
       </div>

@@ -231,7 +231,7 @@ function MonitorPage() {
   const alerts = data?.alerts ?? [];
   const shown = rule ? alerts.filter((a) => a.rule === rule) : alerts;
   // 分页（全站规范 12-19 / 12-24）：原为整表滚动
-  const pg = usePagedRows(shown, { fallbackRow: 41, reset: [rule, data] });
+  const pg = usePagedRows(shown, { fallbackRow: 40, reset: [rule, data] });
   const counts = new Map<number, number>();
   for (const a of alerts) counts.set(a.rule, (counts.get(a.rule) ?? 0) + 1);
 
@@ -393,7 +393,7 @@ function MonitorPage() {
                       </td>
                     </tr>
                   )}
-                  <PadRows n={pg.pad} cols={12} h={pg.rowHeight} className="border-t" />
+                  <PadRows n={pg.pad} cols={12} h={pg.padH} className="border-t" />
                 </tbody>
               </table>
             </div>

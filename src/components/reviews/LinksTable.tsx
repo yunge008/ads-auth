@@ -26,7 +26,7 @@ export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: strin
   const [open, setOpen] = React.useState<Set<string>>(new Set());
   React.useEffect(() => setOpen(new Set()), [from, to]);
   const boxRef = React.useRef<HTMLDivElement>(null);
-  const per = useFitRows(boxRef);
+  const { n: per, pad } = useFitRows(boxRef, 55);
   const [page, setPage] = React.useState(0);
   React.useEffect(() => setPage(0), [rows, sort, per]);
   const toggle = (key: string) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -106,7 +106,7 @@ export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: strin
             {open.has(key) && <SkuRows site={x.site} pid={x.r.pid} from={from} to={to} cols={COLS.length + 1} />}
             </React.Fragment>);
           })}
-          {!open.size && <PadRows n={per - Math.max(1, shown.length)} cols={COLS.length + 1} h={52} />}
+          {!open.size && <PadRows {...pad(shown.length)} cols={COLS.length + 1} />}
         </TableBody>
       </Table>
     </div>

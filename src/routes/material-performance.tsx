@@ -503,12 +503,14 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size
   const rows = resp?.rows ?? [];
   React.useEffect(() => { setPage(0); setOpen(null); }, [resp]);
   // 顶层素材 / 商品表：每页行数按整屏算；下钻内的表沿用传入行数
-  const fit = useFitPageSize({ fallbackRow: 46, max: 100 });
+  const fit = useFitPageSize({ fallbackRow: 50, max: 100, pager: 72 });
   const size = sizeProp ?? (nested ? PAGE : fit.pageSize);
   const cols = 13;
   const site = (r: ItemRow) => (r.sites > 1 ? `${r.sites} 个站点` : r.country);
   return (
-    <div ref={nested ? undefined : fit.wrapRef} className={nested ? "" : "rounded-lg border"}>
+    <div ref={nested ? undefined : fit.wrapRef} className={nested ? "" : "flex flex-col rounded-lg border"}>
+      {/* 外框固定占满可用高度，表格区撑开，翻页条贴底不随行数上下跳 */}
+      <div className={nested ? "" : "flex-1"}>
       <table className="w-full text-sm tabular-nums">
         <thead className="text-xs text-muted-foreground">
           {kind === "vid" ? (
@@ -563,6 +565,7 @@ function ItemTable({ kind, resp, loading, end, base, nonce, nested = false, size
           {(!nested || rows.length > size) && !open && <PadRows n={size - Math.max(1, rows.slice(page * size, (page + 1) * size).length)} cols={cols} h={nested ? 34 : fit.rowHeight} />}
         </tbody>
       </table>
+      </div>
       <Pager page={page} total={rows.length} setPage={setPage} size={size} />
       {resp && <Truncated shown={rows.length} total={resp.row_count} />}
     </div>

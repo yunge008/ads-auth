@@ -66,7 +66,7 @@ function AdvBc({ name, id, bcName, bcId }: { name?: string; id?: string; bcName?
 export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: number; advNames?: Record<string, string> }) {
   const [batches, setBatches] = React.useState<Batch[]>([]);
   // 分页（全站规范 12-19 / 12-24）：原为 max-h-80 内滚动
-  const pg = usePagedRows(batches, { fallbackRow: 53, reset: [batches] });
+  const pg = usePagedRows(batches, { fallbackRow: 51, reset: [batches] });
   const [loading, setLoading] = React.useState(false);
   const [err, setErr] = React.useState("");
 
@@ -153,7 +153,7 @@ export function ImportHistory({ refreshKey, advNames = {} }: { refreshKey: numbe
                     </TableCell>
                   </TableRow>
                 ))}
-                <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />
+                <PadRows n={pg.pad} cols={10} h={pg.padH} />
               </TableBody>
             </Table>
           </div>

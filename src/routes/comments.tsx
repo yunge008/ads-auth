@@ -67,7 +67,7 @@ function CommentsPage() {
     if (kw && !(r.text ?? "").toLowerCase().includes(kw.toLowerCase()) && !(r.text_zh ?? "").includes(kw)) return false;
     return true;
   }), [rows, fCountry, fAdv, kw]);
-  const pg = usePagedRows(visible, { fallbackRow: 49, reset: [fCountry, fAdv, kw] });
+  const pg = usePagedRows(visible, { fallbackRow: 55, reset: [fCountry, fAdv, kw] });
   const paged = pg.rows;
 
   const handleSync = async () => {
@@ -126,7 +126,7 @@ function CommentsPage() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="border rounded-md overflow-x-auto">
+          <div ref={pg.wrapRef} className="border rounded-md overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -175,7 +175,7 @@ function CommentsPage() {
                     </TableCell>
                   </TableRow>
                 ))}
-                <PadRows n={pg.pad} cols={11} h={pg.rowHeight} />
+                <PadRows n={pg.pad} cols={11} h={pg.padH} />
               </TableBody>
             </Table>
           </div>

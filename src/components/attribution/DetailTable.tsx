@@ -60,7 +60,7 @@ export function DetailTable({ rows, loading, title }: { rows: DetailRow[]; loadi
                 </TableCell>
               </TableRow>
             ))}
-            <PadRows n={pg.pad} cols={10} h={pg.rowHeight} />
+            <PadRows n={pg.pad} cols={10} h={pg.padH} />
           </TableBody>
         </Table>
       </div>

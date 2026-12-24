@@ -79,7 +79,7 @@ export function StaffTable() {
   };
 
   // 分页（全站规范 12-19 / 12-24）
-  const pg = usePagedRows(rows, { fallbackRow: 53 });
+  const pg = usePagedRows(rows, { fallbackRow: 49 });
   return (
     <Card className="h-full">
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -218,7 +218,7 @@ export function StaffTable() {
                   );
                 })
               )}
-              <PadRows n={pg.pad} cols={6} h={pg.rowHeight} />
+              <PadRows n={pg.pad} cols={6} h={pg.padH} />
             </TableBody>
           </Table>
         </div>

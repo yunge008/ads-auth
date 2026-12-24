@@ -151,7 +151,7 @@ export function AccountsManager() {
   };
 
   // 分页（全站规范 12-19 / 12-24）
-  const pg = usePagedRows(accounts, { fallbackRow: 53 });
+  const pg = usePagedRows(accounts, { fallbackRow: 45 });
   return (
     <Card>
       <PageLoading show={loading} />
@@ -254,7 +254,7 @@ export function AccountsManager() {
                   </TableRow>
                 ))
               )}
-              {!editing && <PadRows n={pg.pad} cols={5} h={pg.rowHeight} />}
+              {!editing && <PadRows n={pg.pad} cols={5} h={pg.padH} />}
             </TableBody>
           </Table>
         </div>

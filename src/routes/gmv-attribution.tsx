@@ -601,7 +601,7 @@ function GmvAttributionPage() {
                       </tr>
                     ))}
                     {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : ""}</td></tr>}
-                    <PadRows n={listSize - Math.max(nvAll.length ? 0 : 3, nvShow.length)} cols={4} h={26} className="border-t" />
+                    <PadRows n={listSize - Math.max(1, nvShow.length)} cols={4} h={26} className="border-t" />
                   </tbody>
                 </table>
               ) : (
@@ -629,7 +629,7 @@ function GmvAttributionPage() {
                     </tr>
                   ))}
                   {!unShow.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{unmatched ? "无" : listErr.unmatched ? <ListError msg={listErr.unmatched} onRetry={() => loadUnmatched(anchor)} /> : ""}</td></tr>}
-                  <PadRows n={listSize - Math.max(unShow.length ? 0 : 3, unShow.length)} cols={4} h={26} className="border-t" />
+                  <PadRows n={listSize - Math.max(1, unShow.length)} cols={4} h={26} className="border-t" />
                 </tbody>
               </table>
               )}

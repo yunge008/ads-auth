@@ -276,7 +276,7 @@ export function CronJobsPanel() {
                   );
                 })}
                 {!rows.length && <tr><td colSpan={5} className="py-10 text-center text-muted-foreground">{loading ? "" : "没有任务"}</td></tr>}
-                <PadRows n={pg.pad} cols={5} h={pg.rowHeight} className="border-t" />
+                <PadRows n={pg.pad} cols={5} h={pg.padH} className="border-t" />
               </tbody>
             </table>
           </div>

@@ -41,7 +41,7 @@ export function PermissionMatrixPanel() {
                 <td className="text-xs text-muted-foreground">{r.note ?? ""}</td>
               </tr>
             ))}
-            <PadRows n={pg.pad} cols={6} h={pg.rowHeight} />
+            <PadRows n={pg.pad} cols={6} h={pg.padH} />
           </tbody>
         </table>
       </div>
