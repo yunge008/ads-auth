@@ -44,6 +44,7 @@ import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/h
 import { Route as ApiPublicHooksEngraveAskTokenRouteImport } from './routes/api/public/hooks/engrave-ask-token'
 import { Route as ApiPublicHooksEngraveFollowupCronRouteImport } from './routes/api/public/hooks/engrave-followup-cron'
 import { Route as ApiPublicHooksFeishuSyncCronRouteImport } from './routes/api/public/hooks/feishu-sync-cron'
+import { Route as ApiPublicHooksFinHistCheckRouteImport } from './routes/api/public/hooks/fin-hist-check'
 import { Route as ApiPublicHooksFinPanelRouteImport } from './routes/api/public/hooks/fin-panel'
 import { Route as ApiPublicHooksFinWritebackCronRouteImport } from './routes/api/public/hooks/fin-writeback-cron'
 import { Route as ApiPublicHooksGmvApiDailyCronRouteImport } from './routes/api/public/hooks/gmv-api-daily-cron'
@@ -247,6 +248,12 @@ const ApiPublicHooksFeishuSyncCronRoute =
     path: '/api/public/hooks/feishu-sync-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksFinHistCheckRoute =
+  ApiPublicHooksFinHistCheckRouteImport.update({
+    id: '/api/public/hooks/fin-hist-check',
+    path: '/api/public/hooks/fin-hist-check',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksFinPanelRoute = ApiPublicHooksFinPanelRouteImport.update({
   id: '/api/public/hooks/fin-panel',
   path: '/api/public/hooks/fin-panel',
@@ -389,6 +396,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-hist-check': typeof ApiPublicHooksFinHistCheckRoute
   '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
   '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -444,6 +452,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-hist-check': typeof ApiPublicHooksFinHistCheckRoute
   '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
   '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -500,6 +509,7 @@ export interface FileRoutesById {
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
   '/api/public/hooks/engrave-followup-cron': typeof ApiPublicHooksEngraveFollowupCronRoute
   '/api/public/hooks/feishu-sync-cron': typeof ApiPublicHooksFeishuSyncCronRoute
+  '/api/public/hooks/fin-hist-check': typeof ApiPublicHooksFinHistCheckRoute
   '/api/public/hooks/fin-panel': typeof ApiPublicHooksFinPanelRoute
   '/api/public/hooks/fin-writeback-cron': typeof ApiPublicHooksFinWritebackCronRoute
   '/api/public/hooks/gmv-api-daily-cron': typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -557,6 +567,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-hist-check'
     | '/api/public/hooks/fin-panel'
     | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -612,6 +623,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-hist-check'
     | '/api/public/hooks/fin-panel'
     | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -667,6 +679,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/engrave-ask-token'
     | '/api/public/hooks/engrave-followup-cron'
     | '/api/public/hooks/feishu-sync-cron'
+    | '/api/public/hooks/fin-hist-check'
     | '/api/public/hooks/fin-panel'
     | '/api/public/hooks/fin-writeback-cron'
     | '/api/public/hooks/gmv-api-daily-cron'
@@ -723,6 +736,7 @@ export interface RootRouteChildren {
   ApiPublicHooksEngraveAskTokenRoute: typeof ApiPublicHooksEngraveAskTokenRoute
   ApiPublicHooksEngraveFollowupCronRoute: typeof ApiPublicHooksEngraveFollowupCronRoute
   ApiPublicHooksFeishuSyncCronRoute: typeof ApiPublicHooksFeishuSyncCronRoute
+  ApiPublicHooksFinHistCheckRoute: typeof ApiPublicHooksFinHistCheckRoute
   ApiPublicHooksFinPanelRoute: typeof ApiPublicHooksFinPanelRoute
   ApiPublicHooksFinWritebackCronRoute: typeof ApiPublicHooksFinWritebackCronRoute
   ApiPublicHooksGmvApiDailyCronRoute: typeof ApiPublicHooksGmvApiDailyCronRoute
@@ -990,6 +1004,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksFeishuSyncCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/fin-hist-check': {
+      id: '/api/public/hooks/fin-hist-check'
+      path: '/api/public/hooks/fin-hist-check'
+      fullPath: '/api/public/hooks/fin-hist-check'
+      preLoaderRoute: typeof ApiPublicHooksFinHistCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/fin-panel': {
       id: '/api/public/hooks/fin-panel'
       path: '/api/public/hooks/fin-panel'
@@ -1156,6 +1177,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksEngraveFollowupCronRoute:
     ApiPublicHooksEngraveFollowupCronRoute,
   ApiPublicHooksFeishuSyncCronRoute: ApiPublicHooksFeishuSyncCronRoute,
+  ApiPublicHooksFinHistCheckRoute: ApiPublicHooksFinHistCheckRoute,
   ApiPublicHooksFinPanelRoute: ApiPublicHooksFinPanelRoute,
   ApiPublicHooksFinWritebackCronRoute: ApiPublicHooksFinWritebackCronRoute,
   ApiPublicHooksGmvApiDailyCronRoute: ApiPublicHooksGmvApiDailyCronRoute,
