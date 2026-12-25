@@ -30,7 +30,10 @@ export function StaffTable() {
   const [drafts, setDrafts] = useState<StaffSheet[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const rows = drafts ?? staff;
+  // 离职（停用）排最后，只影响显示、不改保存顺序；按已保存的状态排，拨开关时该行不会马上跳走，保存后才归位
+  const left = new Set(staff.filter((r) => !r.active).map((r) => r.id));
+  const all = drafts ?? staff;
+  const rows = [...all.filter((r) => !left.has(r.id)), ...all.filter((r) => left.has(r.id))];
   const dirty = drafts !== null;
 
   const startEdit = () => setDrafts([...staff]);
@@ -44,7 +47,7 @@ export function StaffTable() {
       role: "BD",
     };
     setDrafts([...(drafts ?? staff), next]);
-    pg.setPage(Number.MAX_SAFE_INTEGER); // 新行在最后，翻到末页
+    pg.setPage(Math.floor(rows.filter((r) => !left.has(r.id)).length / pg.pageSize)); // 新行在启用人员的最后一个
     setEditingId(next.id);
   };
 
@@ -115,7 +118,7 @@ export function StaffTable() {
                 pg.rows.map((row) => {
                   const isEditing = editingId === row.id;
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} className={row.active ? undefined : "bg-muted/50 text-muted-foreground"}>
                       <TableCell>
                         {isEditing ? (
                           <Input

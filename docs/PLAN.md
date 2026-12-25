@@ -159,6 +159,7 @@
 
 ## 已完成
 
+- ✅ 2026-12-25 [claude] 1225.800 人员表：离职（停用）人员排最后并标灰（负责人 12-25）。待 Publish。 | src/components/settings/StaffTable.tsx
 - ✅ 2026-12-25 [claude] 1225.798 设置页签改名排序（BC授权 / TTS授权，去掉飞书数据预览）+ 汇率新增可选站点（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/ExchangeRateCard.tsx
 - ✅ 2026-12-25 [claude] 1225.797 设置「权限对照」TAB 移到「账号管理」顶部，默认折叠（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/{AccountsManager,PermissionMatrixPanel}.tsx
 - ✅ 2026-12-18 [claude] 1218.690 申样审核「理由」列 → 可编辑「备注」（负责人 12-18）：存 `sample_applications.note/note_by/note_at`，新 action `outreach-sample-review` `note`；寄样跟踪加只读备注列（搜索、导出含备注）。已推送 b0ffadf；负责人 12-19 确认 SQL 已跑、两函数已部署。
