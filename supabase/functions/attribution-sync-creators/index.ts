@@ -82,6 +82,14 @@ const OLD_SHEET_TITLE = "\u8fbe\u4eba\u5efa\u8054\u8868\uff08\u65e7\uff09"; // �
  */
 const LOG_SHEET_TITLE_DEFAULT = "授权记录";
 
+/**
+ * 归属解析按站点分组，一组一次调用（1225.783）：9.4 万行一次读入，CPU 贴着平台 2 秒上限，写暂存途中 546。
+ * 昵称 / 用户名 / 回收判定的键都带站点，跨站点互不影响，分组后结果与整批逐行一致。
+ * 前几组点名站点，最后一组 = 其余全部（新站点自动落入，不会漏）。某组再逼近上限时在这里再拆。
+ */
+const RESOLVE_GROUPS: string[][] = [["PH"], ["TH", "VN"]];
+const RESOLVE_GROUP_COUNT = RESOLVE_GROUPS.length + 1;
+
 type RegRow = {
   source: "JIANLIAN" | "ARCHIVE" | "EDITOR";
   source_sheet: string;
@@ -108,18 +116,20 @@ Deno.serve(async (req) => {
     // 本函数只读飞书 + 重建自己库里的登记/归属表，不回写飞书。
     if (!(await cronAuthed(req))) await checkAdminPasscode(req, "gmv-attribution-admin");
     const db = admin();
-    const body = (await req.json().catch(() => ({}))) as { sheets?: string[]; resolve_only?: boolean; resolve_part?: string; batch_id?: string };
+    const body = (await req.json().catch(() => ({}))) as { sheets?: string[]; resolve_only?: boolean; resolve_part?: string; resolve_group?: number; batch_id?: string };
     const onlySheets = Array.isArray(body.sheets) && body.sheets.length ? new Set(body.sheets) : null;
     const resolveOnly = !!body.resolve_only;
-    // 1205.574：归属解析拆两次调用（9 万行一次做完撞 546 WORKER_RESOURCE_LIMIT）：
-    // 第 1 次（无 resolve_part）只解析昵称 → 写暂存批次 → 返回 next { resolve_only, resolve_part:"HANDLE", batch_id }；
-    // 第 2 次解析用户名 → 写暂存 → 返回 next { resolve_part:"FINISH" }；
-    // 第 3 次（1205.575）不读登记表：只读暂存的昵称 / 用户名归属（不含 evidence）做 KEYTYPE 冲突 → 审查落库 → 一次事务替换正式表。
+    // 归属解析拆多次调用（一次做完撞 546 WORKER_RESOURCE_LIMIT；1205.574 按键类型拆，1225.783 再按站点分组）：
+    // ① 昵称第 0 组（无 resolve_part，新建暂存批次）→ 昵称其余组 { resolve_part:"NICKNAME", resolve_group, batch_id }
+    // ② 用户名各组 { resolve_part:"HANDLE", resolve_group, batch_id }，每次只读本组站点的登记行、写暂存
+    // ③ { resolve_part:"FINISH" } 不读登记表：只读暂存的昵称 / 用户名归属（不含 evidence）做 KEYTYPE 冲突 → 审查落库 → 一次事务替换正式表。
     // 两个调用方都按 next 通用续调，无需改。
     const handlePart = resolveOnly && body.resolve_part === "HANDLE";
     const finishPart = resolveOnly && body.resolve_part === "FINISH";
     const partBatch = typeof body.batch_id === "string" && /^[0-9a-f-]{36}$/i.test(body.batch_id) ? body.batch_id : null;
-    if ((handlePart || finishPart) && !partBatch) throw new Error(`resolve_part=${body.resolve_part} 缺 batch_id`);
+    const resolveGroup = Number(body.resolve_group ?? 0);
+    if (!Number.isInteger(resolveGroup) || resolveGroup < 0 || resolveGroup >= RESOLVE_GROUP_COUNT) throw new Error(`resolve_group=${body.resolve_group} 无效`);
+    if ((handlePart || finishPart || resolveGroup > 0) && !partBatch) throw new Error(`resolve_part=${body.resolve_part} 缺 batch_id`);
 
     // 时间预算：平台 150 秒硬上限，留 40 秒余量，做完一个 sheet 就检查一次。
     const T0 = Date.now();
@@ -471,7 +481,7 @@ Deno.serve(async (req) => {
     }
 
     if (finishPart) {
-      // ---- 第 3 次：读暂存（不含 evidence）→ 昵称/用户名互冲检查 → 审查落库 → 替换正式表 ----
+      // ---- ③ FINISH：读暂存（不含 evidence）→ 昵称/用户名互冲检查 → 审查落库 → 替换正式表 ----
       const batchId = partBatch!;
       type Staged = { matchKey: string; ownerBd: string; country: string; displayName: string; firstDate: string | null; ownerLastDate: string | null };
       type SR = { match_key: string; owner_bd: string; country: string; display_name: string | null; first_register_date: string | null; owner_last_register_date: string | null };
@@ -616,10 +626,10 @@ Deno.serve(async (req) => {
     // 1202.451：原来 60 页串行读（6 万行 BD 登记）+ 解析 + 写暂存超过 150 秒，12-01 23:05 定时同步 504 IDLE_TIMEOUT、
     // 22:59 手动那次暂存写到 33,000 键被掐断 → 归属表停在 12-01 16:53 那版。先 count，再 6 路并发按页读，顺序仍按 id。
     const BD_COLS = "staff_name, country, nickname_raw, nickname_norm, handle_raw, handle_norm, register_date, sample_date, source_sheet, row_number, follower_count, vid";
-    const { count: bdTotal, error: cntErr } = await db
-      .from("creator_registry")
-      .select("id", { count: "exact", head: true })
-      .eq("role", "BD");
+    const groupSites = RESOLVE_GROUPS[resolveGroup]; // undefined = 最后一组「其余站点」（country 列 NOT NULL，not in 不漏行）
+    const namedSites = `(${RESOLVE_GROUPS.flat().join(",")})`;
+    const cntQ = db.from("creator_registry").select("id", { count: "exact", head: true }).eq("role", "BD");
+    const { count: bdTotal, error: cntErr } = await (groupSites ? cntQ.in("country", groupSites) : cntQ.not("country", "in", namedSites));
     if (cntErr) throw new Error(`统计登记表行数失败：${cntErr.message}`);
     // 多读一页兜底：count 与读取之间若有新行写入，最后一页不满即说明已读完
     const pageCount = Math.ceil((bdTotal ?? 0) / PAGE) + 1;
@@ -631,10 +641,8 @@ Deno.serve(async (req) => {
         const from = p * PAGE;
         let lastErr = "";
         for (let a = 0; a < 3; a++) {
-          const { data, error } = await db
-            .from("creator_registry")
-            .select(BD_COLS)
-            .eq("role", "BD")
+          const q = db.from("creator_registry").select(BD_COLS).eq("role", "BD");
+          const { data, error } = await (groupSites ? q.in("country", groupSites) : q.not("country", "in", namedSites))
             .order("id")
             .range(from, from + PAGE - 1);
           if (!error) { pages[p] = (data ?? []) as typeof bdRows; lastErr = ""; break; }
@@ -750,12 +758,21 @@ Deno.serve(async (req) => {
       }
     };
 
+    // 重试本组时（546 / 网关超时）先清掉本批本组已写的行，避免重复；只清本组，别组已写好的不动
+    const clearStagedGroup = async (batchId: string, keyType: "NICKNAME" | "HANDLE") =>
+      await withRetry("清理归属暂存失败", async () => {
+        const q = db.from("creator_ownership_next").delete().eq("batch_id", batchId).eq("key_type", keyType);
+        return await (groupSites ? q.in("country", groupSites) : q.not("country", "in", namedSites));
+      });
+    const lastGroup = resolveGroup === RESOLVE_GROUP_COUNT - 1;
+
     if (!handlePart) {
-      // ---- 第 1 次：昵称 ----
+      // ---- ① 昵称 ----
       const nickRes = resolveOwnership(nickGroups, "NICKNAME", PROTECTION_DAYS, { perms, handovers: hos });
       nickGroups.clear();
-      // 先写暂存表，全部写完再在第 2 次一个事务替换（swap_creator_ownership）；中途失败正式表保持上一版，残留 1 天后清掉
-      const batchId = crypto.randomUUID();
+      // 先写暂存表，全部写完再由 FINISH 一个事务替换（swap_creator_ownership）；中途失败正式表保持上一版，残留 1 天后清掉
+      const batchId = partBatch ?? crypto.randomUUID();
+      if (partBatch) await clearStagedGroup(batchId, "NICKNAME");
       await writeNext(batchId, nickRes.owners.map((o) => ({
         key_type: "NICKNAME",
         ...ownRow(o),
@@ -768,18 +785,19 @@ Deno.serve(async (req) => {
         processed,
         remaining: [],
         registry_vid_rows: writtenVidRows,
+        resolve_group: resolveGroup,
         nickname_keys: nickRes.owners.length,
-        next: { resolve_only: true, resolve_part: "HANDLE", batch_id: batchId },
+        next: lastGroup
+          ? { resolve_only: true, resolve_part: "HANDLE", resolve_group: 0, batch_id: batchId }
+          : { resolve_only: true, resolve_part: "NICKNAME", resolve_group: resolveGroup + 1, batch_id: batchId },
       });
     }
 
-    // ---- 第 2 次：用户名 → 写暂存 → 交给第 3 次替换 ----
+    // ---- ② 用户名 → 写暂存 → 最后一组做完交给 FINISH 替换 ----
     const batchId = partBatch!;
     const handleRes = resolveOwnership(handleGroups, "HANDLE", PROTECTION_DAYS, { perms, handovers: hos });
     handleGroups.clear();
-    // 被调用方重试时（546 / 网关超时）先清掉本批已写的用户名行，避免重复
-    await withRetry("清理用户名暂存失败", async () =>
-      await db.from("creator_ownership_next").delete().eq("batch_id", batchId).eq("key_type", "HANDLE"));
+    await clearStagedGroup(batchId, "HANDLE");
     await writeNext(batchId, handleRes.owners.map((o) => ({ key_type: "HANDLE", ...ownRow(o) })));
     if (handleRes.reviews.length) await persistRunArtifacts(db, { rows: [], reviews: handleRes.reviews, newAliases: [] });
     return json({
@@ -788,9 +806,12 @@ Deno.serve(async (req) => {
       processed,
       remaining: [],
       registry_vid_rows: writtenVidRows,
+      resolve_group: resolveGroup,
       handle_keys: handleRes.owners.length,
       registry_bd_rows: bdRowCount,
-      next: { resolve_only: true, resolve_part: "FINISH", batch_id: batchId },
+      next: lastGroup
+        ? { resolve_only: true, resolve_part: "FINISH", batch_id: batchId }
+        : { resolve_only: true, resolve_part: "HANDLE", resolve_group: resolveGroup + 1, batch_id: batchId },
     });
   } catch (e) {
     const status = (e as Error & { status?: number }).status ?? 400;
