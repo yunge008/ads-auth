@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,17 +11,25 @@ import { Plus, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { type ExchangeRateRec, exchangeRateApi } from "@/lib/attributionApi";
 import { PageLoading } from "@/components/Loading";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Help } from "@/components/reviews/shared";
 
-// 固定站点（负责人 2026-11-17 指定），即使表里还没有也显示一行，填了即创建
-const SITE_CURRENCY: Array<[string, string]> = [
-  ["PH", "PHP"], ["TH", "THB"], ["VN", "VND"], ["MY", "MYR"], ["SG", "SGD"], ["MX", "MXN"], ["JP", "JPY"], ["US", "USD"],
+// 站点 → 币种清单。汇率按币种存，同币种的站点共用一行
+const CURRENCY_SITES: Array<[currency: string, sites: string[]]> = [
+  ["PHP", ["PH", "PH2", "PHL"]], ["THB", ["TH"]], ["VND", ["VN"]], ["MYR", ["MY"]], ["SGD", ["SG"]],
+  ["MXN", ["MX-AR", "MX-NE", "MX-SJ"]], ["JPY", ["JP"]], ["USD", ["US"]],
+  ["IDR", ["ID"]], ["BRL", ["BR"]], ["GBP", ["GB"]], ["EUR", ["DE", "ES", "FR", "IE", "IT"]],
 ];
+// 固定显示的币种（负责人 2026-11-17 指定），即使表里还没有也显示一行，填了即创建；其余站点新增后才出现
+const FIXED = new Set(["PHP", "THB", "VND", "MYR", "SGD", "MXN", "JPY", "USD"]);
+const OTHER = "other"; // 非站点币种（如 CNY）
 
 export function ExchangeRateCard() {
   const [rates, setRates] = React.useState<ExchangeRateRec[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [err, setErr] = React.useState("");
   const [saving, setSaving] = React.useState<string | null>(null);
+  const [newSite, setNewSite] = React.useState("");
   const [newCurrency, setNewCurrency] = React.useState("");
   const [newRate, setNewRate] = React.useState("");
 
@@ -51,12 +60,24 @@ export function ExchangeRateCard() {
     }
   };
 
+  const pickSite = (site: string) => {
+    const cur = CURRENCY_SITES.find(([, sites]) => sites.includes(site))?.[0] ?? "";
+    setNewSite(site);
+    setNewCurrency(cur);
+    // 同币种已有汇率 → 带出现值，避免以为要另填一份
+    const old = rates.find((r) => r.currency === cur)?.usd_rate;
+    setNewRate(old ? String(old) : "");
+  };
+  const exists = rates.some((r) => r.currency === newCurrency.trim().toUpperCase());
+
   const addNew = async () => {
     const currency = newCurrency.trim().toUpperCase();
     const rate = Number(newRate);
-    if (!currency) { toast.error("请输入币种代码，如 THB"); return; }
+    if (!currency) { toast.error("先选站点或填币种"); return; }
+    if (currency === "USD") { toast.error("USD 固定为 1"); return; }
     if (!isFinite(rate) || rate <= 0) { toast.error("汇率必须为正数"); return; }
     await save(currency, rate, true);
+    setNewSite("");
     setNewCurrency("");
     setNewRate("");
   };
@@ -64,10 +85,10 @@ export function ExchangeRateCard() {
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">汇率设置</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          1 美元 = 多少本币（如泰铢填 33）。全局使用：GMV 归因、申样审核等所有折美元 = 本币金额 / 该汇率。改了直接生效，不保留历史版本。
-        </p>
+        <CardTitle className="flex items-center gap-1.5 text-base">
+          汇率设置
+          <TooltipProvider delayDuration={100}><Help label="汇率口径" text={["美元 = 本币金额 ÷ 汇率（GMV 归因、申样审核等共用）", "同币种的站点共用一个汇率", "直接生效，不保留历史版本"]} /></TooltipProvider>
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <PageLoading show={loading} error={err} onRetry={reload} />
@@ -76,16 +97,21 @@ export function ExchangeRateCard() {
             <RotateCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />刷新
           </Button>
           <div className="flex items-end gap-1.5">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">币种代码</span>
-              <Input value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} placeholder="THB" className="h-8 w-24" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">1 美元 = ? 本币</span>
-              <Input value={newRate} onChange={(e) => setNewRate(e.target.value)} placeholder="33" className="h-8 w-28" />
-            </div>
-            <Button size="sm" onClick={addNew} disabled={!!saving}>
-              <Plus className="h-4 w-4 mr-1.5" />新增/更新
+            <Select value={newSite} onValueChange={pickSite}>
+              <SelectTrigger aria-label="站点" className="h-8 w-36"><SelectValue placeholder="站点" /></SelectTrigger>
+              <SelectContent>
+                {CURRENCY_SITES.filter(([c]) => c !== "USD").flatMap(([c, sites]) => sites.map((x) => (
+                  <SelectItem key={x} value={x}>{x} · {c}</SelectItem>
+                )))}
+                <SelectItem value={OTHER}>非站点币种</SelectItem>
+              </SelectContent>
+            </Select>
+            {newSite === OTHER && (
+              <Input aria-label="币种代码" value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} placeholder="CNY" className="h-8 w-20" />
+            )}
+            <Input aria-label="1 美元 = 多少本币" value={newRate} onChange={(e) => setNewRate(e.target.value)} placeholder="1 美元 = ?" className="h-8 w-28" />
+            <Button size="sm" onClick={addNew} disabled={!!saving || !newSite}>
+              <Plus className="h-4 w-4 mr-1.5" />{exists ? "更新" : "新增"}
             </Button>
           </div>
         </div>
@@ -102,11 +128,11 @@ export function ExchangeRateCard() {
             </TableHeader>
             <TableBody>
               {[
-                ...SITE_CURRENCY.map(([site, cur]) => ({
-                  site,
+                ...CURRENCY_SITES.filter(([c]) => FIXED.has(c) || rates.some((r) => r.currency === c)).map(([cur, sites]) => ({
+                  site: sites.join(" · "),
                   rate: rates.find((r) => r.currency === cur) ?? { currency: cur, usd_rate: cur === "USD" ? 1 : 0, enabled: false, updated_at: "", updated_by: null },
                 })),
-                ...rates.filter((r) => !SITE_CURRENCY.some(([, c]) => c === r.currency)).map((r) => ({ site: "—", rate: r })),
+                ...rates.filter((r) => !CURRENCY_SITES.some(([c]) => c === r.currency)).map((r) => ({ site: "—", rate: r })),
               ].map(({ site, rate }) => (
                 <RateRow key={rate.currency} site={site} rate={rate} onSave={save} saving={saving === rate.currency} />
               ))}

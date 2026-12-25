@@ -208,7 +208,7 @@
   - **不设默认应用**（负责人 2026-11-23）：任何应用（含 sea）都必须在设置页填齐 App Key / Secret / Service ID，不读 Supabase secrets（`TTS_APP_KEY` / `TTS_APP_SECRET` / `TTS_SERVICE_ID` 已不再使用）；没填、店铺没关联应用一律报错，不回落。
   - 签名：`ttsCall` 可传 `app`；不传时按 `access_token` 反查 `tts_shops.app_code`（isolate 内缓存），所以 tts-export / tts-listing / sea-inventory / outreach 调用点不变。`ttsExchangeCode` / `ttsRefreshToken` 必须传应用。
   - 回调：`/oauth/tts/callback/<code>`（路由文件 `oauth.tts.callback_.$app.tsx`，共用组件 `src/components/settings/TtsCallback.tsx`），按路径里的 code 选凭据换 token；重定向链接与应用一一对应。旧地址 `/oauth/tts/callback` 不带应用，只提示、不换 token。
-  - `tts-p0-probe` 新 action：`apps` / `save_app` / `refresh_due`；`auth_url` / `exchange` 必须带 `app`。设置页「TikTok Shop 授权」管理应用与授权。
+  - `tts-p0-probe` 新 action：`apps` / `save_app` / `refresh_due`；`auth_url` / `exchange` 必须带 `app`。设置页「TTS授权」管理应用与授权。
   - token 自动刷新：pg_cron `tts-token-refresh`（`17 21 * * *` = 北京 05:17）→ `/api/public/hooks/tts-token-cron` → `tts-p0-probe` `refresh_due`（cron 身份只放行此 action），刷新 access 48h 内到期的授权，同应用同 refresh_token 只刷一次；有失败才发 `FEISHU_BOT_WEBHOOK`。
 - Secrets：无（应用凭据在 `tts_apps` 表）。
 - **定向计划 / 对话分析 / 重点达人（1223.744，只读）**：Edge Function `outreach-hub` 每天分步同步计划、联盟订单、达人聊天 → 表 `tc_plans` / `tc_plan_products` / `tc_plan_creators` / `aff_order_lines` / `aff_order_days` / `im_convs` / `im_messages` / `im_texts`（进度 `outreach_hub_shops`，提醒 `key_creator_reminders`，设置在 `outreach_settings` 的 `key_creator` / `tc_plan`），留 180 天；汇总全在库内 `oh_*` 函数。口径见 `docs/OUTREACH_HUB.md`。佣金默认范围存 `outreach_settings.tc_comm`（1223.751）。

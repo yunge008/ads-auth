@@ -159,6 +159,7 @@
 
 ## 已完成
 
+- ✅ 2026-12-25 [claude] 1225.798 设置页签改名排序（BC授权 / TTS授权，去掉飞书数据预览）+ 汇率新增可选站点（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/ExchangeRateCard.tsx
 - ✅ 2026-12-25 [claude] 1225.797 设置「权限对照」TAB 移到「账号管理」顶部，默认折叠（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/{AccountsManager,PermissionMatrixPanel}.tsx
 - ✅ 2026-12-18 [claude] 1218.690 申样审核「理由」列 → 可编辑「备注」（负责人 12-18）：存 `sample_applications.note/note_by/note_at`，新 action `outreach-sample-review` `note`；寄样跟踪加只读备注列（搜索、导出含备注）。已推送 b0ffadf；负责人 12-19 确认 SQL 已跑、两函数已部署。
 - ✅ 2026-12-18 [claude] 1218.680 申样审核加「出单 7/30 天」列（达人出单数据按用户名汇总，悬停前三站点 / SKU，点击跳达人出单达人视图近 30 天搜该达人）+ 发样列两个悬浮窗合并。待 SQL `20261218110000` + 部署 `tts-export`。 | supabase/migrations/20261218110000_sample_creator_gmv.sql、supabase/functions/tts-export/index.ts、src/lib/sampleAdvice.ts、src/components/outreach/SampleAdvicePanel.tsx、src/routes/creator-orders.tsx

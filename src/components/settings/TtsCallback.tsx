@@ -32,7 +32,7 @@ export function TtsCallback({ app = "" }: { app?: string }) {
     if (code && code !== "null" && !app) {
       setStage("err");
       setMsg(
-        "重定向链接没有应用代号，无法判断用哪个应用换 token。请把 Partner Center 里该应用的重定向链接改成「设置 → TikTok Shop 授权 → 应用」表里对应的那条，再重新授权。",
+        "重定向链接没有应用代号，无法判断用哪个应用换 token。请把 Partner Center 里该应用的重定向链接改成「设置 → TTS授权 → 应用」表里对应的那条，再重新授权。",
       );
       loadShops();
       return;
@@ -128,7 +128,7 @@ export function TtsCallback({ app = "" }: { app?: string }) {
           </div>
         )}
         <Button asChild size="sm" variant="outline">
-          <Link to="/settings">回到设置 → TikTok Shop 授权</Link>
+          <Link to="/settings" search={{ tab: "tts-shops" }}>回到设置 → TTS授权</Link>
         </Button>
       </CardContent>
     </Card>

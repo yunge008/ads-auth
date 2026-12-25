@@ -96,7 +96,7 @@ function CallbackPage() {
       sessionStorage.setItem("tt_connect_done", `${resp.label}（${selected.size} 个广告户）`);
       setStage("ok");
       setMsg(`「${resp.label}」连接成功，已保存 ${selected.size} 个广告户`);
-      setTimeout(() => navigate({ to: "/settings" }), 1200);
+      setTimeout(() => navigate({ to: "/settings", search: { tab: "auth" } }), 1200);
     } catch (e) {
       setStage("err");
       setMsg((e as Error).message);
@@ -208,7 +208,7 @@ function CallbackPage() {
                   已选 {selected.size} / {resp.advertisers.length}
                 </span>
                 <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => navigate({ to: "/settings" })}>
+                  <Button variant="outline" size="sm" onClick={() => navigate({ to: "/settings", search: { tab: "auth" } })}>
                     取消
                   </Button>
                   <Button size="sm" disabled={selected.size === 0 || !/^\d+$/.test(bcId.trim())} onClick={handleSave}>
@@ -220,7 +220,7 @@ function CallbackPage() {
           )}
 
           {(stage === "err" || stage === "ok") && (
-            <Button variant="outline" size="sm" onClick={() => navigate({ to: "/settings" })}>
+            <Button variant="outline" size="sm" onClick={() => navigate({ to: "/settings", search: { tab: "auth" } })}>
               返回设置
             </Button>
           )}

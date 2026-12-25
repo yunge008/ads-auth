@@ -1,4 +1,4 @@
-// 设置 → TikTok Shop 授权（Shop Open API；与上面「授权」页的广告 BC 授权无关）。
+// 设置 → TTS授权（Shop Open API；与上面「授权」页的广告 BC 授权无关）。
 // 多应用（2026-11-23）：每个店铺主体一个「商家自用」应用，各自 App Key / Secret / Service ID / 重定向链接。
 import * as React from "react";
 import { Button } from "@/components/ui/button";

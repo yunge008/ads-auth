@@ -75,7 +75,7 @@ export const Route = createFileRoute("/api/public/hooks/tts-token-cron")({
               [
                 `⚠️ TikTok Shop token 自动刷新：${failed.length}/${j.groups} 组失败`,
                 ...failed.map((f) => `· [${f.app}] ${f.shops.join("、")}：${f.message}`),
-                "处理：设置 → TikTok Shop 授权，对应应用重新授权",
+                "处理：设置 → TTS授权，对应应用重新授权",
               ].join("\n"),
             );
           }

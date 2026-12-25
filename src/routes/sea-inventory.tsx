@@ -569,7 +569,7 @@ function WarehousePanel({ ov, reload }: { ov: Overview; reload: () => Promise<vo
 function BindMatrix({ ov, whs, reload }: { ov: Overview; whs: SeaWarehouse[]; reload: () => Promise<void> }) {
   const shops = ov.shops;
   const sync = new Map(ov.shop_sync.map((x) => [x.shop_id, x]));
-  if (!shops.length) return <Card><CardContent className="p-3 text-sm text-amber-700">还没有授权的 TikTok 店铺，先到「设置 → TikTok Shop 授权」授权</CardContent></Card>;
+  if (!shops.length) return <Card><CardContent className="p-3 text-sm text-amber-700">还没有授权的 TikTok 店铺，先到「设置 → TTS授权」授权</CardContent></Card>;
   return (
     <Card><CardContent className="p-0 overflow-x-auto">
       <table className="w-full text-sm">

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AccountsTable } from "@/components/settings/AccountsTable";
 import { StaffTable } from "@/components/settings/StaffTable";
@@ -8,11 +9,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FeishuSheetConfigPanel } from "@/components/settings/FeishuSheetConfigPanel";
 import { TtsShopsPanel } from "@/components/settings/TtsShopsPanel";
 import { CronJobsPanel } from "@/components/settings/CronJobsPanel";
-// 2026-12-01：原「数据查阅」页的两张飞书同步表预览移到这里（GMV Max 日报改为独立页）
-import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
 import { ABOVE_MASK } from "@/components/Loading";
 
+// ?tab= 直达某个页签（授权回调用：BC → auth，TTS → tts-shops）；不带则打开第一个
+const TAB_KEYS = ["staff", "accounts", "exchange-rates", "feishu-sheets", "auth", "tts-shops", "cron"] as const;
+type TabKey = (typeof TAB_KEYS)[number];
+const asTab = (v: unknown) => TAB_KEYS.find((k) => k === v);
+
 export const Route = createFileRoute("/settings")({
+  validateSearch: (s: Record<string, unknown>): { tab?: TabKey } => ({ tab: asTab(s.tab) }),
   head: () => ({
     meta: [
       { title: "AR看板 - 设置" },
@@ -24,19 +29,20 @@ export const Route = createFileRoute("/settings")({
 
 function SettingsPage() {
   const account = useCurrentAccount();
+  // 页面保活渲染在路由匹配之外，不能用 Route.useSearch
+  const [tab, setTab] = useState<string>(() => asTab(new URLSearchParams(window.location.search).get("tab")) ?? "staff");
   return (
     <div className="space-y-4">
       <h2 className="text-xl font-semibold tracking-tight">设置</h2>
 
-      <Tabs defaultValue="auth" className="space-y-4">
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList className={ABOVE_MASK}>
-          <TabsTrigger value="auth">授权</TabsTrigger>
           <TabsTrigger value="staff">人员表</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="accounts">账号管理</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="exchange-rates">汇率设置</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="feishu-sheets">飞书表名称</TabsTrigger>}
-          {account?.isAdmin && <TabsTrigger value="feishu-data">飞书数据</TabsTrigger>}
-          {account?.isAdmin && <TabsTrigger value="tts-shops">TikTok Shop 授权</TabsTrigger>}
+          <TabsTrigger value="auth">BC授权</TabsTrigger>
+          {account?.isAdmin && <TabsTrigger value="tts-shops">TTS授权</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="cron">定时任务</TabsTrigger>}
         </TabsList>
         <TabsContent value="auth">
@@ -58,12 +64,6 @@ function SettingsPage() {
         {account?.isAdmin && (
           <TabsContent value="feishu-sheets">
             <FeishuSheetConfigPanel />
-          </TabsContent>
-        )}
-        {account?.isAdmin && (
-          <TabsContent value="feishu-data" className="space-y-4">
-            <StaffVidPreview />
-            <SkuPreview />
           </TabsContent>
         )}
         {account?.isAdmin && (

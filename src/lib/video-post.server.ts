@@ -59,7 +59,7 @@ type AccRow = Omit<Account, "posted_today" | "open_jobs"> & { open_id: string; a
 
 async function loadApp(db: SupabaseClient, code: string): Promise<App> {
   const a = must(await db.from("tts_apps").select("code,app_key,app_secret").eq("code", code).maybeSingle()) as App | null;
-  if (!a?.app_key || !a.app_secret) throw new VpError(`应用 ${code || "—"} 没填 App Key / Secret（设置 → TikTok Shop 授权）`);
+  if (!a?.app_key || !a.app_secret) throw new VpError(`应用 ${code || "—"} 没填 App Key / Secret（设置 → TTS授权）`);
   return a;
 }
 
