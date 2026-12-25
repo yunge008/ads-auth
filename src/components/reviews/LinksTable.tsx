@@ -21,7 +21,7 @@ const COLS: { k: K; label: string; help?: string[]; left?: boolean }[] = [
   { k: "obadr", label: "订单差评率", help: ["差评数 ÷ 出单量", "统计日子同留评率"] },
 ];
 
-export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: string; to: string }) {
+export function LinksTable({ rows, q, from, to }: { rows: Row[] | null; q: string; from: string; to: string }) {
   const [sort, setSort] = React.useState<{ k: K; dir: 1 | -1 }>({ k: "badr", dir: -1 });
   const [open, setOpen] = React.useState<Set<string>>(new Set());
   React.useEffect(() => setOpen(new Set()), [from, to]);
@@ -103,7 +103,7 @@ export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: strin
               <TableCell className="text-right">{pct(x.obadr)}</TableCell>
               <TableCell className="text-right"><StarBar s={x.r.range} /></TableCell>
             </TableRow>
-            {open.has(key) && <SkuRows site={x.site} pid={x.r.pid} from={from} to={to} cols={COLS.length + 1} />}
+            {open.has(key) && <SkuRows site={x.site} pid={x.r.pid} q={x.r.pid.includes(q) || x.r.title?.toLowerCase().includes(q.toLowerCase()) ? "" : q} from={from} to={to} cols={COLS.length + 1} />}
             </React.Fragment>);
           })}
           {!open.size && <PadRows {...pad(shown.length)} cols={COLS.length + 1} />}
@@ -116,7 +116,7 @@ export function LinksTable({ rows, from, to }: { rows: Row[] | null; from: strin
 }
 
 /** 展开的 SKU 行：只有抓取表数据（接口没有 SKU 级星级），按累计评价数从高到低 */
-function SkuRows({ site, pid, from, to, cols }: { site: string; pid: string; from: string; to: string; cols: number }) {
+function SkuRows({ site, pid, q, from, to, cols }: { site: string; pid: string; q: string; from: string; to: string; cols: number }) {
   const [d, setD] = React.useState<SkuTable | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -127,9 +127,14 @@ function SkuRows({ site, pid, from, to, cols }: { site: string; pid: string; fro
   if (err) return <TableRow><TableCell colSpan={cols} className="text-xs text-red-600 pl-10">{err}</TableCell></TableRow>;
   if (!d) return <TableRow><TableCell colSpan={cols} className="pl-10"><LoadingText className="text-xs" /></TableCell></TableRow>;
   if (!d.rows.length) return <TableRow><TableCell colSpan={cols} className="text-xs text-muted-foreground pl-10">没有 SKU 数据（需重新上传抓取表）</TableCell></TableRow>;
+  // 按 SKU 搜到的链接只留命中的 SKU（按商品 ID / 名称搜到的 q 为空，全部显示）；接口没带 seller SKU 时不筛
+  const k0 = q.toLowerCase();
+  const list = !q || !d.rows.some((k) => k.sku) ? d.rows
+    : d.rows.filter((k) => k.sku?.toLowerCase().includes(k0) || k.spec?.toLowerCase().includes(k0) || (/^\d{6,}$/.test(q) && k.sku_id.includes(q)));
+  if (!list.length) return <TableRow><TableCell colSpan={cols} className="text-xs text-muted-foreground pl-10">该 SKU 暂无评价</TableCell></TableRow>;
   return (
     <>
-      {d.rows.map((k) => {
+      {list.map((k) => {
         const end = addS(k.base, k.range);
         const cnt = sumS(k.range), bad = k.range[0] + k.range[1];
         const cum = avgS(end), start = avgS(k.base);
@@ -138,7 +143,7 @@ function SkuRows({ site, pid, from, to, cols }: { site: string; pid: string; fro
           <TableRow key={k.sku_id} className="bg-muted/40 text-xs">
             <TableCell />
             <TableCell className="pl-6 max-w-[420px]">
-              <div className="truncate" title={k.spec ?? ""}>{k.spec ?? "—"}</div>
+              <div className="truncate" title={[k.sku, k.spec].filter(Boolean).join(" · ")}>{k.sku && <span className="mr-1.5 font-medium">{k.sku}</span>}{k.spec ?? (k.sku ? "" : "—")}</div>
               <div className="leading-4"><CopyId id={k.sku_id} label="SKU ID" /></div>
             </TableCell>
             <TableCell className="text-right">{f2(cum)}<span className="ml-1 text-[11px] text-muted-foreground">{sumS(end)}</span></TableCell>

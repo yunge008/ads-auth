@@ -38,7 +38,7 @@ export type EditItem = {
   detected_at: string; old_star: number | null; new_star: number | null; old_content: string | null; new_content: string | null;
   old_img_count: number | null; new_img_count: number | null; old_review_at: string | null; new_review_at: string | null;
 };
-export type SkuTable = { crawl_until: string | null; rows: { sku_id: string; spec: string | null; base: Stars; range: Stars }[] };
+export type SkuTable = { crawl_until: string | null; rows: { sku_id: string; sku?: string | null; spec: string | null; base: Stars; range: Stars }[] };
 type Filter = { sites: string[]; from: string; to: string; q: string };
 
 const call = <T,>(body: Record<string, unknown>, timeout = 60_000) => invokeFn<T>("reviews", body, { timeout });

@@ -158,7 +158,7 @@ function ReviewsPage() {
           <TrendView series={series} from={from} to={to} texts={single ? texts : null} stars={stars} onStars={setStars} />
         </TabsContent>
         <TabsContent value="links" forceMount className="mt-0 data-[state=inactive]:hidden">
-          <LinksTable rows={rows} from={from} to={to} />
+          <LinksTable rows={rows} q={qDeb} from={from} to={to} />
         </TabsContent>
         <TabsContent value="comments" forceMount className="mt-0 data-[state=inactive]:hidden">
           <CommentsView ver={ver} active={tab === "comments"} sites={siteList} from={from} to={to} q={qDeb} onPick={pickListing} />
