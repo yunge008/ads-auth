@@ -160,25 +160,23 @@ function conflictRows(r: ReviewRec): ConflictRow[] {
 
   if (r.review_type === "VID_DUAL_SOURCE") {
     const dd = d as unknown as VidDualDetail;
-    return (dd.candidates ?? []).map((c) =>
-      row({
+    return (dd.candidates ?? []).map((c) => {
+      const a = dd.atRegistration?.find((x) => x.staff === c.staff);
+      return row({
         staff: c.staff,
         basis: `VID 登记（${c.role === "EDITOR" ? "剪辑" : "BD"}）`,
         country: c.country || country,
-        firstDate: dd.atRegistration?.find((x) => x.staff === c.staff)?.firstAction ?? "",
-        lastDate: c.registerDate ?? "",
-        note: (() => {
-          const a = dd.atRegistration?.find((x) => x.staff === c.staff);
-          if (!a) return "";
-          return [
-            a.siteOwner ? "登记时负责站点" : "登记时不负责站点",
-            a.ownerNow === undefined ? "" : a.ownerNow ? "现负责" : "现不负责",
-            a.actions === undefined ? "" : a.actions ? `该达人动作 ${a.actions} 次（${a.firstAction ?? "?"}~${a.lastAction ?? "?"}）` : "该达人无发样/登记",
-          ].filter(Boolean).join(" · ");
-        })(),
+        // 两列口径不同（表头见 ConflictTable）：登记这条 VID 的日期 / 首次接触这个达人的日期。
+        // atRegistration 的动作只按广告表昵称匹配，会漏掉换过昵称的行；登记这条 VID 本身就是一次接触，所以取较早者。
+        firstDate: c.registerDate ?? "",
+        lastDate: a?.actions === undefined ? "" : ([a.firstAction, c.registerDate].filter(Boolean) as string[]).sort()[0] ?? "",
+        note: !a ? "" : [
+          a.siteOwner ? "登记时负责站点" : "登记时不负责站点",
+          a.ownerNow === undefined ? "" : a.ownerNow ? "现负责" : "现不负责",
+        ].filter(Boolean).join(" · "),
         isDefault: c.staff === dd.chosen,
-      }),
-    );
+      });
+    });
   }
 
   if (r.review_type === "KEYTYPE_CONFLICT") {
@@ -263,6 +261,7 @@ function ConflictTable({ r }: { r: ReviewRec }) {
   }
   // VID 证据类冲突（别名冲突）本身没有登记日期 → 整列都空时不显示日期列
   const hasDates = rows.some((c) => c.firstDate || c.lastDate);
+  const vidDual = r.review_type === "VID_DUAL_SOURCE";
   return (
     <div className="overflow-x-auto">
       <table className="text-xs w-full">
@@ -271,8 +270,17 @@ function ConflictTable({ r }: { r: ReviewRec }) {
             <th className="text-left font-normal py-1 pr-3 w-40">候选归属</th>
             <th className="text-left font-normal pr-3 w-36">依据</th>
             <th className="text-left font-normal pr-3 w-16">站点</th>
-            {hasDates && <th className="text-left font-normal pr-3 w-24">首次登记</th>}
-            {hasDates && <th className="text-left font-normal pr-3 w-24">最近登记</th>}
+            {hasDates && <th className="text-left font-normal pr-3 w-24 whitespace-nowrap">{vidDual ? "登记此 VID" : "首次登记"}</th>}
+            {hasDates && (
+              <th className="text-left font-normal pr-3 w-24 whitespace-nowrap">
+                {vidDual ? (
+                  <span className="inline-flex items-center gap-1">
+                    首次接触达人
+                    <Help label="首次接触达人说明" text={["该同事对这个达人最早一次发样 / 登记", "按广告表昵称匹配，用其他昵称登记的可能漏"]} />
+                  </span>
+                ) : "最近登记"}
+              </th>
+            )}
             <th className="text-left font-normal">来源 / 证据</th>
           </tr>
         </thead>
