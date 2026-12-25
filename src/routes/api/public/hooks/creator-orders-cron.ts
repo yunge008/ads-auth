@@ -102,7 +102,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
                 skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
                 backfill: true,
               });
-              // 总步数和上次不同 = 户 × 天列表变了（如 1225.780 改顺序），旧游标对不上 → 从头开始，免得漏补
+              // 总步数和上次不同 = 户 × 天列表变了（如 1225.781 改顺序），旧游标对不上 → 从头开始，免得漏补
               const relisted = bf.bf_total != null && bf.bf_total !== r.total;
               const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
               await db

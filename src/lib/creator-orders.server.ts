@@ -71,7 +71,7 @@ export function backfillDays(from: string, to: string): string[] {
 }
 
 /**
- * 历史回补的「户 × 天」顺序（1225.780）：按天从近到远，先补完最近一天的全部户再往前。
+ * 历史回补的「户 × 天」顺序（1225.781）：按天从近到远，先补完最近一天的全部户再往前。
  * 当天有启用记录（co_adv_active，2026-11-25 起）→ 只查当天启用的户；没有记录的更早日期 → 全部户都查（换户前的旧户当时在投）。
  */
 export function backfillUnits<A extends { advertiser_id: string }>(
