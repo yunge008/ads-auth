@@ -283,6 +283,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 抓取表自动采集（1130.392）：`tools/review-crawler`（Node + playwright-core，跑在负责人 Windows 电脑）→ 紫鸟 WebDriver 模式打开店铺 → Seller Center 评价页内部接口（复用 webscraper 插件 `tiktok_core.js` / `tiktok_capture_hook.js` 页面内重放）→ 调 `reviews` 的 upload_begin/daily/titles/sku/texts/end（与网页上传同一入口，后端未改）。默认近 14 天，crawl_until 更早时自动补齐；采集不完整不入库。每站点每天结果写 `review_crawl_runs`（action `crawl_log`），页面「数据 → 紫鸟爬取记录」读 `crawl_runs`。
 - 评论翻译（1224.768）：采集入库的 `content_zh` / `reply_zh` 为空；`tools/review-zh`（Claude / Codex 每周）经 `ai_db_query` 取待译、人工译、调 `reviews` 的 `zh_fill` 写回（`x-ai-db-key` 同一口令；只填空、原文须与库内一致），再追加飞书「总评论表」。
 - 评论标记（1224.771）：`review_marks`（tags / shopify_file / merchant_sku，主键 = review_texts.review_id），由 `tools/review-zh marks` 从飞书「总评论表」单向同步；写入走 RPC `ai_review_marks_set`（SECURITY DEFINER + `ai_key_ok`，只写本表）。停写飞书后改为库为准。
+- Judge.me 导出（1225.792）：`review_jm`（未导入过的 4～5★ 有文字评论，一条一行：待审 / ok / drop / exported，含英文、标题、回复、选图）+ `review_jm_files`（导出记录）。Claude 用 `tools/review-judgeme` 审核，经 RPC `ai_review_jm_fill` / `ai_review_jm_set`（`ai_key_ok`）写入；网页走服务端路由 `/api/public/hooks/review-judgeme`（summary / rows 需 `reviews` 权限，export / undo 限管理员）；出文件规则在 `src/lib/judgeme.ts`。导出、撤销同一事务改 `review_jm` 与 `review_marks.shopify_file`；1225.792 起 `shopify_file` 以库为准，`marks` 只补空值。商品清单实时读 `https://artphro.com/products.json`（公开，只含已发布商品）。
 - 接口：Analytics 商品表现列表（选近 90 天有出单的商品）+ 商品表现详情（星级合计 + 逐日出单，整段比对后二分到天）；每周日补 Search Products 全部在售。
 
 ### 归因每晚快照驱动（1126.320 起）

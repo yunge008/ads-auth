@@ -12,6 +12,7 @@ import { AlertsPanel } from "@/components/reviews/AlertsPanel";
 import { DataPanel } from "@/components/reviews/DataPanel";
 import { CommentsView } from "@/components/reviews/CommentsView";
 import { EditsView } from "@/components/reviews/EditsView";
+import { JudgemeView } from "@/components/reviews/JudgemeView";
 import { LinksTable } from "@/components/reviews/LinksTable";
 import { TrendView } from "@/components/reviews/TrendView";
 import { addDays, daysBetween, ListingLabel, yesterday } from "@/components/reviews/shared";
@@ -110,10 +111,11 @@ function ReviewsPage() {
           <TabsTrigger value="comments">评论内容</TabsTrigger>
           <TabsTrigger value="edits">修改记录</TabsTrigger>
           <TabsTrigger value="alerts">低分链接</TabsTrigger>
+          <TabsTrigger value="judgeme">导出 Judge.me</TabsTrigger>
           <TabsTrigger value="data">同步记录</TabsTrigger>
         </TabsList>
 
-        {tab !== "data" && (
+        {tab !== "data" && tab !== "judgeme" && (
           <div className={`grid gap-2 ${ABOVE_MASK}`} role="group" aria-label="筛选">
             <div className="flex flex-wrap items-center gap-2">
               <span className="w-8 shrink-0 text-xs text-muted-foreground" id="rv-lab-site">站点</span>
@@ -168,6 +170,9 @@ function ReviewsPage() {
         </TabsContent>
         <TabsContent value="alerts" forceMount className="mt-0 data-[state=inactive]:hidden">
           <AlertsPanel ver={ver} active={tab === "alerts"} sites={siteList} q={qDeb} meta={meta} onSaved={loadMeta} onPick={pickListing} />
+        </TabsContent>
+        <TabsContent value="judgeme" forceMount className="mt-0 data-[state=inactive]:hidden">
+          <JudgemeView active={tab === "judgeme"} />
         </TabsContent>
         <TabsContent value="data" forceMount className="mt-0 data-[state=inactive]:hidden">
           <DataPanel meta={meta} onChanged={() => { loadMeta(); setVer((v) => v + 1); }} />

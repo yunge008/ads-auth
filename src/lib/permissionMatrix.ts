@@ -37,6 +37,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "店铺 · 数据导出", feature: "订单 / 结算 / 联盟订单 / 商品导出", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "趋势、链接、评论内容、低分链接", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓", note: "自动采集脚本上传：服务账号勾 review-upload" },
+  { page: "店铺 · 评论查看", feature: "Judge.me 导出、撤销导出标记", user: "灰", lead: "灰", admin: "✓", note: "条数和重新下载有页面权限即可" },
   { page: "店铺 · SEA 库存", feature: "查看计划 / 仓库 / 映射、导出清单", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · SEA 库存", feature: "生成 / 改 / 执行计划、发飞书、绑仓、同步 / 上传库存、刷新映射、改参数", user: "灰", lead: "灰", admin: "✓" },
   { page: "视频发布", feature: "授权 / 断开账号、新建、排程、发布、改每日上限", user: "✓", lead: "✓", admin: "✓", note: "勾了页面权限即可用全部账号；会真实公开发布" },

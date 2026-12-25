@@ -214,24 +214,23 @@ def marks(a):
             src[str(rid)] = (tags or None, str(z or '').strip() or None, str(raw or '').strip() or None)
     db = {r['review_id']: (r['tags'], r['shopify_file'], r['merchant_sku'], r['has']) for r in
           pages('review_id, m.tags, m.shopify_file, m.merchant_sku, m.review_id is not null has', 'true', 'left join review_marks m using (review_id)')}
-    src = {i: (db[i][0], *v[1:]) if i in db and db[i][3] else v for i, v in src.items()}   # 分类已迁完，之后以库为准（网页补 tag 不被飞书覆盖）
+    # 库为准：分类不再从飞书改；「shopify已同步」只补库里还空的（网页导出的标记飞书没有，不能被清空）；货号有新值才改
+    src = {i: (db[i][0], db[i][1] or v[1], v[2] or db[i][2]) if i in db and db[i][3] else v for i, v in src.items()}
     todo = [i for i, v in src.items() if i in db and (db[i][:3] != v or not db[i][3])]
-    wipe = [i for i in todo if any(o and not v for o, v in zip(db[i], src[i][:2]))]
-    print(f'飞书 {len(src)} 条，库内有 {sum(i in db for i in src)} 条，待写 {len(todo)}，其中清空已有标记 {len(wipe)}', wipe[:5] or '')
-    if len(wipe) > 100 and not a.allow_wipe: sys.exit('清空超过 100 条，先核对飞书是否被误删；确认后加 --allow-wipe')
+    print(f'飞书 {len(src)} 条，库内有 {sum(i in db for i in src)} 条，待写 {len(todo)}')
     if a.dry_run: return
     tot = collections.Counter()
     for i in range(0, len(todo), 1000):
         body = [dict(review_id=x, tags=src[x][0], shopify_file=src[x][1], merchant_sku=src[x][2]) for x in todo[i:i + 1000]]
         tot.update(http('POST', SB + '/rest/v1/rpc/ai_review_marks_set', sb_headers(), {'p_rows': body}))
     got = sql('select count(tags) y, count(shopify_file) z, count(*) n from review_marks')[0]
-    print(f"写入 {tot['changed']}，未变 {tot['same']}，库里找不到 {tot['missing']}；库内有分类 {got['y']}、有 shopify {got['z']}、共 {got['n']} 条；"
-          f"飞书有 shopify {sum(bool(v[1]) for v in src.values())}")
+    print(f"写入 {tot['changed']}，未变 {tot['same']}，库里找不到 {tot['missing']}；库内有分类 {got['y']}、有 shopify {got['z']}、共 {got['n']} 条")
 
 
-ap = argparse.ArgumentParser(); ap.add_argument('--work', required=True, help='工作目录（仓库外）'); sp = ap.add_subparsers(dest='cmd', required=True)
-c = sp.add_parser('pull'); c.add_argument('--chunk', type=int, default=300)
-sp.add_parser('check'); sp.add_parser('save')
-c = sp.add_parser('feishu'); c.add_argument('--since', default=(dt.date.today() - dt.timedelta(days=60)).isoformat()); c.add_argument('--dry-run', action='store_true')
-c = sp.add_parser('marks'); c.add_argument('--dry-run', action='store_true'); c.add_argument('--allow-wipe', action='store_true')
-a = ap.parse_args(); {'pull': pull, 'check': check, 'save': save, 'feishu': feishu, 'marks': marks}[a.cmd](a)
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(); ap.add_argument('--work', required=True, help='工作目录（仓库外）'); sp = ap.add_subparsers(dest='cmd', required=True)
+    c = sp.add_parser('pull'); c.add_argument('--chunk', type=int, default=300)
+    sp.add_parser('check'); sp.add_parser('save')
+    c = sp.add_parser('feishu'); c.add_argument('--since', default=(dt.date.today() - dt.timedelta(days=60)).isoformat()); c.add_argument('--dry-run', action='store_true')
+    c = sp.add_parser('marks'); c.add_argument('--dry-run', action='store_true')
+    a = ap.parse_args(); {'pull': pull, 'check': check, 'save': save, 'feishu': feishu, 'marks': marks}[a.cmd](a)
