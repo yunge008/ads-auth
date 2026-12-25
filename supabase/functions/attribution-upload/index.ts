@@ -46,8 +46,6 @@ import {
   isHeaderLikeSite,
   normalizeCreativeType,
   normalizeName,
-  whitelistKey,
-  whitelistPrefix,
   splitIdentityKey,
 } from "../_shared/attribution.ts";
 import {
@@ -1498,25 +1496,10 @@ Deno.serve(async (req) => {
       const dayEnd = monthEnd < sgYesterday ? monthEnd : new Date(Date.UTC(sgYesterday.getUTCFullYear(), sgYesterday.getUTCMonth(), sgYesterday.getUTCDate()));
       const days: string[] = [];
       for (let i = 29; i >= 0; i--) days.push(dayStr(new Date(dayEnd.getTime() - i * 86400_000)));
-      // 人工白名单「不归给 · 任何人」的达人（如 win 系 TAP 号）不进这个列表（负责人 2026-12-06 定，只改展示，归因不变）
-      const { data: wlData } = await db
-        .from("attribution_whitelist")
-        .select("dim, match_key, country, month_from, month_to")
-        .eq("enabled", true)
-        .eq("action", "EXCLUDE")
-        .eq("staff_name", "任何人")
-        .in("dim", ["NICKNAME", "HANDLE"]);
-      const wlRules = ((wlData ?? []) as Array<{ dim: "NICKNAME" | "HANDLE"; match_key: string; country: string | null; month_from: string | null; month_to: string | null }>)
-        .filter((r) => (!r.month_from || anchorMonth >= r.month_from) && (!r.month_to || anchorMonth <= r.month_to))
-        .map((r) => { const key = whitelistKey(r.dim, r.match_key); return { country: r.country ?? "", key, prefix: whitelistPrefix(r.dim, key) }; })
-        // 规则进缓存签名，要固定顺序：白名单每晚重新同步后读出顺序会变，签名跟着变 → 缓存白白作废（1222.725）
-        .sort((a, b) => { const x = JSON.stringify(a), y = JSON.stringify(b); return x < y ? -1 : x > y ? 1 : 0; });
-      const wlHit = (country: string, name: string) => {
-        const n = whitelistKey("HANDLE", name);
-        return !!n && wlRules.some((r) => (!r.country || r.country === country) && (r.prefix != null ? n.startsWith(r.prefix) : n === r.key));
-      };
-      const sig = (await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? "-"))).join(",") + `|${days[29]}|` + JSON.stringify(wlRules);
-      const cacheKey = `unmatched_trend:v2:${anchorMonth}`; // v2 = 1206.591 按用户名串月份
+      // 1225.799（负责人 12-25，**变更**，取代 12-06 的隐藏）：白名单「不归给 · 任何人」的达人（win 系）也是未归因，照常列出，列表合计 = 环形图「未归因达人」
+      const runIds = await Promise.all(months.map(async (m) => (await latestRun(db, m))?.id ?? null));
+      const sig = runIds.map((id) => id ?? "-").join(",") + `|${days[29]}`;
+      const cacheKey = `unmatched_trend:v3:${anchorMonth}`; // v2 = 1206.591 按用户名串月份；v3 = 1225.799 含白名单达人
       const hit = await viewCacheGet(db, cacheKey, sig);
       if (hit) return json(hit);
       type Agg = { country: string; account_name: string; names: string[]; byMonth: Map<string, number>; allMonth: Map<string, number> };
@@ -1551,7 +1534,9 @@ Deno.serve(async (req) => {
       if (tr.runs_unfilled?.length) tr = await trendRpc();
       if (tr.runs_unfilled?.length) return json({ months, rows: [], pending: tr.runs_unfilled.map((x) => x.month), missing_snapshots: [] });
       for (const m of months) if (!tr.months_ready.includes(m)) missingSnapshots.push(m);
+      const named = new Map<string, number>(); // `${站点}|${月份}` → 有达人名的未归因 GMV（含下面剔除的自有账号）
       for (const r of tr.rows ?? []) {
+        for (const [m, v] of Object.entries(r.by_month ?? {})) named.set(`${r.country}|${m}`, (named.get(`${r.country}|${m}`) ?? 0) + num(v));
         const norm = r.name_norm;
         if (!norm || ownSet.has(`${r.country}|${norm.replace(/^@+/, "")}`)) continue;
         aggMap.set(`${r.country}|${norm}`, { country: r.country, account_name: (r.account_name ?? "").trim(), names: (r.names ?? [r.account_name ?? ""]).map((x) => (x ?? "").trim()).filter(Boolean), byMonth: new Map(Object.entries(r.by_month ?? {}).map(([k, v]) => [k, num(v)])), allMonth: new Map(Object.entries(r.all_month ?? r.by_month ?? {}).map(([k, v]) => [k, num(v)])) });
@@ -1637,8 +1622,26 @@ Deno.serve(async (req) => {
           const daily = days.map((day) => (cov && day >= cov ? Math.round((a.daily.get(day) ?? 0) * 100) / 100 : null));
           return { country: a.country, account_name: nick, handle, aliases, total, by_month: byMonth, all_month: allMonth, daily };
         })
-        .filter((r) => r.total > 0 && ![r.account_name, r.handle ?? "", ...r.aliases].some((n) => wlHit(r.country, n)))
-        .sort((a, b) => b.total - a.total);
+        .filter((r) => r.total > 0);
+      // 导出 / 接口没给达人名的未归因 GMV：每站点一行，= 快照「未归因达人」− 有名字的合计，免得列表比环形图少一截
+      {
+        const { data: sums, error: sErr } = await db.from("attribution_runs").select("month, by_type:summary->by_type").in("id", runIds.filter((x): x is string => !!x));
+        if (sErr) throw new Error(sErr.message);
+        const noName = new Map<string, Record<string, number>>();
+        for (const run of (sums ?? []) as unknown as Array<{ month: string; by_type: Array<{ country: string; bucket: string; gmv: number }> | null }>) {
+          const bySite = new Map<string, number>();
+          for (const t of run.by_type ?? []) if (t.bucket === "UNMATCHED") bySite.set(t.country, (bySite.get(t.country) ?? 0) + num(t.gmv));
+          for (const [c, g] of bySite) {
+            const rest = Math.round((g - (named.get(`${c}|${run.month}`) ?? 0)) * 100) / 100;
+            if (rest >= 1) noName.set(c, { ...(noName.get(c) ?? {}), [run.month]: rest }); // <1 是逐达人四舍五入的零头
+          }
+        }
+        for (const [country, g] of noName) {
+          const byMonth = Object.fromEntries(months.map((m) => [m, g[m] ?? 0]));
+          rowsOut.push({ country, account_name: "（无达人名）", handle: null, aliases: [], total: Object.values(byMonth).reduce((a, v) => a + v, 0), by_month: byMonth, all_month: byMonth, daily: days.map(() => null) });
+        }
+      }
+      rowsOut.sort((a, b) => b.total - a.total);
       const outTrend = { months, days, rows: rowsOut, missing_snapshots: missingSnapshots };
       await viewCacheSet(db, cacheKey, sig, outTrend);
       return json(outTrend);

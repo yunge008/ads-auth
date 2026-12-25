@@ -371,7 +371,7 @@ function GmvAttributionPage() {
     "达人归因": "按登记的达人昵称/用户名命中，归属 BD 回收过该达人素材",
     "只发样达人": "按建联归属归到 BD（含交接后的新 BD），但该 BD 本人截至当月月末对这个达人没登记过 VID（之后回收不改以前月份）；右侧「只发样达人」看明细",
     "归到同事": "按站点筛选时不拆 VID / 达人",
-    "未归因达人": "未建联达人：达人视频没命中 VID 和达人登记（含白名单全部剔除），可建联",
+    "未归因达人": "未建联达人：达人视频没命中 VID 和达人登记（含白名单「不归给 · 任何人」，如 win 系），可建联",
     "未归因自有素材": M.ownSplit ? "剪辑表「发布账号表」里的账号（主号/小号/渠道号/橱窗号）的视频，剪辑没登记 VID；BD 登记的 VID、达人登记都不算" : "12-01 前生成的快照未拆出，仍在「未归因达人」里；重算后拆出",
     "商品卡": "创意类型 = 商品卡片，不归人",
     "图片/直播": "图片、直播素材没命中 VID 和达人用户名（含认不出的创意类型）",
@@ -416,7 +416,7 @@ function GmvAttributionPage() {
     .map((r) => {
       // 折线 = 近 30 天日 GMV（站点日报开始前的 null 不画）；函数未部署新版时退回 12 个月
       const firstDay = r.daily ? r.daily.findIndex((v) => v != null) : -1;
-      const spark = firstDay >= 0 ? r.daily!.slice(firstDay).map((v) => v ?? 0) : trendMonths.map((m) => r.by_month[m] ?? 0);
+      const spark = !r.daily ? trendMonths.map((m) => r.by_month[m] ?? 0) : firstDay >= 0 ? r.daily.slice(firstDay).map((v) => v ?? 0) : [];
       return { ...r, cur: months.reduce((a, m) => a + (r.by_month[m] ?? 0), 0), series: trendMonths.map((m) => r.by_month[m] ?? 0), spark };
     })
     .filter((r) => r.cur > 0)
@@ -599,7 +599,7 @@ function GmvAttributionPage() {
                   <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>只发样达人</button>
                 </div>
                 <Help label="达人列表说明" text={panel === "unmatched"
-                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号、白名单「不归给 · 任何人」（如 win 系）", "GMV = 所选月份合计", "同事 = 所选月份负责该站点的人（飞书「绩效配置表」），不代表归属"]
+                  ? ["达人账号不在任何同事登记里（可建联）", "含白名单「不归给 · 任何人」（如 win 系）；白名单「归给」某同事的算在该同事", "已去掉自有主号/小号/渠道号", "GMV = 所选月份合计", "同事 = 所选月份负责该站点的人（飞书「绩效配置表」），不代表归属"]
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
                 <div className="ml-auto flex gap-1.5 text-xs font-normal">
                   <select aria-label="达人列表站点" className="h-6 rounded-md border bg-background px-1 disabled:opacity-60" value={curSite} disabled={!!site} title={site ? "跟随顶部站点" : undefined} onChange={(e) => setListSite(e.target.value)}>
