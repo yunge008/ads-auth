@@ -13,6 +13,7 @@ import {
   type AttrInputRow,
   type Handover,
   type RegistryEntry,
+  type Role,
   PROTECTION_DAYS,
   addDaysISO,
   applyHandover,
@@ -175,12 +176,12 @@ Deno.test("A7：VID 层判不了的行，登记日期也能从该 VID 的登记�
   const norm = normalizeName("王姐好物");
   const ownership = new Map([[identityKey("PH", norm), { bd: "阿木", keyType: "NICKNAME" as const, country: "PH" }]]);
   const handovers = new Map([["PH", HANDOVER]]);
-  // 两个人登记同一 VID 且都不是站点负责人 → A5 判不了 → 落到昵称路径，此时 VID 登记日期可用
+  // 两个人同一天登记同一 VID → 规则判不了 → 落到昵称路径，此时 VID 登记日期可用
   const vidRegs = new Map([[
     "7400000000000000000",
     [
       { staff: "甲", role: "BD" as const, registerDate: "2026-06-10", country: "PH" },
-      { staff: "乙", role: "BD" as const, registerDate: "2026-06-20", country: "PH" },
+      { staff: "乙", role: "BD" as const, registerDate: "2026-06-10", country: "PH" },
     ],
   ]]);
   const r = attributeRows(
@@ -460,6 +461,9 @@ const DUAL_REGS = new Map([[
   ],
 ]]);
 
+/** 同一天登记：规则判不了，VID 层放弃 */
+const SAME_DAY_REGS = new Map(Array.from(DUAL_REGS, ([v, rs]) => [v, rs.map((r) => ({ ...r, registerDate: "2026-05-01" }))]));
+
 /** staff_site_permissions：李汝华 2026-07-01 起负责 PH，何莎莎 2026-09-15 起也在 PH */
 const PH_PERMS = new Map([[
   "PH",
@@ -481,38 +485,43 @@ Deno.test("isSiteOwner: 结束日当天仍是旧人、新人从次日起（交�
   assertEquals(isSiteOwner(perms, "us", "黄汝桦", "2027-01-01"), true);
 });
 
-Deno.test("D6（1204，变更）：最新登记人是站点负责人、其余都不是 → 仍转人工，不再自动归", () => {
-  const perms = new Map([["PH", [{ staff: "何莎莎", country: "PH", start: "2026-09-15", end: null }]]]);
-  const { rows, reviews } = attributeRows(
-    [row()],
-    ctx({ vidRegs: DUAL_REGS, sitePermissions: perms, asOfDate: "2026-09-20" }),
-  );
-  assertEquals(rows[0].bucket, "UNMATCHED");
-  assertEquals(reviews[0].type, "VID_DUAL_SOURCE");
-  assertEquals((reviews[0].detail as { rule: string }).rule, "MANUAL_REQUIRED");
-  assertEquals(reviews[0].auto, undefined);
-  const ev = (reviews[0].detail as { atRegistration: Array<{ staff: string; ownerNow: boolean }> }).atRegistration;
-  assertEquals(ev.find((e) => e.staff === "何莎莎")!.ownerNow, true);
+/** 2026-12-25 规则：VID 双登记自动判，取 [归谁, 规则, 是否自动] */
+const dual = (regs: Array<[string, string | null] | [string, string | null, Role]>, sitePermissions: AttrContext["sitePermissions"], extra: Partial<AttrContext> = {}) => {
+  const vidRegs = new Map([[
+    "7400000000000000000",
+    regs.map(([staff, registerDate, role = "BD"]) => ({ staff, role, registerDate, country: "PH" })),
+  ]]);
+  const { rows, reviews } = attributeRows([row()], ctx({ vidRegs, sitePermissions, asOfDate: "2026-12-25", ...extra }));
+  const r = reviews.find((x) => x.type === "VID_DUAL_SOURCE")!;
+  return [rows[0].matchType === "VID" ? rows[0].staff : null, (r.detail as { rule: string }).rule, r.auto];
+};
+
+Deno.test("VID 双登记（2026-12-25，变更）：只有后登记的人登记当天是站点负责人 → 归他", () => {
+  const p = new Map([["PH", [{ staff: "何莎莎", country: "PH", start: "2026-05-15", end: null }]]]);
+  assertEquals(dual([["李汝华", "2026-05-01"], ["何莎莎", "2026-06-01"]], p), ["何莎莎", "ONE_SITE_OWNER", true]);
 });
 
-Deno.test("A5：两个候选都是站点负责人 → 不猜，VID 层放弃、落到昵称路径等人判", () => {
-  const { rows, reviews } = attributeRows(
-    [row()],
-    ctx({ vidRegs: DUAL_REGS, sitePermissions: PH_PERMS, asOfDate: "2026-09-20" }),
-  );
-  // 昵称路径也没有归属 → UNMATCHED，而不是硬塞给「登记日期较新的人」
-  assertEquals(rows[0].bucket, "UNMATCHED");
-  assertEquals((reviews[0].detail as { rule: string }).rule, "MANUAL_REQUIRED");
-  assertEquals((reviews[0].detail as { siteOwners: string[] }).siteOwners.slice().sort(), ["何莎莎", "李汝华"]);
+Deno.test("VID 双登记：都是站点负责人 → 归最早登记，隔多久都不被后者接手（没有 90 天）", () => {
+  const p = new Map([["PH", ["阿木", "李汝华"].map((staff) => ({ staff, country: "PH", start: "2025-06-13", end: null }))]]);
+  assertEquals(dual([["李汝华", "2026-09-02"], ["阿木", "2026-01-21"]], p), ["阿木", "EARLIEST_SITE_OWNER", true]);
 });
 
-Deno.test("A5：候选都不是站点负责人 → 同样不猜", () => {
-  const { rows, reviews } = attributeRows(
-    [row()],
-    ctx({ vidRegs: DUAL_REGS, sitePermissions: new Map(), asOfDate: "2026-09-20" }),
-  );
-  assertEquals(rows[0].bucket, "UNMATCHED");
-  assertEquals((reviews[0].detail as { rule: string }).rule, "MANUAL_REQUIRED");
+Deno.test("VID 双登记：都不是站点负责人 → 归最早登记；同一人多次登记按他第一次比", () => {
+  assertEquals(dual([["李汝华", "2026-05-01"], ["何莎莎", "2026-06-01"]], new Map()), ["李汝华", "EARLIEST", true]);
+  assertEquals(dual([["李汝华", "2026-05-01"], ["何莎莎", "2026-06-01"], ["李汝华", "2026-07-01"]], new Map()), ["李汝华", "EARLIEST", true]);
+});
+
+Deno.test("VID 双登记：没有登记日期的不参与比较；同日 / 全无日期 / BD 与剪辑混合 → 人工；全是剪辑 → 按默认", () => {
+  assertEquals(dual([["阿木", null], ["林乐欣", "2026-02-10"]], new Map()), ["林乐欣", "EARLIEST", true]);
+  assertEquals(dual([["阿木", "2026-02-10"], ["林乐欣", "2026-02-10"]], new Map()), [null, "MANUAL_REQUIRED", false]);
+  assertEquals(dual([["阿木", null], ["林乐欣", null]], new Map()), [null, "MANUAL_REQUIRED", false]);
+  assertEquals(dual([["阿木", "2026-02-10", "EDITOR"], ["林乐欣", "2026-03-10"]], new Map()), [null, "MANUAL_REQUIRED", false]);
+  assertEquals(dual([["阿木", "2026-02-10", "EDITOR"], ["林乐欣", "2026-03-10", "EDITOR"]], new Map()), [null, "EDITORS_ONLY", true]);
+});
+
+Deno.test("VID 双登记：人工判忽略 → 不归人，且不标自动（保住人工记录）", () => {
+  const reviewOverrides = new Map([["VID_DUAL:7400000000000000000", ""]]);
+  assertEquals(dual([["李汝华", "2026-05-01"], ["何莎莎", "2026-06-01"]], new Map(), { reviewOverrides }), [null, "MANUAL_IGNORED", false]);
 });
 
 Deno.test("A5：VID 层放弃后昵称路径照常生效（不是直接丢弃这一行）", () => {
@@ -520,7 +529,7 @@ Deno.test("A5：VID 层放弃后昵称路径照常生效（不是直接丢弃这
   const ownership = new Map([[identityKey("PH", norm), { bd: "林乐欣", keyType: "NICKNAME" as const, country: "PH" }]]);
   const { rows } = attributeRows(
     [row()],
-    ctx({ vidRegs: DUAL_REGS, ownership, sitePermissions: PH_PERMS, asOfDate: "2026-09-20" }),
+    ctx({ vidRegs: SAME_DAY_REGS, ownership, sitePermissions: PH_PERMS, asOfDate: "2026-09-20" }),
   );
   assertEquals(rows[0].staff, "林乐欣");
   assertEquals(rows[0].matchType, "REGISTRY");
@@ -931,14 +940,25 @@ Deno.test("多人证据：前后任交接链 → 别名归前任，按发布时�
   assertEquals(before.find((x) => x.key === "c")!.staff, "阿木");
 });
 
-Deno.test("多人证据：同期都是负责人且非交接 → 仍等人判", () => {
-  const { reviews, newAliases } = attributeRows(
-    multiRows(),
-    ctx({ vidRegs: multiRegs(), sitePermissions: perms([["李汝华", "2026-01-01", null], ["何莎莎", "2026-01-01", null]]) }),
-  );
-  const r = aliasReview(reviews);
-  assertEquals([r.detail.rule, r.auto], ["MULTI_SITE_OWNER", false]);
-  assertEquals(newAliases.length, 0);
+Deno.test("多人证据（2026-12-25，变更）：都是负责人且非交接 → 先登记者 90 天保护期，期满或他不再负责后由后者接手", () => {
+  const run = (d2: string, end1: string | null, postedAt: string) => {
+    const { rows, reviews } = attributeRows(
+      [...multiRows().slice(0, 2), row({ key: "c", vid: "", postedAt })],
+      ctx({ vidRegs: multiRegs("2026-05-01", d2), sitePermissions: perms([["李汝华", "2026-01-01", end1], ["何莎莎", "2026-01-01", null]]) }),
+    );
+    const r = aliasReview(reviews);
+    assertEquals([r.detail.rule, r.auto], ["OWNER_TIMELINE", true]);
+    return rows.find((x) => x.key === "c")!.staff;
+  };
+  assertEquals(run("2026-06-01", null, "2026-10-01T00:00:00Z"), "李汝华"); // 第 31 天登记，保护期内无效
+  assertEquals(run("2026-09-01", null, "2026-10-01T00:00:00Z"), "何莎莎"); // 第 123 天登记，期满接手
+  assertEquals(run("2026-09-01", null, "2026-07-01T00:00:00Z"), "李汝华"); // 接手前发布的仍归前者
+  assertEquals(run("2026-06-01", "2026-05-20", "2026-10-01T00:00:00Z"), "何莎莎"); // 前者 05-20 离职，保护即失效
+});
+
+Deno.test("占位昵称（0 / - / n/a）不推断别名", () => {
+  const { reviews, newAliases } = attributeRows(multiRows().map((r) => ({ ...r, accountName: "0" })), ctx({ vidRegs: multiRegs(), sitePermissions: new Map() }));
+  assertEquals([reviews.length, newAliases.length], [0, 0]);
 });
 
 Deno.test("多人证据：建联表已有归属 → 按建联表，不等人判", () => {
@@ -960,15 +980,14 @@ Deno.test("多人证据：人工判过忽略 → 规则想归人也不归", () =
   assertEquals(rows.find((x) => x.key === "c")!.bucket, "UNMATCHED");
 });
 
-Deno.test("D6（1204，变更）：只有一人登记当天是站点负责人 → 也转人工，证据带登记当天是否负责", () => {
+Deno.test("VID 双登记：证据带登记当天是否负责（登记后不再负责也算）", () => {
   const { rows, reviews } = attributeRows(
     [row()],
     ctx({ vidRegs: DUAL_REGS, sitePermissions: perms([["李汝华", "2026-04-01", "2026-05-31"]]), asOfDate: "2026-09-20" }),
   );
-  assertEquals(rows[0].matchType === "VID", false);
-  assertEquals((reviews[0].detail as { rule: string }).rule, "MANUAL_REQUIRED");
+  assertEquals([rows[0].staff, rows[0].matchType], ["李汝华", "VID"]);
   const ev = (reviews[0].detail as { atRegistration: Array<{ staff: string; siteOwner: boolean }> }).atRegistration;
-  assertEquals(ev.find((e) => e.staff === "李汝华")!.siteOwner, true);
+  assertEquals(ev.map((e) => e.siteOwner), [true, false]);
 });
 
 Deno.test("handoverChainHead", () => {

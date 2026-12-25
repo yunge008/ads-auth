@@ -115,10 +115,11 @@ export async function loadAttrContext(db: SupabaseClient, scope?: AttrContextSco
     if (idx >= 0) {
       const minSample = [arr[idx].sampleDate, reg.sampleDate].filter((d): d is string => !!d).sort()[0];
       const keys = [...new Set([...(arr[idx].creatorKeys ?? []), ...(reg.creatorKeys ?? [])])];
+      const first = [arr[idx].firstRegisterDate, reg.registerDate].filter((d): d is string => !!d).sort()[0] ?? null;
       if ((reg.registerDate ?? "") > (arr[idx].registerDate ?? "")) arr[idx] = reg;
-      arr[idx] = { ...arr[idx], sampleDate: minSample ?? null, creatorKeys: keys };
+      arr[idx] = { ...arr[idx], firstRegisterDate: first, sampleDate: minSample ?? null, creatorKeys: keys };
     } else {
-      arr.push(reg);
+      arr.push({ ...reg, firstRegisterDate: reg.registerDate });
     }
     vidRegs.set(vid, arr);
   };

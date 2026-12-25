@@ -21,6 +21,7 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
+| `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators`、`attribution-identity-build`、`feishu-read-editors` + Publish | 1225.788 归因登记冲突自动判（见 ROADMAP G76） | 重算当月后审查页 VID 双登记不再有「待处理」（同日 / 无日期 / 混合除外） |
 | `connection-stats-query` + Publish | 1222.732 SKU 搜索带规格时按段精确匹配（可带 -K / -2K） | 发样与素材 PH 搜 807-1 只剩 807-1-K |
 | `tts-export`、`outreach-sample-review`、`gmv-max-daily`、`sea-inventory` + SQL `20261222120000_gmv_daily_view_creator.sql` + Publish | 1222.726–729 申样漏单翻页读全、批样按负责站点、日报按达人取素材、SEA 销量回写全部槽位 | PH 申样审核条数不再停在约 494；非负责人账号批样按钮变灰；日报展开长尾达人有素材 |
 | `attribution-upload` + Publish | 1222.725 快照后预算未归因 / 无素材达人缓存（定时身份放行两个只读 action）；缓存签名固定白名单顺序 | 次日 07:05 后打开归因结果，右侧列表秒出 |
@@ -236,3 +237,6 @@
 
 ## Claude 2026-12-25：GMV Max 日报报错 + 图表放大
 - ✅ 1225.777 代码完成；🔧 跑 `20261225010000_co_campaign_fix.sql` + Publish（见 ROADMAP G73）。涉及 `ResultCharts.tsx`（TrendChart 加 roomy，归因页不受影响）、`material-performance.tsx`
+
+## Claude 2026-12-25：归因登记冲突自动判
+- ✅ 1225.788 代码完成；🔧 部署 6 个函数 + Publish；🙋 三段站点负责时段写飞书 + 重算历史月，等负责人看过对比（见 ROADMAP G76）。涉及 `_shared/attribution.ts`、`_shared/attribution-report.ts`、`attribution-feishu/index.ts`、`_shared/attribution.test.ts`

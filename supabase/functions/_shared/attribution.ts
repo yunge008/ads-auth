@@ -150,6 +150,8 @@ export type VidRegistration = {
   staff: string;
   role: Role;
   registerDate: string | null; // 'YYYY-MM-DD'
+  /** 该同事第一次登记这条 VID 的日期（registerDate 是最近一次）；多人登记同一 VID 时按它比先后 */
+  firstRegisterDate?: string | null;
   country: string;
   /** 登记人这几行登记里最早的发样日（N1′：VID 从发布日起算，但不早于登记人自己的发样日）；没有 = 只有登记、没发样 */
   sampleDate?: string | null;
@@ -917,19 +919,18 @@ export function monthSplit(segs: OwnerSegment[], month: string, toDay?: number):
   return out;
 }
 
-/** 某同事登记该 VID 的日期：他在该 VID 上日期最新的一条登记；没填日期退回 VID 发布日（UTC，只作「当时是否站点负责人」的判断） */
+/** 某同事登记该 VID 的日期：他在该 VID 上日期最新的一条登记；没填日期 → null，不参与「当时是否站点负责人」的判断（负责人 2026-12-25：不能拿视频发布日代替） */
 export function vidRegDate(ctx: Pick<AttrContext, "vidRegs">, vid: string, staff: string): string | null {
   let d: string | null = null;
   for (const r of ctx.vidRegs.get(vid) ?? []) {
     if (r.staff === staff && r.registerDate && (!d || r.registerDate > d)) d = r.registerDate;
   }
-  return d ?? vidDay(vid);
+  return d;
 }
 
-/** VID 发布日（UTC 日期）；解不出 → null */
-function vidDay(vid: string): string | null {
-  const p = vidToPostedAt(vid);
-  return p ? p.toISOString().slice(0, 10) : null;
+/** 占位昵称（导出表缺昵称时填的 0 / - / n/a）：不是某个达人，不参与别名推断 */
+export function isPlaceholderName(norm: string): boolean {
+  return /^(0|-|—|n\/a|#n\/a|null|undefined)$/i.test(norm);
 }
 
 /**
@@ -946,17 +947,18 @@ export function handoverChainHead(handovers: Handover[] | undefined, staff: stri
 }
 
 /**
- * 同一个 VID 被多个同事登记时归谁。
+ * 同一个 VID 被多个同事登记时归谁（负责人 2026-12-25，**变更**：取代 2026-12-04 D6「一律人工判」）。
  *
- * 【A5 规则，2026-09-18 起，不设兜底】
- *   · 只有一个人登记 → 就是他；
- *   · 多人登记，且**登记日期最新的那个人是该站点当前负责人、其余候选都不是** → 归他（规则能判，自动生效）；
- *   · 其余所有情况 → **不猜**：VID 这一层直接放弃（返回 null），这一行落到昵称路径去，
- *     同时产生 VID_DUAL_SOURCE 审查项等人判。人判完写进 attribution_review.manual_bd，
- *     下次归因经 reviewOverrides 立即生效。
+ *   ① 人工判定优先；人工判「忽略」= VID 层不归人，本行走达人路径；
+ *   ② 有人登记当天是（登记站点的）站点负责人 → 只在这些人里比，归**最早登记**的人；
+ *   ③ 都不是负责人 → 归最早登记的人；
+ *   · VID 没有「90 天后被后者接手」：视频是一次性产出，重复登记不改变归属；
+ *   · 没有登记日期的不参与比较，也不用视频发布日代替；
+ *   · 候选全是剪辑（没有站点负责人可比）→ 按默认：不归人，走达人路径 / 未归因自有素材；
+ *   · 剪辑与 BD 混合、同一天登记、全都没有日期 → 规则判不了，等人判。
  *
- * 以前是「默认取登记日期较新者」—— 那是在没有依据的情况下替人做决定，
- * 数字看起来完整，实际有一半可能是错的，而且错了没人知道。
+ * 例：…688136 阿木 2026-01-21、李汝华 2026-09-02 都是当时的 PH 负责人 → 归阿木；
+ *     …376084 阿木 2026-05-07（不负责 PH2）、李汝华 2026-05-09（负责）→ 归李汝华。
  */
 function pickVidOwner(
   vid: string,
@@ -968,8 +970,10 @@ function pickVidOwner(
   const distinctStaff = new Map<string, VidRegistration>();
   for (const r of regs) {
     const prev = distinctStaff.get(r.staff);
-    // 同一同事多条登记取日期最新的
-    if (!prev || (r.registerDate ?? "") > (prev.registerDate ?? "")) distinctStaff.set(r.staff, r);
+    // 同一同事多条登记取日期最新的，另记最早一次
+    const first = [prev?.firstRegisterDate ?? prev?.registerDate, r.firstRegisterDate ?? r.registerDate].filter((d): d is string => !!d).sort()[0] ?? null;
+    const keep = !prev || (r.registerDate ?? "") > (prev.registerDate ?? "") ? r : prev;
+    distinctStaff.set(r.staff, { ...keep, firstRegisterDate: first });
   }
   const candidates = Array.from(distinctStaff.values());
   if (candidates.length === 1) {
@@ -980,7 +984,7 @@ function pickVidOwner(
   const reviewKey = `VID_DUAL:${vid}`;
   const asOf = ctx.asOfDate ?? new Date().toISOString().slice(0, 10);
   const detailBase = {
-    candidates: candidates.map((c) => ({ staff: c.staff, role: c.role, registerDate: c.registerDate, country: c.country })),
+    candidates: candidates.map((c) => ({ staff: c.staff, role: c.role, registerDate: c.firstRegisterDate ?? null, country: c.country })),
   };
 
   // 人工判定优先于任何自动规则
@@ -1003,43 +1007,64 @@ function pickVidOwner(
     }
   }
 
-  // 2026-12-04（负责人 D6，变更）：同一条 VID 被两人以上登记 = 登记有问题，一律人工判，不再按「站点负责人」自动归
-  // （撤回 1203.528 规则 1「登记当天是站点负责人」与 A5 规则 2「最新登记人是当前负责人」）。
-  // 证据：各人登记日期、登记当天/现在是否负责该站点、对这个达人的历史动作（发样/登记日期）。
+  // 证据：各人登记这条 VID 的日期、登记当天/现在是否负责登记站点、对这个达人的历史动作（发样/登记日期）
   const site = rowCountry || candidates.find((c) => c.country)?.country || "";
-  const acts = accountName ? ctx.creatorActions?.get(identityKey(site, normalizeName(accountName))) : undefined;
+  // 历史动作：广告表昵称 + 这条 VID 各登记行上的昵称 / 用户名，一起找（达人会改昵称，只按昵称会漏计用户名登记的动作；只影响证据显示）
+  const actKeys = [...new Set([...(accountName ? [identityKey(site, normalizeName(accountName))] : []), ...regs.flatMap((r) => r.creatorKeys ?? [])])];
   const evidence = candidates.map((c) => {
-    const d = c.registerDate ?? vidDay(vid);
-    const hist = acts?.get(c.staff) ?? [];
+    const d = c.firstRegisterDate ?? null;
+    const at = c.country || site;
+    const hist = [...new Set(actKeys.flatMap((k) => ctx.creatorActions?.get(k)?.get(c.staff) ?? []))].sort();
     return {
       staff: c.staff,
       role: c.role,
       date: d,
-      siteOwner: !!d && isSiteOwner(ctx.sitePermissions, site, c.staff, d),
-      ownerNow: isSiteOwner(ctx.sitePermissions, site, c.staff, asOf),
+      siteOwner: !!d && isSiteOwner(ctx.sitePermissions, at, c.staff, d),
+      ownerNow: isSiteOwner(ctx.sitePermissions, at, c.staff, asOf),
       actions: hist.length,
       firstAction: hist[0] ?? null,
       lastAction: hist[hist.length - 1] ?? null,
     };
   });
+  const review = (rule: string, chosen: string | null, resolution: string, auto: boolean): ReviewItem => ({
+    reviewKey,
+    type: "VID_DUAL_SOURCE",
+    subject: vid,
+    detail: {
+      ...detailBase,
+      atRegistration: evidence,
+      chosen,
+      overridden: false,
+      rule,
+      site,
+      asOf,
+      siteOwners: evidence.filter((e) => e.ownerNow).map((e) => e.staff),
+    },
+    defaultResolution: resolution,
+    auto,
+  });
+
+  if (candidates.every((c) => c.role === "EDITOR")) {
+    return { staff: null, review: review("EDITORS_ONLY", null, "都是剪辑登记 → 按默认，本行走达人路径", true) };
+  }
+  // auto=false：保留 RESOLVED 状态，人工记录不被规则冲掉
+  if (override === "") {
+    return { staff: null, review: review("MANUAL_IGNORED", null, "人工已判忽略：VID 层不归人，本行走达人路径", false) };
+  }
+  if (candidates.every((c) => c.role === "BD")) {
+    const dated = evidence.filter((e) => e.date);
+    const owners = dated.filter((e) => e.siteOwner);
+    const pool = [...(owners.length ? owners : dated)].sort((a, b) => a.date!.localeCompare(b.date!));
+    if (pool.length && (pool.length === 1 || pool[0].date! < pool[1].date!)) {
+      const c = candidates.find((x) => x.staff === pool[0].staff)!;
+      const rule = !owners.length ? "EARLIEST" : owners.length === 1 ? "ONE_SITE_OWNER" : "EARLIEST_SITE_OWNER";
+      const why = rule === "ONE_SITE_OWNER" ? "登记时只有他负责该站点" : rule === "EARLIEST" ? "都不是站点负责人，按最早登记" : "多人都是站点负责人，按最早登记";
+      return { staff: c.staff, role: c.role, country: c.country, review: review(rule, c.staff, `${why} → 归 ${c.staff}`, true) };
+    }
+  }
   return {
     staff: null,
-    review: {
-      reviewKey,
-      type: "VID_DUAL_SOURCE",
-      subject: vid,
-      detail: {
-        ...detailBase,
-        atRegistration: evidence,
-        chosen: null,
-        overridden: false,
-        rule: "MANUAL_REQUIRED",
-        site,
-        asOf,
-        siteOwners: evidence.filter((e) => e.ownerNow).map((e) => e.staff),
-      },
-      defaultResolution: "同一 VID 多人登记 → 人工判定；判定前 VID 归因不生效，本行走达人路径",
-    },
+    review: review("MANUAL_REQUIRED", null, "同一 VID 多人登记，规则判不了（同日登记 / 没有登记日期 / BD 与剪辑混合）→ 人工判定；判定前本行走达人路径", false),
   };
 }
 
@@ -1159,7 +1184,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       // 别名投票：仅 BD 的 VID 匹配行；自有账号不投票（不能因为 BD 登记过一条就把整个账号推成该 BD 的别名）
       const norm = normalizeName(row.accountName);
       const scoped = identityKey(row.country, norm);
-      if (picked.role === "BD" && norm && !isOwnRow(row)) {
+      if (picked.role === "BD" && norm && !isPlaceholderName(norm) && !isOwnRow(row)) {
         if (!displayByNorm.has(scoped)) displayByNorm.set(scoped, row.accountName.trim());
         const byBd = votes.get(scoped) ?? new Map<string, Set<string>>();
         const set = byBd.get(picked.staff) ?? new Set<string>();
@@ -1199,7 +1224,9 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
       //   ① 建联表已有归属 → 无 VID 的行本来就按建联表走，别名用不上；
       //   ② 只认「登记该 VID 当天是该站点负责人」的人（之后不负责了也算）：
       //      0 人 → 不归任何人；1 人 → 别名归他；几人恰是站点交接前后任 → 别名归最早的前任，昵称路径按交接分段；
-      //   ③ 其余（同期多人都是负责人）才等人判。
+      //   ③ 其余（多人登记时都是负责人、又不是交接关系）→ 按时间线：先登记者有 90 天保护期（再次登记续期），
+      //      期满或他不再负责该站点后，由之后登记的负责人从登记日接手，昵称路径按发布时间分段
+      //      （2026-12-25 负责人定，**变更**：原来等人判）。
       // 人工判过「忽略」的保持不归任何人。
       const votesDetail = bds.map(evidenceOf);
       const ignored = ctx.reviewOverrides.get(rk) === "";
@@ -1231,9 +1258,14 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
             .sort((a, b) => a.from.localeCompare(b.from));
           resolution = `站点交接前后任 → 按发布时间分段：${segments.map((x) => (x.from ? `${x.from} 起 ${x.bd}` : x.bd)).join(" → ")}`;
         } else {
-          rule = "MULTI_SITE_OWNER";
-          resolution = "多人登记时都是站点负责人，别名不生效，等人工判定";
-          auto = false;
+          rule = "OWNER_TIMELINE";
+          const byStaff = new Map(votesDetail.filter((v) => v.eligible).map((v) => [v.bd, v.allEvidence.filter((e) => e.siteOwner).map((e) => e.date!)]));
+          const line = ownerTimeline(byStaff, aliasCountry, ctx.sitePermissions, ctx.handovers.get(aliasCountry));
+          segments = line.map((x, i) => ({ bd: x.bd, from: i ? x.from : "" }));
+          chosen = segments[segments.length - 1].bd;
+          resolution = segments.length === 1
+            ? `多人都是站点负责人，${chosen} 先登记且在 90 天保护期内 → 归 ${chosen}`
+            : `多人都是站点负责人，按登记先后与 90 天保护期分段：${segments.map((x) => (x.from ? `${x.from} 起 ${x.bd}` : x.bd)).join(" → ")}`;
         }
       }
       if (ignored && chosen) {
@@ -1352,7 +1384,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
     // 本次推断（含多人证据按规则判出的）优先于库里旧的 VID 推断别名；单人证据与旧别名不一致时本次不会推断，所以只影响多人证据那批
     const scopedKey = identityKey(row.country || "", norm);
     const segs = aliasSegments.get(scopedKey);
-    let alias = aliasBlocked.has(scopedKey)
+    let alias = aliasBlocked.has(scopedKey) || isPlaceholderName(norm)
       ? undefined
       : lookupIdentity(newAliasMap, row.country, norm) ?? lookupIdentity(ctx.vidAlias, row.country, norm);
     if (segs && alias) {

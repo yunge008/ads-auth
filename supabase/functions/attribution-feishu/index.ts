@@ -162,7 +162,12 @@ function evidenceSummary(type: string, detail: unknown): string {
     const owners = Array.isArray(d.siteOwners) && (d.siteOwners as string[]).length ? `站点负责人：${(d.siteOwners as string[]).join("、")}` : "";
     const rule = d.rule === "OWNER_AT_REGISTRATION" ? `按规则归 ${chosen}（登记当天是站点负责人）`
       : d.rule === "NEWEST_IS_SITE_OWNER" ? `按规则归 ${chosen}（最新登记且为站点负责人）`
-      : d.rule === "MANUAL_REQUIRED" ? "同一 VID 多人登记，人工判"
+      : d.rule === "ONE_SITE_OWNER" ? `按规则归 ${chosen}（登记时只有他负责该站点）`
+      : d.rule === "EARLIEST_SITE_OWNER" ? `按规则归 ${chosen}（都是站点负责人，按最早登记）`
+      : d.rule === "EARLIEST" ? `按规则归 ${chosen}（都不是站点负责人，按最早登记）`
+      : d.rule === "EDITORS_ONLY" ? "都是剪辑登记，按默认（走达人路径）"
+      : d.rule === "MANUAL_IGNORED" ? "人工已判忽略（走达人路径）"
+      : d.rule === "MANUAL_REQUIRED" ? "规则判不了（同日登记 / 没有登记日期 / BD 与剪辑混合），人工判"
       : d.rule === "UNRESOLVED" ? (cands.every((c) => c.role === "EDITOR") ? "都是剪辑、无站点负责人可依，规则无法判定" : "规则无法判定")
       : chosen ? `归 ${chosen}` : "";
     return `${pre}同一 VID：${who}${owners ? ` · ${owners}` : ""}${rule ? ` → ${rule}` : ""}`;
@@ -172,6 +177,7 @@ function evidenceSummary(type: string, detail: unknown): string {
       const votes = ((d.votes as VoteEv[] | undefined) ?? []).map(voteText).filter(Boolean).join("、");
       const reg = d.registryOwner ? ` · 建联表归 ${d.registryOwner}` : "";
       const rule = d.rule === "REGISTRY" ? `按建联表归 ${d.registryOwner}`
+        : d.rule === "OWNER_TIMELINE" ? `${((d.segments as Array<{ bd: string; from: string }> | undefined) ?? []).map((x) => (x.from ? `${mmdd(x.from)} 起 ${x.bd}` : x.bd)).join(" → ") || `归 ${chosen}`}（先登记者 90 天保护期，离职或不再负责即失效）`
         : d.rule === "MULTI_SITE_OWNER" ? "多人登记时都是站点负责人，规则无法判定"
         : chosen ? `归 ${chosen}` : "";
       return `${pre}该昵称的素材分别登记在：${votes}${reg}${rule ? ` → ${rule}` : ""}`;
