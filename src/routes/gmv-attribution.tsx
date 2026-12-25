@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Help } from "@/components/reviews/shared";
 import { Donut, GREYS, SITE_COLOR, Sparkline, TrendChart, siteShades, type Slice, type StackSeg } from "@/components/attribution/ResultCharts";
-import { type AttributionReport, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, novidCreators, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
+import { type AttributionReport, type DutyRow, type RunMeta, type StaffAgg, type UnmatchedTrendRow, dataPrepApi, lastMonth, novidCreators, snapshotApi, unmatchedTrend } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
 import { invokeFn } from "@/lib/api";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
@@ -192,6 +192,9 @@ function GmvAttributionPage() {
   const [unmatched, setUnmatched] = React.useState<{ months: string[]; rows: UnmatchedTrendRow[] } | null>(null);
   const [picked, setPicked] = React.useState<string>("");
   const [panel, setPanel] = React.useState<"unmatched" | "novid">("unmatched");
+  const [duties, setDuties] = React.useState<DutyRow[] | null>(null);
+  const [listSite, setListSite] = React.useState("");
+  const [listStaff, setListStaff] = React.useState("");
   const [novid, setNovid] = React.useState<Awaited<ReturnType<typeof novidCreators>>["rows"] | null>(null);
   const [listErr, setListErr] = React.useState<{ unmatched?: string; novid?: string }>({});
   const [loading, setLoading] = React.useState(true);
@@ -208,7 +211,7 @@ function GmvAttributionPage() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  React.useEffect(() => { setListPage(0); }, [panel, site, months]);
+  React.useEffect(() => { setListPage(0); }, [panel, site, months, listSite, listStaff]);
   const [chartSpan, setChartSpan] = React.useState<6 | 12 | 24>(12);
   const [chartReps, setChartReps] = React.useState<Record<string, AttributionReport | null>>({});
   const [chartState, setChartState] = React.useState<{ loading: boolean; err: string }>({ loading: true, err: "" });
@@ -281,6 +284,7 @@ function GmvAttributionPage() {
           if (t.month !== "*" || !m[k]) m[k] = sites.includes("ALL") ? "ALL" : sites;
         }
         setMainSites(m);
+        setDuties(r.duties ?? null);
       }).catch(() => undefined);
     } catch (e) {
       if (live()) setErr((e as Error).message);
@@ -408,8 +412,7 @@ function GmvAttributionPage() {
   })();
 
   // 未归因达人：所选月份 GMV + 近 30 天日走势（悬停近 12 个月）；右栏拉到底，块内滚动
-  const unRows = (unmatched?.rows ?? [])
-    .filter((r) => !site || r.country === site)
+  const unAll = (unmatched?.rows ?? [])
     .map((r) => {
       // 折线 = 近 30 天日 GMV（站点日报开始前的 null 不画）；函数未部署新版时退回 12 个月
       const firstDay = r.daily ? r.daily.findIndex((v) => v != null) : -1;
@@ -418,8 +421,22 @@ function GmvAttributionPage() {
     })
     .filter((r) => r.cur > 0)
     .sort((a, b) => b.cur - a.cur);
+  // 右栏筛选（1225.796 负责人定）：站点 × 同事，先筛后分页。顶部选了站点时站点框跟随并锁定，两处不会矛盾。
+  // 同事：只发样达人 = 归属同事；未归因达人没有归属 → 所选月份里负责过该站点的人（起止日都含当天）
+  const dutyStaffOf = (c: string): string[] => duties
+    ? duties.filter((d) => d.country === c && months.some((m) => d.start_date <= `${m}-31` && (!d.end_date || d.end_date >= `${m}-01`))).map((d) => d.staff_name)
+    // attribution-upload 未部署新版时没有时段，退回「绩效配置表」左侧负责站点里在职的 BD
+    : Object.entries(mainSites).filter(([k, v]) => Array.isArray(v) && v.includes(c) && M.staff.some((s) => s.key === k && s.active)).map(([k]) => k.split("|")[0]);
+  const panelSource = (panel === "unmatched" ? unAll : novid ?? []) as Array<{ country: string }>;
+  const listSites = [...new Set(panelSource.map((r) => r.country))].sort(bySiteOrder);
+  const curSite = site || (listSites.includes(listSite) ? listSite : "");
+  const listStaffs = [...new Set(panel === "novid"
+    ? (novid ?? []).filter((r) => !curSite || r.country === curSite).map((r) => r.staff)
+    : (curSite ? [curSite] : listSites).flatMap(dutyStaffOf))].sort((a, b) => a.localeCompare(b, "zh"));
+  const curStaff = listStaffs.includes(listStaff) ? listStaff : "";
+  const unRows = unAll.filter((r) => (!curSite || r.country === curSite) && (!curStaff || dutyStaffOf(r.country).includes(curStaff)));
   // 右栏分页：每页行数按容器实际高度算（与左栏等高、不出滚动条，1203.472）
-  const nvAll = (novid ?? []).filter((r) => !site || r.country === site);
+  const nvAll = (novid ?? []).filter((r) => (!curSite || r.country === curSite) && (!curStaff || r.staff === curStaff));
   const listTotal = panel === "unmatched" ? unRows.length : nvAll.length;
   const listPages = Math.max(1, Math.ceil(listTotal / listSize));
   const listCur = Math.min(listPage, listPages - 1);
@@ -432,7 +449,7 @@ function GmvAttributionPage() {
     // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
     const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
     return (
-      <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
+      <tr key={s.key} className={`border-t [&>td]:px-2 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
         <td className={`whitespace-nowrap ${s.active ? "" : "!pl-8"}`}>{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
         <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
         <td className="text-right">{fmtMoney(cost)}</td>
@@ -481,10 +498,10 @@ function GmvAttributionPage() {
               <Kpi label="ROI" value={fmtRoi(tot.gmv, tot.cost)} help={["广告 GMV ÷ 花费"]} />
               <Kpi label="订单" value={fmtInt(tot.orders)} />
             </div>
-            <div className="rounded-lg border">
+            <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-sm tabular-nums">
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
-                  <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+                  <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
                     <th className="text-left">同事</th>
                     <th className="text-right">广告 GMV</th>
                     <th className="text-right">花费</th>
@@ -500,7 +517,7 @@ function GmvAttributionPage() {
                 <tbody>
                   {activeRows.map(staffRow)}
                   {(otherRows.length > 0 || bucketRows.length > 0) && (
-                    <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
+                    <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-2 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
                       <td className="whitespace-nowrap">
                         <button type="button" aria-expanded={showOthers} className="mr-1 align-middle" onClick={(e) => { e.stopPropagation(); setShowOthers((v) => !v); }}>{showOthers ? "▾" : "▸"}</button>
                         其他<span className="ml-1.5 text-[11px]">未归到人 · 离职 {otherRows.length} 人</span>
@@ -513,7 +530,7 @@ function GmvAttributionPage() {
                     </tr>
                   )}
                   {showOthers && bucketRows.map((b) => (
-                    <tr key={b.label} className="border-t text-muted-foreground [&>td]:px-3 [&>td]:py-1.5">
+                    <tr key={b.label} className="border-t text-muted-foreground [&>td]:px-2 [&>td]:py-1.5">
                       <td className="whitespace-nowrap !pl-8">{b.label}</td>
                       <td className="text-right font-semibold">{fmtMoney(b.gmv)}</td>
                       <td className="text-right">{fmtMoney(b.cost)}</td>
@@ -524,7 +541,7 @@ function GmvAttributionPage() {
                   ))}
                   {showOthers && otherRows.map(staffRow)}
                   {staffRows.length > 0 && (
-                    <tr className="border-t-2 font-semibold [&>td]:px-3 [&>td]:py-1.5">
+                    <tr className="border-t-2 font-semibold [&>td]:px-2 [&>td]:py-1.5">
                       <td>合计</td>
                       <td className="text-right">{fmtMoney(tot.gmv)}</td>
                       <td className="text-right">{fmtMoney(tot.cost)}</td>
@@ -581,10 +598,19 @@ function GmvAttributionPage() {
                   <button type="button" role="tab" aria-selected={panel === "unmatched"} className={`px-2 py-0.5 ${panel === "unmatched" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("unmatched")}>未归因达人</button>
                   <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>只发样达人</button>
                 </div>
-                {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
                 <Help label="达人列表说明" text={panel === "unmatched"
-                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号、白名单「不归给 · 任何人」（如 win 系）", "GMV = 所选月份合计"]
+                  ? ["达人账号不在任何同事登记里（可建联）", "已去掉自有主号/小号/渠道号、白名单「不归给 · 任何人」（如 win 系）", "GMV = 所选月份合计", "同事 = 所选月份负责该站点的人（飞书「绩效配置表」），不代表归属"]
                   : ["已按建联归属归给 BD，但该 BD 对这个达人只发样、没回收过素材", "GMV = 所选月份合计，已计入该同事"]} />
+                <div className="ml-auto flex gap-1.5 text-xs font-normal">
+                  <select aria-label="达人列表站点" className="h-6 rounded-md border bg-background px-1 disabled:opacity-60" value={curSite} disabled={!!site} title={site ? "跟随顶部站点" : undefined} onChange={(e) => setListSite(e.target.value)}>
+                    <option value="">全部站点</option>
+                    {(site ? [site] : listSites).map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <select aria-label="达人列表同事" className="h-6 max-w-[6rem] rounded-md border bg-background px-1" value={curStaff} onChange={(e) => setListStaff(e.target.value)}>
+                    <option value="">全部同事</option>
+                    {listStaffs.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
               </div>
               <div ref={listRef} className="relative flex-1">
               <BlockLoading show={!loading && !err && (panel === "novid" ? !novid && !listErr.novid : !unmatched && !listErr.unmatched)} />
@@ -603,7 +629,7 @@ function GmvAttributionPage() {
                         <td className="text-right">{fmtMoney(r.gmv)}</td>
                       </tr>
                     ))}
-                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : ""}</td></tr>}
+                    {!nvAll.length && <tr><td colSpan={4} className="py-8 text-center text-muted-foreground">{novid?.length ? "无" : novid ? "无（12-01 前生成的快照未拆出，重算后显示）" : listErr.novid ? <ListError msg={listErr.novid} onRetry={() => loadNovid(months)} /> : ""}</td></tr>}
                     <PadRows n={listSize - Math.max(1, nvShow.length)} cols={4} h={26} className="border-t" />
                   </tbody>
                 </table>
@@ -641,7 +667,7 @@ function GmvAttributionPage() {
               <div className="flex items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
                 <span>
                   {panel === "unmatched"
-                    ? `共 ${fmtInt(unRows.length)} 个达人`
+                    ? `共 ${fmtInt(unRows.length)} 个 · ${fmtMoney(unRows.reduce((a, r) => a + r.cur, 0))}`
                     : `共 ${fmtInt(nvAll.length)} 个 · ${fmtMoney(nvAll.reduce((a, r) => a + r.gmv, 0))}`}
                 </span>
                 <PageNav compact className="ml-auto" page={listCur} pages={listPages} onPage={setListPage} />

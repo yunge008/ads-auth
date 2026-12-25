@@ -678,6 +678,8 @@ export const snapshotApi = {
 export type RegistryMatrixRow = { staff_name: string; role: string; country: string; vids: number; creators: number };
 export type StaffRow = { name: string; role: string; active: boolean };
 export type TargetRow = { month: string; staff_name: string; role: string; target_usd: number; note: string | null; sites?: string[] | null; material_target?: number | null };
+/** 站点负责时段（起止日都含当天，end_date 空 = 至今） */
+export type DutyRow = { staff_name: string; country: string; start_date: string; end_date: string | null };
 export type HandoverRow = { country: string; from_bd: string; to_bd: string; handover_date: string; note: string | null };
 
 export const dataPrepApi = {
@@ -688,7 +690,7 @@ export const dataPrepApi = {
       { timeout: 120000 },
     ),
   targets: (month?: string) =>
-    invokeFn<{ targets: TargetRow[] }>("attribution-upload", { action: "targets", month }, { timeout: 60000 }),
+    invokeFn<{ targets: TargetRow[]; duties?: DutyRow[] }>("attribution-upload", { action: "targets", month }, { timeout: 60000 }),
   handovers: () => invokeFn<{ handovers: HandoverRow[] }>("attribution-upload", { action: "handovers" }, { timeout: 60000 }),
 };
 

@@ -1330,9 +1330,11 @@ Deno.serve(async (req) => {
         .order("staff_name", { ascending: true })
         .limit(1000);
       if (month) q = q.in("month", [month, "*"]);
-      const { data, error } = await q;
+      // duties = 站点负责时段（飞书「绩效配置表」H:M，每晚重建）：归因结果页「未归因达人」按同事筛选用（1225.796）
+      const [{ data, error }, duty] = await Promise.all([q, db.from("staff_site_permissions").select("staff_name, country, start_date, end_date")]);
       if (error) throw new Error(error.message);
-      return json({ targets: data ?? [] });
+      if (duty.error) throw new Error(duty.error.message);
+      return json({ targets: data ?? [], duties: duty.data ?? [] });
     }
 
     // 站点交接
@@ -1949,7 +1951,7 @@ Deno.serve(async (req) => {
   }
 });
 
-/** 一般用户只看自己：summary.staff / reports[m].summary.staff / targets / novid rows 只留本人；其他字段（合计、站点、未归因达人）不动。 */
+/** 一般用户只看自己：summary.staff / reports[m].summary.staff / targets / duties / novid rows 只留本人；其他字段（合计、站点、未归因达人）不动。 */
 function scopeToStaff(data: unknown, me: string): unknown {
   if (!data || typeof data !== "object") return data;
   const d = data as Record<string, unknown>;
@@ -1965,6 +1967,7 @@ function scopeToStaff(data: unknown, me: string): unknown {
       .map(([m, r]) => [m, r && typeof r === "object" ? { ...r, summary: sum(r.summary) } : r]));
   }
   if (Array.isArray(d.targets)) out.targets = (d.targets as { staff_name?: string }[]).filter((r) => sameName(r.staff_name, me));
+  if (Array.isArray(d.duties)) out.duties = (d.duties as { staff_name?: string }[]).filter((r) => sameName(r.staff_name, me));
   if (Array.isArray(d.rows) && (d.rows as Record<string, unknown>[]).every((r) => "staff" in r)) {
     out.rows = (d.rows as { staff?: string }[]).filter((r) => sameName(r.staff, me));
   }
