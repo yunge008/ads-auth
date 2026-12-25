@@ -83,6 +83,36 @@ export const refreshStaff = () => track(staffLoad, async () => {
   staffStore.set(staff ?? []);
   staffLoaded = true;
 });
+/**
+ * 保存人员表（整表替换）：页面立刻用新名单，后台再写库。
+ * 连续保存按先后排队（替换 = 先删后插，不能并行）；只有最后一次写完才用库里的名单覆盖页面，防旧结果盖掉新改动。
+ * 失败抛错，页面名单还原成库里的。
+ */
+let staffSaveQueue: Promise<unknown> = Promise.resolve();
+let staffSaveSeq = 0;
+async function saveStaff(next: StaffSheet[]) {
+  const prev = staffStore.get();
+  const seq = ++staffSaveSeq;
+  staffStore.set(next);
+  // resolved_sheet_name / sheet_name_source 是后端算出来的只读字段，不回传
+  const staff = next.map(({ id, name, sheet_name, active, role }) => ({ id, name, sheet_name, active, role }));
+  const write = staffSaveQueue.then(() => invokeFn("staff-sheets", { action: "replace", staff }));
+  staffSaveQueue = write.catch(() => {});
+  try {
+    await write;
+  } catch (e) {
+    if (seq === staffSaveSeq) {
+      staffStore.set(prev);
+      await refreshStaff().catch(() => {});
+    }
+    throw e;
+  }
+  // 已写入；重读失败不算保存失败
+  if (seq === staffSaveSeq) {
+    const { staff: saved } = await invokeFn<{ staff: StaffSheet[] }>("staff-sheets", { action: "list" }).catch(() => ({ staff: null }));
+    if (saved && seq === staffSaveSeq) staffStore.set(saved);
+  }
+}
 export function useStaff() {
   const staff = useSyncExternalStore(
     staffStore.subscribe,
@@ -94,11 +124,7 @@ export function useStaff() {
       refreshStaff().catch((e) => console.warn("load staff", (e as Error).message));
     }
   }, []);
-  const save = useCallback(async (next: StaffSheet[]) => {
-    staffStore.set(next);
-    await invokeFn("staff-sheets", { action: "replace", staff: next });
-    await refreshStaff();
-  }, []);
+  const save = useCallback(saveStaff, []);
   return { staff, save, ...useLoad(staffLoad) };
 }
 export function loadStaff(): StaffSheet[] {

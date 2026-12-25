@@ -67,16 +67,17 @@ export function StaffTable() {
     if (!drafts) return;
     // sheet_name 允许留空（留空 = 用配置表的模板按姓名生成），所以这里只要求姓名非空。
     // 以前连 sheet_name 一起要求，会把「想用模板」的行在保存时悄悄丢掉。
-    // resolved_sheet_name / sheet_name_source 是后端算出来的只读字段，不回传。
-    const cleaned = drafts
-      .filter((r) => r.name.trim())
-      .map(({ id, name, sheet_name, active, role }) => ({ id, name, sheet_name, active, role }));
+    const submitted = drafts;
+    const cleaned = drafts.filter((r) => r.name.trim());
+    // 立刻收起「取消」、行归位，写库在后台进行
+    setDrafts(null);
+    setEditingId(null);
     try {
       await save(cleaned);
-      setDrafts(null);
-      setEditingId(null);
       toast.success(`已保存 ${cleaned.length} 位人员`);
     } catch (e) {
+      // 没存上：把这次的改动放回来，可直接重试；期间又改过的以新改动为准
+      setDrafts((cur) => cur ?? submitted);
       toast.error(`保存失败：${(e as Error).message}`);
     }
   };
