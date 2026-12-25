@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { invokeFn } from "@/lib/api";
 import { ASSIGNABLE_TABS, LEAD_KEY, PERMISSION_ONLY, TABS } from "@/lib/tabs";
 import { LoadError, PageLoading } from "@/components/Loading";
+import { PermissionMatrixPanel } from "@/components/settings/PermissionMatrixPanel";
 
 // 1221.714：角色三档（站长仍存为 tab_permissions 里的 site-lead，不改库）
 const ROLE_OPTIONS = [
@@ -41,6 +42,7 @@ export function AccountsManager() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [matrixOpen, setMatrixOpen] = useState(false);
 
   const reload = async () => {
     setLoading(true);
@@ -153,16 +155,14 @@ export function AccountsManager() {
   // 分页（全站规范 12-19 / 12-24）
   const pg = usePagedRows(accounts, { fallbackRow: 45 });
   return (
+    <div className="space-y-4">
+    {/* 展开状态放在本组件：展开 / 收起时账号表跟着重算每页行数 */}
+    <PermissionMatrixPanel open={matrixOpen} onOpenChange={setMatrixOpen} />
     <Card>
       <PageLoading show={loading} />
       {!loading && err && <div className="p-4 pb-0"><LoadError error={err} onRetry={reload} /></div>}
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <div>
-          <CardTitle className="text-base">账号管理</CardTitle>
-          <p className="text-xs text-muted-foreground mt-1">
-            管理员可创建账号、分配不同 Tab 的访问权限。
-          </p>
-        </div>
+        <CardTitle className="text-base">账号管理</CardTitle>
         <Button size="sm" variant="outline" onClick={startCreate}>
           <Plus className="h-4 w-4 mr-1" />
           新增账号
@@ -370,5 +370,6 @@ export function AccountsManager() {
         )}
       </CardContent>
     </Card>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 // 三级权限对照（负责人 2026-12-21，1221.713）：一般用户 / 站长 / 管理员。
-// 设置 → 权限对照 TAB 按本表渲染；后端判定在 supabase/functions/_shared/auth.ts（ADMIN_ONLY_TABS / LEAD_KEY / seesAll）
+// 设置 → 账号管理 顶部「权限对照」（默认折叠）按本表渲染；后端判定在 supabase/functions/_shared/auth.ts（ADMIN_ONLY_TABS / LEAD_KEY / seesAll）
 // 与各函数里的 requireAdmin。改权限时两边一起改，本表就是对照文档。
 // 取值：✓ 可用 · 自己 = 只看自己的数据（批样 = 只限自己负责的站点） · 全部 = 看所有同事 · 灰 = 按钮可见但变灰 · — = 页面不显示
 // 一般用户、站长都要先在账号里勾该页面权限；管理员不用勾。
@@ -41,6 +41,6 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "店铺 · SEA 库存", feature: "查看计划 / 仓库 / 映射、导出清单", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · SEA 库存", feature: "生成 / 改 / 执行计划、发飞书、绑仓、同步 / 上传库存、刷新映射、改参数", user: "灰", lead: "灰", admin: "✓" },
   { page: "视频发布", feature: "授权 / 断开账号、新建、排程、发布、改每日上限", user: "✓", lead: "✓", admin: "✓", note: "勾了页面权限即可用全部账号；会真实公开发布" },
-  { page: "设置", feature: "全部子 TAB（含账号、权限对照）", user: "—", lead: "—", admin: "✓" },
+  { page: "设置", feature: "全部子 TAB（含账号管理）", user: "—", lead: "—", admin: "✓" },
   { page: "API 测试", feature: "直接调用后台函数", user: "—", lead: "—", admin: "✓" },
 ];

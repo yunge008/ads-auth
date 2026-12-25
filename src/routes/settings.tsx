@@ -10,7 +10,6 @@ import { TtsShopsPanel } from "@/components/settings/TtsShopsPanel";
 import { CronJobsPanel } from "@/components/settings/CronJobsPanel";
 // 2026-12-01：原「数据查阅」页的两张飞书同步表预览移到这里（GMV Max 日报改为独立页）
 import { SkuPreview, StaffVidPreview } from "@/routes/feishu-data";
-import { PermissionMatrixPanel } from "@/components/settings/PermissionMatrixPanel";
 import { ABOVE_MASK } from "@/components/Loading";
 
 export const Route = createFileRoute("/settings")({
@@ -34,7 +33,6 @@ function SettingsPage() {
           <TabsTrigger value="auth">授权</TabsTrigger>
           <TabsTrigger value="staff">人员表</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="accounts">账号管理</TabsTrigger>}
-          {account?.isAdmin && <TabsTrigger value="roles">权限对照</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="exchange-rates">汇率设置</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="feishu-sheets">飞书表名称</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="feishu-data">飞书数据</TabsTrigger>}
@@ -50,11 +48,6 @@ function SettingsPage() {
         {account?.isAdmin && (
           <TabsContent value="accounts">
             <AccountsManager />
-          </TabsContent>
-        )}
-        {account?.isAdmin && (
-          <TabsContent value="roles">
-            <PermissionMatrixPanel />
           </TabsContent>
         )}
         {account?.isAdmin && (
