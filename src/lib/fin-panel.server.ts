@@ -35,8 +35,8 @@ async function read(tok: Tok, ss: string, range: string, render = "UnformattedVa
   return (d.valueRange.values ?? []).map((r) => r ?? []);
 }
 
-/** 读面板用到的飞书表；SKU 匹配表 1.7 万行，只留 skuIds 里的行 */
-export async function readTables(tok: Tok, skuIds: Set<string>): Promise<FeishuTables> {
+/** 读面板用到的飞书表；SKU 匹配表 1.7 万行：给了 skuIds 只留里面的行，不给 = 全部行但只留计算要用的两列（其余置空，列位置不变） */
+export async function readTables(tok: Tok, skuIds?: Set<string>): Promise<FeishuTables> {
   const [sp, sc] = await Promise.all([sheetsOf(tok, SS_PRODUCT), sheetsOf(tok, SS_CONFIG)]);
   const prod = pick(sp, ["商品信息表"]), sku = pick(sp, ["SKU匹配表-TK"]);
   const cfg = pick(sc, ["默认配置表", "国家参数表"]), wb = pick(sc, ["汇总数据回写"]);
@@ -53,13 +53,42 @@ export async function readTables(tok: Tok, skuIds: Set<string>): Promise<FeishuT
   const all = parts.flat();
   const idCol = (all[0] ?? []).findIndex((h) => cellText(h).replace(/[\s_]/g, "").toLowerCase() === "skuid");
   if (idCol < 0) throw new Error("飞书「SKU匹配表-TK」第 1 行找不到「SKU ID」列");
+  const sellerCol = (all[0] ?? []).findIndex((h) => cellText(h).replace(/[\s_]/g, "").toLowerCase() === "商家sku");
+  if (sellerCol < 0) throw new Error("飞书「SKU匹配表-TK」第 1 行找不到「商家SKU」列");
+  const slim = (r: unknown[]) => { const o: unknown[] = Array(Math.max(idCol, sellerCol) + 1).fill(null); o[idCol] = r[idCol]; o[sellerCol] = r[sellerCol]; return o; };
   const filled = (rows: unknown[][]) => rows.filter((r) => r.some((c) => c != null && c !== ""));
   return {
     products: filled(products), config, layoutRows,
     // 前两行是表头，位置不能动；后面只留有内容的行
     adCost: [...adCost.slice(0, 2), ...filled(adCost.slice(2))], otherFees: [...otherFees.slice(0, 2), ...filled(otherFees.slice(2))],
-    skuMap: [all[0], ...all.slice(1).filter((r) => skuIds.has(cellText(r[idCol])))],
+    skuMap: [all[0], ...(skuIds ? all.slice(1).filter((r) => skuIds.has(cellText(r[idCol]))) : all.slice(1).filter((r) => cellText(r[idCol])).map(slim))],
   };
+}
+
+export type TablesPayload = { tables: FeishuTables; syncedAt: string };
+/** 现读飞书并存成当天这一份；表还没建（migration 20261225160000）就只返回不存 */
+export async function syncTables(db: SupabaseClient): Promise<TablesPayload> {
+  const syncedAt = new Date().toISOString();
+  const tables = await readTables(await feishuToken());
+  const { error } = await db.from("fin_feishu_snapshot").upsert({ id: 1, tables, synced_at: syncedAt });
+  if (error) console.error("[fin-panel] 飞书配置没存下来", error.message);
+  return { tables, syncedAt };
+}
+/** 库里存的飞书配置；还没有就现读一次 */
+export async function loadTables(db: SupabaseClient): Promise<TablesPayload> {
+  const { data } = await db.from("fin_feishu_snapshot").select("tables,synced_at").eq("id", 1).maybeSingle();
+  return data ? { tables: data.tables as FeishuTables, syncedAt: data.synced_at as string } : syncTables(db);
+}
+/** 每日同步：12 小时内同步过就跳过；连续两天没同步成才返回 alert（页面上看得到日期，一天失败不打扰） */
+export async function dailySyncTables(db: SupabaseClient): Promise<{ error?: string; alert?: string }> {
+  const { data, error } = await db.from("fin_feishu_snapshot").select("synced_at").eq("id", 1).maybeSingle();
+  if (error) return { error: `营收利润表飞书配置：${error.message}` };
+  const age = data ? Date.now() - Date.parse(data.synced_at as string) : Infinity;
+  if (age < 12 * 3600_000) return {};
+  try { await syncTables(db); return {}; } catch (e) {
+    const msg = `营收利润表飞书配置同步失败：${(e as Error).message}`;
+    return { error: msg, alert: age > 40 * 3600_000 && age < Infinity ? msg : undefined };
+  }
 }
 
 export type Shop = { site: string; enabled: boolean };
@@ -99,9 +128,8 @@ async function readAdBc(db: SupabaseClient, months: string[]): Promise<Record<st
 }
 
 /** 近 30 天（新加坡昨天往前）按日数据：ym 放日期（2026-12-05）；adBc「日期__站点」→ USD */
-export type DayPayload = Pick<PanelPayload, "facts" | "refFacts" | "tables" | "adBc">;
+export type DayPayload = Pick<PanelPayload, "facts" | "refFacts" | "adBc">;
 export async function loadDays(db: SupabaseClient): Promise<DayPayload> {
-  const tokP = feishuToken();
   const day = (n: number) => new Date(Date.now() + 8 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
   const from = day(30), to = day(1);
   const [f, idx] = await Promise.all([
@@ -121,30 +149,37 @@ export async function loadDays(db: SupabaseClient): Promise<DayPayload> {
     if (rows.length < 1000) break;
   }
   for (const k of Object.keys(adBc)) adBc[k] = Math.round(adBc[k] * 100) / 100;
-  const ids = new Set([...facts, ...refFacts].flatMap((x) => x.doc.lines.map((l) => l[0])));
-  return { facts, refFacts, adBc, tables: await readTables(await tokP, ids) };
+  return { facts, refFacts, adBc };
 }
 
-/** months 为空 → 最近 3 个月 */
-export async function loadPanel(db: SupabaseClient, months?: string[]): Promise<PanelPayload> {
-  const tokP = feishuToken();
+/** 只读库、不读飞书。months 为空 → 最近 3 个月；adBc 含参照月 */
+export type FactsPayload = Omit<PanelPayload, "tables">;
+export async function loadFacts(db: SupabaseClient, months?: string[]): Promise<FactsPayload> {
   const [idx, shops, settings] = await Promise.all([
     db.from("fin_month_facts").select("site,ym"), db.from("fin_shops").select("site,enabled"), readSettings(db),
   ]);
   const all = [...new Set((must(idx) as { ym: string }[]).map((r) => r.ym).filter((m) => m !== "pending"))].sort().reverse();
   const want = months?.length ? months.filter((m) => all.includes(m)) : all.slice(0, 3);
   const refYm = refMonth(want, all, Date.now());
-  const rows = must(await db.from("fin_month_facts").select("site,ym,refreshed_at,doc").in("ym", [...new Set([...want, ...(refYm ? [refYm] : []), "pending"])])) as unknown as (Omit<SiteMonth, "doc"> & { doc: unknown })[];
-  const adBcP = readAdBc(db, want);
+  const need = [...new Set([...want, ...(refYm ? [refYm] : [])])];
+  const [docs, adBc] = await Promise.all([
+    db.from("fin_month_facts").select("site,ym,refreshed_at,doc").in("ym", [...need, "pending"]), readAdBc(db, need),
+  ]);
+  const rows = must(docs) as unknown as (Omit<SiteMonth, "doc"> & { doc: unknown })[];
   const got = rows.filter((r) => r.ym !== "pending") as SiteMonth[];
-  const facts = got.filter((r) => want.includes(r.ym)), refFacts = got.filter((r) => !want.includes(r.ym));
-  const ids = new Set<string>();
-  for (const f of got) for (const l of f.doc.lines) ids.add(l[0]);
   return {
-    months: all, shops: must(shops) as Shop[], facts, refFacts, refYm, settings,
+    months: all, shops: must(shops) as Shop[], refYm, settings, adBc,
+    facts: got.filter((r) => want.includes(r.ym)), refFacts: got.filter((r) => !want.includes(r.ym)),
     pending: rows.filter((r) => r.ym === "pending").map((r) => ({ site: r.site, ...(r.doc as PendingDoc) })),
-    adBc: await adBcP, tables: await readTables(await tokP, ids),
   };
+}
+
+/** 库 + 飞书都现读：回写用，保证按最新飞书算 */
+export async function loadPanel(db: SupabaseClient, months?: string[]): Promise<PanelPayload> {
+  const tokP = feishuToken();
+  const f = await loadFacts(db, months);
+  const ids = new Set([...f.facts, ...f.refFacts].flatMap((x) => x.doc.lines.map((l) => l[0])));
+  return { ...f, tables: await readTables(await tokP, ids) };
 }
 
 // ───────────────────────── 回写 ─────────────────────────

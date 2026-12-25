@@ -69,6 +69,9 @@ export function PasscodeGate({ children }: { children: ReactNode }) {
         .finally(() => {
           if (!cancelled) setChecking(false);
         });
+    } else {
+      // 没登录：删掉营收利润表的本机缓存（finPanelStore）。退出登录会马上重载页面，在那一刻删来不及
+      try { indexedDB.deleteDatabase("fin-panel"); } catch { /* 浏览器禁用本机存储时没有缓存 */ }
     }
 
     const onInvalid = () => {

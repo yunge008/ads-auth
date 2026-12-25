@@ -5,7 +5,12 @@
 ## 数据流
 1. `tts-daily-sync`（新加坡 06:40 / 06:52）→ `tts_orders`、`tts_finance_tx`
 2. `fin-panel-refresh`（07:30–07:49 每分钟）→ `fin_refresh_next()` → `fin_month_facts`（站点 × 订单创建月一行 JSON：件数、金额、各 SKU 件数）。近 3 个月每天重算，更早每 7 天；订单与结算都有 watermark 的店才算
-3. 打开页面 → `POST /api/public/hooks/fin-panel` 读 `fin_month_facts` + 现读飞书（默认配置表、广告费、其他费用、商品信息表、SKU匹配表-TK、包装）→ `src/lib/fin-panel/compute.ts` 计算
+3. 打开页面 → `POST /api/public/hooks/fin-panel` 读 `fin_month_facts` + 库里每天存一份的飞书配置 `fin_feishu_snapshot`（默认配置表、广告费、其他费用、商品信息表、SKU匹配表-TK、包装）→ `src/lib/fin-panel/compute.ts` 计算
+   - 飞书每天同步一次（1226.802，负责人 12-25，**变更**：原来每次打开、切月份都现读，约 2 秒 + 库 2 秒串行）：`tts-daily-sync` 06:40 开头同步，06:52 只在没成功时重试；失败留上一份，页面「飞书 月-日 时:分」超过 30 小时标红，超过 40 小时才发飞书
+   - 例：12-26 10:00 在飞书改 TH 汇率 → 页面仍按 06:40 那份；点刷新按钮 → 现读飞书，之后所有人都看到新值；不点 → 12-27 06:40 后看到
+   - 回写始终现读飞书；点「回写飞书」时页面同时刷新，所以页面和写入一致
+   - 浏览器存上次结果（`finPanelStore.ts`，IndexedDB，最多 7 天，退出登录清掉）：再次打开先显示上次结果再后台更新；切月份只读没读过的月份
+   - 没跑 `20261225160000` 时自动现读飞书。回退：git revert + `drop table public.fin_feishu_snapshot;`
 4. 回写（管理员点「回写飞书」，弹窗列出范围、确认后才写；`fin_settings.writeback_enabled` = true 才能写）：只写页面显示的 月份 × 站点。先 dry 预检再写，两次都由服务端现算
    - 目标 sheet 在 `fin_settings.summary_sheet` / `tk_sheet`。现为测试 sheet「面板回写测试-明细」「面板回写测试-总表」（整表复制自「汇总数据回写」「全站点汇总2026」，格式一致）
    - 切到正式表：`update public.fin_settings set summary_sheet='汇总数据回写', tk_sheet='全站点汇总{yyyy}' where id=1;`，之后提醒负责人删 4 个「面板回写测试-*」sheet

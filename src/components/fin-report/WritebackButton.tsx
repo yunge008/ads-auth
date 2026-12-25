@@ -58,7 +58,8 @@ function LockedButton() {
   );
 }
 
-export function WritebackButton({ months: shown, sites, disabled }: { months: string[]; sites: string[]; disabled: boolean }) {
+/** 回写按最新飞书算；onOpen 让页面同时现读一次飞书，避免页面数字和写进去的不一样 */
+export function WritebackButton({ months: shown, sites, disabled, onOpen }: { months: string[]; sites: string[]; disabled: boolean; onOpen: () => void }) {
   const isAdmin = useIsAdmin();
   const months = shown.filter(canWriteback);
   const locked = shown.filter((m) => !canWriteback(m)).sort();
@@ -94,7 +95,7 @@ export function WritebackButton({ months: shown, sites, disabled }: { months: st
   if (locked.length && !months.length) return <LockedButton />;
   return (
     <>
-      <Button size="sm" variant="outline" className="h-8" disabled={off || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={preview}>
+      <Button size="sm" variant="outline" className="h-8" disabled={off || !isAdmin} title={isAdmin ? undefined : ADMIN_ONLY_TIP} onClick={() => { onOpen(); void preview(); }}>
         <Upload className="mr-1 h-4 w-4" />回写飞书
       </Button>
       <Dialog open={open} onOpenChange={(o) => { if (!busy) { setOpen(o); if (!o) run.current++; } }}>

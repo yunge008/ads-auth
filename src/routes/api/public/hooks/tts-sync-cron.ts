@@ -10,6 +10,7 @@
 //   上限 = 环境变量 DB_DISK_LIMIT_BYTES，未设时 7.6e9（Lovable Cloud 数据盘 8GB − 约 0.4GB 非数据库开销）。
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { checkCoPasscode } from "@/lib/creator-orders.server";
+import { dailySyncTables } from "@/lib/fin-panel.server";
 import { failAlerts, fieldAlert } from "@/lib/sync-alerts";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -70,6 +71,12 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
         const report: Array<{ shop: string; part: string; finished: boolean; rounds: number; summary: string }> = [];
         const problems: string[] = [];
         const alerts: string[] = [];
+        // 营收利润表的飞书配置每天存一份（1226.802），约 3 秒，放最前面不受入库耗时影响；第二轮（06:52）只在没成功时重试
+        if (!passcode) {
+          const f = await dailySyncTables(db).catch((e) => ({ error: `营收利润表飞书配置：${(e as Error).message}`, alert: undefined }));
+          if (f.error) problems.push(f.error);
+          if (f.alert) alerts.push(f.alert);
+        }
         // 1222.738 追平的店先跑：已有 watermark（回补完成、只跑增量）的店铺部分先跑到完成——PH 每天增量要 5–6 次调用、约 5 分钟，
         // 保证当天数据；剩余时间再给回补中的店：先每店每部分最多 FIRST_PASS_MS，再把余下时间给没跑完的。
         // （1222.737 一律 45 秒一轮时，12-23 两轮 PH 订单增量都没跑完。单次 tts-export 调用约 30–40 秒。）

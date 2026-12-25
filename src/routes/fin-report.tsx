@@ -1,4 +1,4 @@
-// TK 营收利润表（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等实时读飞书，口径同 finance-order 主汇总
+// TK 营收利润表（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等读飞书（缓存规则见 finPanelStore.ts），口径同 finance-order 主汇总
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, RotateCw } from "lucide-react";
@@ -16,11 +16,10 @@ import { SummaryTable } from "@/components/fin-report/SummaryTable";
 import { TkTable } from "@/components/fin-report/TkTable";
 import { WritebackButton } from "@/components/fin-report/WritebackButton";
 import { WritebackTable } from "@/components/fin-report/WritebackTable";
-import { loadFinPanel } from "@/lib/finPanelApi";
+import { useFinPanel } from "@/lib/finPanelStore";
 import { computePanel, sortCountry } from "@/lib/fin-panel/compute";
 import { panelLines, TOTAL } from "@/lib/fin-panel/total";
 import { DEFAULT_LAYOUT, parseLayout } from "@/lib/fin-panel/writeback";
-import type { PanelPayload } from "@/lib/fin-panel.server";
 
 export const Route = createFileRoute("/fin-report")({
   head: () => ({ meta: [{ title: "AR看板 - 店铺" }] }),
@@ -33,23 +32,9 @@ function FinReportPage() {
   const [tab, setTab] = React.useState("summary");
   const [months, setMonths] = React.useState<string[]>([]);
   const [sites, setSites] = React.useState<string[]>([]);
-  const [data, setData] = React.useState<PanelPayload | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [err, setErr] = React.useState("");
   const [ver, setVer] = React.useState(0);
-
-  // 月份全不选 = 最近 3 个月（服务端默认）
-  const want = months.join(",");
-  React.useEffect(() => {
-    let stale = false;
-    setLoading(true);
-    setErr("");
-    loadFinPanel(want ? want.split(",") : [])
-      .then((d) => { if (!stale) setData(d); })
-      .catch((e) => { if (!stale) setErr((e as Error).message); })
-      .finally(() => { if (!stale) setLoading(false); });
-    return () => { stale = true; };
-  }, [want, ver]);
+  const { data, masked, updating, err } = useFinPanel(months, ver);
+  const busy = masked || updating;
 
   const computed = React.useMemo(() => {
     if (!data) return null;
@@ -74,11 +59,13 @@ function FinReportPage() {
   const checkRows = React.useMemo(() => (calc?.rows ?? []).filter((r) => !pickedSites.length || pickedSites.includes(r.country)), [calc, pickedSites]);
   const shown = React.useMemo(() => [...new Set((data?.facts ?? []).map((f) => f.ym))].sort(), [data]);
   const at = data?.facts.map((f) => f.refreshed_at).sort()[0];
+  /** 每天 06:40 同步；超过 30 小时 = 今天没同步成 */
+  const feishuOld = !!data && Date.now() - Date.parse(data.syncedAt) > 30 * 3600_000;
 
   return (
     <TooltipProvider delayDuration={150}>
       <div className="p-6">
-        <PageLoading show={loading} error={err || calcError} onRetry={() => setVer((v) => v + 1)} />
+        <PageLoading show={masked} error={err || calcError} onRetry={() => setVer((v) => v + 1)} />
         <Tabs value={tab} onValueChange={setTab}>
           <div className={`mb-3 flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
             <TabsList className="w-fit">
@@ -90,25 +77,30 @@ function FinReportPage() {
               <TabsTrigger value="logic">说明</TabsTrigger>
             </TabsList>
             <div role="group" aria-label="筛选" className="ml-auto flex flex-wrap items-center gap-2">
-              {at && <span className="text-xs text-muted-foreground tabular-nums" title="接口数据汇总时间（新加坡）">{sgTime(at)}</span>}
+              <span role="status" className="flex gap-3 text-xs text-muted-foreground tabular-nums">
+                {updating ? "更新中…" : at && data && <>
+                  <span title="订单、结算汇总时间（新加坡）">订单 {sgTime(at)}</span>
+                  <span className={feishuOld ? "text-destructive" : undefined} title="飞书成本、汇率、费用的读取时间（新加坡）">飞书 {sgTime(data.syncedAt)}</span>
+                </>}
+              </span>
               {tab !== "days" && <MultiSelect label="月份" hideLabel options={data?.months ?? []} value={months.length ? months : shown} onChange={(v) => setMonths([...v].sort())} />}
               <MultiSelect label="站点" hideLabel options={[TOTAL, ...allSites]} value={sites} onChange={setSites} />
-              <Button size="sm" variant="outline" className="h-8" disabled={loading} onClick={() => setVer((v) => v + 1)} aria-label="重新读取">
-                <RotateCw className="h-4 w-4" />
+              <Button size="sm" variant="outline" className="h-8" disabled={masked} onClick={() => setVer((v) => v + 1)} aria-label="重新读取">
+                <RotateCw className={`h-4 w-4 ${updating ? "animate-spin motion-reduce:animate-none" : ""}`} />
               </Button>
               {tab !== "days" && <><Button
-                size="sm" className="h-8" disabled={loading || !lines.length}
+                size="sm" className="h-8" disabled={busy || !!err || !lines.length}
                 onClick={() => { if (calc) exportPanel(lines, calc.layout, calc.config.params).catch((e: Error) => toast.error(`导出失败：${e.message}`)); }}
               >
                 <Download className="mr-1 h-4 w-4" />导出
               </Button>
-              <WritebackButton months={[...new Set(rows.map((r) => r.ym))]} sites={[...new Set(rows.map((r) => r.country))]} disabled={loading} /></>}
+              <WritebackButton months={[...new Set(rows.map((r) => r.ym))]} sites={[...new Set(rows.map((r) => r.country))]} disabled={busy} onOpen={() => setVer((v) => v + 1)} /></>}
             </div>
           </div>
           {calc && data && (
             <>
               <TabsContent value="summary" className="mt-0"><SummaryTable lines={lines} refRows={calc.refRows} /></TabsContent>
-              <TabsContent value="days" className="mt-0"><DayTable key={ver} sites={sites} /></TabsContent>
+              <TabsContent value="days" className="mt-0"><DayTable ver={ver} sites={sites} tables={data.tables} /></TabsContent>
               <TabsContent value="writeback" className="mt-0"><WritebackTable lines={lines} layout={calc.layout} params={calc.config.params} /></TabsContent>
               <TabsContent value="tk" className="mt-0"><TkTable lines={lines} /></TabsContent>
               <TabsContent value="checks" className="mt-0">

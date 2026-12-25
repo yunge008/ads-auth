@@ -1,6 +1,6 @@
 // 营收利润表页取数：服务端返回月度事实 + 飞书配置，合并计算在浏览器做（src/lib/fin-panel/compute.ts）
 import { getAdminName, getPasscode, setPasscode } from "@/lib/api";
-import type { DayPayload, PanelPayload, WritebackDone } from "@/lib/fin-panel.server";
+import type { DayPayload, FactsPayload, TablesPayload, WritebackDone } from "@/lib/fin-panel.server";
 
 async function post<T>(body: unknown): Promise<T> {
   const res = await fetch("/api/public/hooks/fin-panel", {
@@ -14,11 +14,13 @@ async function post<T>(body: unknown): Promise<T> {
     setPasscode("");
     window.dispatchEvent(new Event("tt-passcode-invalid"));
   }
-  if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
+  if (!res.ok || j.error) throw Object.assign(new Error(j.error ?? `HTTP ${res.status}`), { status: res.status });
   return j;
 }
 
-export const loadFinPanel = (months: string[]) => post<PanelPayload>({ action: "load", months });
+export const loadFinFacts = (months: string[]) => post<FactsPayload>({ action: "facts", months });
+/** live = 现读飞书；否则读库里每天存的一份 */
+export const loadFinTables = (live: boolean) => post<TablesPayload>({ action: "tables", live });
 export const loadFinDays = () => post<DayPayload>({ action: "days" });
 
 /** dry = true 只返回会写哪些行；allowMissing = 已确认往月缺费用也写 */
