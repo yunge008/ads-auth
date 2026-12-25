@@ -30,7 +30,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "投放 · 余额预警", feature: "查看、立即刷新余额、充值 / 调拨试算", user: "✓", lead: "✓", admin: "✓" },
   { page: "投放 · 余额预警", feature: "改阈值、开关账户、发送到飞书、ECO 验证", user: "灰", lead: "灰", admin: "✓" },
   { page: "业绩 · 归因结果", feature: "合计、站点、类别、未归因达人走势", user: "全部", lead: "全部", admin: "全部" },
-  { page: "业绩 · 归因结果", feature: "同事业绩表、目标、无素材达人", user: "自己", lead: "全部", admin: "全部", note: "一般用户「VID 直接 / 达人 / 未登记 VID」占比只算自己" },
+  { page: "业绩 · 归因结果", feature: "同事业绩表、目标、只发样达人", user: "自己", lead: "全部", admin: "全部", note: "一般用户「VID 直接 / 达人 / 未登记 VID」占比只算自己" },
   { page: "业绩 · 归因结果", feature: "重算", user: "灰", lead: "灰", admin: "✓" },
   { page: "业绩 · 归因管理", feature: "上传、同步、白名单、审查、回写", user: "—", lead: "—", admin: "✓" },
   { page: "店铺 · 营收利润表", feature: "主汇总、分月回写表、全站点汇总、导出", user: "全部", lead: "全部", admin: "全部", note: "公司整体毛利与成本，默认只有管理员能看；要给谁看在账号里勾" },

@@ -356,7 +356,7 @@ function GmvAttributionPage() {
     : [
         { label: "VID 直接归因", value: vidAll, color: "#16675a" },
         { label: "达人归因", value: regAll, color: "#4aa596" },
-        { label: "达人归因（无素材）", value: novidAll, color: "#9dd1c6" },
+        { label: "只发样达人", value: novidAll, color: "#9dd1c6" },
         { label: "未归因达人", value: M.unmatched, color: "#b7791f" },
         { label: "未归因自有素材", value: M.own, color: "#8d9692" },
         { label: "商品卡", value: M.productCard, color: "#2f5fd0" },
@@ -365,7 +365,7 @@ function GmvAttributionPage() {
   const sliceHelp: Record<string, string> = {
     "VID 直接归因": "视频 ID 命中同事登记 / 剪辑表（含 VID 推断别名、人工白名单）",
     "达人归因": "按登记的达人昵称/用户名命中，归属 BD 回收过该达人素材",
-    "达人归因（无素材）": "按建联归属归到 BD（含交接后的新 BD），但该 BD 本人截至当月月末对这个达人没登记过 VID（之后回收不改以前月份）；右侧「无素材达人」看明细",
+    "只发样达人": "按建联归属归到 BD（含交接后的新 BD），但该 BD 本人截至当月月末对这个达人没登记过 VID（之后回收不改以前月份）；右侧「只发样达人」看明细",
     "归到同事": "按站点筛选时不拆 VID / 达人",
     "未归因达人": "未建联达人：达人视频没命中 VID 和达人登记（含白名单全部剔除），可建联",
     "未归因自有素材": M.ownSplit ? "剪辑表「发布账号表」里的账号（主号/小号/渠道号/橱窗号）的视频，剪辑没登记 VID；BD 登记的 VID、达人登记都不算" : "12-01 前生成的快照未拆出，仍在「未归因达人」里；重算后拆出",
@@ -492,7 +492,7 @@ function GmvAttributionPage() {
                     <th className="text-right">订单</th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、人工白名单）", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中", "按站点筛选时不拆"]} /></span></th>
-                    <th className="text-right"><span className="inline-flex items-center gap-1">无素材<Help label="无素材说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">只发样达人<Help label="只发样达人说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-left"><span className="inline-flex items-center gap-1">站点分布<Help label="站点分布说明" text={["负责站点在前、亮色；其他站点灰色", "负责站点 = 飞书「绩效配置表」左侧；剪辑 = 全部", "悬停按行看各站点金额"]} /></span></th>
                     <th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="走势说明" text={["近 12 个月广告 GMV，点开看下方大图", "来源：各月最新快照"]} /></span></th>
                   </tr>
@@ -579,7 +579,7 @@ function GmvAttributionPage() {
               <div className="flex items-center gap-2 px-3 pt-2 text-sm font-medium">
                 <div className="inline-flex overflow-hidden rounded-md border text-xs font-normal" role="tablist" aria-label="达人列表">
                   <button type="button" role="tab" aria-selected={panel === "unmatched"} className={`px-2 py-0.5 ${panel === "unmatched" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("unmatched")}>未归因达人</button>
-                  <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>无素材达人</button>
+                  <button type="button" role="tab" aria-selected={panel === "novid"} className={`px-2 py-0.5 ${panel === "novid" ? "bg-secondary font-medium" : ""}`} onClick={() => setPanel("novid")}>只发样达人</button>
                 </div>
                 {site ? <span className="text-xs text-muted-foreground">{site}</span> : null}
                 <Help label="达人列表说明" text={panel === "unmatched"
