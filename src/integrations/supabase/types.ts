@@ -1454,9 +1454,38 @@ export type Database = {
         }
         Relationships: []
       }
+      co_campaign: {
+        Row: {
+          advertiser_id: number
+          campaign_id: number
+          country: string | null
+          name: string | null
+          seen_at: string | null
+          status: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          advertiser_id: number
+          campaign_id: number
+          country?: string | null
+          name?: string | null
+          seen_at?: string | null
+          status?: string | null
+        }
+        Update: {
+          advertiser_id?: number
+          campaign_id?: number
+          country?: string | null
+          name?: string | null
+          seen_at?: string | null
+          status?: string | null
+        }
+        Relationships: []
+      }
       co_daily: {
         Row: {
           advertiser_id: number
+          campaign_id: number | null
           clicks: number
           cost_c: number
           country: string
@@ -1470,6 +1499,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           advertiser_id: number
+          campaign_id?: number | null
           clicks?: number
           cost_c?: number
           country: string
@@ -1482,6 +1512,7 @@ export type Database = {
         }
         Update: {
           advertiser_id?: number
+          campaign_id?: number | null
           clicks?: number
           cost_c?: number
           country?: string
@@ -3912,6 +3943,31 @@ export type Database = {
         }
         Relationships: []
       }
+      review_marks: {
+        Row: {
+          merchant_sku: string | null
+          review_id: string
+          shopify_file: string | null
+          tags: string[] | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          merchant_sku?: string | null
+          review_id: string
+          shopify_file?: string | null
+          tags?: string[] | null
+          updated_at?: string
+        }
+        Update: {
+          merchant_sku?: string | null
+          review_id?: string
+          shopify_file?: string | null
+          tags?: string[] | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       review_products: {
         Row: {
           alerted_at: string | null
@@ -6221,6 +6277,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      ai_review_marks_set: { Args: { p_rows: Json }; Returns: Json }
       attr_ctx_for_keys: {
         Args: { _names: string[]; _vids: string[] }
         Returns: Json
@@ -6654,31 +6711,19 @@ export type Database = {
         }
         Returns: Json
       }
-      gmv_daily_view:
-        | {
-            Args: {
-              _countries?: string[]
-              _end: string
-              _limit?: number
-              _spu?: string
-              _start: string
-              _view?: string
-            }
-            Returns: Json
-          }
-        | {
-            Args: {
-              _campaign?: string
-              _countries?: string[]
-              _creator?: string
-              _end: string
-              _limit?: number
-              _spu?: string
-              _start: string
-              _view?: string
-            }
-            Returns: Json
-          }
+      gmv_daily_view: {
+        Args: {
+          _campaign?: string
+          _countries?: string[]
+          _creator?: string
+          _end: string
+          _limit?: number
+          _spu?: string
+          _start: string
+          _view?: string
+        }
+        Returns: Json
+      }
       oh_chat_creator: { Args: { p_handle: string }; Returns: Json }
       oh_chat_stats: {
         Args: { p_from: string; p_group: string; p_shop?: string; p_to: string }
@@ -6826,6 +6871,21 @@ export type Database = {
           p_to: string
         }
         Returns: Json
+      }
+      review_match_products: {
+        Args: { p_q: string }
+        Returns: {
+          product_id: string
+          shop_key: string
+        }[]
+      }
+      review_match_skus: {
+        Args: { p_q: string }
+        Returns: {
+          product_id: string
+          shop_key: string
+          sku_id: string
+        }[]
       }
       review_products_fill_sku: {
         Args: Record<PropertyKey, never>
