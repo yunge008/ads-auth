@@ -332,7 +332,7 @@ function GmvAttributionPage() {
     })
     .filter((r) => r.gmv > 0)
     .sort((a, b) => b.gmv - a.gmv);
-  // 离职同事收进最后一行「其他」，点开才显示（1203.471 负责人定）
+  // 离职同事收进「其他」，点开后列在「其他」各分类行下方（1203.471、1225.791 负责人定）
   const activeRows = staffRows.filter((r) => r.s.active);
   const otherRows = staffRows.filter((r) => !r.s.active);
   // 「其他」= 离职同事 + 没归到人的各桶，使同事表合计 = 全部广告 GMV（1203.472 负责人定）
@@ -428,6 +428,29 @@ function GmvAttributionPage() {
   const run = reps.find((r) => r.month === anchor)?.run ?? null;
   const refreshing = view.refreshing;
 
+  const staffRow = ({ s, gmv, cost, orders }: (typeof staffRows)[number]) => {
+    // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
+    const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
+    return (
+      <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
+        <td className={`whitespace-nowrap ${s.active ? "" : "!pl-8"}`}>{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
+        <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
+        <td className="text-right">{fmtMoney(cost)}</td>
+        <td className="text-right">{fmtRoi(gmv, cost)}</td>
+        <td className="text-right">{fmtInt(orders)}</td>
+        <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
+        <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
+        <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
+        <td><SiteBar s={s} site={site} main={mainSites[`${s.staff_name}|${s.role}`] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
+        <td>
+          <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
+            <Sparkline values={series} color={s.active ? "#16675a" : "#8d9692"} />
+          </button>
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <TooltipProvider delayDuration={120}>
       <div className="space-y-3">
@@ -475,33 +498,12 @@ function GmvAttributionPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[...activeRows, ...(showOthers ? otherRows : [])].map(({ s, gmv, cost, orders }) => {
-                    // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
-                    const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
-                    return (
-                      <tr key={s.key} className={`border-t [&>td]:px-3 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
-                        <td className="whitespace-nowrap">{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
-                        <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
-                        <td className="text-right">{fmtMoney(cost)}</td>
-                        <td className="text-right">{fmtRoi(gmv, cost)}</td>
-                        <td className="text-right">{fmtInt(orders)}</td>
-                        <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
-                        <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
-                        <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
-                        <td><SiteBar s={s} site={site} main={mainSites[`${s.staff_name}|${s.role}`] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
-                        <td>
-                          <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
-                            <Sparkline values={series} color={s.active ? "#16675a" : "#8d9692"} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {activeRows.map(staffRow)}
                   {(otherRows.length > 0 || bucketRows.length > 0) && (
                     <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-3 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
                       <td className="whitespace-nowrap">
                         <button type="button" aria-expanded={showOthers} className="mr-1 align-middle" onClick={(e) => { e.stopPropagation(); setShowOthers((v) => !v); }}>{showOthers ? "▾" : "▸"}</button>
-                        其他<span className="ml-1.5 text-[11px]">离职 {otherRows.length} 人 · 未归到人</span>
+                        其他<span className="ml-1.5 text-[11px]">未归到人 · 离职 {otherRows.length} 人</span>
                       </td>
                       <td className="text-right font-semibold">{fmtMoney(otherSum.gmv)}</td>
                       <td className="text-right">{fmtMoney(otherSum.cost)}</td>
@@ -512,7 +514,7 @@ function GmvAttributionPage() {
                   )}
                   {showOthers && bucketRows.map((b) => (
                     <tr key={b.label} className="border-t text-muted-foreground [&>td]:px-3 [&>td]:py-1.5">
-                      <td className="whitespace-nowrap pl-8">{b.label}</td>
+                      <td className="whitespace-nowrap !pl-8">{b.label}</td>
                       <td className="text-right font-semibold">{fmtMoney(b.gmv)}</td>
                       <td className="text-right">{fmtMoney(b.cost)}</td>
                       <td className="text-right">{fmtRoi(b.gmv, b.cost)}</td>
@@ -520,6 +522,7 @@ function GmvAttributionPage() {
                       <td colSpan={5} />
                     </tr>
                   ))}
+                  {showOthers && otherRows.map(staffRow)}
                   {staffRows.length > 0 && (
                     <tr className="border-t-2 font-semibold [&>td]:px-3 [&>td]:py-1.5">
                       <td>合计</td>
