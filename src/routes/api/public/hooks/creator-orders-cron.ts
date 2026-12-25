@@ -89,7 +89,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
           if (morning && syncCursor == null && namesCursor == null && minute % 30 < 15 && Date.now() < deadline - 3000) {
             const { data: bf, error: be } = await db
               .from("co_settings")
-              .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors")
+              .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors,bf_total")
               .eq("id", 1)
               .maybeSingle();
             if (!be && bf?.bf_cursor != null && bf.bf_from && bf.bf_to) {
@@ -102,18 +102,20 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
                 skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
                 backfill: true,
               });
+              // 总步数和上次不同 = 户 × 天列表变了（如 1225.780 改顺序），旧游标对不上 → 从头开始，免得漏补
+              const relisted = bf.bf_total != null && bf.bf_total !== r.total;
               const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
               await db
                 .from("co_settings")
                 .update({
-                  bf_cursor: r.next,
+                  bf_cursor: relisted ? 0 : r.next,
                   bf_tries: 0,
                   bf_total: r.total,
                   bf_updated_at: new Date().toISOString(),
                   bf_errors: errs ? (((bf as { bf_errors?: number }).bf_errors ?? 0) + errs) : undefined,
                 })
                 .eq("id", 1);
-              step = { step, backfill: { done: r.next == null ? r.total : r.next, total: r.total, errors: errs } };
+              step = { step, backfill: { done: relisted ? 0 : (r.next ?? r.total), total: r.total, errors: errs } };
             }
           }
           return jsonRes({

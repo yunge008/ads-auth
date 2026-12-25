@@ -70,6 +70,23 @@ export function backfillDays(from: string, to: string): string[] {
   return out;
 }
 
+/**
+ * 历史回补的「户 × 天」顺序（1225.780）：按天从近到远，先补完最近一天的全部户再往前。
+ * 当天有启用记录（co_adv_active，2026-11-25 起）→ 只查当天启用的户；没有记录的更早日期 → 全部户都查（换户前的旧户当时在投）。
+ */
+export function backfillUnits<A extends { advertiser_id: string }>(
+  advs: A[],
+  days: string[],
+  activeOn: Set<string>,
+): { adv: A; day: string }[] {
+  const recorded = new Set([...activeOn].map((k) => k.split("|")[1]));
+  return days.flatMap((day) =>
+    advs
+      .filter((a) => !recorded.has(day) || activeOn.has(`${a.advertiser_id}|${day}`))
+      .map((adv) => ({ adv, day })),
+  );
+}
+
 /** 与 attribution.ts normalizeName 相同：NFKC + trim + 空白折叠 + 小写 */
 export function normName(s: string | null | undefined): string {
   if (!s) return "";
@@ -311,12 +328,13 @@ export async function syncAll(
   const advs = all
     .filter((a) => a.shop_id && (!opts.only || opts.only.includes(a.advertiser_id)))
     .sort((a, b) => a.advertiser_id.localeCompare(b.advertiser_id));
-  // 回补（1203.476）：不看「当天启用」（历史日期没有启用记录，且换户前的旧户当时在投），全部有店铺的户都查
-  const units = advs.flatMap((adv) =>
-    days
-      .filter((day) => opts.backfill || activeOn.has(`${adv.advertiser_id}|${day}`))
-      .map((day) => ({ adv, day })),
-  );
+  const units = opts.backfill
+    ? backfillUnits(advs, days, activeOn)
+    : advs.flatMap((adv) =>
+        days
+          .filter((day) => activeOn.has(`${adv.advertiser_id}|${day}`))
+          .map((day) => ({ adv, day })),
+      );
   // 日常任务默认抓前天、昨天和今天，不额外读取已停用的监控配置。手动指定日期时保留原有时区补齐。
   if (opts.days && !opts.backfill && !opts.only && !opts.noTzFill) {
     const { data: gs } = await db
