@@ -79,12 +79,12 @@ export async function loadTables(db: SupabaseClient): Promise<TablesPayload> {
   const { data } = await db.from("fin_feishu_snapshot").select("tables,synced_at").eq("id", 1).maybeSingle();
   return data ? { tables: data.tables as FeishuTables, syncedAt: data.synced_at as string } : syncTables(db);
 }
-/** 每日同步：12 小时内同步过就跳过；连续两天没同步成才返回 alert（页面上看得到日期，一天失败不打扰） */
+/** 每日同步：1 小时内同步过就跳过（06:52 不重复 06:40；前一晚点过刷新不影响早上同步）；连续两天没同步成才返回 alert（页面上看得到日期，一天失败不打扰） */
 export async function dailySyncTables(db: SupabaseClient): Promise<{ error?: string; alert?: string }> {
   const { data, error } = await db.from("fin_feishu_snapshot").select("synced_at").eq("id", 1).maybeSingle();
   if (error) return { error: `营收利润表飞书配置：${error.message}` };
   const age = data ? Date.now() - Date.parse(data.synced_at as string) : Infinity;
-  if (age < 12 * 3600_000) return {};
+  if (age < 3600_000) return {};
   try { await syncTables(db); return {}; } catch (e) {
     const msg = `营收利润表飞书配置同步失败：${(e as Error).message}`;
     return { error: msg, alert: age > 40 * 3600_000 && age < Infinity ? msg : undefined };
