@@ -3943,6 +3943,104 @@ export type Database = {
         }
         Relationships: []
       }
+      review_jm: {
+        Row: {
+          at: string | null
+          body_en: string | null
+          body_lo: string | null
+          code: string | null
+          file: string | null
+          has_img: boolean
+          imgs: string[] | null
+          lang: string | null
+          name: string | null
+          reason: string | null
+          reply_en: string | null
+          reply_lo: string | null
+          review_id: string
+          src: string
+          star: number
+          status: string | null
+          title_en: string | null
+          title_lo: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          at?: string | null
+          body_en?: string | null
+          body_lo?: string | null
+          code?: string | null
+          file?: string | null
+          has_img?: boolean
+          imgs?: string[] | null
+          lang?: string | null
+          name?: string | null
+          reason?: string | null
+          reply_en?: string | null
+          reply_lo?: string | null
+          review_id: string
+          src: string
+          star: number
+          status?: string | null
+          title_en?: string | null
+          title_lo?: string | null
+          updated_at?: string
+        }
+        Update: {
+          at?: string | null
+          body_en?: string | null
+          body_lo?: string | null
+          code?: string | null
+          file?: string | null
+          has_img?: boolean
+          imgs?: string[] | null
+          lang?: string | null
+          name?: string | null
+          reason?: string | null
+          reply_en?: string | null
+          reply_lo?: string | null
+          review_id?: string
+          src?: string
+          star?: number
+          status?: string | null
+          title_en?: string | null
+          title_lo?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      review_jm_files: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          file: string
+          handles: string | null
+          n: number
+          undone_at: string | null
+          undone_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          file: string
+          handles?: string | null
+          n: number
+          undone_at?: string | null
+          undone_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          file?: string
+          handles?: string | null
+          n?: number
+          undone_at?: string | null
+          undone_by?: string | null
+        }
+        Relationships: []
+      }
       review_marks: {
         Row: {
           merchant_sku: string | null
@@ -6277,6 +6375,8 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      ai_review_jm_fill: { Args: { p_days?: number }; Returns: Json }
+      ai_review_jm_set: { Args: { p_rows: Json }; Returns: Json }
       ai_review_marks_set: { Args: { p_rows: Json }; Returns: Json }
       attr_ctx_for_keys: {
         Args: { _names: string[]; _vids: string[] }
@@ -6724,6 +6824,7 @@ export type Database = {
         }
         Returns: Json
       }
+      jm_code: { Args: { p: string }; Returns: string }
       oh_chat_creator: { Args: { p_handle: string }; Returns: Json }
       oh_chat_stats: {
         Args: { p_from: string; p_group: string; p_shop?: string; p_to: string }
@@ -6857,6 +6958,22 @@ export type Database = {
           shop_key: string
         }[]
       }
+      review_jm_export: {
+        Args: {
+          p_by: string
+          p_file: string
+          p_handles: string
+          p_ids: string[]
+        }
+        Returns: Json
+      }
+      review_jm_fill: { Args: { p_since: string }; Returns: Json }
+      review_jm_rows: {
+        Args: { p_codes?: string[]; p_file?: string }
+        Returns: Json
+      }
+      review_jm_summary: { Args: Record<PropertyKey, never>; Returns: Json }
+      review_jm_undo: { Args: { p_by: string; p_file: string }; Returns: Json }
       review_list: {
         Args: {
           p_desc?: boolean
