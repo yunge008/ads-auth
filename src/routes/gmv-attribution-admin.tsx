@@ -1,6 +1,6 @@
 // GMV 归因 · 管理视图：全量进度板（含离职/6 桶口径）+ Excel 上传 + 审查与飞书回写。
 import * as React from "react";
-import { invokeFn } from "@/lib/api";
+import { callSyncStatus, invokeFn } from "@/lib/api";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,7 @@ import {
 } from "@/lib/attributionApi";
 import { attributionView } from "@/lib/attributionView";
 import { exportName } from "@/lib/exportName";
+import { type ManualSyncKind, type StateRow, type SyncResult, type SyncTone as DoneTone, newerSync, syncRowStatus } from "@/lib/sync-status";
 import { ABOVE_MASK, LoadingText, PageLoading } from "@/components/Loading";
 
 
@@ -326,22 +327,24 @@ function MonthlyView() {
     }
   };
 
-  const [histMsg, setHistMsg] = React.useState<{ text: string; tone: SyncTone } | null>(null);
+  const [histRun, setHistRun] = React.useState("");
   const doHistory = async (kind: "old" | "editors") => {
     setBusy(`hist-${kind}`);
-    setHistMsg({ text: kind === "old" ? "读旧建联表…" : "读离职剪辑…", tone: "run" });
+    setHistRun(kind === "old" ? "读旧建联表…" : "读离职剪辑…");
+    const done = (text: string, tone: DoneTone) => recordManual(`hist-${kind}`, tone, text);
     try {
       if (kind === "old") {
-        const r = await syncCreators(({ remaining }) => setHistMsg({ text: remaining.length ? "读旧建联表…" : "解析归属中…", tone: "run" }), ["达人建联表（旧）"]);
+        const r = await syncCreators(({ remaining }) => setHistRun(remaining.length ? "读旧建联表…" : "解析归属中…"), ["达人建联表（旧）"]);
         const skipped = Object.entries((r as { old_sheet_skipped?: Record<string, number> }).old_sheet_skipped ?? {});
-        setHistMsg({ text: `旧建联表完成 · 归属 ${r.ownership_keys} 键${skipped.length ? ` · 跳过不在人员表：${skipped.map(([n, c]) => `${n} ${c}`).join("、")}` : ""}`, tone: "ok" });
+        done(`旧建联表完成 · 归属 ${r.ownership_keys} 键${skipped.length ? ` · 跳过不在人员表：${skipped.map(([n, c]) => `${n} ${c}`).join("、")}` : ""}`, "ok");
       } else {
         const r = await invokeFn<{ upserted: number; other_rows: number; missing_sheets: string[] }>("feishu-read-editors", {}, { timeout: 300000 });
-        setHistMsg({ text: `离职剪辑完成 · 其他同事 ${r.other_rows} 条 VID · 剪辑 VID 共写入 ${r.upserted}${r.missing_sheets?.length ? ` · 缺 ${r.missing_sheets.join("、")}` : ""}`, tone: r.missing_sheets?.length ? "warn" : "ok" });
+        done(`离职剪辑完成 · 其他同事 ${r.other_rows} 条 VID · 剪辑 VID 共写入 ${r.upserted}${r.missing_sheets?.length ? ` · 缺 ${r.missing_sheets.join("、")}` : ""}`, r.missing_sheets?.length ? "warn" : "ok");
       }
     } catch (e) {
-      setHistMsg({ text: (e as Error).message, tone: "bad" });
+      done(`${kind === "old" ? "旧建联表" : "离职剪辑"}失败 · ${(e as Error).message}`, "bad");
     } finally {
+      setHistRun("");
       setBusy(null);
     }
   };
@@ -350,7 +353,10 @@ function MonthlyView() {
     setBusy(kind);
     const t0 = Date.now();
     // 进度 / 结果显示在该行按钮左侧（1202.462，原右下角弹窗）
-    const say = (text: string, tone: SyncTone = "run") => setSyncMsg((m) => ({ ...m, [kind]: { text, tone, t0 } }));
+    const say = (text: string, tone: SyncTone = "run") => {
+      setSyncMsg((m) => ({ ...m, [kind]: { text, tone, t0 } }));
+      if (tone !== "run" && kind !== "progress") recordManual(kind, tone, text);
+    };
     say("同步中…");
     try {
       if (kind === "creators") {
@@ -406,8 +412,7 @@ function MonthlyView() {
   };
 
   const [syncMsg, setSyncMsg] = React.useState<Record<string, { text: string; tone: SyncTone; t0: number }>>({});
-  // 圆点：每晚 23:00 飞书同步最近一次结果（gmv_max_sync_state.feishu_nightly_sync）+ 该月最近一次回写（1203.539）
-  type StateRow = { note: string | null; last_synced_at: string | null } | null;
+  // 圆点：定时（每晚 23:00）与手动同步取较新一次（1225.794）+ 该月最近一次回写（1203.539）
   const [syncState, setSyncState] = React.useState<{ nightly: StateRow; progress: StateRow } | null>(null);
   const loadSyncState = React.useCallback(() => {
     feishuAction<{ nightly: StateRow; progress: StateRow }>("sync-status", { month })
@@ -415,22 +420,24 @@ function MonthlyView() {
       .catch(() => setSyncState(null)); // 函数未部署时保持灰点
   }, [month]);
   React.useEffect(() => { loadSyncState(); }, [loadSyncState]);
-  const fmtTime = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  // 本页刚点过同步的结果优先；否则看定时任务 note 里该步那一段（「同步达人登记：…」/「同步达人登记：失败 …」）
-  const nightlyLabel = { creators: "同步达人登记", targets: "同步 GMV 目标", handovers: "同步站点交接" } as const;
-  const stepStatus = (k: keyof typeof nightlyLabel): { tone: "ok" | "warn" | "bad" | "idle"; text: string } => {
-    const m = syncMsg[k];
-    if (m && m.tone !== "run") return { tone: m.tone === "ok" ? "ok" : m.tone === "bad" ? "bad" : "warn", text: `手动 ${fmtTime(new Date(m.t0).toISOString())}` };
-    const n = syncState?.nightly;
-    if (!n?.last_synced_at) return { tone: "idle", text: "定时任务无记录" };
-    const seg = (n.note ?? "").split(" | ").find((x) => x.startsWith(`${nightlyLabel[k]}：`));
-    if (!seg) return { tone: "idle", text: `${fmtTime(n.last_synced_at)} 未跑此步` };
-    const body = seg.slice(nightlyLabel[k].length + 1);
-    if (body.startsWith("失败")) return { tone: "bad", text: `${fmtTime(n.last_synced_at)} ${body}` };
-    const stale = Date.now() - new Date(n.last_synced_at).getTime() > 26 * 3600 * 1000;
-    const empty = k === "targets" && body.startsWith("0 条"); // 与手动同步一致：目标 0 条算警告
-    return { tone: stale || empty ? "warn" : "ok", text: `${fmtTime(n.last_synced_at)}${stale ? " · 超过 26 小时未跑" : ""} · ${body}` };
+  // 手动同步结果存库，刷新后仍在；本页刚完成的先直接显示，不等存库
+  const [manual, setManual] = React.useState<Partial<Record<ManualSyncKind, SyncResult | null>>>({});
+  const mergeManual = (rows: Partial<Record<ManualSyncKind, SyncResult | null>>) =>
+    setManual((m) => {
+      const out = { ...m };
+      for (const k of Object.keys(rows) as ManualSyncKind[]) out[k] = newerSync(m[k], rows[k]);
+      return out;
+    });
+  React.useEffect(() => {
+    callSyncStatus().then((r) => mergeManual(r.manual)).catch(() => undefined); // 读不到时按定时结果显示
+  }, []);
+  const recordManual = (kind: ManualSyncKind, tone: DoneTone, text: string) => {
+    mergeManual({ [kind]: { tone, text, at: new Date().toISOString() } });
+    callSyncStatus({ kind, tone, text }).catch((e) => toast.warning(`同步结果未存库，刷新后不显示：${(e as Error).message}`));
   };
+  const fmtTime = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const histLast = [manual["hist-old"], manual["hist-editors"]].filter((x): x is SyncResult => !!x);
+  const histTone = histLast.some((x) => x.tone === "bad") ? "bad" : histLast.some((x) => x.tone === "warn") ? "warn" : histLast.length ? "ok" : "idle";
   const [, setTick] = React.useState(0);
   React.useEffect(() => {
     if (!busy) return;
@@ -536,7 +543,7 @@ function MonthlyView() {
                 ["targets", "GMV 目标 · 负责站点", "绩效配置表左侧"],
                 ["handovers", "站点交接", "绩效配置表右侧"],
               ] as const).map(([k, label, sub]) => {
-                const st = stepStatus(k);
+                const st = syncRowStatus(k, syncState?.nightly, manual[k], fmtTime);
                 return (
                 <tr key={k} className={rowCls}>
                   <td><Dot tone={st.tone} /></td>
@@ -544,18 +551,21 @@ function MonthlyView() {
                     <div className="flex items-center gap-1 font-medium">{label}<SyncHelp kind={k} /></div>
                     <div className="text-xs text-muted-foreground">{sub}</div>
                     <div className={`truncate text-xs ${st.tone === "bad" ? "text-destructive" : st.tone === "warn" ? "text-amber-600" : "text-muted-foreground"}`} title={st.text}>{st.text}</div>
-                    <SyncNote k={k} />
+                    {busy === k && <SyncNote k={k} />}
                   </td>
                   <td className="whitespace-nowrap text-right"><Button size="sm" variant="outline" className="h-7" onClick={() => doSync(k)} disabled={!!busy}>{busy === k ? "同步中…" : "同步"}</Button></td>
                 </tr>
                 );
               })}
               <tr className={rowCls}>
-                <td><Dot tone={histMsg?.tone === "ok" ? "ok" : histMsg?.tone === "bad" ? "bad" : "idle"} /></td>
+                <td><Dot tone={histTone} /></td>
                 <td>
                   <div className="flex items-center gap-1 font-medium">历史表<SyncHelp kind="history" /></div>
                   <div className="text-xs text-muted-foreground">达人建联表（旧） / 剪辑表「其他同事」</div>
-                  {histMsg && <div className={`truncate text-xs ${histMsg.tone === "bad" ? "text-destructive" : "text-muted-foreground"}`} title={histMsg.text} role="status">{histMsg.text}</div>}
+                  {histLast.map((x) => (
+                    <div key={x.text} className={`truncate text-xs ${x.tone === "bad" ? "text-destructive" : x.tone === "warn" ? "text-amber-600" : "text-muted-foreground"}`} title={x.text}>{fmtTime(x.at)} · {x.text}</div>
+                  ))}
+                  {histRun && <div className="truncate text-xs text-muted-foreground" role="status">{histRun}</div>}
                 </td>
                 <td className="whitespace-nowrap text-right space-x-1">
                   <Button size="sm" variant="outline" className="h-7" onClick={() => doHistory("old")} disabled={!!busy}>{busy === "hist-old" ? "同步中…" : "旧建联表"}</Button>

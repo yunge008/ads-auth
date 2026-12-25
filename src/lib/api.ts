@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import type { ManualSyncKind, SyncResult, SyncTone } from "@/lib/sync-status";
 
 export const PASSCODE_KEY = "tt_admin_passcode";
 export const NAME_KEY = "tt_admin_name";
@@ -107,4 +108,24 @@ export async function callGmvMaxWrite<T = unknown>(body: Record<string, unknown>
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${res.status}`);
   return j;
+}
+
+/** 归因管理：读 / 记手动同步的最近一次结果（不走 Edge Function，免部署积分） */
+export async function callSyncStatus(record?: {
+  kind: ManualSyncKind;
+  tone: SyncTone;
+  text: string;
+}): Promise<{ manual: Record<ManualSyncKind, SyncResult | null> }> {
+  const res = await fetch("/api/public/hooks/sync-status", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-admin-passcode": getPasscode(),
+      "x-admin-name": encodeURIComponent(getAdminName()),
+    },
+    body: JSON.stringify(record ?? {}),
+  });
+  const j = (await res.json().catch(() => ({}))) as { manual?: Record<ManualSyncKind, SyncResult | null>; error?: string };
+  if (!res.ok || !j.manual) throw new Error(j.error ?? `HTTP ${res.status}`);
+  return { manual: j.manual };
 }
