@@ -239,4 +239,4 @@
 - ✅ 1225.777 代码完成；🔧 跑 `20261225010000_co_campaign_fix.sql` + Publish（见 ROADMAP G73）。涉及 `ResultCharts.tsx`（TrendChart 加 roomy，归因页不受影响）、`material-performance.tsx`
 
 ## Claude 2026-12-25：归因登记冲突自动判
-- ✅ 1225.788 代码完成；🔧 部署 6 个函数 + Publish；✅ 三段站点负责时段已写飞书；🔧 同步站点交接 → 同步达人登记 → 重算 2026-04～12（负责人 12-25 批准，见 ROADMAP G76）。涉及 `_shared/attribution.ts`、`_shared/attribution-report.ts`、`attribution-feishu/index.ts`、`_shared/attribution.test.ts`
+- ✅ 1225.788 代码完成；🔧 部署 6 个函数 + Publish；✅ 三段站点负责时段已写飞书；🔧 同步站点交接 → 同步达人登记 → 只算 12 月起，4～11 月不重算（负责人 12-25 定，见 ROADMAP G76）。涉及 `_shared/attribution.ts`、`_shared/attribution-report.ts`、`attribution-feishu/index.ts`、`_shared/attribution.test.ts`
