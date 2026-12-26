@@ -17,6 +17,10 @@ import { invokeFn } from "@/lib/api";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
+import { MarginCells } from "@/components/attribution/MarginCells";
+import { addMargin, covers, emptyMargin, restOf, sumMargins, type MarginSum } from "@/lib/attr-margin-view";
+import { loadMargins } from "@/lib/attrMarginApi";
+import type { MarginItem } from "@/lib/attr-margin.server";
 import { BlockLoading, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/gmv-attribution")({
@@ -151,7 +155,7 @@ function SiteBar({ s, site, main }: { s: StaffAgg; site: string; main: string[] 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={`${s.staff_name} 站点分布`} className="flex h-2.5 w-32 overflow-hidden rounded bg-muted">
+        <button type="button" aria-label={`${s.staff_name} 站点分布`} data-sitebar className="flex h-2.5 w-32 overflow-hidden rounded bg-muted">
           {ord.map((c) => <span key={c.country} style={{ width: `${(c.gmv / total) * 100}%`, background: color[c.country] }} />)}
         </button>
       </TooltipTrigger>
@@ -320,6 +324,20 @@ function GmvAttributionPage() {
     }
   };
 
+  // 样品成本 / 预估毛利（仅管理员，1227.808）：归因数据到了再读；过期的站点逐个重算，算完一个补一个
+  const [margins, setMargins] = React.useState<{ items: MarginItem[]; left: number; errs: string[] }>({ items: [], left: 0, errs: [] });
+  const [marginTry, setMarginTry] = React.useState(0);
+  React.useEffect(() => {
+    const ms = reps.filter((r) => r.summary).map((r) => r.month);
+    if (!canRefresh || !ms.length) return;
+    let live = true;
+    setMargins((x) => ({ items: x.items, left: 1, errs: [] }));
+    loadMargins(ms, (items, left) => setMargins({ items, left, errs: [] }), () => live)
+      .then((errs) => { if (live) setMargins((x) => ({ ...x, left: 0, errs })); })
+      .catch((e) => { if (live) setMargins((x) => ({ ...x, left: 0, errs: [(e as Error).message] })); });
+    return () => { live = false; };
+  }, [canRefresh, reps, marginTry]);
+
   const summaries = reps.map((r) => r.summary).filter((x): x is AttributionReport => !!x);
   const missing = reps.filter((r) => !r.summary).map((r) => r.month);
   const M = merge(summaries);
@@ -342,10 +360,26 @@ function GmvAttributionPage() {
   // 「其他」= 离职同事 + 没归到人的各桶，使同事表合计 = 全部广告 GMV（1203.472 负责人定）
   const bucketRow = (label: string, b: string) => {
     const xs = bt.filter((t) => t.bucket === b);
-    return { label, gmv: xs.reduce((a, t) => a + t.gmv, 0), cost: xs.reduce((a, t) => a + t.cost, 0), orders: xs.reduce((a, t) => a + t.orders, 0) };
+    return { label, bucket: b, gmv: xs.reduce((a, t) => a + t.gmv, 0), cost: xs.reduce((a, t) => a + t.cost, 0), orders: xs.reduce((a, t) => a + t.orders, 0) };
   };
   const bucketRows = [bucketRow("未归因达人", "UNMATCHED"), bucketRow("未归因自有素材", "OWN"), bucketRow("商品卡", "PRODUCT_CARD"), bucketRow("图片/直播", "OTHER")].filter((x) => x.gmv || x.cost);
   const otherSum = [...otherRows, ...bucketRows].reduce((a, r) => ({ gmv: a.gmv + r.gmv, cost: a.cost + r.cost, orders: a.orders + r.orders }), { gmv: 0, cost: 0, orders: 0 });
+  // 预估毛利：每行按订单数核对，对不上（站点没算完 / 2026-08 前）显示「—」
+  const mg = sumMargins(margins.items, reps.map((r) => r.month), site);
+  const mgOf = (key: string, orders: number): MarginSum | null => { const m = mg.get(key); return covers(m, orders) ? m : null; };
+  const mgAll = [...mg.values()].reduce(addMargin, emptyMargin());
+  const mgTotal = covers(mgAll, tot.orders) ? mgAll : null;
+  const mgOther = mgTotal ? restOf(mg, activeRows.map((r) => r.s.key)) : null;
+  const mgRest = mgTotal ? restOf(mg, [...staffRows.map((r) => r.s.key), ...bucketRows.map((b) => b.bucket)]) : null;
+  const mgPending = margins.left > 0;
+  const mgItems = margins.items.filter((x) => reps.some((r) => r.month === x.month) && (!site || x.site === site)).sort((a, b) => a.month.localeCompare(b.month) || bySiteOrder(a.site, b.site));
+  const mgStatus = reps.map((r) => r.month).sort().flatMap((m) => {
+    const xs = mgItems.filter((x) => x.month === m), est = xs.filter((x) => !x.actual), fee = xs.filter((x) => x.storage_est || x.tax_est);
+    return xs.length ? [
+      est.length ? `${m} 预估，结算率 ${est.map((x) => `${x.site} ${Math.floor(x.settled * 100)}%`).join(" · ")}` : `${m} 已按实际结算`,
+      ...(fee.length ? [`${m} 仓储费 / 税筹没登记，用最近登记月：${fee.map((x) => x.site).join("、")}`] : []),
+    ] : [];
+  });
   const vidAll = M.staff.reduce((a, s) => a + vidGmv(s), 0);
   const regAll = M.staff.reduce((a, s) => a + regGmv(s), 0);
   const novidAll = M.staff.reduce((a, s) => a + novidGmv(s), 0);
@@ -455,6 +489,7 @@ function GmvAttributionPage() {
         <td className="text-right">{fmtMoney(cost)}</td>
         <td className="text-right">{fmtRoi(gmv, cost)}</td>
         <td className="text-right">{fmtInt(orders)}</td>
+        {canRefresh && <MarginCells m={mgOf(s.key, orders)} gmv={gmv} name={s.staff_name} pending={mgPending} />}
         <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
         <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
         <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
@@ -499,7 +534,7 @@ function GmvAttributionPage() {
               <Kpi label="订单" value={fmtInt(tot.orders)} />
             </div>
             <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full text-sm tabular-nums">
+              <table className={`w-full tabular-nums ${canRefresh ? "text-[13px] [&_td]:!pr-1 [&_th]:!pr-1 [&_[data-sitebar]]:w-20" : "text-sm"}`}>
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
                   <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
                     <th className="text-left">同事</th>
@@ -507,6 +542,11 @@ function GmvAttributionPage() {
                     <th className="text-right">花费</th>
                     <th className="text-right">ROI</th>
                     <th className="text-right">订单</th>
+                    {canRefresh && <>
+                      <th className="text-right"><span className="inline-flex items-center gap-1">样品成本<Help label="样品成本说明" text={["样品货本 + 运费等", "归发样 BD：样品单 → 达人 → 最近一次登记的 BD", "对不上人的 → 按该站当月各 BD 登记发样件数分"]} /></span></th>
+                      <th className="text-right">占 GMV</th>
+                      <th className="text-right"><span className="inline-flex items-center gap-1">预估毛利<Help label="预估毛利说明" text={["商品毛利 − 广告费 − 样品成本 − 仓储费 − 税筹", "商品毛利：已扣取消、退款、平台费、佣金、运费、货本", "佣金按店铺平均摊到每单", "仓储费、税筹 = 当月金额 ÷ 店铺全部非样品订单（含商品卡、自然流）", "没结算完 → 取消、退款、费率用 15～45 天前的订单估", "结算率 ≥ 99% → 换成实际结算", "2026-08 起才有", ...mgStatus]} />{margins.errs.length > 0 && <button type="button" className="text-destructive underline" title={margins.errs.join("\n")} onClick={() => setMarginTry((n) => n + 1)}>读取失败 · 重试</button>}</span></th>
+                    </>}
                     <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、白名单按 VID 指定）", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中（含白名单按达人指定）", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">只发样达人<Help label="只发样达人说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
@@ -526,6 +566,7 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(otherSum.cost)}</td>
                       <td className="text-right">{fmtRoi(otherSum.gmv, otherSum.cost)}</td>
                       <td className="text-right">{fmtInt(otherSum.orders)}</td>
+                      {canRefresh && <MarginCells m={mgOther} gmv={otherSum.gmv} name="其他" pending={mgPending} />}
                       <td colSpan={5} />
                     </tr>
                   )}
@@ -536,9 +577,18 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(b.cost)}</td>
                       <td className="text-right">{fmtRoi(b.gmv, b.cost)}</td>
                       <td className="text-right">{fmtInt(b.orders)}</td>
+                      {canRefresh && <MarginCells m={mgOf(b.bucket, b.orders)} gmv={b.gmv} name={b.label} pending={mgPending} />}
                       <td colSpan={5} />
                     </tr>
                   ))}
+                  {showOthers && canRefresh && mgRest && mgRest.sample >= 0.5 && (
+                    <tr className="border-t text-muted-foreground [&>td]:px-2 [&>td]:py-1.5">
+                      <td className="whitespace-nowrap !pl-8"><span className="inline-flex items-center gap-1">其余样品<Help label="其余样品说明" text={["发了样品、但所选范围没有归因 GMV 的 BD", "加上当月没人登记发样、分不到人的样品"]} /></span></td>
+                      <td colSpan={4} />
+                      <MarginCells m={mgRest} gmv={0} name="其余样品" pending={false} />
+                      <td colSpan={5} />
+                    </tr>
+                  )}
                   {showOthers && otherRows.map(staffRow)}
                   {staffRows.length > 0 && (
                     <tr className="border-t-2 font-semibold [&>td]:px-2 [&>td]:py-1.5">
@@ -547,11 +597,12 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(tot.cost)}</td>
                       <td className="text-right">{fmtRoi(tot.gmv, tot.cost)}</td>
                       <td className="text-right">{fmtInt(tot.orders)}</td>
+                      {canRefresh && <MarginCells m={mgTotal} gmv={tot.gmv} name="合计" pending={mgPending} />}
                       <td colSpan={5} />
                     </tr>
                   )}
                   {!staffRows.length && (
-                    <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无归因数据"}</td></tr>
+                    <tr><td colSpan={canRefresh ? 13 : 10} className="py-10 text-center text-muted-foreground">{loading ? "" : err ? "读取失败" : "暂无归因数据"}</td></tr>
                   )}
                 </tbody>
               </table>

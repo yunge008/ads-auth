@@ -95,6 +95,7 @@
   `total_gmv` / `total_cost` / `total_orders` / `summary`(jsonb，完整 AttributionReport) / `error` /
   `started_at` / `finished_at`；索引 `(month, finished_at desc)` / `(status, started_at desc)`。
 - `attribution_run_rows`（**第二层：快照明细**）：`run_id`(FK→attribution_runs, CASCADE) + 归并行的全部字段 +
+- `attr_margin`（1227.808，归因结果「预估毛利」，站点 × 月份一行，只有 service_role 可读写）：`orders` / `ads` 由 `attr_margin_pull` 库内汇总，`result` 由服务端路由 `/api/public/hooks/attr-margin`（仅管理员）算好存回。口径见 `docs/ATTR_MARGIN.md`
   `cost_usd` / `gmv_usd`（按快照生成时的汇率折算）+ `bucket` / `staff` / `role` / `match_type` /
   `handover_applied` / `posted_at` / `posted_at_source`；索引 `(run_id,bucket,gmv_usd desc)` / `(run_id,staff,gmv_usd desc)`。
 - RPC `attribution_build_upload_agg(_upload_id uuid) → (agg_rows, raw_rows)`：在数据库内按

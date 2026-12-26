@@ -4,6 +4,7 @@
 //
 // Auth: 需要 `apikey: <SUPABASE_PUBLISHABLE_KEY>` 头（pg_cron 传入）。
 // 调下游 Edge Function 时带 `x-cron-key`（vault secret），由 verify_gmv_cron_key RPC 校验以跳过管理口令。
+import { warmMargin } from "@/lib/attr-margin.server";
 import { isCronCaller } from "@/lib/cron-caller.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -199,6 +200,12 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
           }
         }
 
+        // 预估毛利（1227.808）：跟着新快照做好库内汇总，当月 + 上月（上月还没结算完时每天会变）。总时长留在 pg_net 600 秒以内
+        const okMonths = results.filter((x) => x.ok).map((x) => x.month);
+        const prevOf = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 2, 1)).toISOString().slice(0, 7);
+        const margin = await warmMargin(admin, [...new Set(okMonths.flatMap((m) => [m, prevOf(m)]))], startedAt + 480_000)
+          .catch((e) => ({ done: 0, left: 0, errors: [(e as Error).message] }));
+
         const failed = results.filter((x) => !x.ok);
         console.log(
           `[attribution-cron] refreshed ${(payload.results ?? []).length} month(s) in ${Date.now() - startedAt}ms` +
@@ -211,6 +218,7 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
             months: payload.months ?? [],
             results: payload.results ?? [],
             warm,
+            margin,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
