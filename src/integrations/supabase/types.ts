@@ -2623,6 +2623,25 @@ export type Database = {
         }
         Relationships: []
       }
+      fin_feishu_snapshot: {
+        Row: {
+          id: number
+          synced_at: string
+          tables: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          id?: number
+          synced_at?: string
+          tables: NonNullable<Json>
+        }
+        Update: {
+          id?: number
+          synced_at?: string
+          tables?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       fin_hist_facts: {
         Row: {
           check_doc: Json | null
