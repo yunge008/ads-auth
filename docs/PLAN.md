@@ -247,3 +247,6 @@
 ## Claude 2026-12-25：归因登记冲突自动判
 - ✅ 1225.788 代码完成；🔧 部署 6 个函数 + Publish；✅ 三段站点负责时段已写飞书；🔧 同步站点交接 → 同步达人登记 → 只算 12 月起，4～11 月不重算（负责人 12-25 定，见 ROADMAP G76）。涉及 `_shared/attribution.ts`、`_shared/attribution-report.ts`、`attribution-feishu/index.ts`、`_shared/attribution.test.ts`
 - ⚠️ 1226.805 预筛补「接口用户名 → 昵称」（ROADMAP G82）：🔧 负责人跑 `supabase/migrations/20261226100000_attr_candidates_api_nick.sql`，次日 07:00 快照后核 PH kuya.jewelry 归林乐欣（claude）
+
+## Lovable 2026-12-27：数据库压力与用量排查
+- ✅ 1227.809 已执行 `20261226160000_fin_hist_slow.sql`（历史补拉改慢速，ROADMAP G66）；报告在 Files `database-check-2026-12-26.md`。🙋 待负责人定：是否升 Mini（按近 30 天 500 小时约 +12.9 积分 / 月）；`tts-export` 订单 / 财务 upsert 跳过未变行、`attribution_run_rows` 少用索引、空表索引重建、登记表整表重复读（均未改）

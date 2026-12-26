@@ -490,6 +490,40 @@ export type Database = {
         }
         Relationships: []
       }
+      attr_margin: {
+        Row: {
+          ads: Json | null
+          month: string
+          orders: Json | null
+          orders_at: string | null
+          result: Json | null
+          result_at: string | null
+          run_id: string | null
+          site: string
+        }
+        ComputedFields: never
+        Insert: {
+          ads?: Json | null
+          month: string
+          orders?: Json | null
+          orders_at?: string | null
+          result?: Json | null
+          result_at?: string | null
+          run_id?: string | null
+          site: string
+        }
+        Update: {
+          ads?: Json | null
+          month?: string
+          orders?: Json | null
+          orders_at?: string | null
+          result?: Json | null
+          result_at?: string | null
+          run_id?: string | null
+          site?: string
+        }
+        Relationships: []
+      }
       attr_unmatched_month: {
         Row: {
           account_name: string | null
@@ -6400,6 +6434,10 @@ export type Database = {
       attr_ctx_for_keys: {
         Args: { _names: string[]; _vids: string[] }
         Returns: Json
+      }
+      attr_margin_pull: {
+        Args: { p_month: string; p_site: string }
+        Returns: undefined
       }
       attr_unmatched_aliases: {
         Args: Record<PropertyKey, never>
