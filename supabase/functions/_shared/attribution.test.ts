@@ -691,7 +691,7 @@ Deno.test("白名单①：VID 归给 A，A 没登记过也归 A，且优先于�
     vidRegs: new Map([["111", [{ staff: "B", role: "BD", registerDate: "2026-10-01", country: "PH" }]]]),
   });
   const r = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], ctx).rows[0];
-  assertEquals([r.bucket, r.staff, r.matchType], ["STAFF", "A", "MANUAL"]);
+  assertEquals([r.bucket, r.staff, r.matchType], ["STAFF", "A", "MANUAL_VID"]);
 });
 
 Deno.test("白名单②：达人不归给 B，B 登记了 VID 也不算 B → 落到昵称路径/无建联", () => {
@@ -738,6 +738,7 @@ Deno.test("白名单：VID 归给优先于昵称归给；商品卡不受影响",
   const ctx = wlCtx([rule({ key: "111", staff: "A" }), rule({ dim: "NICKNAME", key: "kuya", staff: "B" })]);
   const rows = attributeRows([wlRow({ key: "a", vid: "111", accountName: "kuya" }), wlRow({ key: "b", accountName: "kuya" }), wlRow({ key: "c", creativeType: "product_card", accountName: "kuya" })], ctx).rows;
   assertEquals(rows.map((r) => r.staff ?? r.bucket), ["A", "B", "PRODUCT_CARD"]);
+  assertEquals(rows.map((r) => r.matchType ?? null), ["MANUAL_VID", "MANUAL", null]);
 });
 
 Deno.test("白名单：不归给任何人 → 无建联；VID 级压过昵称级归给，昵称级不压 VID 级归给", () => {
@@ -746,7 +747,7 @@ Deno.test("白名单：不归给任何人 → 无建联；VID 级压过昵称级
   const a = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], wlCtx([rule({ key: "111", action: "EXCLUDE", staff: "任何人" }), rule({ dim: "NICKNAME", key: "kuya", staff: "A" })], { vidRegs: regs, ownership: own })).rows[0];
   assertEquals(a.bucket, "UNMATCHED");
   const b = attributeRows([wlRow({ vid: "111", accountName: "kuya" })], wlCtx([rule({ dim: "NICKNAME", key: "kuya", action: "EXCLUDE", staff: "任何人" }), rule({ key: "111", staff: "A" })], { vidRegs: regs, ownership: own })).rows[0];
-  assertEquals([b.staff, b.matchType], ["A", "MANUAL"]);
+  assertEquals([b.staff, b.matchType], ["A", "MANUAL_VID"]);
 });
 
 Deno.test("未归因自有素材：自有账号没归到人 → OWN；归到剪辑的不变；其他达人仍 UNMATCHED", () => {

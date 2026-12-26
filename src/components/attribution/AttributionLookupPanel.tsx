@@ -31,7 +31,8 @@ const MATCH_LABELS: Record<string, string> = {
   REGISTRY_NOVID: "建联昵称（无素材）",
   ALIAS_VID: "别名推断",
   ALIAS_MANUAL: "人工判定",
-  MANUAL: "人工白名单",
+  MANUAL: "人工白名单（达人）",
+  MANUAL_VID: "人工白名单（VID）",
 };
 
 const dash = (v: unknown) => (v == null || v === "" ? "—" : String(v));

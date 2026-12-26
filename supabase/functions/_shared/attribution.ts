@@ -20,9 +20,9 @@
 // 单独列表出来供人工确认，不在归因里静默改判。
 
 export type Role = "BD" | "EDITOR";
-/** MANUAL = 人工白名单「归给」（最高优先级，2026-12-01 起） */
+/** 人工白名单「归给」（最高优先级，2026-12-01 起）：MANUAL_VID = 按 VID 指定 → 计入 VID 归因；MANUAL = 按达人昵称/用户名指定 → 计入达人归因（1227.807，负责人 12-27） */
 /** REGISTRY_NOVID = 按建联归属归到 BD，但该 BD 对这个达人只发样、没回收过素材（1201.439，单列不排除） */
-export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL";
+export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL" | "MANUAL_VID";
 /** OWN = 未归因自有素材（自有主号/小号/渠道号的素材，剪辑表没登记 VID；2026-12-01 起，原先算 UNMATCHED） */
 export type Bucket = "STAFF" | "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
 /** image = 图片（2026-12-01 起单列；原先算 other）。other = 认不出的类型 */
@@ -811,7 +811,7 @@ export function classifyAttribution(
   if (bucket === "OTHER") return "其他";
   if (bucket !== "STAFF") return "未建联达人";
   if (role === "EDITOR") return "剪辑";
-  return matchType === "VID" ? "BD-VID" : "BD-账号";
+  return matchType === "VID" || matchType === "MANUAL_VID" ? "BD-VID" : "BD-账号";
 }
 
 // ---------- 归因主流程 ----------
@@ -1123,7 +1123,7 @@ export function attributeRows(rows: AttrInputRow[], ctx: AttrContext): AttrRunRe
         bucket: "STAFF",
         staff: wl.assign.staff,
         source: wl.assign.role,
-        matchType: "MANUAL",
+        matchType: wl.assign.dim === "VID" ? "MANUAL_VID" : "MANUAL",
         country: row.country || wl.assign.country || "",
       });
       continue;

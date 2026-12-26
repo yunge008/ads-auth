@@ -93,8 +93,8 @@ function merge(reps: AttributionReport[]): Merged {
   out.staff = [...staff.values()];
   return out;
 }
-const vidGmv = (s: StaffAgg) => (s.by_match.VID ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.MANUAL ?? 0);
-const regGmv = (s: StaffAgg) => (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0);
+const vidGmv = (s: StaffAgg) => (s.by_match.VID ?? 0) + (s.by_match.ALIAS_VID ?? 0) + (s.by_match.MANUAL_VID ?? 0);
+const regGmv = (s: StaffAgg) => (s.by_match.REGISTRY ?? 0) + (s.by_match.ALIAS_MANUAL ?? 0) + (s.by_match.MANUAL ?? 0);
 /** 达人归因（无素材）：建联归属 BD 只发样、没回收过素材（1201.439 单列） */
 const novidGmv = (s: StaffAgg) => s.by_match.REGISTRY_NOVID ?? 0;
 
@@ -367,8 +367,8 @@ function GmvAttributionPage() {
         { label: "图片/直播", value: M.other, color: "#8aa6e8" },
       ];
   const sliceHelp: Record<string, string> = {
-    "VID 直接归因": "视频 ID 命中同事登记 / 剪辑表（含 VID 推断别名、人工白名单）",
-    "达人归因": "按登记的达人昵称/用户名命中，归属 BD 回收过该达人素材",
+    "VID 直接归因": "视频 ID 命中同事登记 / 剪辑表（含 VID 推断别名、白名单按 VID 指定）",
+    "达人归因": "按登记的达人昵称/用户名命中，归属 BD 回收过该达人素材；含白名单按达人指定",
     "只发样达人": "按建联归属归到 BD（含交接后的新 BD），但该 BD 本人截至当月月末对这个达人没登记过 VID（之后回收不改以前月份）；右侧「只发样达人」看明细",
     "归到同事": "按站点筛选时不拆 VID / 达人",
     "未归因达人": "未建联达人：达人视频没命中 VID 和达人登记（含白名单「不归给 · 任何人」，如 win 系），可建联",
@@ -507,8 +507,8 @@ function GmvAttributionPage() {
                     <th className="text-right">花费</th>
                     <th className="text-right">ROI</th>
                     <th className="text-right">订单</th>
-                    <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、人工白名单）", "按站点筛选时不拆"]} /></span></th>
-                    <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、白名单按 VID 指定）", "按站点筛选时不拆"]} /></span></th>
+                    <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中（含白名单按达人指定）", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">只发样达人<Help label="只发样达人说明" text={["达人归因中，归属 BD 只发样、没回收过该达人素材的部分", "已含在广告 GMV 内，不含在左边两列", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-left"><span className="inline-flex items-center gap-1">站点分布<Help label="站点分布说明" text={["负责站点在前、亮色；其他站点灰色", "负责站点 = 飞书「绩效配置表」左侧；剪辑 = 全部", "悬停按行看各站点金额"]} /></span></th>
                     <th className="text-left"><span className="inline-flex items-center gap-1">走势<Help label="走势说明" text={["近 12 个月广告 GMV，点开看下方大图", "来源：各月最新快照"]} /></span></th>

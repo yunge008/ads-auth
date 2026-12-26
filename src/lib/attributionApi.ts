@@ -3,7 +3,7 @@ import { invokeFn } from "@/lib/api";
 import type { ParsedRow } from "@/lib/adExcel";
 
 export type Role = "BD" | "EDITOR";
-export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL";
+export type MatchType = "VID" | "ALIAS_MANUAL" | "REGISTRY" | "REGISTRY_NOVID" | "ALIAS_VID" | "MANUAL" | "MANUAL_VID";
 export type BucketKey = "PRODUCT_CARD" | "OTHER" | "UNMATCHED" | "OWN";
 
 /** vids / creators = 去重后的归因 VID 数与归因达人昵称数，和 GMV 并列。 */
@@ -155,7 +155,8 @@ export const MATCH_LABELS: Record<MatchType, string> = {
   REGISTRY_NOVID: "建联昵称（无素材）",
   ALIAS_VID: "别名推断",
   ALIAS_MANUAL: "人工判定",
-  MANUAL: "人工白名单",
+  MANUAL: "人工白名单（达人）",
+  MANUAL_VID: "人工白名单（VID）",
 };
 
 export const REVIEW_TYPE_LABELS: Record<string, string> = {
