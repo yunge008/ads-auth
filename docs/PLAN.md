@@ -245,3 +245,4 @@
 
 ## Claude 2026-12-25：归因登记冲突自动判
 - ✅ 1225.788 代码完成；🔧 部署 6 个函数 + Publish；✅ 三段站点负责时段已写飞书；🔧 同步站点交接 → 同步达人登记 → 只算 12 月起，4～11 月不重算（负责人 12-25 定，见 ROADMAP G76）。涉及 `_shared/attribution.ts`、`_shared/attribution-report.ts`、`attribution-feishu/index.ts`、`_shared/attribution.test.ts`
+- ⚠️ 1226.805 预筛补「接口用户名 → 昵称」（ROADMAP G82）：🔧 负责人跑 `supabase/migrations/20261226100000_attr_candidates_api_nick.sql`，次日 07:00 快照后核 PH kuya.jewelry 归林乐欣（claude）
