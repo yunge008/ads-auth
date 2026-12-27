@@ -1,3 +1,4 @@
+import { pageTop, spaceBelow } from "@/hooks/use-fit-page-size";
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { CircleHelp } from "lucide-react";
@@ -82,8 +83,10 @@ export function useFitRows(ref: React.RefObject<HTMLElement | null>, rowH = 52, 
       hh = Math.round(data.reduce((a, tr) => a + tr.getBoundingClientRect().height, 0) / data.length);
       if (Math.abs(hh - h) >= 1) setH(hh); else hh = h;
     }
-    const top = el.getBoundingClientRect().top;
-    setN(Math.max(5, Math.floor((window.innerHeight - top - reserve) / hh)));
+    // 表格行以外的高度（筛选、表头、翻页条、页面底边距）按实际量，量不到时用 reserve
+    const body = el.querySelector("tbody");
+    const other = body ? el.getBoundingClientRect().height - body.getBoundingClientRect().height + spaceBelow(el) + 2 : reserve;
+    setN(Math.max(5, Math.floor((window.innerHeight - pageTop(el) - other) / hh)));
   }, [ref, reserve, h]);
   React.useLayoutEffect(() => {
     calc();

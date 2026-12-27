@@ -10,6 +10,42 @@ import * as React from "react";
  * rowHeight = 当前行高，给 PadRows 补空行用（不足一页时用空行占位，翻页条位置不变，负责人 2026-12-24）。
  * 一般直接用 usePagedRows（分页 + 补空行一起给）。
  */
+/**
+ * el 下方到滚动区底部之间的内容高度：沿祖先逐层，把排在 el（或其祖先）下面的兄弟元素、外边距、父元素下内边距 / 边框加起来。
+ * 只按内容算，不看父元素被撑开的空白，所以和 el 自身高度无关（不会越量越小）。
+ */
+export function spaceBelow(el: HTMLElement): number {
+  let below = 0;
+  let node: HTMLElement = el;
+  for (let p = el.parentElement; p; node = p, p = p.parentElement) {
+    const nb = node.getBoundingClientRect().bottom + parseFloat(getComputedStyle(node).marginBottom || "0");
+    let last = nb;
+    for (let s = node.nextElementSibling as HTMLElement | null; s; s = s.nextElementSibling as HTMLElement | null) {
+      const cs = getComputedStyle(s);
+      if (cs.display === "none" || cs.position === "absolute" || cs.position === "fixed") continue;
+      const r = s.getBoundingClientRect();
+      if (cs.position === "sticky" && r.height) { // 贴底的翻页条会被浏览器往上挪，按它在文档里的原位置算
+        last += (parseFloat(getComputedStyle(p).rowGap) || 0) + r.height;
+        continue;
+      }
+      if (r.height === 0 || r.top < node.getBoundingClientRect().bottom - 1) continue; // 并排的兄弟不算
+      last = Math.max(last, r.bottom + parseFloat(cs.marginBottom || "0"));
+    }
+    const pcs = getComputedStyle(p);
+    below += last - node.getBoundingClientRect().bottom + parseFloat(pcs.paddingBottom || "0") + parseFloat(pcs.borderBottomWidth || "0");
+    // 到页面滚动区（主区）为止；横向滚动的表格外框也会算成 overflow-y:auto，按高度排除
+    if (p === document.body || (/(auto|scroll)/.test(pcs.overflowY) && p.clientHeight >= window.innerHeight * 0.6)) break;
+  }
+  return Math.max(0, Math.ceil(below));
+}
+
+/** 距页面顶部的偏移：rect.top + 所有滚动祖先已滚的距离 */
+export function pageTop(el: HTMLElement): number {
+  let scrolled = window.scrollY;
+  for (let p = el.parentElement; p; p = p.parentElement) scrolled += p.scrollTop;
+  return el.getBoundingClientRect().top + scrolled;
+}
+
 export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min?: number; max?: number } = {}) {
   const { fallbackRow = 56, pager = 48, min = 5, max = 200 } = opts;
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -22,12 +58,11 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
     if (!el || typeof window === "undefined") return;
     if (!el.offsetParent && getComputedStyle(el).position !== "fixed") return; // 隐藏中的 TAB 不算，显示后 ResizeObserver 再量
     const vh = window.innerHeight;
-    // 距页面顶部的偏移：rect.top + 所有滚动祖先已滚的距离
-    let scrolled = window.scrollY;
-    for (let p = el.parentElement; p; p = p.parentElement) scrolled += p.scrollTop;
-    const top = el.getBoundingClientRect().top + scrolled;
-    let avail = vh - top - pager;
-    if (avail < vh / 2) avail = vh - pager;
+    const top = pageTop(el);
+    // 表格下方还有多少内容：翻页条、提示框、卡片内边距、页面底边距……都要留出来，整页才不用下滑（负责人 2026-12-27）
+    const reserve = Math.max(pager, spaceBelow(el));
+    let avail = vh - top - reserve;
+    if (avail < vh / 2) avail = vh - reserve; // 表格太靠下：允许整页下滑到表头贴顶，表头贴顶时下方内容仍在一屏内
     const head = el.querySelector("thead")?.getBoundingClientRect().height ?? 40;
     // 量真实数据行：优先 tr[data-row]（排除展开子行）；表格没标 data-row 时量 tbody 直属行，占位行 data-pad 一律不量
     let trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]")];

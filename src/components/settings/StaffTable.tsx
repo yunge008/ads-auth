@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
-import { Plus, Trash2, Save, Pencil, Check, X, Info } from "lucide-react";
+import { Plus, Trash2, Save, Pencil, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -102,7 +102,11 @@ export function StaffTable() {
             <TableHeader>
               <TableRow>
                 <TableHead>姓名</TableHead>
-                <TableHead>sheet名</TableHead>
+                <TableHead>
+                  <span className="inline-flex items-center gap-1">sheet名
+                    <HelpTip label="sheet名"><Bullets items={["= 对应飞书表格里的 Tab 名，须完全一致，否则读不到数据", "留空 → 按「飞书表名称」的模板 + 姓名生成（例：阿南 → 建联-阿南）", "整批改名 → 只改模板那一行", "改名保存后，库里原有数据自动跟着改名", "执行授权只读 BD 的主表格；剪辑仅用于归因"]} /></HelpTip>
+                  </span>
+                </TableHead>
                 <TableHead className="w-24">角色</TableHead>
                 <TableHead className="w-40">飞书表格</TableHead>
                 <TableHead className="w-16">启用</TableHead>
@@ -248,17 +252,6 @@ export function StaffTable() {
           </Table>
         </div>
         <PagerBar {...pg.nav} className="pt-0" info={`共 ${rows.length} 人`} />
-
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-          <span>
-            提示：sheet名必须与对应飞书表格（见「飞书表格」列）中的 Tab 名称完全一致，否则无法读取对应人员的数据。
-            <b>留空则按「设置 → 飞书表名称」里的模板 + 姓名自动生成</b>（建联-{"{"}同事姓名{"}"} → 建联-阿南），
-            飞书整批改名时改那一行模板即可，不用在这里一个个改；名字不规范的人在这里单独填。
-            改了 sheet名 保存后，库里原有的数据会<b>自动跟着改名</b>，不会丢也不会留下重复。
-            「执行授权」只读取 BD 角色的主表格，剪辑角色仅用于归因。
-          </span>
-        </div>
 
         <div className="flex justify-end gap-2">
           {dirty && (
