@@ -101,18 +101,24 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
                 start: bf.bf_cursor as number,
                 skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
                 backfill: true,
+                retry: tries > 0,
               });
               // 总步数和上次不同 = 户 × 天列表变了（如 1225.781 改顺序），旧游标对不上 → 从头开始，免得漏补
               const relisted = bf.bf_total != null && bf.bf_total !== r.total;
               const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
+              // 可重试的失败（大户单日没跑完、接口报错；无授权不算）→ 跑完一遍后从头再走，只补缺的；bf_to 后 30 天内有效，防无限重跑
+              const retryable = r.report.filter((x) => x.error && !/授权|无权限|permission|40001/i.test(x.error)).length;
+              const failed = ((bf.bf_errors as number | null) ?? 0) + retryable;
+              const again =
+                !relisted && r.next == null && failed > 0 && started < Date.parse(String(bf.bf_to)) + 30 * 86400_000;
               await db
                 .from("co_settings")
                 .update({
-                  bf_cursor: relisted ? 0 : r.next,
+                  bf_cursor: relisted || again ? 0 : r.next,
                   bf_tries: 0,
                   bf_total: r.total,
                   bf_updated_at: new Date().toISOString(),
-                  bf_errors: errs ? (((bf as { bf_errors?: number }).bf_errors ?? 0) + errs) : undefined,
+                  bf_errors: again ? 0 : failed,
                 })
                 .eq("id", 1);
               step = { step, backfill: { done: relisted ? 0 : (r.next ?? r.total), total: r.total, errors: errs } };

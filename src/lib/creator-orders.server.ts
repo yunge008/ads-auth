@@ -290,6 +290,8 @@ export async function syncAll(
     start?: number;
     skipAt?: number;
     backfill?: boolean;
+    /** 回补重试上次没跑完的那一步：不看库里是否已补好，直接重跑（可能写到一半被掐断） */
+    retry?: boolean;
     /** 只刷指定日期，不按监控站点时区补当地日期（1215.625 午间/傍晚轮） */
     noTzFill?: boolean;
   },
@@ -391,6 +393,17 @@ export async function syncAll(
     if (opts.backfill && deadAdv.has(adv.advertiser_id)) {
       report.push({ advertiser: name, day, error: "无授权，跳过" });
       continue;
+    }
+    // 回补：这一户×天的行都已有组 id → 不再调接口，整段重跑时只补缺的
+    if (opts.backfill && !(opts.retry && i === (opts.start ?? 0))) {
+      const base = () =>
+        db
+          .from("co_daily")
+          .select("vid", { count: "exact", head: true })
+          .eq("stat_date", day)
+          .eq("advertiser_id", adv.advertiser_id);
+      const [all1, miss] = await Promise.all([base(), base().is("campaign_id", null)]);
+      if (!all1.error && !miss.error && (all1.count ?? 0) > 0 && miss.count === 0) continue;
     }
     try {
       if (opts.skipAt === i)
