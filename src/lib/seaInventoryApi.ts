@@ -1,5 +1,6 @@
 // SEA 库存监控前端调用，全部走 Edge Function `sea-inventory`（tab 权限 sea-inventory）。
-import { invokeFn } from "@/lib/api";
+import { getAdminName, getPasscode, invokeFn } from "@/lib/api";
+import type { SkuStockResult, StockMode } from "@/lib/sku-stock";
 
 export type WhLink = { shop_id: string; tts_warehouse_id: string };
 export type SeaWarehouse = {
@@ -78,5 +79,18 @@ export async function sendPlanToFeishu(plan_id: string, passcode: string, name: 
   });
   const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
   if (!r.ok || !j.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  return j;
+}
+
+/** 「链接库存」：走服务端路由，只读 */
+export async function searchSkuStock(q: string, mode: StockMode): Promise<SkuStockResult> {
+  const r = await fetch("/api/public/hooks/sku-stock", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-passcode": getPasscode(), "x-admin-name": encodeURIComponent(getAdminName()) },
+    body: JSON.stringify({ q, mode }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const j = (await r.json().catch(() => ({}))) as SkuStockResult & { error?: string };
+  if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
   return j;
 }

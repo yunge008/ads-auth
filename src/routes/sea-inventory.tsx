@@ -22,6 +22,7 @@ import {
   type SeaShop, type SeaWarehouse, seaApi, type WhLink, sendPlanToFeishu, type StockRow,
 } from "@/lib/seaInventoryApi";
 import { exportName } from "@/lib/exportName";
+import { SkuStockPanel } from "@/components/SkuStockPanel";
 import { ABOVE_MASK, LoadingText, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/sea-inventory")({
@@ -61,11 +62,14 @@ function SeaInventoryPage() {
       <Tabs defaultValue="plan">
         <TabsList className={ABOVE_MASK}>
           <TabsTrigger value="plan">调整计划</TabsTrigger>
+          <TabsTrigger value="sku-stock">链接库存</TabsTrigger>
           <TabsTrigger value="warehouses">仓库与库存</TabsTrigger>
           <TabsTrigger value="map">SKU 映射表</TabsTrigger>
           <TabsTrigger value="settings">参数</TabsTrigger>
         </TabsList>
         <TabsContent value="plan">{ov ? <PlanPanel ov={ov} reload={load} /> : null}</TabsContent>
+        {/* 常驻：切 TAB 不丢搜索结果 */}
+        <TabsContent value="sku-stock" forceMount className="data-[state=inactive]:hidden"><SkuStockPanel /></TabsContent>
         <TabsContent value="warehouses">{ov ? <WarehousePanel ov={ov} reload={load} /> : null}</TabsContent>
         <TabsContent value="map">{ov ? <MapPanel ov={ov} /> : null}</TabsContent>
         <TabsContent value="settings">{ov ? <SettingsPanel ov={ov} reload={load} /> : null}</TabsContent>

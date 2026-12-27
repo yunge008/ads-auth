@@ -515,11 +515,19 @@ export type Shop = {
   app_secret: string;
 };
 
-export async function ttsGet<T>(
+export type TtsRes<T> = { code: number | null; message: string; data: T | null };
+
+export const ttsGet = <T>(shop: Shop, path: string, query: Record<string, string>) =>
+  ttsReq<T>(shop, path, query);
+
+/** 传 body = 查询类 POST（如 Inventory Search）；不要用来调写接口 */
+export async function ttsReq<T>(
   shop: Shop,
   path: string,
   query: Record<string, string>,
-): Promise<{ code: number | null; message: string; data: T | null }> {
+  body?: unknown,
+): Promise<TtsRes<T>> {
+  const bodyText = body === undefined ? "" : JSON.stringify(body);
   const q: Record<string, string> = {
     ...query,
     app_key: shop.app_key,
@@ -531,6 +539,7 @@ export async function ttsGet<T>(
     .sort();
   let s = path;
   for (const k of keys) s += k + q[k];
+  s += bodyText;
   q.sign = createHmac("sha256", shop.app_secret)
     .update(shop.app_secret + s + shop.app_secret)
     .digest("hex");
@@ -538,6 +547,8 @@ export async function ttsGet<T>(
     const res = await fetch(
       `https://open-api.tiktokglobalshop.com${path}?${new URLSearchParams(q)}`,
       {
+        method: bodyText ? "POST" : "GET",
+        body: bodyText || undefined,
         headers: { "content-type": "application/json", "x-tts-access-token": shop.access_token },
         signal: AbortSignal.timeout(30_000),
       },

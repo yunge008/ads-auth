@@ -145,9 +145,9 @@
 | `/promotion/202309/activities/{x}` | `tts-export` | 手动 | 每活动 1 次 | 低 |
 | `/product/202502/products/search` | `tts-export`、`reviews`、`sea-inventory`、`tts-listing`、`sku-catalog-sync`（1215.621，每晚 23:00 11 店各列全部商品，约 30–40 页） | 手动/定时 | 每页 | ≈2.8/s |
 | `/product/202309/products/{x}` | `sku-catalog-sync`（1215.621，每晚只取「新增」商品的变体，≤60 个）、`tts-export`（店铺数据导出「商品信息」手动，1203.516 起最多 6 店并行、同店仍串行）、`reviews`、`tts-listing`、`gmv-max-monitor`（listing 名 + 第一个 SKU，每商品每 7 天 1 次，间隔 350ms）、`creator-orders` action `media`（达人出单 SKU 表 PID 主图，仅页面显示到的 PID，缓存 `co_pid_img` 30 天，同站点串行间隔 350ms，1214.614；全量约 2,300 个 PID 只查一次，之后每天约 80 次） | 手动/定时（reviews 补名称） | 每商品 1 次 | ≈2.8/s |
-| `/product/202309/inventory/search` | `sea-inventory` | SEA 库存每日 2 次 | 每批 | 低 |
+| `/product/202309/inventory/search` | `sea-inventory`（定时已停）；「链接库存」搜索 `sku-stock`（1227.829，服务端路由，只读） | 手动搜索 | 有命中的店各 1 次（每 600 个 SKU 1 次），各店并行、同店串行 | 低 |
 | `/product/202309/products/{x}/inventory/update` | `sea-inventory`（开关关闭） | — | 0 | — |
-| `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing` | 少量 | 1/店 | 低 |
+| `/logistics/202309/warehouses` | `tts-export`、`sea-inventory`、`tts-listing`、`sku-stock`（1227.829，实例内缓存 6 小时） | 少量 | 1/店 | 低 |
 | `/product/202309/products` | `tts-listing` | 上架手动 | 每商品 1 次（写） | 写类参考 1–3/s，ttsCall 2.8/s ⚠️ |
 | `/product/202309/images/upload` | `tts-listing` | 上架手动 | 每图 1 次（写） | 同上 ⚠️ |
 | `/product/202309/categories/{x}/attributes` | `tts-listing` | 手动 | 少量 | 低 |
