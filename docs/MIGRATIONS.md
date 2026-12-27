@@ -55,3 +55,4 @@ git show <提交号>:supabase/migrations/<文件名>
 | 2026-12-25 | `20261225090000_review_sku_table_seller_sku.sql` | `627fd11` | 评论查看：链接表展开的 SKU 行带 seller SKU（负责人执行，已核验） |
 | 2026-12-27 | `20261227100000_staff_left_date.sql` | `bb8e772` | 人员表加离职日 left_date（负责人执行；列已核验，5 人初始值未核验） |
 | 2026-12-27 | `20261226100000_attr_candidates_api_nick.sql` | `b192be7` | 归因预筛补接口用户名的昵称对照（负责人执行，函数已核验） |
+| 2026-12-27 | `20261227190000_attr_keys_ext_work_mem.sql` | `1227.825` | 归因预筛函数 work_mem 32MB（负责人执行，已核验） |
