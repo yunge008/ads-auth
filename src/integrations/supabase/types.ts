@@ -5326,6 +5326,7 @@ export type Database = {
           active: boolean
           created_at: string
           id: string
+          left_date: string | null
           name: string
           role: string
           sheet_name: string
@@ -5337,6 +5338,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           id?: string
+          left_date?: string | null
           name: string
           role?: string
           sheet_name: string
@@ -5347,6 +5349,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           id?: string
+          left_date?: string | null
           name?: string
           role?: string
           sheet_name?: string
