@@ -53,3 +53,4 @@ git show <提交号>:supabase/migrations/<文件名>
 | 2026-12-24 | `20261224150000_review_marks.sql` | `54bbb54` | 评论标记表 review_marks + 写入口 ai_review_marks_set（负责人执行，refresh_grants errors=[]，已迁入 81,412 条） |
 | 2026-12-25 | `20261224160000_review_search_sku.sql` | `1cc3f25` | 评论查看：筛选支持 SKU ID / seller SKU（负责人执行，已核验） |
 | 2026-12-25 | `20261225090000_review_sku_table_seller_sku.sql` | `627fd11` | 评论查看：链接表展开的 SKU 行带 seller SKU（负责人执行，已核验） |
+| 2026-12-27 | `20261227100000_staff_left_date.sql` | `bb8e772` | 人员表加离职日 left_date（负责人执行；列已核验，5 人初始值未核验） |
