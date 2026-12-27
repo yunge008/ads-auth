@@ -159,7 +159,7 @@
 
 ## 已完成
 - ⚠️ 1227.821 归因预估毛利每天算好存库（ROADMAP G84）：✅ Publish、SQL 已生效，历史 55 个已补齐（12-27 15:46）；剩 12-28 早晨定时首次运行待核（claude 2026-12-27）
-- ⚠️ 1227.831 没付款的单不计（ROADMAP G89）：代码、SQL 已推；待负责人跑 SQL + Publish；9～11 月飞书历史行待确认（claude 2026-12-27）
+- ✅ 1227.831 没付款的单不计（ROADMAP G89）：SQL 已执行，9～11 月飞书三张表已写并核对；只剩 Publish（「?」说明）（claude 2026-12-27）
 
 - ✅ 2026-12-25 [claude] 1225.801 人员表点保存立刻生效，写库改后台进行（负责人 12-25）。待 Publish。 | src/lib/store.ts、src/components/settings/StaffTable.tsx
 - ✅ 2026-12-27 [claude] 1227.815 归因快照 07:50 自动补跑（当天没成功才算）。待 Publish + SQL。 | attribution-cron.ts、20261227150000_attr_snapshot_retry.sql
