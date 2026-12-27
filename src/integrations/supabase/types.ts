@@ -6839,6 +6839,7 @@ export type Database = {
         }[]
       }
       fin_tx_ref: { Args: { raw: Json }; Returns: string }
+      fin_unpaid_init: { Args: Record<PropertyKey, never>; Returns: number }
       get_gmv_cron_secret: { Args: Record<PropertyKey, never>; Returns: string }
       gmv_api_upload_build: { Args: { _batch_id: string }; Returns: Json }
       gmv_attr_monthly_agg: {
