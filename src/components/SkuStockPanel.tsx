@@ -4,9 +4,10 @@ import { toast } from "sonner";
 import { BlockLoading } from "@/components/Loading";
 import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import { CopyId, Help } from "@/components/reviews/shared";
-import { ListingTitle } from "@/components/ListingTitle";
+import { titleMark } from "@/components/ListingTitle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
@@ -54,18 +55,21 @@ export function SkuStockPanel() {
     <div className="mt-3 space-y-3">
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void run(q, mode); }}>
         <Input className="h-9 w-64" placeholder="AR333-B" aria-label="SKU" value={q} onChange={(e) => setQ(e.target.value)} />
-        <ToggleGroup type="single" size="sm" variant="outline" value={mode} aria-label="匹配方式"
-          onValueChange={(v) => { if (!v) return; setMode(v as StockMode); if (last.current) void run(q || last.current.q, v as StockMode); }}>
-          <ToggleGroupItem value="exact">精确</ToggleGroupItem>
-          <ToggleGroupItem value="fuzzy">模糊</ToggleGroupItem>
-        </ToggleGroup>
+        <Select value={mode} onValueChange={(v) => { setMode(v as StockMode); if (last.current) void run(q || last.current.q, v as StockMode); }}>
+          <SelectTrigger className="h-9 w-20" aria-label="匹配方式"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="exact">精确</SelectItem>
+            <SelectItem value="fuzzy">模糊</SelectItem>
+          </SelectContent>
+        </Select>
         <Button type="submit" size="sm" className="h-9" disabled={busy || !q.trim()}><Search className="mr-1 h-4 w-4" />搜索</Button>
         <Help label="链接库存口径" text={[
           "精确：AR333-B → AR333-B、AR333-B-K，不含组合",
           "模糊：包含 AR333-B 的都算，如 AR333-B+B4",
           "同一列 = 同国家同一个仓（仓名 + 地址相同），如 PH 与 PH2 的 ARTPHRO.PH",
-          "链接合计 = 各链接在 TikTok 的可售数相加；仓库实物 = 仓库系统可用数",
-          "— = 该链接没设这个仓；未授权的店读不到，不是 0",
+          "链接合计 = 各链接在 TikTok 的可售数相加；仓库实物 = 仓库系统（千易 / 顶妙 / BigSeller）可用数",
+          "仓库实物 — = 上次同步的仓库库存里没有这个 SKU 编码，不是 0",
+          "表格里 — = 该链接没设这个仓；未授权的店读不到，不是 0",
           "库存当场读取；在售链接清单每晚 23:00 更新",
         ]} />
         {res && <span className="ml-auto text-xs text-muted-foreground tabular-nums">库存 {sgTime(res.read_at)} · 链接清单 {sgTime(res.listed_at)}</span>}
@@ -87,6 +91,7 @@ function Result({ res, country, countries, onCountry, reload }: {
   const whs = res.warehouses.filter((w) => w.country === country);
   const shops = res.shops.filter((s) => (country ? s.country === country : s.state !== "ok"));
   const pg = usePagedRows(rows, { fallbackRow: 53, reset: [res, country] });
+  const marked = rows.some((r) => titleMark(r.title));
   const cols = 3 + Math.max(1, whs.length);
   if (!res.rows.length) return (
     <div className="space-y-2 py-8 text-center text-sm">
@@ -119,8 +124,14 @@ function Result({ res, country, countries, onCountry, reload }: {
               <tr key={`${r.site}|${r.sku_id}`} data-row className="border-t [&>td]:px-3 [&>td]:py-1.5">
                 <td className="whitespace-nowrap font-medium">{r.site}</td>
                 <td className="max-w-[26rem]">
-                  <div className="truncate" title={r.title ?? ""}><ListingTitle title={r.title} fallback="—" /></div>
-                  <div className="leading-4"><CopyId id={r.product_id} label="商品 ID" /></div>
+                  <div className="flex items-center gap-1">
+                    {/* 链接标记单独占一格，标题对齐、同款不同链接一眼能分 */}
+                    {marked && <span className="w-[4.75rem] shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400">{titleMark(r.title)}</span>}
+                    <div className="min-w-0">
+                      <div className="truncate" title={r.title ?? ""}>{r.title || "—"}</div>
+                      <div className="leading-4"><CopyId id={r.product_id} label="商品 ID" /></div>
+                    </div>
+                  </div>
                 </td>
                 <td className="whitespace-nowrap font-mono text-xs">{r.seller_sku}</td>
                 {r.qty
@@ -175,7 +186,7 @@ function WarehouseHead({ w, total, partial, reload }: { w: SkuStockWarehouse; to
       <div className="font-normal tabular-nums">链接合计 <b className="text-foreground">{total.toLocaleString()}</b>{partial && "（不全）"}</div>
       {p && (
         <div className="flex items-center justify-end gap-1 font-normal tabular-nums" title={p.rows.map((r) => `${r.sku} ${r.available}`).join("\n") || undefined}>
-          仓库实物 <b className={p.rows.length && real < total ? "text-red-600" : "text-foreground"}>{p.rows.length ? real.toLocaleString() : "无此 SKU"}</b>
+          仓库实物 <b className={p.rows.length && real < total ? "text-red-600" : "text-foreground"}>{p.rows.length ? real.toLocaleString() : "—"}</b>
           <span className={stale ? "text-amber-700" : ""}>{sgTime(p.at)}</span>
           {p.canSync && (
             <button type="button" aria-label={`同步 ${w.name} 实物库存`} title={isAdmin ? "同步实物库存" : ADMIN_ONLY_TIP} disabled={!isAdmin || busy} onClick={() => void sync()} className="disabled:opacity-40">

@@ -52,6 +52,18 @@ Deno.test("千易库存：分页取完、过滤其他仓、APP_NOT_EXIST 换另�
   eq(r.notes.length, 1, "total 含别的仓 1 行，提示不一致");
 }));
 
+const qyPages = (total: number, serve: (page: number) => number) => withFetch((_url, init) => {
+  const { page } = JSON.parse(String((init.body as FormData).get("bizParam")));
+  const result = Array.from({ length: serve(page) }, (_, i) => ({ sku: `P${page}-${i}`, available: 1, total: 1, warehouse: "PH仓" }));
+  return { state: "success", errorCode: "", bizContent: JSON.stringify({ result, total }) };
+}, { QIANYI_ACCESS_ID: "ID", QIANYI_SECRET_KEY: "S" }, async () => {
+  const r = await qianyiInventory("PH仓").then((x) => String(x.rows.length), (e) => (e as Error).message);
+  eq(r, total > 245 ? "千易只返回 200 / 300 行，未覆盖原库存，稍后再试" : "245");
+});
+Deno.test("千易库存：接口不给 total（0）或 total 只报本页，也要翻到最后一页", qyPages(0, (p) => p === 1 ? 200 : p === 2 ? 45 : 0));
+Deno.test("千易库存：total=本页 200", qyPages(200, (p) => p === 1 ? 200 : p === 2 ? 45 : 0));
+Deno.test("千易库存：没读全 → 报错，不返回半份", qyPages(300, (p) => p === 1 ? 200 : 0));
+
 Deno.test("顶妙库存：cursor 翻页、AppKey/Signature 头、公共参数", withFetch((_url, init) => {
   const h = init.headers as Record<string, string>;
   const body = String(init.body);

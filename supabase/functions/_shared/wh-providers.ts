@@ -106,19 +106,26 @@ export async function qianyiInventory(warehouseName: string): Promise<{ rows: St
   if (!warehouseName) throw new Error("千易仓库名称未配置（仓库卡片里「仓库系统仓库」选择对应仓库）");
   const rows: StockRow[] = [];
   const notes: string[] = [];
-  let total = 0;
+  let total = 0, got = 0, prev = "";
+  // 不靠 total 判断是否读完（1227.830：2026-12-27 同步 PH 仓正好只有一页 200 行，疑似没翻页就整仓覆盖）：不满一页才算最后一页
   for (let page = 1; page <= 500; page++) {
     const r = await qianyiCall<{ result?: Array<Record<string, unknown>>; total?: number }>("inventory", "QUERY_SIMPLE_LIST_INVENTORY_V2", {
       warehouse: warehouseName, page, pageSize: 200, showEmpty: true, showCombine: false,
     });
     const list = r.result ?? [];
-    total = int(r.total);
+    total = Math.max(total, int(r.total));
+    const first = JSON.stringify(list[0] ?? "");
+    if (list.length && first === prev) throw new Error(`千易第 ${page} 页与上一页相同，未覆盖原库存，稍后再试`);
+    prev = first;
+    got += list.length;
     for (const x of list) {
       if (x.warehouse && String(x.warehouse) !== warehouseName) continue;
       rows.push({ wh_sku: String(x.sku ?? "").trim(), available: int(x.available), on_hand: x.total === undefined ? null : int(x.total), product_name: x.skuName ? String(x.skuName) : null });
     }
-    if (!list.length || page * 200 >= total) break;
+    if (!list.length || (list.length < 200 && got >= total)) break;
   }
+  // 没读全就报错，不让调用方拿半份数据整仓覆盖
+  if (got < total) throw new Error(`千易只返回 ${got} / ${total} 行，未覆盖原库存，稍后再试`);
   if (total && rows.length !== total) notes.push(`千易返回 total=${total}，实际取到 ${rows.length} 行`);
   return { rows, notes };
 }
