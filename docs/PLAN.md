@@ -254,3 +254,6 @@
 
 ## Lovable 2026-12-27：数据库压力与用量排查
 - ✅ 1227.809 已执行 `20261226160000_fin_hist_slow.sql`（历史补拉改慢速，ROADMAP G66）；报告在 Files `database-check-2026-12-26.md`。🙋 待负责人定：是否升 Mini（按近 30 天 500 小时约 +12.9 积分 / 月）；`tts-export` 订单 / 财务 upsert 跳过未变行、`attribution_run_rows` 少用索引、空表索引重建、登记表整表重复读（均未改）
+
+## Lovable 2026-12-27：sea-inventory 部署 + 修预览 typecheck
+- ✅ 1227.833：按 main（`60b9772` / 1227.832）部署 `sea-inventory`，不带口令 POST 返回 401。预览 typecheck 报 `src/lib/sku-stock.test.ts` 找不到 `"bun:test"`，新增 `src/lib/bun-test.d.ts` 声明该模块（不装 @types/bun、不动 tsconfig 的 types，避免引入 node 全局类型）。
