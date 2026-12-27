@@ -677,7 +677,7 @@ export const snapshotApi = {
 // ---------- 数据准备进度面板 ----------
 
 export type RegistryMatrixRow = { staff_name: string; role: string; country: string; vids: number; creators: number };
-export type StaffRow = { name: string; role: string; active: boolean };
+export type StaffRow = { name: string; role: string; active: boolean; left_date?: string | null };
 export type TargetRow = { month: string; staff_name: string; role: string; target_usd: number; note: string | null; sites?: string[] | null; material_target?: number | null };
 /** 站点负责时段（起止日都含当天，end_date 空 = 至今） */
 export type DutyRow = { staff_name: string; country: string; start_date: string; end_date: string | null };

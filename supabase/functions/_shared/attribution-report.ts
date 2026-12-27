@@ -1,6 +1,7 @@
 // 归因报表模块：上下文加载 / 引擎产物落库 / 汇总聚合 / 月度报表构建。
 // attribution-run 与 attribution-feishu(write-progress)、attribution-upload(finalize/get) 共用，
 // 避免 Edge Function 之间 HTTP 互调。
+import { loadStaffStatus, onStaff } from "./onStaff.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { isAuthOnlyStaff } from "./authOnly.ts";
 import {
@@ -63,14 +64,11 @@ async function pageAll<T>(
 
 // ---------- 上下文加载 ----------
 
-export type StaffMeta = Map<string, { role: Role; active: boolean }>; // key: `${name}|${role}`
+export type StaffMeta = Map<string, { role: Role; active: boolean; left_date: string | null }>; // key: `${name}|${role}`
 
 export async function loadStaffMeta(db: SupabaseClient): Promise<StaffMeta> {
-  const rows = await pageAll<{ name: string; role: string; active: boolean }>((f, t) =>
-    db.from("staff_sheets").select("name, role, active").order("id").range(f, t),
-  );
   const m: StaffMeta = new Map();
-  for (const r of rows) if (!isAuthOnlyStaff(r.name)) m.set(`${r.name}|${r.role}`, { role: r.role as Role, active: !!r.active });
+  for (const r of await loadStaffStatus(db)) if (!isAuthOnlyStaff(r.name)) m.set(`${r.name}|${r.role}`, { ...r, role: r.role as Role });
   return m;
 }
 
@@ -858,7 +856,7 @@ export function aggregateResults(
     }
     agg.by_country.sort((a, b) => b.gmv - a.gmv);
     const meta = opts.staffMeta?.get(`${agg.staff_name}|${agg.role}`);
-    agg.active = meta?.active ?? false;
+    agg.active = !!meta && onStaff(meta, opts.month || opts.period.start); // 当月有一天在职即在职（1227.813）
     const target = opts.targets?.get(`${agg.staff_name}|${agg.role}`);
     if (target != null && target > 0) {
       agg.target_usd = target;
@@ -1087,7 +1085,7 @@ export function buildReportFromCompact(
     agg.vids = sd?.vids ?? 0;
     agg.creators = sd?.creators ?? 0;
     const meta = opts.staffMeta?.get(sKey);
-    agg.active = meta?.active ?? false;
+    agg.active = !!meta && onStaff(meta, opts.month || opts.period.start); // 当月有一天在职即在职（1227.813）
     const target = opts.targets?.get(sKey);
     if (target != null && target > 0) {
       agg.target_usd = target;

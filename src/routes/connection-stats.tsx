@@ -1,4 +1,5 @@
 import * as React from "react";
+import { onStaff } from "../../supabase/functions/_shared/onStaff.ts";
 import { PageNav } from "@/components/PageNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { DateRangePicker } from "@/components/DateRangePicker";
@@ -29,9 +30,11 @@ type DailyPoint = {
   date: string; sample: number; recover: number; editor_recover: number; rate: number | null;
   by_staff: Record<string, { sample: number; recover: number }>;
 };
+/** left = 离职同事 + 离职日（1227.813；旧函数不返回） */
+type StaffLists = { bd: string[]; editor: string[]; left?: { name: string; role: string; left_date: string | null }[] };
 type QueryResp = {
   countries: string[] | null;
-  staff: { bd: string[]; editor: string[] } | null;
+  staff: StaffLists | null;
   summary: {
     bd_sample_total: number; bd_sample_pieces: number; bd_recover_total: number;
     bd_recover_rate: number | null; bd_piece_recover_rate: number | null;
@@ -166,6 +169,16 @@ function Pill({ on, color, onClick, children, strong }: { on: boolean; color?: s
   );
 }
 
+/** 离职同事的筛选按钮：灰色，仍可点选看历史 */
+function LeftPill({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} title="离职" onClick={onClick}
+      className={`flex-none whitespace-nowrap rounded-md border px-2.5 py-1 text-xs ${on ? "bg-muted-foreground text-background" : "border-dashed text-muted-foreground"}`}>
+      {name}
+    </button>
+  );
+}
+
 function ConnectionStatsPage() {
   const [from, setFrom] = React.useState(() => shiftDay(sgToday(), -29));
   const [to, setTo] = React.useState(() => sgToday());
@@ -195,7 +208,7 @@ function ConnectionStatsPage() {
   // Stable filter-option lists (country/staff dropdown), fetched once and kept across later
   // filter-change queries — the query function skips re-scanning them when include_meta=false,
   // which is most of the perceived "click a filter -> feels slow" cost at this row count.
-  const [meta, setMeta] = React.useState<{ countries: string[]; staff: { bd: string[]; editor: string[] } } | null>(null);
+  const [meta, setMeta] = React.useState<{ countries: string[]; staff: StaffLists } | null>(null);
   const metaLoadedRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -254,7 +267,17 @@ function ConnectionStatsPage() {
   });
   const toggleCountry = (c: string) => setSelCountry((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
 
-  const staffOrder = React.useMemo(() => [...(meta?.staff.bd ?? []), ...(meta?.staff.editor ?? [])], [meta]);
+  // 离职同事（1227.813 负责人定）：日期起点所在月还在职 → 和在职一样显示；已离职 → 置灰收进「离职」
+  const duty = React.useMemo(() => {
+    const st = meta?.staff, left = st?.left ?? [];
+    const pick = (role: string, on: boolean) => left.filter((x) => x.role === role && onStaff({ active: false, left_date: x.left_date }, from) === on).map((x) => x.name);
+    const bd = [...(st?.bd ?? []), ...pick("BD", true)], editor = [...(st?.editor ?? []), ...pick("EDITOR", true)];
+    return { bd, editor, offBd: pick("BD", false), offEditor: pick("EDITOR", false), known: !!st?.left, on: new Set([...bd.map((n) => `BD|${n}`), ...editor.map((n) => `EDITOR|${n}`)]) };
+  }, [meta, from]);
+  const leftCount = duty.offBd.length + duty.offEditor.filter((n) => !duty.bd.includes(n)).length;
+  const [showLeft, setShowLeft] = React.useState(false);
+  const leftOpen = showLeft || [...duty.offBd, ...duty.offEditor].some((n) => selStaff.includes(n) && !duty.bd.includes(n) && !duty.editor.includes(n));
+  const staffOrder = React.useMemo(() => [...(meta?.staff.bd ?? []), ...(meta?.staff.editor ?? []), ...(meta?.staff.left ?? []).map((x) => x.name)], [meta]);
   const staffColor = React.useCallback((name: string) => {
     const idx = staffOrder.indexOf(name);
     return paletteColor(idx >= 0 ? idx : hashIndex(name));
@@ -299,10 +322,18 @@ function ConnectionStatsPage() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  // 离职同事的行排在最后、默认折叠，中间一行是开关；合计不变
+  const [showLeftRows, setShowLeftRows] = React.useState(false);
+  const viewRows = React.useMemo((): (GroupedRow | { fold: number })[] => {
+    const isOn = (r: GroupedRow) => !duty.known || duty.on.has(`${r.role}|${r.staff_name}`);
+    const off = sortedRows.filter((r) => !isOn(r));
+    return off.length ? [...sortedRows.filter(isOn), { fold: off.length }, ...(showLeftRows ? off : [])] : sortedRows;
+  }, [sortedRows, duty, showLeftRows]);
+  const pageCount = Math.max(1, Math.ceil(viewRows.length / pageSize));
   React.useEffect(() => { setPage(0); }, [data, sortKey, sortDir]);
   React.useEffect(() => { setPage((p) => Math.min(p, pageCount - 1)); }, [pageCount]);
-  const pageRows = sortedRows.slice(page * pageSize, page * pageSize + pageSize);
+  const foldAt = viewRows.findIndex((r) => "fold" in r);
+  const pageRows = viewRows.slice(page * pageSize, page * pageSize + pageSize);
 
   const totals = React.useMemo(() => {
     const rows = data?.grouped_rows ?? [];
@@ -514,17 +545,25 @@ function ConnectionStatsPage() {
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-bold text-foreground flex-none w-9">同事</span>
-              <Pill strong on={meta ? meta.staff.bd.length > 0 && meta.staff.bd.every((n) => selStaff.includes(n)) : false} onClick={() => toggleGroup(meta?.staff.bd ?? [])}>BD</Pill>
-              {(meta?.staff.bd ?? []).map((n) => (
+              <Pill strong on={duty.bd.length > 0 && duty.bd.every((n) => selStaff.includes(n))} onClick={() => toggleGroup(duty.bd)}>BD</Pill>
+              {duty.bd.map((n) => (
                 <Pill key={n} on={selStaff.includes(n)} color={staffColor(n)} onClick={() => toggleOne(n)}>{n}</Pill>
               ))}
+              {leftOpen && duty.offBd.map((n) => <LeftPill key={n} name={n} on={selStaff.includes(n)} onClick={() => toggleOne(n)} />)}
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs text-foreground flex-none w-9" />
-              <Pill strong on={meta ? meta.staff.editor.length > 0 && meta.staff.editor.every((n) => selStaff.includes(n)) : false} onClick={() => toggleGroup(meta?.staff.editor ?? [])}>剪辑</Pill>
-              {(meta?.staff.editor ?? []).map((n) => (
+              <Pill strong on={duty.editor.length > 0 && duty.editor.every((n) => selStaff.includes(n))} onClick={() => toggleGroup(duty.editor)}>剪辑</Pill>
+              {duty.editor.map((n) => (
                 <Pill key={n} on={selStaff.includes(n)} color={staffColor(n)} onClick={() => toggleOne(n)}>{n}</Pill>
               ))}
+              {/* 同名的另一角色还在职（如阿南）→ 上一行已有，筛选按姓名，不重复列 */}
+              {leftOpen && duty.offEditor.filter((n) => !duty.bd.includes(n)).map((n) => <LeftPill key={n} name={n} on={selStaff.includes(n)} onClick={() => toggleOne(n)} />)}
+              {leftCount > 0 && (
+                <button type="button" aria-expanded={leftOpen} onClick={() => setShowLeft((v) => !v)} className="px-1 text-xs text-muted-foreground hover:text-foreground">
+                  {leftOpen ? "▾" : "▸"} 离职 {leftCount} 人
+                </button>
+              )}
             </div>
           </div>
         </CardContent>
@@ -563,10 +602,15 @@ function ConnectionStatsPage() {
               ))}
             </div>
             <div ref={bodyRef} className="flex-1 min-h-0 overflow-hidden">
-              {pageRows.map((r, i) => (
+              {pageRows.map((r, i) => "fold" in r ? (
+                <button key="fold" type="button" aria-expanded={showLeftRows} onClick={() => setShowLeftRows((v) => !v)}
+                  className="flex h-8 w-full items-center border-b bg-muted/40 px-3 text-xs text-muted-foreground hover:text-foreground">
+                  {showLeftRows ? "▾" : "▸"} 离职 {r.fold} 行
+                </button>
+              ) : (
                 <div
                   key={`${r.role}|${r.staff_name}|${r.country}|${r.sku}|${i}`}
-                  className="flex items-center gap-2 px-3 h-8 border-b text-sm"
+                  className={`flex items-center gap-2 px-3 h-8 border-b text-sm ${foldAt >= 0 && page * pageSize + i > foldAt ? "text-muted-foreground" : ""}`}
                   style={{ background: i % 2 ? "rgba(0,0,0,.015)" : "transparent", opacity: highlightStaff && highlightStaff !== r.staff_name ? 0.4 : 1 }}
                 >
                   <div style={{ flex: `${cols[0].flex} 1 0` }} className="min-w-0 overflow-hidden">
@@ -835,7 +879,7 @@ function ConnectionStatsPage() {
               )}
             </div>
             <div role="group" aria-label="高亮同事" className="flex-none flex flex-wrap items-center justify-center gap-1.5 pt-1.5">
-              {(meta?.staff.bd ?? []).map((n) => {
+              {[...duty.bd, ...duty.offBd.filter((n) => staffWithData.has(n))].map((n) => {
                 const ok = canHighlight(n);
                 const on = ok && highlightStaff === n;
                 return (

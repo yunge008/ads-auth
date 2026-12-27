@@ -21,6 +21,8 @@ import {
 import { toast } from "sonner";
 import type { StaffSheet } from "@/lib/types";
 import { refreshStaff, useStaff } from "@/lib/store";
+import { HelpTip, Bullets } from "@/components/gmv-max/HelpTip";
+import { sgToday } from "@/lib/date-range";
 import { PageLoading } from "@/components/Loading";
 
 export function StaffTable() {
@@ -104,13 +106,18 @@ export function StaffTable() {
                 <TableHead className="w-24">角色</TableHead>
                 <TableHead className="w-40">飞书表格</TableHead>
                 <TableHead className="w-16">启用</TableHead>
+                <TableHead className="w-40">
+                  <span className="inline-flex items-center gap-1">离职日
+                    <HelpTip label="离职日"><Bullets items={["= 最后工作日", "当月有一天在职 → 当月照常显示", "离职次月起 → 灰色、收进折叠栏", "没填 → 所有月份按离职显示"]} /></HelpTip>
+                  </span>
+                </TableHead>
                 <TableHead className="w-20 text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
                     {loading ? "" : error ? "读取失败" : "暂无人员，点击「新增」添加"}
                   </TableCell>
                 </TableRow>
@@ -176,11 +183,25 @@ export function StaffTable() {
                           checked={row.active}
                           onCheckedChange={(v) => {
                             if (!dirty) startEdit();
-                            updateRow(row.id, { active: v });
+                            // 停用时离职日先填今天，可改；重新启用清空
+                            updateRow(row.id, { active: v, left_date: v ? null : row.left_date ?? sgToday() });
                           }}
                         />
                       </TableCell>
-
+                      <TableCell>
+                        {!row.active && (
+                          <Input
+                            type="date"
+                            aria-label={`${row.name} 离职日`}
+                            value={row.left_date ?? ""}
+                            onChange={(e) => {
+                              if (!dirty) startEdit();
+                              updateRow(row.id, { left_date: e.target.value || null });
+                            }}
+                            className="h-8"
+                          />
+                        )}
+                      </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex gap-1">
                           {isEditing ? (
@@ -222,7 +243,7 @@ export function StaffTable() {
                   );
                 })
               )}
-              <PadRows n={pg.pad} cols={6} h={pg.padH} />
+              <PadRows n={pg.pad} cols={7} h={pg.padH} />
             </TableBody>
           </Table>
         </div>

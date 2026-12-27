@@ -19,6 +19,7 @@ export function MultiSelect({
   className,
   counts,
   hideLabel = false,
+  folded,
 }: {
   label: string;
   options: string[];
@@ -29,8 +30,12 @@ export function MultiSelect({
   counts?: Record<string, number>;
   /** 不显示上方标签：空值时按钮里显示标签名，标签名保留为 aria-label */
   hideLabel?: boolean;
+  /** 收在底部、默认折叠的灰色选项（如离职同事）；「全选」不含它们 */
+  folded?: { label: string; options: string[] };
 }) {
-  const allChecked = options.length > 0 && value.length === options.length;
+  const [showFolded, setShowFolded] = React.useState(false);
+  const foldOpen = showFolded || !!folded?.options.some((o) => value.includes(o));
+  const allChecked = options.length > 0 && options.every((o) => value.includes(o));
   const toggle = (opt: string) => {
     onChange(value.includes(opt) ? value.filter((v) => v !== opt) : [...value, opt]);
   };
@@ -82,10 +87,10 @@ export function MultiSelect({
             {options.length === 0 ? (
               <div className="px-2 py-3 text-xs text-muted-foreground text-center">无选项</div>
             ) : (
-              options.map((opt) => (
+              [...options, ...(foldOpen ? folded?.options ?? [] : [])].map((opt, i) => (
                 <label
                   key={opt}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent cursor-pointer text-sm"
+                  className={cn("flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent cursor-pointer text-sm", i >= options.length && "text-muted-foreground")}
                 >
                   <Checkbox
                     checked={value.includes(opt)}
@@ -101,6 +106,16 @@ export function MultiSelect({
               ))
             )}
           </div>
+          {!!folded?.options.length && (
+            <button
+              type="button"
+              aria-expanded={foldOpen}
+              className="mt-1 w-full border-t px-2 pt-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setShowFolded((v) => !v)}
+            >
+              {foldOpen ? "▾" : "▸"} {folded.label} {folded.options.length} 人
+            </button>
+          )}
         </PopoverContent>
       </Popover>
     </div>

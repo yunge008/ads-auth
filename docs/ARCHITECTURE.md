@@ -23,7 +23,7 @@
 | `/comments` | 评论内容（暂隐藏，API 不支持） |
 | `/gmv-attribution` | GMV 归因（管理者视角）：读 Excel 上传按月合并聚合，全量口径（含离职，6 桶口径）；2000 USD 阈值仅展示提示、不自动隐藏，由管理者自行判断是否计入。同事专属查看页留待后续单独加 tab |
 | `/gmv-attribution-admin` | GMV 归因·管理视图：月度进度（同上，读 Excel 上传合并聚合 + 唯一 VID 汇总导出）+ Excel 上传归因 + 审查与飞书回写 |
-| `/settings` | 账号管理、人员表、数据同步（AccountsManager/StaffTable/DataSyncCard） |
+| `/settings` | 人员表 `staff_sheets.left_date` = 离职日，在职口径统一用 `_shared/onStaff.ts`（当月有一天在职即在职，只管显示）；账号管理、人员表、数据同步（AccountsManager/StaffTable/DataSyncCard） |
 | `/api-test` | API 测试 |
 | `/oauth/tiktok/callback` | TikTok OAuth 回调 |
 | `/api/public/hooks/gmv-max-write` | **服务端路由**：GMV Max 写操作与配套只读查询，逻辑在 `src/lib/gmv-max-write.server.ts`：`create`（单行建组，建前用 `/store/product/get/` 预检商品：不可投去掉、被占用整行失败；商品>50 先建 50 再 update 补全；带 `log` 时逐商品写 `gmv_max_import_logs`）、`auth_check`/`auth_grant`（店铺独占授权）、`spend`（近 N 天 组×商品 消耗）、`products`（店铺商品状态）、`log_batches`/`log_get`（导入记录）。页面「GMV MAX新建」4 个 TAB（Excel 批量新建 / 单条新建 / 账户复制 / 记录）全部走这里（Edge Function 部署耗 Lovable 积分）。鉴权：口令 + gmv-max-create 权限（借 `gmv-max-campaign-info` 校验） |

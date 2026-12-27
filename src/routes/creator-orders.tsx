@@ -1,3 +1,4 @@
+import { onStaff } from "../../supabase/functions/_shared/onStaff.ts";
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { PadRows } from "@/components/PagedTable";
@@ -113,6 +114,8 @@ type Resp = {
   states: State[];
   /** 同事 → BD / EDITOR（人员表），同事下拉排序用 */
   roles?: Record<string, string>;
+  /** 离职同事 → 离职日（null = 没登记） */
+  left?: Record<string, string | null>;
 };
 
 /** 最近一次「query」各段耗时：服务端 auth/db/pack + 整体（含下载与解析），悬停「更新于」可见 */
@@ -738,6 +741,11 @@ function CreatorOrdersPage() {
       (a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh"),
     );
   }, [data]);
+  // 所选日期起点所在月已离职（1227.813 负责人定）：下拉里收进「离职」、表格里置灰
+  const isOff = (o: string) => {
+    const l = data?.left;
+    return !!l && o in l && !onStaff({ active: false, left_date: l[o] }, start);
+  };
   const tot = React.useMemo((): Agg => {
     if (!partial || waitFull) return agg(rows, days);
     const p = partial;
@@ -850,7 +858,7 @@ function CreatorOrdersPage() {
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0} aria-label={`归属：${k.join("、")}`} className="cursor-default">
-            {k[0]}
+            <span className={isOff(k[0]) ? "text-muted-foreground" : undefined}>{k[0]}</span>
             <span className="text-muted-foreground"> +{k.length - 1}</span>
           </span>
         </TooltipTrigger>
@@ -858,13 +866,14 @@ function CreatorOrdersPage() {
           {k.map((x, i) => (
             <div key={x}>
               {x}
+              {isOff(x) ? <span className="text-muted-foreground">（离职）</span> : null}
               {i === 0 ? <span className="text-muted-foreground">（最新）</span> : null}
             </div>
           ))}
         </TooltipContent>
       </Tooltip>
     ) : k.length ? (
-      <span>{k[0]}</span>
+      <span className={isOff(k[0]) ? "text-muted-foreground" : undefined} title={isOff(k[0]) ? "离职" : undefined}>{k[0]}</span>
     ) : (
       <span className="text-amber-600">未归属</span>
     );
@@ -1538,7 +1547,8 @@ function CreatorOrdersPage() {
                 <MultiSelect
                   hideLabel
                   label="全部同事"
-                  options={[...owners, "未归属"]}
+                  options={[...owners.filter((o) => !isOff(o)), "未归属"]}
+                  folded={{ label: "离职", options: owners.filter(isOff) }}
                   value={owner}
                   onChange={setOwner}
                 />

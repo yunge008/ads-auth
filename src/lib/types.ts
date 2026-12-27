@@ -20,6 +20,8 @@ export type StaffSheet = {
   /** override = 单独填的 / template = 模板生成的 / none = 定不出来 */
   sheet_name_source?: "override" | "template" | "none";
   active: boolean;
+  /** 离职日 YYYY-MM-DD；启用中为空。当月有一天在职就按在职显示（1227.813） */
+  left_date?: string | null;
   role?: "BD" | "EDITOR";
 };
 

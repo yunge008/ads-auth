@@ -84,7 +84,7 @@ function merge(reps: AttributionReport[]): Merged {
     for (const s of r.staff) {
       const key = `${s.staff_name}|${s.role}`;
       const e = staff.get(key) ?? { ...s, key, gmv: 0, cost: 0, orders: 0, by_match: {}, by_country: [] };
-      e.active = s.active;
+      e.active = e.active || s.active; // 多选月份时，任一所选月份在职就按在职显示（1227.813）
       e.gmv += s.gmv; e.cost += s.cost; e.orders += s.orders;
       for (const [k, v] of Object.entries(s.by_match)) e.by_match[k as keyof typeof e.by_match] = (e.by_match[k as keyof typeof e.by_match] ?? 0) + (v ?? 0);
       for (const c of s.by_country) {
@@ -468,6 +468,7 @@ function GmvAttributionPage() {
     ? (novid ?? []).filter((r) => !curSite || r.country === curSite).map((r) => r.staff)
     : (curSite ? [curSite] : listSites).flatMap(dutyStaffOf))].sort((a, b) => a.localeCompare(b, "zh"));
   const curStaff = listStaffs.includes(listStaff) ? listStaff : "";
+  const goneStaff = (n: string) => panel === "novid" && M.staff.some((s) => s.staff_name === n) && !M.staff.some((s) => s.staff_name === n && s.active);
   const unRows = unAll.filter((r) => (!curSite || r.country === curSite) && (!curStaff || dutyStaffOf(r.country).includes(curStaff)));
   // 右栏分页：每页行数按容器实际高度算（与左栏等高、不出滚动条，1203.472）
   const nvAll = (novid ?? []).filter((r) => (!curSite || r.country === curSite) && (!curStaff || r.staff === curStaff));
@@ -479,12 +480,14 @@ function GmvAttributionPage() {
   const run = reps.find((r) => r.month === anchor)?.run ?? null;
   const refreshing = view.refreshing;
 
+  // 同一人另一角色还在职（如阿南：剪辑停用、BD 在职）→ 是转岗，不是离职
+  const offTag = (name: string) => (M.staff.some((x) => x.staff_name === name && x.active) ? "转岗" : "离职");
   const staffRow = ({ s, gmv, cost, orders }: (typeof staffRows)[number]) => {
     // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
     const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
     return (
       <tr key={s.key} className={`border-t [&>td]:px-2 [&>td]:py-1.5 ${s.active ? "" : "text-muted-foreground"} ${s.key === pickedKey ? "bg-muted/40" : ""}`}>
-        <td className={`whitespace-nowrap ${s.active ? "" : "!pl-8"}`}>{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">离职</span>}</td>
+        <td className={`whitespace-nowrap ${s.active ? "" : "!pl-8"}`}>{s.staff_name}<span className="ml-1.5 rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>{!s.active && <span className="ml-1 rounded bg-muted px-1.5 text-[11px]">{offTag(s.staff_name)}</span>}</td>
         <td className="text-right font-semibold">{fmtMoney(gmv)}</td>
         <td className="text-right">{fmtMoney(cost)}</td>
         <td className="text-right">{fmtRoi(gmv, cost)}</td>
@@ -492,7 +495,7 @@ function GmvAttributionPage() {
         {canRefresh && <MarginCells m={mgOf(s.key, orders)} gmv={gmv} name={s.staff_name} pending={mgPending} />}
         <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
         <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
-        <td className={`text-right ${novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
+        <td className={`text-right ${s.active && novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
         <td><SiteBar s={s} site={site} main={mainSites[`${s.staff_name}|${s.role}`] ?? (s.role === "EDITOR" ? "ALL" : [])} /></td>
         <td>
           <button type="button" aria-label={`${s.staff_name} 月度走势`} className={`rounded border px-1 ${s.key === pickedKey ? "border-primary" : ""}`} onClick={() => setPicked(s.key)}>
@@ -560,7 +563,7 @@ function GmvAttributionPage() {
                     <tr className="cursor-pointer border-t bg-muted/30 text-muted-foreground hover:bg-muted/50 [&>td]:px-2 [&>td]:py-1.5" onClick={() => setShowOthers((v) => !v)}>
                       <td className="whitespace-nowrap">
                         <button type="button" aria-expanded={showOthers} className="mr-1 align-middle" onClick={(e) => { e.stopPropagation(); setShowOthers((v) => !v); }}>{showOthers ? "▾" : "▸"}</button>
-                        其他<span className="ml-1.5 text-[11px]">未归到人 · 离职 {otherRows.length} 人</span>
+                        其他<span className="ml-1.5 text-[11px]">未归到人 · 离职 / 转岗 {otherRows.length} 人</span>
                       </td>
                       <td className="text-right font-semibold">{fmtMoney(otherSum.gmv)}</td>
                       <td className="text-right">{fmtMoney(otherSum.cost)}</td>
@@ -659,7 +662,8 @@ function GmvAttributionPage() {
                   </select>
                   <select aria-label="达人列表同事" className="h-6 max-w-[6rem] rounded-md border bg-background px-1" value={curStaff} onChange={(e) => setListStaff(e.target.value)}>
                     <option value="">全部同事</option>
-                    {listStaffs.map((n) => <option key={n} value={n}>{n}</option>)}
+                    {listStaffs.filter((n) => !goneStaff(n)).map((n) => <option key={n} value={n}>{n}</option>)}
+                    {listStaffs.some(goneStaff) && <optgroup label="离职">{listStaffs.filter(goneStaff).map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>}
                   </select>
                 </div>
               </div>

@@ -22,6 +22,8 @@ type StaffRow = {
   sheet_name: string;
   active: boolean;
   role?: "BD" | "EDITOR";
+  /** 离职日 YYYY-MM-DD；启用中恒为空。旧页面不带这个字段 = 不改 */
+  left_date?: string | null;
 };
 
 Deno.serve(async (req) => {
@@ -39,11 +41,16 @@ Deno.serve(async (req) => {
       new Response(JSON.stringify(b), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     if (action === "list") {
-      const { data, error } = await db
+      const list = (cols: string) => db
         .from("staff_sheets")
-        .select("id,name,sheet_name,active,role,sort_order")
+        .select(cols)
         .order("sort_order", { ascending: true })
         .order("created_at", { ascending: true });
+      let res = await list("id,name,sheet_name,active,role,sort_order,left_date");
+      // left_date 列还没建（SQL 未执行）→ 不带该列再读
+      if (res.error && /left_date/.test(res.error.message)) res = await list("id,name,sheet_name,active,role,sort_order");
+      const error = res.error;
+      const data = res.data as unknown as Array<StaffRow & { role: string | null }> | null;
       if (error) throw new Error(error.message);
       const cfg = await loadSheetConfig(db);
       const staff = (data ?? []).map((r) => {
@@ -60,6 +67,7 @@ Deno.serve(async (req) => {
           sheet_name_source: resolved.source,
           active: r.active,
           role,
+          left_date: r.left_date ?? null,
         };
       });
       return json({ staff });
@@ -72,14 +80,21 @@ Deno.serve(async (req) => {
 
       // 先记下改动前每个人实际读的是哪张 sheet：下面是整表删了重插，删完就问不到了。
       const cfg = await loadSheetConfig(db);
-      const { data: prevRows, error: prevErr } = await db
-        .from("staff_sheets")
-        .select("id,name,sheet_name,role");
+      const prev = (cols: string) => db.from("staff_sheets").select(cols);
+      let prevRes = await prev("id,name,sheet_name,role,left_date");
+      // left_date 列还没建（SQL 未执行）→ 写回时也不能带它，否则下面删完插不进去
+      const hasLeft = !prevRes.error;
+      if (prevRes.error && /left_date/.test(prevRes.error.message)) prevRes = await prev("id,name,sheet_name,role");
+      const prevErr = prevRes.error;
+      const prevRows = prevRes.data as unknown as Array<{ id: string; name: string; sheet_name: string | null; role: string | null; left_date?: string | null }> | null;
+      const leftOf = new Map((prevRows ?? []).map((r) => [r.id, r.left_date ?? null]));
+      const badLeft = next.find((r) => r.left_date && !/^\d{4}-\d{2}-\d{2}$/.test(r.left_date));
+      if (badLeft) throw new Error(`${badLeft.name} 的离职日格式应为 YYYY-MM-DD`);
       if (prevErr) throw new Error(prevErr.message);
       const effectiveOf = (r: { name: string; sheet_name: string | null; role?: string | null }) =>
         staffSheetName(cfg, (r.role ?? "BD") === "EDITOR" ? "EDITOR" : "JIANLIAN", r.name, r.sheet_name ?? "").name;
       const before = new Map<string, string>();
-      for (const r of (prevRows ?? []) as Array<{ id: string; name: string; sheet_name: string | null; role: string | null }>) {
+      for (const r of prevRows ?? []) {
         before.set(r.id, effectiveOf(r));
       }
 
@@ -96,6 +111,7 @@ Deno.serve(async (req) => {
           active: r.active,
           role: r.role ?? "BD",
           sort_order: i,
+          ...(hasLeft ? { left_date: r.active ? null : (r.left_date === undefined ? leftOf.get(r.id) : r.left_date) || null } : {}),
         }));
         const { error: insErr } = await db.from("staff_sheets").insert(payload);
         if (insErr) throw new Error(insErr.message);

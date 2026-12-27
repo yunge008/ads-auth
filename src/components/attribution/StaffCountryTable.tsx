@@ -24,38 +24,14 @@ export function StaffCountryTable({
       .map(([c]) => c);
   }, [rows]);
 
+  const [showLeft, setShowLeft] = React.useState(false);
   if (!rows.length) return null;
-
-  return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium text-muted-foreground">{title}（{rows.length}）</h3>
-      <div className="border rounded-md overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="sticky left-0 bg-background whitespace-nowrap">姓名</TableHead>
-              <TableHead className="whitespace-nowrap">角色</TableHead>
-              <TableHead className="whitespace-nowrap">状态</TableHead>
-              <TableHead className="text-right whitespace-nowrap">合计 GMV</TableHead>
-              <TableHead className="text-right whitespace-nowrap" title="整月合并全部文件后，按「同事」去重的归因 VID 数 / 达人昵称数">
-                {rows.every((r) => r.role !== "BD") ? "VID" : "VID / 达人"}
-              </TableHead>
-              {mode === "admin" ? (
-                <>
-                  <TableHead className="text-right whitespace-nowrap">目标</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">进度</TableHead>
-                </>
-              ) : null}
-              {countries.map((c) => (
-                <TableHead key={c} className="text-right whitespace-nowrap">{c}</TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((s) => {
+  // 所看月份已离职的收在表尾、默认折叠、置灰（1227.813）
+  const off = rows.filter((r) => !r.active);
+  const row = (s: StaffAgg) => {
               const byCountry = new Map(s.by_country.map((c) => [c.country, c]));
               return (
-                <TableRow key={`${s.staff_name}|${s.role}`}>
+                <TableRow key={`${s.staff_name}|${s.role}`} className={s.active ? undefined : "text-muted-foreground"}>
                   <TableCell className="sticky left-0 bg-background font-medium whitespace-nowrap">
                     <button
                       type="button"
@@ -110,7 +86,45 @@ export function StaffCountryTable({
                   })}
                 </TableRow>
               );
-            })}
+            };
+
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium text-muted-foreground">{title}（{rows.length}）</h3>
+      <div className="border rounded-md overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="sticky left-0 bg-background whitespace-nowrap">姓名</TableHead>
+              <TableHead className="whitespace-nowrap">角色</TableHead>
+              <TableHead className="whitespace-nowrap">状态</TableHead>
+              <TableHead className="text-right whitespace-nowrap">合计 GMV</TableHead>
+              <TableHead className="text-right whitespace-nowrap" title="整月合并全部文件后，按「同事」去重的归因 VID 数 / 达人昵称数">
+                {rows.every((r) => r.role !== "BD") ? "VID" : "VID / 达人"}
+              </TableHead>
+              {mode === "admin" ? (
+                <>
+                  <TableHead className="text-right whitespace-nowrap">目标</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">进度</TableHead>
+                </>
+              ) : null}
+              {countries.map((c) => (
+                <TableHead key={c} className="text-right whitespace-nowrap">{c}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.filter((r) => r.active).map(row)}
+            {off.length > 0 && (
+              <TableRow className="bg-muted/30 text-muted-foreground">
+                <TableCell colSpan={(mode === "admin" ? 7 : 5) + countries.length} className="py-1.5">
+                  <button type="button" aria-expanded={showLeft} onClick={() => setShowLeft((v) => !v)}>
+                    {showLeft ? "▾" : "▸"} 离职 {off.length} 人 · ${fmtUsd(off.reduce((a, r) => a + r.gmv, 0))}
+                  </button>
+                </TableCell>
+              </TableRow>
+            )}
+            {showLeft && off.map(row)}
           </TableBody>
         </Table>
       </div>

@@ -21,6 +21,7 @@
 // - 粉丝分层：每个达人按"自己所在国家"的门槛表定档（MX 用 MX 门槛，其余国家统一用"其他地区"门槛），
 //   然后把各国家算出来的同一档人数相加，得到跨国家合并后的 5 档饼图 —— 和当前筛选/下钻的国家无关
 // - BD 日均回收素材 / 剪辑日均产出 都用等效工作日（周一至周五各 1 天、周六 0.5 天、周日 0 天）折算
+import { loadStaffStatus } from "../_shared/onStaff.ts";
 import { skuMatchesAny } from "../_shared/skuSearch.ts";
 import { isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
@@ -112,15 +113,12 @@ Deno.serve(async (req) => {
     const db = admin();
 
     const fetchStaffList = async () => {
-      const { data: staffRows, error: staffErr } = await db
-        .from("staff_sheets")
-        .select("name, role")
-        .eq("active", true)
-        .in("role", ["BD", "EDITOR"]);
-      if (staffErr) throw new Error(staffErr.message);
+      const rows = (await loadStaffStatus(db)).filter((s) => (s.role === "BD" || s.role === "EDITOR") && !isAuthOnlyStaff(s.name));
       return {
-        bd: (staffRows ?? []).filter((s) => s.role === "BD" && !isAuthOnlyStaff(s.name as string)).map((s) => s.name as string),
-        editor: (staffRows ?? []).filter((s) => s.role === "EDITOR").map((s) => s.name as string),
+        bd: rows.filter((s) => s.active && s.role === "BD").map((s) => s.name),
+        editor: rows.filter((s) => s.active && s.role === "EDITOR").map((s) => s.name),
+        // 离职同事 + 离职日：页面按所选日期判断照常显示还是收进折叠栏（1227.813）
+        left: rows.filter((s) => !s.active).map((s) => ({ name: s.name, role: s.role, left_date: s.left_date })),
       };
     };
 
@@ -354,7 +352,7 @@ Deno.serve(async (req) => {
       JSON.stringify({
         countries: countryList,
         staff: staffList && ownOnly
-          ? { bd: staffList.bd.filter((n) => n === acc.name), editor: staffList.editor.filter((n) => n === acc.name) }
+          ? { bd: staffList.bd.filter((n) => n === acc.name), editor: staffList.editor.filter((n) => n === acc.name), left: staffList.left.filter((x) => x.name === acc.name) }
           : staffList,
         summary,
         grouped_rows,

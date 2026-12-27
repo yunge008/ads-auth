@@ -95,7 +95,7 @@ async function saveStaff(next: StaffSheet[]) {
   const seq = ++staffSaveSeq;
   staffStore.set(next);
   // resolved_sheet_name / sheet_name_source 是后端算出来的只读字段，不回传
-  const staff = next.map(({ id, name, sheet_name, active, role }) => ({ id, name, sheet_name, active, role }));
+  const staff = next.map(({ id, name, sheet_name, active, role, left_date }) => ({ id, name, sheet_name, active, role, left_date }));
   const write = staffSaveQueue.then(() => invokeFn("staff-sheets", { action: "replace", staff }));
   staffSaveQueue = write.catch(() => {});
   try {

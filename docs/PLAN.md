@@ -161,6 +161,7 @@
 - ⚠️ 1227.808 归因结果加样品成本 / 占 GMV / 预估毛利（ROADMAP G84）：🔧 负责人跑 `supabase/migrations/20261226200000_attr_margin.sql` → Publish；首个 07:00 快照后核 `margin` 无 errors（claude 2026-12-27）
 
 - ✅ 2026-12-25 [claude] 1225.801 人员表点保存立刻生效，写库改后台进行（负责人 12-25）。待 Publish。 | src/lib/store.ts、src/components/settings/StaffTable.tsx
+- ✅ 2026-12-27 [claude] 1227.813 离职同事按所看月份显示（在职月份照常、次月起灰色折叠）。待 SQL + 部署 + Publish。 | _shared/onStaff.ts、gmv-attribution / connection-stats / creator-orders、StaffTable、StaffCountryTable、DataPrepPanel
 - ✅ 2026-12-25 [claude] 1225.800 人员表：离职（停用）人员排最后并标灰（负责人 12-25）。待 Publish。 | src/components/settings/StaffTable.tsx
 - ✅ 2026-12-25 [claude] 1225.798 设置页签改名排序（BC授权 / TTS授权，去掉飞书数据预览）+ 汇率新增可选站点（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/ExchangeRateCard.tsx
 - ✅ 2026-12-25 [claude] 1225.797 设置「权限对照」TAB 移到「账号管理」顶部，默认折叠（负责人 12-25）。待 Publish。 | src/routes/settings.tsx、src/components/settings/{AccountsManager,PermissionMatrixPanel}.tsx

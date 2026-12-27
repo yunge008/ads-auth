@@ -4,6 +4,7 @@
 // - query：页面查询（区间聚合 + 达人名 + 主 SKU + 归属同事）。
 // TikTok Business 调用复用 _shared 的 ttGet / fetchReport / fetchCampaigns（限速 + 退避 + 无效 metric 剔除）。
 // TikTok Shop 调用只用 GET（只读），签名算法与 supabase/functions/_shared/tts.ts 的 ttsSign 相同（那边依赖 Deno，不能在这里 import）。
+import { loadStaffStatus } from "../../supabase/functions/_shared/onStaff.ts";
 import { attributeOwners } from "./attribution-owner.server";
 import { createHash, createHmac } from "node:crypto";
 import process from "node:process";
@@ -846,17 +847,22 @@ function mapRaw(raw: unknown[][], ownKwRaw: string): CoRow[] {
 
 /** 页面「各广告户同步」：co_state + 今天（新加坡）是否启用（co_adv_active），投放中的户排前、行数取最近有数据日 */
 async function loadStates(db: SupabaseClient) {
-  const [{ data, error }, { data: act }, { data: staff }] = await Promise.all([
+  const [{ data, error }, { data: act }, staff] = await Promise.all([
     db
       .from("co_state")
       .select("advertiser_id::text,country,advertiser_name,last_ok_at,last_error,last_rows"),
     db.from("co_adv_active").select("advertiser_id::text").eq("d", sgDate(0)),
-    db.from("staff_sheets").select("name,role"),
+    loadStaffStatus(db).catch(() => []), // 只影响下拉排序 / 置灰，读不到不挡页面
   ]);
   // 同事下拉排序用：BD 优先（同时是 BD 和剪辑的算 BD）
   const roles: Record<string, string> = {};
-  for (const r of (staff ?? []) as { name: string; role: string }[])
+  // 离职同事 → 离职日（没登记 = null）；任一角色还启用的不算离职（1227.813）
+  const left: Record<string, string | null> = {};
+  for (const r of staff) {
     if (roles[r.name] !== "BD") roles[r.name] = r.role;
+    if (staff.some((x) => x.name === r.name && x.active)) continue;
+    left[r.name] = [left[r.name], r.left_date].filter(Boolean).sort().at(-1) ?? null;
+  }
   const on = new Set(((act ?? []) as { advertiser_id: string }[]).map((r) => r.advertiser_id));
   // 投放中 = 今天启用 且 近 3 天（新加坡日期）co_daily 有数据；行数取最近一个有数据日。
   // 不直接用 co_state.last_rows：它是最后同步那天（新加坡今天）的行数，凌晨当天未出数据、MX 等时区晚于新加坡的户都会是 0
@@ -886,6 +892,7 @@ async function loadStates(db: SupabaseClient) {
       return { ...r, active: !!l, rows_date: l?.d ?? null, rows_n: l?.n ?? null };
     }),
     roles,
+    left,
     error,
   };
 }
@@ -903,7 +910,7 @@ export async function queryStale(
 ) {
   // 与 co_query_cached 的 site_key 一致：站点排序后逗号连接，不筛站点时为空串
   const k = countries ? [...countries].sort().join(",") : "";
-  const [{ data: c }, { data: st }, { data: states, roles }] = await Promise.all([
+  const [{ data: c }, { data: st }, { data: states, roles, left }] = await Promise.all([
     db
       .from("co_query_cache")
       .select("built_at,data")
@@ -925,6 +932,7 @@ export async function queryStale(
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
     roles,
+    left,
   };
 }
 
@@ -939,7 +947,7 @@ export async function queryTop(
   countries: string[] | null,
   limit: number,
 ) {
-  const [{ data, error }, { data: st }, { data: states, roles }] = await Promise.all([
+  const [{ data, error }, { data: st }, { data: states, roles, left }] = await Promise.all([
     db.rpc("co_query_top", { p_start: start, p_end: end, p_countries: countries, p_limit: limit }),
     db.from("co_settings").select("t_vid,t_cr,own_kw").eq("id", 1).maybeSingle(),
     loadStates(db),
@@ -977,6 +985,7 @@ export async function queryTop(
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
     roles,
+    left,
   };
 }
 
@@ -995,7 +1004,7 @@ export async function queryRange(
   const rpcArgs = { p_start: start, p_end: end, p_countries: countries };
   const cached = await db.rpc("co_query_cached", rpcArgs);
   const missing = (m: string) => /PGRST202|schema cache|does not exist|Could not find/i.test(m);
-  const [{ data, error }, { data: st }, { data: states, roles }] = await Promise.all([
+  const [{ data, error }, { data: st }, { data: states, roles, left }] = await Promise.all([
     cached.error && missing(cached.error.message)
       ? db.rpc("co_query2", rpcArgs)
       : Promise.resolve(cached),
@@ -1015,6 +1024,7 @@ export async function queryRange(
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
     roles,
+    left,
   };
 }
 
@@ -1325,7 +1335,7 @@ async function queryRangeLegacy(
       ),
     };
   });
-  const { data: states, roles } = await loadStates(db);
+  const { data: states, roles, left } = await loadStates(db);
   const ownerMs = await fillOwners(db, out, end);
   return {
     rows: out,
@@ -1333,6 +1343,7 @@ async function queryRangeLegacy(
     settings: { t_vid: st?.t_vid ?? 10, t_cr: st?.t_cr ?? 20, own_kw: st?.own_kw ?? "artphro" },
     states: states ?? [],
     roles,
+    left,
   };
 }
 

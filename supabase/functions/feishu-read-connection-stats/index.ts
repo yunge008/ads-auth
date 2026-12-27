@@ -8,6 +8,7 @@
 //   K=SKU N=视频登记日期 O=视频发布日期 P=VID Q=授权码
 // EDITOR sheet columns (1-indexed, same as feishu-read-editors):
 //   B=同事 C=日期(发布日期) D=国家 E=账号 F=SKU G=VID
+import { loadStaffStatus } from "../_shared/onStaff.ts";
 import { AUTH_ONLY_STAFF, isAuthOnlyStaff } from "../_shared/authOnly.ts";
 import {
   corsHeaders,
@@ -60,10 +61,24 @@ Deno.serve(async (req) => {
     const { data: staffRows, error: staffErr } = await db
       .from("staff_sheets")
       .select("name, sheet_name, active, role")
-      .eq("active", true)
       .in("role", ["BD", "EDITOR"]);
     if (staffErr) throw new Error(staffErr.message);
-    const staff = ((staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: "BD" | "EDITOR" }[]).filter((s) => !isAuthOnlyStaff(s.name));
+    const allStaff = ((staffRows ?? []) as { name: string; sheet_name: string; active: boolean; role: "BD" | "EDITOR" }[]).filter((s) => !isAuthOnlyStaff(s.name));
+    // 离职同事（1227.813）：离职日 + 30 天内照常每晚读，之后只在库里还没读到那一版时补读一次（表不再变，不必每晚重读）。
+    // 例：何莎莎 10-15 离职，库里停在 09-16 → 补读一次；阿木 06-30 离职、09-16 读过 → 不读。
+    const leftOf = new Map((await loadStaffStatus(db)).map((s) => [`${s.name}|${s.role}`, s.left_date]));
+    const staff: typeof allStaff = [];
+    for (const s of allStaff) {
+      if (s.active) { staff.push(s); continue; }
+      const left = leftOf.get(`${s.name}|${s.role}`);
+      if (!left) continue;
+      const { data: last, error } = await db.from("connection_material_registry").select("synced_at")
+        .eq("source_type", s.role).eq("staff_name", s.name).order("synced_at", { ascending: false }).limit(1);
+      if (error) throw new Error(error.message);
+      const settled = new Date(Date.parse(`${left}T00:00:00Z`) + 30 * 86400000).toISOString();
+      const syncedAt = (last?.[0] as { synced_at: string } | undefined)?.synced_at;
+      if (!syncedAt || new Date(syncedAt).toISOString() < settled) staff.push(s);
+    }
     const bdTargets = staff.filter((s) => s.role === "BD");
     const editorTargets = staff.filter((s) => s.role === "EDITOR");
 

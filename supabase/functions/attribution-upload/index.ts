@@ -32,6 +32,7 @@
 //   runs          { month, limit? } → 快照历史
 //   registry_matrix {} / targets { month? } / handovers {} → 「数据准备」面板：达人登记矩阵、GMV 目标、站点交接
 //   reconcile { month } → 金额对账：归并层 vs 快照层按内容类型/桶并排，定位数据丢在哪一步
+import { loadStaffStatus, restampActive } from "../_shared/onStaff.ts";
 import { corsHeaders } from "../_shared/feishu.ts";
 import { admin, requireAdmin, sameName, seesAll, verifyPasscode } from "../_shared/auth.ts";
 import {
@@ -58,6 +59,7 @@ import {
   loadAttrContext,
   loadExchangeRates,
   loadStaffMeta,
+  type StaffMeta,
   loadTargets,
   monthRange,
   persistRunArtifacts,
@@ -1099,7 +1101,7 @@ Deno.serve(async (req) => {
           .single();
         if (runErr) throw new Error(runErr.message);
         return json({
-          summary: (runRow as { summary: unknown }).summary,
+          summary: restampSummary((runRow as { summary: unknown }).summary, month, await loadStaffMeta(db)),
           uploads,
           last_synced_at: run.finished_at,
           run,
@@ -1218,18 +1220,19 @@ Deno.serve(async (req) => {
       if (!run) return json({ run: null, summary: null });
       const { data, error } = await db.from("attribution_runs").select("summary").eq("id", run.id).single();
       if (error) throw new Error(error.message);
-      return json({ run, summary: (data as { summary: unknown }).summary });
+      return json({ run, summary: restampSummary((data as { summary: unknown }).summary, month, await loadStaffMeta(db)) });
     }
 
     // 多月快照一次取（1202.453：归因结果页原来 12 个月各发一个请求，并发过多时浏览器报 Failed to send a request）
     if (action === "reports") {
       const months = (Array.isArray(body.months) ? body.months : []).map(String).filter((m) => /^\d{4}-\d{2}$/.test(m)).slice(0, 24);
       const out: Record<string, { run: unknown; summary: unknown }> = {};
+      const staffMeta = await loadStaffMeta(db);
       await Promise.all(months.map(async (m) => {
         const run = await latestRun(db, m);
         if (!run) { out[m] = { run: null, summary: null }; return; }
         const { data } = await db.from("attribution_runs").select("summary").eq("id", run.id).single();
-        out[m] = { run, summary: (data as { summary: unknown } | null)?.summary ?? null };
+        out[m] = { run, summary: restampSummary((data as { summary: unknown } | null)?.summary ?? null, m, staffMeta) };
       }));
       return json({ reports: out });
     }
@@ -1311,11 +1314,9 @@ Deno.serve(async (req) => {
         vids: number;
         creators: number;
       }>;
-      const { data: staffRows, error: staffErr } = await db.from("staff_sheets").select("name, role, active");
-      if (staffErr) throw new Error(staffErr.message);
       return json({
         rows,
-        staff: (staffRows ?? []) as Array<{ name: string; role: string; active: boolean }>,
+        staff: await loadStaffStatus(db),
       });
     }
 
@@ -1953,6 +1954,12 @@ Deno.serve(async (req) => {
     });
   }
 });
+
+/** 快照里的在职状态按所看月份重判（1227.813）；其他字段原样 */
+function restampSummary(summary: unknown, month: string, meta: StaffMeta): unknown {
+  const s = summary as { staff?: Array<{ staff_name: string; role: string; active: boolean }> } | null;
+  return s && Array.isArray(s.staff) ? { ...s, staff: restampActive(s.staff, month, meta) } : summary;
+}
 
 /** 一般用户只看自己：summary.staff / reports[m].summary.staff / targets / duties / novid rows 只留本人；其他字段（合计、站点、未归因达人）不动。 */
 function scopeToStaff(data: unknown, me: string): unknown {

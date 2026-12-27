@@ -1,5 +1,6 @@
 // 数据准备进度：把「同步达人登记 / GMV 目标 / 站点交接」三块基础数据的现状摊在页面上，
 // 不用去飞书或数据库里翻，就能知道同步到什么程度、哪个人哪个站点是空的。
+import { onStaff } from "../../../supabase/functions/_shared/onStaff.ts";
 import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
@@ -62,7 +63,9 @@ export function DataPrepPanel({ month }: { month: string }) {
   const byStaff = React.useMemo(() => {
     const m = new Map<string, { role: string; active: boolean; cells: Map<string, RegistryMatrixRow>; vids: number; creators: number }>();
     for (const s of data?.staff ?? []) {
-      m.set(s.name, { role: s.role, active: s.active, cells: new Map(), vids: 0, creators: 0 });
+      // 一人两角色（如阿南：BD 在职、剪辑停用）合成一行：任一角色在职就算在职，角色取在职的那个
+      const on = onStaff(s, month), e = m.get(s.name);
+      if (!e || (on && !e.active)) m.set(s.name, { role: s.role, active: on, cells: new Map(), vids: 0, creators: 0 });
     }
     for (const r of data?.matrix ?? []) {
       let e = m.get(r.staff_name);
@@ -78,13 +81,41 @@ export function DataPrepPanel({ month }: { month: string }) {
     return Array.from(m.entries())
       .filter(([, e]) => e.vids > 0 || e.creators > 0 || e.active)
       .sort((a, b) => b[1].vids - a[1].vids);
-  }, [data]);
+  }, [data, month]);
+  // 所看月份已离职的收在表尾、默认折叠、置灰（1227.813）
+  const [showLeft, setShowLeft] = React.useState(false);
+  const off = byStaff.filter(([, e]) => !e.active);
 
   const targetsByRole = React.useMemo(() => {
     const bd = (data?.targets ?? []).filter((t) => t.role !== "EDITOR");
     const ed = (data?.targets ?? []).filter((t) => t.role === "EDITOR");
     return { bd, ed, total: (data?.targets ?? []).reduce((n, t) => n + Number(t.target_usd || 0), 0) };
   }, [data]);
+
+  const matrixRow = ([name, e]: (typeof byStaff)[number]) => (
+                        <TableRow key={name} className={e.active ? undefined : "text-muted-foreground"}>
+                          <TableCell className="sticky left-0 bg-background font-medium whitespace-nowrap">{name}</TableCell>
+                          <TableCell>
+                            <Badge variant={e.role === "BD" ? "default" : "secondary"}>
+                              {e.role === "BD" ? "BD" : "剪辑"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline">{e.active ? "在职" : "已离职"}</Badge>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums font-semibold whitespace-nowrap">
+                            {e.vids.toLocaleString()} / {e.creators.toLocaleString()}
+                          </TableCell>
+                          {countries.map((c) => {
+                            const cell = e.cells.get(c);
+                            return (
+                              <TableCell key={c} className="text-right tabular-nums text-xs whitespace-nowrap">
+                                {cell ? `${cell.vids} / ${cell.creators}` : <span className="text-muted-foreground">—</span>}
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+  );
 
   return (
     <Card className="relative">
@@ -133,30 +164,17 @@ export function DataPrepPanel({ month }: { month: string }) {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      byStaff.map(([name, e]) => (
-                        <TableRow key={name}>
-                          <TableCell className="sticky left-0 bg-background font-medium whitespace-nowrap">{name}</TableCell>
-                          <TableCell>
-                            <Badge variant={e.role === "BD" ? "default" : "secondary"}>
-                              {e.role === "BD" ? "BD" : "剪辑"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{e.active ? "在职" : "已离职"}</Badge>
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums font-semibold whitespace-nowrap">
-                            {e.vids.toLocaleString()} / {e.creators.toLocaleString()}
-                          </TableCell>
-                          {countries.map((c) => {
-                            const cell = e.cells.get(c);
-                            return (
-                              <TableCell key={c} className="text-right tabular-nums text-xs whitespace-nowrap">
-                                {cell ? `${cell.vids} / ${cell.creators}` : <span className="text-muted-foreground">—</span>}
-                              </TableCell>
-                            );
-                          })}
-                        </TableRow>
-                      ))
+                      <>
+                        {byStaff.filter(([, e]) => e.active).map(matrixRow)}
+                        {off.length > 0 && (
+                          <TableRow className="bg-muted/30 text-muted-foreground">
+                            <TableCell colSpan={countries.length + 4} className="py-1.5">
+                              <button type="button" aria-expanded={showLeft} onClick={() => setShowLeft((v) => !v)}>{showLeft ? "▾" : "▸"} 离职 {off.length} 人</button>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                        {showLeft && off.map(matrixRow)}
+                      </>
                     )}
                   </TableBody>
                 </Table>
