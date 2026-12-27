@@ -1,6 +1,7 @@
-// 归因结果「预估毛利」（仅管理员）：默认 = 读所选月份已算好的结果 + 需要重算的 站点×月份；refresh = 重算一个 站点×月份
+// 归因结果「预估毛利」（仅管理员）：默认 = 读所选月份已算好的结果 + 需要重算的 站点×月份；refresh = 重算一个 站点×月份；定时任务 = 预算过期的，算完存库
 import { createFileRoute } from "@tanstack/react-router";
-import { loadMargin, refreshMargin } from "@/lib/attr-margin.server";
+import { cronMargin, loadMargin, refreshMargin } from "@/lib/attr-margin.server";
+import { isCronCaller } from "@/lib/cron-caller.server";
 import { adminDb, checkCoPasscode } from "@/lib/creator-orders.server";
 
 const jsonRes = (body: unknown, status = 200) =>
@@ -14,6 +15,11 @@ export const Route = createFileRoute("/api/public/hooks/attr-margin")({
         try {
           const b = (await request.json().catch(() => ({}))) as { action?: string; months?: unknown[]; site?: string; month?: string };
           const db = adminDb();
+          if (b.action === "cron") {
+            if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
+            const t0 = Date.now(), r = await cronMargin(db);
+            return jsonRes({ ok: !r.errors.length, elapsed_ms: Date.now() - t0, ...r });
+          }
           const err = await checkCoPasscode(db, request, "");
           if (err) return jsonRes({ error: err }, 401);
           if (b.action === "refresh") {

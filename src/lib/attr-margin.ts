@@ -126,7 +126,10 @@ export function siteMargin(site: string, month: string, orders: OrdersDoc, ads: 
   // ── 样品：货本 + 运费等；对不上同事的按当月登记发样件数分 ──
   const smp = new Map<string, [number, number, number]>();
   const plus = (s: string, v: [number, number, number]) => { const e = smp.get(s) ?? [0, 0, 0]; smp.set(s, [e[0] + v[0], e[1] + v[1], e[2] + v[2]]); };
-  const freight = orders.ref_smp[0] >= 5 ? -orders.ref_smp[1] / orders.ref_smp[0] / fx : 1.5;
+  // 没结算的样品单运费等：参照窗口平均；参照太少 → 本月已结算的平均
+  const own = orders.smpf.reduce((a, l) => [a[0] + l[3], a[1] + l[4]], [0, 0]);
+  const [fn, fs] = orders.ref_smp[0] >= 5 ? orders.ref_smp : own;
+  const freight = fn >= 5 ? -fs / fn / fx : 1.5;
   for (const l of orders.smp) plus(l[0], [0, 0, l[5] * unit(smpSku(l))]);
   for (const [s, n, u, ns, S] of orders.smpf) plus(s, [n, u, -S / fx + (n - ns) * freight]);
   const rest = smp.get(""), pieces = Object.entries(orders.pieces), total = pieces.reduce((a, [, p]) => a + p, 0);

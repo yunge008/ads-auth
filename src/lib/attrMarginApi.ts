@@ -7,7 +7,7 @@ async function post<T>(body: unknown): Promise<T> {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-admin-passcode": getPasscode(), "x-admin-name": encodeURIComponent(getAdminName()) },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(150_000),
+    signal: AbortSignal.timeout(320_000),
   });
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (res.status === 401 && j.error === "用户名或密码错误") {
@@ -19,7 +19,7 @@ async function post<T>(body: unknown): Promise<T> {
 }
 
 /**
- * 先给已算好的，再逐个重算过期的（同时 2 个，数据库实例小），每算完一个回调一次。
+ * 先给库里已算好的（每天早上定时算），还有过期的再逐个重算，每算完一个回调一次。
  * 返回失败的 站点 × 月份 说明；live() = false（切了月份）时停止。
  */
 export async function loadMargins(months: string[], onItems: (items: MarginItem[], left: number) => void, live: () => boolean): Promise<string[]> {
@@ -29,18 +29,15 @@ export async function loadMargins(months: string[], onItems: (items: MarginItem[
   const queue = [...first.stale], errors: string[] = [];
   let left = queue.length;
   onItems([...all.values()], left);
-  const worker = async () => {
-    for (let k = queue.shift(); k && live(); k = queue.shift()) {
-      try {
-        const x = await post<MarginItem>({ action: "refresh", ...(k as MarginKey) });
-        all.set(`${x.month}|${x.site}`, x);
-      } catch (e) {
-        errors.push(`${k.month} ${k.site}：${(e as Error).message}`);
-      }
-      left--;
-      if (live()) onItems([...all.values()], left);
+  for (let k = queue.shift(); k && live(); k = queue.shift()) {
+    try {
+      const x = await post<MarginItem>({ action: "refresh", ...(k as MarginKey) });
+      all.set(`${x.month}|${x.site}`, x);
+    } catch (e) {
+      errors.push(`${k.month} ${k.site}：${(e as Error).message}`);
     }
-  };
-  await Promise.all([worker(), worker()]);
+    left--;
+    if (live()) onItems([...all.values()], left);
+  }
   return errors;
 }

@@ -158,7 +158,7 @@
 （当前无进行中锁；2026-09-09 claude 完成 GMV 归因 V1 后解除上条 codex 2026-07-11 的锁，该任务已标记 ⏸ 取代，详见任务板。）
 
 ## 已完成
-- ⚠️ 1227.808 归因结果加样品成本 / 占 GMV / 预估毛利（ROADMAP G84）：🔧 负责人跑 `supabase/migrations/20261226200000_attr_margin.sql` → Publish；首个 07:00 快照后核 `margin` 无 errors（claude 2026-12-27）
+- ⚠️ 1227.821 归因预估毛利每天算好存库（ROADMAP G84）：🔧 负责人 Publish → 跑 `20261227180000_attr_margin_daily.sql`；之后核历史月份补齐与 12-28 早晨定时（claude 2026-12-27）
 
 - ✅ 2026-12-25 [claude] 1225.801 人员表点保存立刻生效，写库改后台进行（负责人 12-25）。待 Publish。 | src/lib/store.ts、src/components/settings/StaffTable.tsx
 - ✅ 2026-12-27 [claude] 1227.815 归因快照 07:50 自动补跑（当天没成功才算）。待 Publish + SQL。 | attribution-cron.ts、20261227150000_attr_snapshot_retry.sql

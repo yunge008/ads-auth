@@ -47,9 +47,10 @@
 
 - 表 `attr_margin`（站点 × 月份一行）+ 函数 `attr_margin_pull`（库内汇总），migration `20261226200000_attr_margin.sql`。
 - 计算 `src/lib/attr-margin.ts`（货本复用营收利润表）；服务端 `attr-margin.server.ts`；路由 `/api/public/hooks/attr-margin`（仅管理员）；页面汇总 `attr-margin-view.ts`。
-- 每天 07:00 归因快照后汇总当月 + 上月；货本计算在页面打开时逐站做（同时 2 个），算完存库。
-- 过期条件：归因快照更新过，或早于最近一次 07:00；已按实际结算的月份每 7 天一次。
+- 1227.821 起每天早上定时算好存库（新加坡 07:11–07:29，08:01–08:59 补算），页面打开直接读库；库里还没有或已过期的站点，页面才逐个补算。
+- 过期条件：归因快照更新过；没结算完的月份每天一次；已按实际结算的月份，订单在月底满 25 天后只再读一次，货本每 7 天重算一次。
 - 订单明细只留 6 个月：月份锁定后保留已有汇总，只更新归因部分。
+- 定时：`select cron.unschedule(jobname) from cron.job where jobname like 'attr-margin%';` 可停，停后退回页面打开时算。
 
 ## 回退
 

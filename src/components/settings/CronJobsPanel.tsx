@@ -85,6 +85,8 @@ const DESC: Record<string, string> = {
   "feishu-sync-nightly": "飞书同步：达人登记 / GMV 目标 / 站点交接 / 发样统计",
   "attribution-snapshot-nightly": "GMV 归因：每日快照（最近有数据的月份）",
   // 1206.588 起按日历算上月（calendar_offset=1）、每月 5 号跑一次
+  "attr-margin-daily": "GMV 归因：预估毛利（快照后）",
+  "attr-margin-daily-2": "GMV 归因：预估毛利（补算）",
   "attribution-snapshot-retry": "GMV 归因：当天快照没成功时补跑",
   "attribution-snapshot-nightly-2": "GMV 归因：重算上月快照",
   "attribution-snapshot-nightly-3": "GMV 归因：每日快照（最近有数据的第 3 个月）",
