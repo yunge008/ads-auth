@@ -16,7 +16,7 @@ const REBATE = 0.045;
 export type ProdRow = [string, string, string, string, string, number, number, number, number,
   number?, number?, number?, number?, number?, number?, number?, number?, number?, number?, Record<string, [number, number, number, number]>?];
 /** 库函数 prod_day_read 的返回：商品、仓库名只传一次，行 = [第几天, 商品序号, 各数字…, [[仓库序号, 4 种件数]…]] */
-export type ProdPacked = { min: string | null; max: string | null; at: string | null; keys: [string, string, string, string][]; whs: string[]; rows: (number | null | number[][])[][]; titles: Record<string, string> };
+export type ProdPacked = { min: string | null; max: string | null; at: string | null; keys: [string, string, string, string][]; whs: string[]; rows: (number | null | number[][])[][]; titles: Record<string, string>; skus?: Record<string, string[]> };
 export function unpack(p: ProdPacked & { sites: string[] }, from: string): ProdPayload {
   const days = new Map<number, string>(), { keys, whs, rows, ...rest } = p;
   const day = (i: number) => days.get(i) ?? (days.set(i, shiftDay(from, i)), days.get(i)!);
@@ -28,7 +28,9 @@ export function unpack(p: ProdPacked & { sites: string[] }, from: string): ProdP
     }),
   };
 }
-export type ProdPayload = { min: string | null; max: string | null; at: string | null; rows: ProdRow[]; titles: Record<string, string>; sites: string[] };
+export type ProdPayload = { min: string | null; max: string | null; at: string | null; rows: ProdRow[]; titles: Record<string, string>; sites: string[];
+  /** 有广告费、近 30 天没成交的 listing → 现有 SKU（毛利率才有） */
+  skus?: Record<string, string[]> };
 
 export type Pick = { pid: string | null; sku: string | null };
 const skuOf = (r: ProdRow) => r[3] || r[4] || r[2];
@@ -50,28 +52,34 @@ export function buckets(from: string, to: string, weekly: boolean): Bucket[] {
 // ── 下拉选项：订单量 · SKU · 【~-链接】 ──
 export type Option = Pick & { key: string; n: number; name: string; mark: string; title: string };
 
-export function listingOptions(rows: ProdRow[], titles: Record<string, string>, from: string, to: string): Option[] {
-  const n = new Map<string, number>(), top = new Map<string, Map<string, number>>();
+/** skus：没订单的 listing 用它的第一个 SKU 命名 */
+export function listingOptions(rows: ProdRow[], titles: Record<string, string>, from: string, to: string, skus: Record<string, string[]> = {}): Option[] {
+  const n = new Map<string, number>(), top = new Map<string, Map<string, number>>(), cost = new Set<string>();
   for (const r of rows) {
     if (!r[1] || r[0] < from || r[0] > to) continue;
     if (!r[2]) n.set(r[1], (n.get(r[1]) ?? 0) + r[5]);
     else { const m = top.get(r[1]) ?? new Map<string, number>(); m.set(skuOf(r), (m.get(skuOf(r)) ?? 0) + r[5]); top.set(r[1], m); }
   }
-  const out = [...n].filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]).map(([pid, c]): Option => {
-    const best = [...(top.get(pid) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0] ?? pid;
+  for (const r of rows) if ((r[17] || r[10] || r[16] || r[13]) && r[1] && !n.get(r[1]) && r[0] >= from && r[0] <= to) cost.add(r[1]);
+  const out = [...n].filter(([pid, c]) => c > 0 || cost.has(pid)).sort((a, b) => b[1] - a[1]).map(([pid, c]): Option => {
+    const best = [...(top.get(pid) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0] ?? skus[pid]?.[0] ?? pid;
     return { key: pid, pid, sku: null, n: c, name: shortSku(best), mark: titleMark(titles[pid]) ?? "", title: titles[pid] ?? pid };
   });
   return tellApart(out, (o) => `${o.name}|${o.mark}`);
 }
 
 /** 一个 SKU 只在一条链接 → 一行；在多条链接 → 先合计，再每条链接一行 */
-export function skuOptions(rows: ProdRow[], titles: Record<string, string>, from: string, to: string): Option[] {
+export function skuOptions(rows: ProdRow[], titles: Record<string, string>, from: string, to: string, cost?: Map<string, Set<string>>): Option[] {
   const by = new Map<string, Map<string, number>>();
   for (const r of rows) {
     if (!r[2] || !r[5] || r[0] < from || r[0] > to) continue;
     const m = by.get(skuOf(r)) ?? new Map<string, number>();
     m.set(r[1], (m.get(r[1]) ?? 0) + r[5]);
     by.set(skuOf(r), m);
+  }
+  for (const [sku, pids] of cost ?? []) {
+    const m = by.get(sku) ?? new Map<string, number>(); by.set(sku, m);
+    for (const pid of pids) if (!m.has(pid)) m.set(pid, 0);
   }
   const out: Option[] = [];
   for (const [sku, m] of by) {
@@ -113,8 +121,8 @@ export type MarginModel = {
   sku: { d: string; pid: string; sku: string; m: Money }[];
   /** 日|listing → 广告费（已扣返点）；日|'' → 对不到商品的结算额（负数成本） */
   ad: Map<string, number>; rest: Map<string, number>;
-  /** listing → 日 → SKU → GMV，用来分广告费 */
-  g: Map<string, Map<string, Map<string, number>>>;
+  /** 某 listing 某日的广告费怎么分：SKU → 占比，合计恒为 1 */
+  split: (pid: string, day: string) => Map<string, number>;
   est: Set<string>;
 };
 const nil = (): Money => ({ gmv: 0, goods: 0, ad: 0, sample: 0, fees: 0 });
@@ -129,7 +137,8 @@ export function marginWindow(from: string, to: string, last: string): [string, s
   return [lo < PROD_FROM ? PROD_FROM : lo, end > last ? last : end];
 }
 
-export function marginModel(site: string, rows: ProdRow[], tables: FeishuTables, last: string): MarginModel {
+type MarginData = { rows: ProdRow[]; skus?: Record<string, string[]> };
+export function marginModel(site: string, { rows, skus }: MarginData, tables: FeishuTables, last: string): MarginModel {
   const cfg = parseConfig(tables), fx = cfg.params[site]?.rate ?? 0, cn = cfg.cnRate;
   if (!(fx > 0) || !(cn > 0)) throw new Error(`飞书「默认配置表」没有 ${site} 汇率`);
   const lines = rows.filter((r) => r[2] !== "");
@@ -181,7 +190,8 @@ export function marginModel(site: string, rows: ProdRow[], tables: FeishuTables,
     perOrder.set(ym, n > 0 ? (feeOf(cfg.storage, ym, site)[0] / fx + feeOf(cfg.tax, ym, site)[0] / cn) * elapsed / n : 0);
   }
 
-  const out: MarginModel = { sku: [], ad: new Map(), rest: new Map(), g: new Map(), est };
+  const g: DayGmv = new Map();
+  const out: MarginModel = { sku: [], ad: new Map(), rest: new Map(), split: adSplit(g, lines, skus ?? {}), est };
   for (const r of rows) {
     if (r[17]) out.ad.set(`${r[0]}|${r[1]}`, r[17] * (1 - REBATE));
     if (r[18]) out.rest.set(r[0], r[18] / fx);
@@ -193,29 +203,55 @@ export function marginModel(site: string, rows: ProdRow[], tables: FeishuTables,
     m.sample = -r[16]! / fx + (soft ? su + (r[10]! - r[11]!) * ref.freight : sus);
     m.fees = r[5] * (perOrder.get(r[0].slice(0, 7)) ?? 0);
     out.sku.push({ d: r[0], pid: r[1], sku: skuOf(r), m });
-    const p = out.g.get(r[1]) ?? new Map<string, Map<string, number>>(); out.g.set(r[1], p);
+    const p = g.get(r[1]) ?? new Map<string, Map<string, number>>(); g.set(r[1], p);
     const d = p.get(r[0]) ?? new Map<string, number>(); p.set(r[0], d);
     d.set(skuOf(r), (d.get(skuOf(r)) ?? 0) + r[12]!);
   });
   return out;
 }
 
-/** 广告费只到 listing：按该 listing 近 30 天各 SKU 的 GMV 占比分给 SKU */
-function adShare(g: MarginModel["g"], pid: string, sku: string, day: string): number {
-  const p = g.get(pid);
-  if (!p) return 0;
-  let own = 0, all = 0;
-  for (let i = 0, d = day; i < 30; i++, d = shiftDay(d, -1)) for (const [s, v] of p.get(d) ?? []) { all += v; if (s === sku) own += v; }
-  return all > 0 ? own / all : 0;
+/** listing → 日 → SKU → GMV */
+type DayGmv = Map<string, Map<string, Map<string, number>>>;
+/** 广告费只到 listing：按近 30 天各 SKU 的 GMV 占比分；30 天没成交 → 该 listing 现有 SKU 均分；一个 SKU 都查不到 → 记在商品 ID 名下 */
+function adSplit(g: DayGmv, lines: ProdRow[], skus: Record<string, string[]>): MarginModel["split"] {
+  const known = new Map<string, Map<string, string>>();
+  for (const r of lines) { const m = known.get(r[1]) ?? new Map<string, string>(); m.set(r[2], skuOf(r)); known.set(r[1], m); }
+  const memo = new Map<string, Map<string, number>>();
+  return (pid, day) => {
+    const k = `${pid}|${day}`, had = memo.get(k);
+    if (had) return had;
+    const sum = new Map<string, number>(); let all = 0;
+    const p = g.get(pid);
+    if (p) for (let i = 0, d = day; i < 30; i++, d = shiftDay(d, -1)) for (const [s, v] of p.get(d) ?? []) if (v > 0) { all += v; sum.set(s, (sum.get(s) ?? 0) + v); }
+    if (!(all > 0)) {
+      const names = skus[pid]?.length ? skus[pid] : known.has(pid) ? [...known.get(pid)!.values()] : [pid];
+      all = names.length;
+      for (const s of names) sum.set(s, (sum.get(s) ?? 0) + 1);
+    }
+    for (const [s, v] of sum) sum.set(s, v / all);
+    memo.set(k, sum);
+    return sum;
+  };
+}
+
+/** 这段日期有费用（广告费、样品）的 SKU → 所在 listing：没订单也要出现在下拉里，各 SKU 相加才等于全站 */
+export function costSkus(model: MarginModel, from: string, to: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (s: string, pid: string) => { const x = out.get(s) ?? new Set<string>(); x.add(pid); out.set(s, x); };
+  for (const x of model.sku) if (x.d >= from && x.d <= to && (x.m.sample || x.m.goods)) add(x.sku, x.pid);
+  for (const k of model.ad.keys()) {
+    const [d, pid] = k.split("|");
+    if (d < from || d > to) continue;
+    for (const s of model.split(pid, d).keys()) add(s, pid);
+  }
+  return out;
 }
 
 export function marginSeries(model: MarginModel, p: Pick, bs: Bucket[]): MarginPoint[] {
   const by = new Map<string, Money>();
   const at = (d: string) => { let m = by.get(d); if (!m) by.set(d, (m = nil())); return m; };
-  const pids = new Set<string>();
   for (const x of model.sku) {
     if ((p.pid != null && x.pid !== p.pid) || (p.sku != null && x.sku !== p.sku)) continue;
-    pids.add(x.pid);
     const m = at(x.d);
     m.gmv += x.m.gmv; m.goods += x.m.goods; m.sample += x.m.sample; m.fees += x.m.fees;
   }
@@ -223,7 +259,9 @@ export function marginSeries(model: MarginModel, p: Pick, bs: Bucket[]): MarginP
   for (const [k, v] of model.ad) {
     const [d, pid] = k.split("|");
     if (d < lo || d > hi) continue;
-    if (p.sku == null ? p.pid == null || pid === p.pid : pids.has(pid)) at(d).ad += p.sku == null ? v : v * adShare(model.g, pid, p.sku, d);
+    if (p.pid != null && pid !== p.pid) continue;
+    const share = p.sku == null ? 1 : model.split(pid, d).get(p.sku) ?? 0;
+    if (share) at(d).ad += v * share;
   }
   if (p.pid == null && p.sku == null) for (const [d, v] of model.rest) at(d).goods += v;
   return bs.map((k) => {

@@ -17,7 +17,7 @@ import { useIsAdmin } from "@/lib/account";
 import { lastDays, sgToday, shiftDay } from "@/lib/date-range";
 import type { FeishuTables } from "@/lib/fin-panel/types";
 import {
-  buckets, cancelSeries, listingOptions, marginModel, marginSeries, marginWindow, MARGIN_FROM, PROD_FROM, skuOptions,
+  costSkus, buckets, cancelSeries, listingOptions, marginModel, marginSeries, marginWindow, MARGIN_FROM, PROD_FROM, skuOptions,
   type CancelPoint, type MarginPoint, type Option, type Pick, type ProdPayload,
 } from "@/lib/prod-report";
 import { loadProd, loadProdTables } from "@/lib/prodReportApi";
@@ -42,7 +42,8 @@ const HELP: Record<Tab, string[]> = {
     "毛利 = 结算额 − 商品成本 − 广告费（扣 4.5% 返点）− 样品 − 仓储费、税筹",
     "毛利率 = 毛利 ÷ 销售 GMV",
     "预估 = 当天结算不到 99%：按往前 45～15 天的留存、退款、费率推算",
-    "广告费只到 listing：按该 listing 近 30 天各 SKU 的 GMV 占比分",
+    "广告费只到 listing：按近 30 天各 SKU 的 GMV 占比分；30 天没成交 → 现有 SKU 均分",
+    "下拉里订单量 0 = 这段只有广告费或样品",
     "仓储费、税筹：当月金额 ÷ 当月订单；没登记用最近登记的月份",
     "商品成本用飞书当前成本；数据从 2026-09-02 起",
   ],
@@ -95,22 +96,24 @@ function ProdReportPage() {
   }, [key]);
   const masked = !err && got?.key !== key;
 
-  const listings = React.useMemo(() => (got ? listingOptions(got.d.rows, got.d.titles, got.from, got.to) : []), [got]);
-  const skus = React.useMemo(() => (got ? skuOptions(got.d.rows, got.d.titles, got.from, got.to) : []), [got]);
+  const listings = React.useMemo(() => (got ? listingOptions(got.d.rows, got.d.titles, got.from, got.to, got.d.skus) : []), [got]);
+  const model = React.useMemo(() => {
+    if (!got?.tables || !got.d.rows.length) return null;
+    try { return marginModel(got.site, got.d, got.tables, got.last); } catch (e) { return (e as Error).message; }
+  }, [got]);
+  const skus = React.useMemo(() => (got ? skuOptions(got.d.rows, got.d.titles, got.from, got.to, model && typeof model !== "string" ? costSkus(model, got.from, got.to) : undefined) : []), [got, model]);
   const listing = listings.find((o) => o.pid === pid) ?? null;
-  const picked = skus.find((o) => o.key === sku) ?? skus.find((o) => !listing || o.pid === listing.pid) ?? null;
+  const picked = skus.find((o) => o.key === sku) ?? skus.find((o) => sku != null && o.sku === sku) ?? skus.find((o) => !listing || o.pid === listing.pid) ?? null;
   const calc = React.useMemo(() => {
     if (!got || !got.d.rows.length) return null;
-    try {
-      const end = got.to > got.last ? got.last : got.to;
-      if (end < got.from) return null;
-      const bs = buckets(got.from, end, weekly), all = [{ from: got.from, to: end, label: "" }];
-      const model = got.tables ? marginModel(got.site, got.d.rows, got.tables, got.last) : null;
-      const cancel = (p: Pick) => ({ points: cancelSeries(got.d.rows, p, bs, got.last), total: cancelSeries(got.d.rows, p, all, got.last)[0] });
-      const margin = (p: Pick) => ({ points: marginSeries(model!, p, bs), total: marginSeries(model!, p, all)[0] });
-      return { cancel, margin, model };
-    } catch (e) { return (e as Error).message; }
-  }, [got, weekly]);
+    if (typeof model === "string") return model;
+    const end = got.to > got.last ? got.last : got.to;
+    if (end < got.from) return null;
+    const bs = buckets(got.from, end, weekly), all = [{ from: got.from, to: end, label: "" }];
+    const cancel = (p: Pick) => ({ points: cancelSeries(got.d.rows, p, bs, got.last), total: cancelSeries(got.d.rows, p, all, got.last)[0] });
+    const margin = (p: Pick) => ({ points: marginSeries(model!, p, bs), total: marginSeries(model!, p, all)[0] });
+    return { cancel, margin };
+  }, [got, model, weekly]);
   const ready = calc && typeof calc !== "string" ? calc : null;
 
   const pickListing = (o: Option | null) => { setPid(o?.pid ?? null); setSku(null); };
@@ -159,7 +162,7 @@ function ProdReportPage() {
             <Card><CardContent className="grid gap-1 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="w-14 text-sm font-semibold">Listing</h2>
-                <OptionPicker label="Listing" value={listing} options={listings} onChange={pickListing} all={`全部 ${listings.length} 个 listing`} />
+                <OptionPicker label="Listing" value={listing} options={listings} onChange={pickListing} all={`全部 ${listings.filter((o) => o.n > 0).length} 个 listing`} />
               </div>
               {chart(0, { pid: listing?.pid ?? null, sku: null })}
             </CardContent></Card>
