@@ -42,9 +42,9 @@ type Agg = { n: number; g: number; c: number; nb: number; ns: number; sc: number
 const zero = (): Agg => ({ n: 0, g: 0, c: 0, nb: 0, ns: 0, sc: 0, S: 0, G: 0, R: 0 });
 const add = (a: Agg, b: Agg) => { for (const k of Object.keys(a) as (keyof Agg)[]) a[k] += b[k]; return a; };
 
-type SkuKey = [sku: string, seller: string, name: string, wh: string];
+export type SkuKey = [sku: string, seller: string, name: string, wh: string];
 /** 每件成本（RMB）= 产品 + 包装 + 国内操作 + 海外仓头程、操作费；直接复用营收利润表的计算 */
-function unitCosts(site: string, keys: SkuKey[], tables: FeishuTables): Map<string, number> {
+export function unitCosts(site: string, keys: SkuKey[], tables: FeishuTables): Map<string, number> {
   const uniq = [...new Map(keys.map((k) => [k.join("|"), k])).entries()];
   const facts = uniq.map(([, [sku, seller, name, wh]], i) => ({
     site, ym: `k${i}`, refreshed_at: "",
@@ -56,7 +56,7 @@ function unitCosts(site: string, keys: SkuKey[], tables: FeishuTables): Map<stri
 }
 
 /** 当月没登记 → 最近一个登记过的月份 */
-function feeOf(m: PanelConfig["storage"], month: string, site: string): [number, boolean] {
+export function feeOf(m: PanelConfig["storage"], month: string, site: string): [number, boolean] {
   const v = m.get(`${month}__${site}`);
   if (v != null) return [v, false];
   const prev = [...m.keys()].filter((k) => k.slice(9) === site && k.slice(0, 7) < month).sort().at(-1);

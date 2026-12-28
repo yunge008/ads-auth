@@ -265,6 +265,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 
 ### 营收利润表（原 TK 财务订单面板）（1223.740，migration 20261223040000；专题 docs/FIN_PANEL.md）
 - `tts_orders` + `tts_finance_tx` → pg_cron `fin-panel-refresh`（07:30–07:49）→ `fin_month_facts`（站点 × 订单创建月 JSON）+ `fin_day_facts`（站点 × 日，只留近 35 天）→ 服务端路由 `hooks/fin-panel`（现读飞书配置）→ `src/lib/fin-panel/compute.ts` → 页面 `/fin-report`。
+- 同一次重算另写 `prod_day`（站点 × 下单日 × listing × SKU，保留 24 个月）→ `prod_day_read` → `hooks/prod-report` → `src/lib/prod-report.ts` → 页面 `/prod-report`，见 `docs/PRODUCT_REPORT.md`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 
 ### 刻字订单客服跟进（2026-12-05，migration 20261205120000，1205.558）

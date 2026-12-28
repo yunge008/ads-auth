@@ -25,6 +25,7 @@ import { Route as GmvMaxMonitorRouteImport } from './routes/gmv-max-monitor'
 import { Route as MaterialPerformanceRouteImport } from './routes/material-performance'
 import { Route as OutreachRouteImport } from './routes/outreach'
 import { Route as OutreachPlansRouteImport } from './routes/outreach-plans'
+import { Route as ProdReportRouteImport } from './routes/prod-report'
 import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as SeaInventoryRouteImport } from './routes/sea-inventory'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -55,6 +56,7 @@ import { Route as ApiPublicHooksGmvMaxMonitorRouteImport } from './routes/api/pu
 import { Route as ApiPublicHooksGmvMaxMonitorCronRouteImport } from './routes/api/public/hooks/gmv-max-monitor-cron'
 import { Route as ApiPublicHooksGmvMaxWriteRouteImport } from './routes/api/public/hooks/gmv-max-write'
 import { Route as ApiPublicHooksOutreachHubCronRouteImport } from './routes/api/public/hooks/outreach-hub-cron'
+import { Route as ApiPublicHooksProdReportRouteImport } from './routes/api/public/hooks/prod-report'
 import { Route as ApiPublicHooksReviewJudgemeRouteImport } from './routes/api/public/hooks/review-judgeme'
 import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/public/hooks/reviews-cron'
 import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api/public/hooks/sample-digest-cron'
@@ -146,6 +148,11 @@ const OutreachRoute = OutreachRouteImport.update({
 const OutreachPlansRoute = OutreachPlansRouteImport.update({
   id: '/outreach-plans',
   path: '/outreach-plans',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProdReportRoute = ProdReportRouteImport.update({
+  id: '/prod-report',
+  path: '/prod-report',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReviewsRoute = ReviewsRouteImport.update({
@@ -317,6 +324,12 @@ const ApiPublicHooksOutreachHubCronRoute =
     path: '/api/public/hooks/outreach-hub-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksProdReportRoute =
+  ApiPublicHooksProdReportRouteImport.update({
+    id: '/api/public/hooks/prod-report',
+    path: '/api/public/hooks/prod-report',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksReviewJudgemeRoute =
   ApiPublicHooksReviewJudgemeRouteImport.update({
     id: '/api/public/hooks/review-judgeme',
@@ -404,6 +417,7 @@ export interface FileRoutesByFullPath {
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/outreach-plans': typeof OutreachPlansRoute
+  '/prod-report': typeof ProdReportRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -434,6 +448,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
+  '/api/public/hooks/prod-report': typeof ApiPublicHooksProdReportRoute
   '/api/public/hooks/review-judgeme': typeof ApiPublicHooksReviewJudgemeRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
@@ -464,6 +479,7 @@ export interface FileRoutesByTo {
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/outreach-plans': typeof OutreachPlansRoute
+  '/prod-report': typeof ProdReportRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -494,6 +510,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
+  '/api/public/hooks/prod-report': typeof ApiPublicHooksProdReportRoute
   '/api/public/hooks/review-judgeme': typeof ApiPublicHooksReviewJudgemeRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
@@ -525,6 +542,7 @@ export interface FileRoutesById {
   '/material-performance': typeof MaterialPerformanceRoute
   '/outreach': typeof OutreachRoute
   '/outreach-plans': typeof OutreachPlansRoute
+  '/prod-report': typeof ProdReportRoute
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
@@ -555,6 +573,7 @@ export interface FileRoutesById {
   '/api/public/hooks/gmv-max-monitor-cron': typeof ApiPublicHooksGmvMaxMonitorCronRoute
   '/api/public/hooks/gmv-max-write': typeof ApiPublicHooksGmvMaxWriteRoute
   '/api/public/hooks/outreach-hub-cron': typeof ApiPublicHooksOutreachHubCronRoute
+  '/api/public/hooks/prod-report': typeof ApiPublicHooksProdReportRoute
   '/api/public/hooks/review-judgeme': typeof ApiPublicHooksReviewJudgemeRoute
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
@@ -587,6 +606,7 @@ export interface FileRouteTypes {
     | '/material-performance'
     | '/outreach'
     | '/outreach-plans'
+    | '/prod-report'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -617,6 +637,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/outreach-hub-cron'
+    | '/api/public/hooks/prod-report'
     | '/api/public/hooks/review-judgeme'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
@@ -647,6 +668,7 @@ export interface FileRouteTypes {
     | '/material-performance'
     | '/outreach'
     | '/outreach-plans'
+    | '/prod-report'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -677,6 +699,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/outreach-hub-cron'
+    | '/api/public/hooks/prod-report'
     | '/api/public/hooks/review-judgeme'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
@@ -707,6 +730,7 @@ export interface FileRouteTypes {
     | '/material-performance'
     | '/outreach'
     | '/outreach-plans'
+    | '/prod-report'
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
@@ -737,6 +761,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/gmv-max-monitor-cron'
     | '/api/public/hooks/gmv-max-write'
     | '/api/public/hooks/outreach-hub-cron'
+    | '/api/public/hooks/prod-report'
     | '/api/public/hooks/review-judgeme'
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
@@ -768,6 +793,7 @@ export interface RootRouteChildren {
   MaterialPerformanceRoute: typeof MaterialPerformanceRoute
   OutreachRoute: typeof OutreachRoute
   OutreachPlansRoute: typeof OutreachPlansRoute
+  ProdReportRoute: typeof ProdReportRoute
   ReviewsRoute: typeof ReviewsRoute
   SeaInventoryRoute: typeof SeaInventoryRoute
   SettingsRoute: typeof SettingsRoute
@@ -798,6 +824,7 @@ export interface RootRouteChildren {
   ApiPublicHooksGmvMaxMonitorCronRoute: typeof ApiPublicHooksGmvMaxMonitorCronRoute
   ApiPublicHooksGmvMaxWriteRoute: typeof ApiPublicHooksGmvMaxWriteRoute
   ApiPublicHooksOutreachHubCronRoute: typeof ApiPublicHooksOutreachHubCronRoute
+  ApiPublicHooksProdReportRoute: typeof ApiPublicHooksProdReportRoute
   ApiPublicHooksReviewJudgemeRoute: typeof ApiPublicHooksReviewJudgemeRoute
   ApiPublicHooksReviewsCronRoute: typeof ApiPublicHooksReviewsCronRoute
   ApiPublicHooksSampleDigestCronRoute: typeof ApiPublicHooksSampleDigestCronRoute
@@ -924,6 +951,13 @@ declare module '@tanstack/react-router' {
       path: '/outreach-plans'
       fullPath: '/outreach-plans'
       preLoaderRoute: typeof OutreachPlansRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/prod-report': {
+      id: '/prod-report'
+      path: '/prod-report'
+      fullPath: '/prod-report'
+      preLoaderRoute: typeof ProdReportRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reviews': {
@@ -1136,6 +1170,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksOutreachHubCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/prod-report': {
+      id: '/api/public/hooks/prod-report'
+      path: '/api/public/hooks/prod-report'
+      fullPath: '/api/public/hooks/prod-report'
+      preLoaderRoute: typeof ApiPublicHooksProdReportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/review-judgeme': {
       id: '/api/public/hooks/review-judgeme'
       path: '/api/public/hooks/review-judgeme'
@@ -1240,6 +1281,7 @@ const rootRouteChildren: RootRouteChildren = {
   MaterialPerformanceRoute: MaterialPerformanceRoute,
   OutreachRoute: OutreachRoute,
   OutreachPlansRoute: OutreachPlansRoute,
+  ProdReportRoute: ProdReportRoute,
   ReviewsRoute: ReviewsRoute,
   SeaInventoryRoute: SeaInventoryRoute,
   SettingsRoute: SettingsRoute,
@@ -1271,6 +1313,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksGmvMaxMonitorCronRoute: ApiPublicHooksGmvMaxMonitorCronRoute,
   ApiPublicHooksGmvMaxWriteRoute: ApiPublicHooksGmvMaxWriteRoute,
   ApiPublicHooksOutreachHubCronRoute: ApiPublicHooksOutreachHubCronRoute,
+  ApiPublicHooksProdReportRoute: ApiPublicHooksProdReportRoute,
   ApiPublicHooksReviewJudgemeRoute: ApiPublicHooksReviewJudgemeRoute,
   ApiPublicHooksReviewsCronRoute: ApiPublicHooksReviewsCronRoute,
   ApiPublicHooksSampleDigestCronRoute: ApiPublicHooksSampleDigestCronRoute,

@@ -34,6 +34,8 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "业绩 · 归因结果", feature: "重算", user: "灰", lead: "灰", admin: "✓" },
   { page: "业绩 · 归因管理", feature: "上传、同步、白名单、审查、回写", user: "—", lead: "—", admin: "✓" },
   { page: "店铺 · 营收利润表", feature: "主汇总、分月回写表、全站点汇总、导出", user: "全部", lead: "全部", admin: "全部", note: "公司整体毛利与成本，默认只有管理员能看；要给谁看在账号里勾" },
+  { page: "店铺 · 商品表现", feature: "取消退货率", user: "全部", lead: "全部", admin: "全部" },
+  { page: "店铺 · 商品表现", feature: "毛利率", user: "—", lead: "—", admin: "✓" },
   { page: "店铺 · 数据导出", feature: "订单 / 结算 / 联盟订单 / 商品导出", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "趋势、链接、评论内容、低分链接", user: "✓", lead: "✓", admin: "✓" },
   { page: "店铺 · 评论查看", feature: "改差评门槛、上传抓取表、手动同步、接口核对", user: "灰", lead: "灰", admin: "✓", note: "自动采集脚本上传：服务账号勾 review-upload" },
