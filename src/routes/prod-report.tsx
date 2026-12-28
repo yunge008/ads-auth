@@ -133,18 +133,19 @@ function ProdReportPage() {
 
   return (
     <TooltipProvider delayDuration={150}>
-      <div className="grid gap-3 p-6">
+      <div className="grid gap-3">
         <PageLoading show={masked} error={err || (typeof calc === "string" ? calc : "")} onRetry={() => setVer((v) => v + 1)} />
-        <div className={`flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
-          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-            <TabsList>
-              <TabsTrigger value="cancel">取消退货率</TabsTrigger>
-              {admin && <TabsTrigger value="margin">毛利率</TabsTrigger>}
-            </TabsList>
-          </Tabs>
-          <Help label="口径" text={HELP[tab]} />
-          <div role="group" aria-label="筛选" className="ml-auto flex flex-wrap items-center gap-2">
-            {got && got.d.at && <span role="status" className="text-xs text-muted-foreground tabular-nums" title="订单、结算汇总时间（新加坡）">{sgTime(got.d.at)}</span>}
+        <div className={`grid gap-2 ${ABOVE_MASK}`}>
+          <div className="flex items-center gap-2">
+            <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+              <TabsList>
+                <TabsTrigger value="cancel">取消退货率</TabsTrigger>
+                {admin && <TabsTrigger value="margin">毛利率</TabsTrigger>}
+              </TabsList>
+            </Tabs>
+            <Help label="口径" text={HELP[tab]} />
+          </div>
+          <div role="group" aria-label="筛选" className="flex flex-wrap items-center gap-2">
             <Select value={site} onValueChange={(v) => { localStorage.setItem(SITE_KEY, v); setSite(v); setPid(null); setSku(null); }}>
               <SelectTrigger aria-label="站点" className="h-8 w-28"><SelectValue /></SelectTrigger>
               <SelectContent>{(sites.length ? sites : [site]).map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
@@ -155,6 +156,7 @@ function ProdReportPage() {
               <ToggleGroupItem value="w">按周</ToggleGroupItem>
             </ToggleGroup>
             <Button size="sm" variant="outline" className="h-8" disabled={masked} onClick={() => setVer((v) => v + 1)} aria-label="重新读取"><RotateCw className="h-4 w-4" /></Button>
+            {got && got.d.at && <span role="status" className="text-xs text-muted-foreground tabular-nums" title="订单、结算汇总时间（新加坡）">{sgTime(got.d.at)}</span>}
           </div>
         </div>
         {ready ? (

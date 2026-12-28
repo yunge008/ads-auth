@@ -10,11 +10,12 @@ import type { Option } from "@/lib/prod-report";
 const LIMIT = 100;
 const norm = (s: string) => s.toUpperCase().replace(/\s/g, "");
 
-function Line({ o }: { o: Option }) {
+/** one = 选中框里只占一行，名称太长截断 */
+function Line({ o, one }: { o: Option; one?: boolean }) {
   return (
     <>
       <span className="w-14 shrink-0 text-right tabular-nums text-muted-foreground">{o.n.toLocaleString("en-US")}</span>
-      <span className="min-w-0 break-all">{o.name}</span>
+      <span className={cn("min-w-0", one ? "truncate" : "break-all")}>{o.name}</span>
       {o.mark && <span className={cn("shrink-0", o.pid ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>{o.mark}</span>}
     </>
   );
@@ -45,8 +46,8 @@ export function OptionPicker({ label, value, options, onChange, all, first }: Pr
     <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) setQ(""); }}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" role="combobox" aria-expanded={open} aria-label={label} title={value?.title || undefined}
-          className="h-8 w-72 max-w-full justify-start gap-2 px-2 font-normal">
-          {value ? <span className="flex min-w-0 items-center gap-2 overflow-hidden [&>span:first-child]:w-auto"><Line o={value} /></span> : <span className="px-1">{all ?? "—"}</span>}
+          className="h-8 w-96 max-w-full justify-start gap-2 px-2 font-normal">
+          {value ? <span className="flex min-w-0 items-center gap-2 overflow-hidden [&>span:first-child]:w-auto"><Line o={value} one /></span> : <span className="px-1">{all ?? "—"}</span>}
           <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 opacity-60" />
         </Button>
       </PopoverTrigger>

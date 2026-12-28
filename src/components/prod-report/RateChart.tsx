@@ -17,7 +17,7 @@ type Props<T extends Bucket> = {
 const AXIS = 52, BAR = "bar";
 const pct = (v: number | null) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1)}%`);
 export const int = (v: number) => (Math.round(v) || 0).toLocaleString("en-US");
-const short = (v: number) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : String(+v.toFixed(1)));
+const short = (v: number) => (Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(2)}k` : String(+v.toFixed(1)));
 
 export function RateChart<T extends Bucket>({ label, points, total, lines, bar, soft, hidden, onHidden, extra }: Props<T>) {
   const on = (k: string) => !hidden.includes(k);
