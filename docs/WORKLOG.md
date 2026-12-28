@@ -929,3 +929,4 @@
 2026-12-27 | claude | [1227.832] 9～11 月飞书历史行按新口径写入（负责人 12-27 定：改、带入导出后新增的退货取消、人效毛利数据也写）：三张表共 556 格，回读 0 处不符，财务列未动，PHL 未改。原值备份在项目文件 finance-recon/unpaid-1227，可按备份还原。只改文档与版本号
 2026-12-27 | lovable | [1227.833] 修预览 typecheck 报错：src/lib/sku-stock.test.ts 的 "bun:test" 解析不到（tsconfig types 只有 vite/client，项目没装 @types/bun）。新增 src/lib/bun-test.d.ts 只声明测试用到的 describe / test / expect 等入口，不引入 bun / node 全局类型，测试文件照常参与类型检查。部署 sea-inventory（1227.832 代码）时发现 | src/lib/bun-test.d.ts, src/lib/version.ts
 2026-12-28 | claude | [1228.834] 评论查看出单新接口首晚核验通过（只改文档）：11 站 0 报错，12-20～26 逐商品逐日 0 差异，PH 133 单已补齐，G68 关闭
+2026-12-28 | claude | [1228.835] 预估毛利早晨定时首次运行核对通过（只读，只改文档）：11、12 月 22 个站点×月 07:11–08:05 全部算完，errors 为空；07:14 一次 1102 由下一轮接上；PH 12 月单次 120 秒
