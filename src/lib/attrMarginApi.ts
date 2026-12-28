@@ -18,20 +18,30 @@ async function post<T>(body: unknown): Promise<T> {
   return j;
 }
 
-/**
- * 先给库里已算好的（每天早上定时算），还有过期的再逐个重算，每算完一个回调一次。
- * 返回失败的 站点 × 月份 说明；live() = false（切了月份）时停止。
- */
-export async function loadMargins(months: string[], onItems: (items: MarginItem[], left: number) => void, live: () => boolean): Promise<string[]> {
-  const first = await post<MarginPayload>({ months });
-  if (!live()) return [];
-  const all = new Map(first.items.map((x) => [`${x.month}|${x.site}`, x]));
-  const queue = [...first.stale], errors: string[] = [];
-  let left = queue.length;
-  onItems([...all.values()], left);
-  for (let k = queue.shift(); k && live(); k = queue.shift()) {
+/** 已读过且不需要重算的月份，切回来直接用（同页面的 reportCache） */
+const cache = new Map<string, MarginItem[]>();
+const remember = (months: string[], items: MarginItem[], stale: MarginKey[]) => {
+  for (const m of months) if (!stale.some((k) => k.month === m)) cache.set(m, items.filter((x) => x.month === m));
+};
+
+/** 读库里已算好的（每天早上定时算），附要重算的 站点 × 月份 */
+export async function readMargins(months: string[], force = false): Promise<MarginPayload> {
+  if (force) months.forEach((m) => cache.delete(m));
+  const need = months.filter((m) => !cache.has(m)), hit = months.flatMap((m) => cache.get(m) ?? []);
+  if (!need.length) return { items: hit, stale: [] };
+  const r = await post<MarginPayload>({ months: need });
+  remember(need, r.items, r.stale);
+  return { items: [...hit, ...r.items], stale: r.stale };
+}
+
+/** 过期的逐个重算，每算完一个回调一次。返回失败的 站点 × 月份 说明；live() = false（切了月份）时停止 */
+export async function recalcMargins({ items, stale }: MarginPayload, onItems: (items: MarginItem[], left: number) => void, live: () => boolean): Promise<string[]> {
+  const all = new Map(items.map((x) => [`${x.month}|${x.site}`, x])), errors: string[] = [];
+  let left = stale.length;
+  for (const k of stale) {
+    if (!live()) return errors;
     try {
-      const x = await post<MarginItem>({ action: "refresh", ...(k as MarginKey) });
+      const x = await post<MarginItem>({ action: "refresh", ...k });
       all.set(`${x.month}|${x.site}`, x);
     } catch (e) {
       errors.push(`${k.month} ${k.site}：${(e as Error).message}`);
@@ -39,5 +49,6 @@ export async function loadMargins(months: string[], onItems: (items: MarginItem[
     left--;
     if (live()) onItems([...all.values()], left);
   }
+  if (!errors.length) remember([...new Set(stale.map((k) => k.month))], [...all.values()], []);
   return errors;
 }

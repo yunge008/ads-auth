@@ -19,8 +19,8 @@ import { bySiteOrder } from "@/lib/sites";
 import { fmtInt, fmtMoney, fmtRoi } from "@/lib/format";
 import { MarginCells } from "@/components/attribution/MarginCells";
 import { addMargin, covers, emptyMargin, restOf, sumMargins, type MarginSum } from "@/lib/attr-margin-view";
-import { loadMargins } from "@/lib/attrMarginApi";
-import type { MarginItem } from "@/lib/attr-margin.server";
+import { readMargins, recalcMargins } from "@/lib/attrMarginApi";
+import type { MarginItem, MarginPayload } from "@/lib/attr-margin.server";
 import { BlockLoading, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/gmv-attribution")({
@@ -263,6 +263,25 @@ function GmvAttributionPage() {
     novidCreators(ms).then((r) => { if (live()) setNovid(r.rows); })
       .catch((e) => { if (live()) setListErr((x) => ({ ...x, novid: (e as Error).message })); });
   }, []);
+  // 重算只给管理员（1221.713，后端同样校验）
+  const canRefresh = useIsAdmin();
+  // 样品成本 / 预估毛利（仅管理员，1227.808）：和归因数据同时读、一起显示（1228.842）；过期的站点再逐个重算，算完一个补一个
+  const [margins, setMargins] = React.useState<{ items: MarginItem[]; pending: string; errs: string[] }>({ items: [], pending: "", errs: [] });
+  const showMargins = React.useCallback(async (read: MarginPayload | Promise<MarginPayload>) => {
+    const id = reqId.current;
+    const live = () => id === reqId.current;
+    if (read instanceof Promise) setMargins({ items: [], pending: "读取中", errs: [] });
+    try {
+      const got = read instanceof Promise ? await read : read;
+      if (!live()) return;
+      const put = (items: MarginItem[], left: number) => setMargins({ items, pending: left ? "计算中" : "", errs: [] });
+      put(got.items, got.stale.length);
+      const errs = await recalcMargins(got, put, live);
+      if (live() && errs.length) setMargins((x) => ({ ...x, pending: "", errs }));
+    } catch (e) {
+      if (live()) setMargins((x) => ({ ...x, pending: "", errs: [(e as Error).message] }));
+    }
+  }, []);
   const load = React.useCallback(async (ms: string[], force = false) => {
     const id = ++reqId.current;
     const live = () => id === reqId.current;
@@ -271,11 +290,16 @@ function GmvAttributionPage() {
     try {
       const a = [...ms].sort().at(-1)!;
       const tms = recentMonths(a, 12);
+      const read = canRefresh ? readMargins(ms, force) : null;
+      read?.catch(() => undefined); // 失败由 showMargins 显示，不影响归因数据
       const got = await getReports([...ms, ...tms], force);
+      // 最多多等 5 秒，毛利读得慢时不挡住归因数据
+      const margin = read && (await Promise.race([read.catch(() => null), new Promise<null>((ok) => setTimeout(() => ok(null), 5000))]));
       if (!live()) return;
       setReps(ms.map((m) => ({ month: m, ...got[m] })));
       attributionView.patch("user", { month: a });
       setTrendReps(Object.fromEntries(tms.map((m) => [m, got[m]?.summary ?? null])));
+      if (read) void showMargins(margin ?? read);
       loadUnmatched(a);
       loadNovid(ms);
       dataPrepApi.targets(a).then((r) => {
@@ -295,7 +319,7 @@ function GmvAttributionPage() {
     } finally {
       if (live()) setLoading(false);
     }
-  }, [loadUnmatched, loadNovid]);
+  }, [loadUnmatched, loadNovid, showMargins, canRefresh]);
   React.useEffect(() => { load(months); }, [load, months]);
   // 默认月份（上月）还没数据时自动往前退，最多 3 个月；用户自己选过月份后不再自动改
   const autoBack = React.useRef(0);
@@ -309,8 +333,6 @@ function GmvAttributionPage() {
     }
   }, [reps, loading, months, userPicked]);
 
-  // 重算只给管理员（1221.713，后端同样校验）
-  const canRefresh = useIsAdmin();
   const refresh = async () => {
     attributionView.patch("user", { refreshing: true, refreshStartedAt: Date.now(), refreshSecs: 0, refreshProgress: null });
     try {
@@ -323,20 +345,6 @@ function GmvAttributionPage() {
       await load(months, true);
     }
   };
-
-  // 样品成本 / 预估毛利（仅管理员，1227.808）：归因数据到了再读；过期的站点逐个重算，算完一个补一个
-  const [margins, setMargins] = React.useState<{ items: MarginItem[]; left: number; errs: string[] }>({ items: [], left: 0, errs: [] });
-  const [marginTry, setMarginTry] = React.useState(0);
-  React.useEffect(() => {
-    const ms = reps.filter((r) => r.summary).map((r) => r.month);
-    if (!canRefresh || !ms.length) return;
-    let live = true;
-    setMargins((x) => ({ items: x.items, left: 1, errs: [] }));
-    loadMargins(ms, (items, left) => setMargins({ items, left, errs: [] }), () => live)
-      .then((errs) => { if (live) setMargins((x) => ({ ...x, left: 0, errs })); })
-      .catch((e) => { if (live) setMargins((x) => ({ ...x, left: 0, errs: [(e as Error).message] })); });
-    return () => { live = false; };
-  }, [canRefresh, reps, marginTry]);
 
   const summaries = reps.map((r) => r.summary).filter((x): x is AttributionReport => !!x);
   const missing = reps.filter((r) => !r.summary).map((r) => r.month);
@@ -371,7 +379,6 @@ function GmvAttributionPage() {
   const mgTotal = covers(mgAll, tot.orders) ? mgAll : null;
   const mgOther = mgTotal ? restOf(mg, activeRows.map((r) => r.s.key)) : null;
   const mgRest = mgTotal ? restOf(mg, [...staffRows.map((r) => r.s.key), ...bucketRows.map((b) => b.bucket)]) : null;
-  const mgPending = margins.left > 0;
   const mgItems = margins.items.filter((x) => reps.some((r) => r.month === x.month) && (!site || x.site === site)).sort((a, b) => a.month.localeCompare(b.month) || bySiteOrder(a.site, b.site));
   const mgStatus = reps.map((r) => r.month).sort().flatMap((m) => {
     const xs = mgItems.filter((x) => x.month === m), est = xs.filter((x) => !x.actual), fee = xs.filter((x) => x.storage_est || x.tax_est);
@@ -492,7 +499,7 @@ function GmvAttributionPage() {
         <td className="text-right">{fmtMoney(cost)}</td>
         <td className="text-right">{fmtRoi(gmv, cost)}</td>
         <td className="text-right">{fmtInt(orders)}</td>
-        {canRefresh && <MarginCells m={mgOf(s.key, orders)} gmv={gmv} name={s.staff_name} pending={mgPending} />}
+        {canRefresh && <MarginCells m={mgOf(s.key, orders)} gmv={gmv} name={s.staff_name} pending={margins.pending} />}
         <td className="text-right">{site ? "—" : fmtMoney(vidGmv(s))}</td>
         <td className="text-right">{site ? "—" : fmtMoney(regGmv(s))}</td>
         <td className={`text-right ${s.active && novidGmv(s) > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{site ? "—" : fmtMoney(novidGmv(s))}</td>
@@ -548,7 +555,7 @@ function GmvAttributionPage() {
                     {canRefresh && <>
                       <th className="text-right"><span className="inline-flex items-center gap-1">样品成本<Help label="样品成本说明" text={["样品货本 + 运费等", "归发样 BD：样品单 → 达人 → 最近一次登记的 BD", "对不上人的 → 按该站当月各 BD 登记发样件数分"]} /></span></th>
                       <th className="text-right">占 GMV</th>
-                      <th className="text-right"><span className="inline-flex items-center gap-1">预估毛利<Help label="预估毛利说明" text={["商品毛利 − 广告费 − 样品成本 − 仓储费 − 税筹", "商品毛利：已扣取消、退款、平台费、佣金、运费、货本", "佣金按店铺平均摊到每单", "仓储费、税筹 = 当月金额 ÷ 店铺全部非样品订单（含商品卡、自然流）", "没结算完 → 取消、退款、费率用 15～45 天前的订单估", "结算率 ≥ 99% → 换成实际结算", "2026-08 起才有", ...mgStatus]} />{margins.errs.length > 0 && <button type="button" className="text-destructive underline" title={margins.errs.join("\n")} onClick={() => setMarginTry((n) => n + 1)}>读取失败 · 重试</button>}</span></th>
+                      <th className="text-right"><span className="inline-flex items-center gap-1">预估毛利<Help label="预估毛利说明" text={["商品毛利 − 广告费 − 样品成本 − 仓储费 − 税筹", "商品毛利：已扣取消、退款、平台费、佣金、运费、货本", "佣金按店铺平均摊到每单", "仓储费、税筹 = 当月金额 ÷ 店铺全部非样品订单（含商品卡、自然流）", "没结算完 → 取消、退款、费率用 15～45 天前的订单估", "结算率 ≥ 99% → 换成实际结算", "2026-08 起才有", ...mgStatus]} />{margins.errs.length > 0 && <button type="button" className="text-destructive underline" title={margins.errs.join("\n")} onClick={() => void showMargins(readMargins(months, true))}>读取失败 · 重试</button>}</span></th>
                     </>}
                     <th className="text-right"><span className="inline-flex items-center gap-1">VID 归因<Help label="VID 归因说明" text={["视频 ID 直接命中（含 VID 推断别名、白名单按 VID 指定）", "按站点筛选时不拆"]} /></span></th>
                     <th className="text-right"><span className="inline-flex items-center gap-1">达人归因<Help label="达人归因说明" text={["按登记的昵称/用户名命中（含白名单按达人指定）", "按站点筛选时不拆"]} /></span></th>
@@ -569,7 +576,7 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(otherSum.cost)}</td>
                       <td className="text-right">{fmtRoi(otherSum.gmv, otherSum.cost)}</td>
                       <td className="text-right">{fmtInt(otherSum.orders)}</td>
-                      {canRefresh && <MarginCells m={mgOther} gmv={otherSum.gmv} name="其他" pending={mgPending} />}
+                      {canRefresh && <MarginCells m={mgOther} gmv={otherSum.gmv} name="其他" pending={margins.pending} />}
                       <td colSpan={5} />
                     </tr>
                   )}
@@ -580,7 +587,7 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(b.cost)}</td>
                       <td className="text-right">{fmtRoi(b.gmv, b.cost)}</td>
                       <td className="text-right">{fmtInt(b.orders)}</td>
-                      {canRefresh && <MarginCells m={mgOf(b.bucket, b.orders)} gmv={b.gmv} name={b.label} pending={mgPending} />}
+                      {canRefresh && <MarginCells m={mgOf(b.bucket, b.orders)} gmv={b.gmv} name={b.label} pending={margins.pending} />}
                       <td colSpan={5} />
                     </tr>
                   ))}
@@ -588,7 +595,7 @@ function GmvAttributionPage() {
                     <tr className="border-t text-muted-foreground [&>td]:px-2 [&>td]:py-1.5">
                       <td className="whitespace-nowrap !pl-8"><span className="inline-flex items-center gap-1">其余样品<Help label="其余样品说明" text={["发了样品、但所选范围没有归因 GMV 的 BD", "加上当月没人登记发样、分不到人的样品"]} /></span></td>
                       <td colSpan={4} />
-                      <MarginCells m={mgRest} gmv={0} name="其余样品" pending={false} />
+                      <MarginCells m={mgRest} gmv={0} name="其余样品" />
                       <td colSpan={5} />
                     </tr>
                   )}
@@ -600,7 +607,7 @@ function GmvAttributionPage() {
                       <td className="text-right">{fmtMoney(tot.cost)}</td>
                       <td className="text-right">{fmtRoi(tot.gmv, tot.cost)}</td>
                       <td className="text-right">{fmtInt(tot.orders)}</td>
-                      {canRefresh && <MarginCells m={mgTotal} gmv={tot.gmv} name="合计" pending={mgPending} />}
+                      {canRefresh && <MarginCells m={mgTotal} gmv={tot.gmv} name="合计" pending={margins.pending} />}
                       <td colSpan={5} />
                     </tr>
                   )}

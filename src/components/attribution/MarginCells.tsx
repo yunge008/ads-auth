@@ -6,11 +6,11 @@ import { netOf, type MarginSum } from "@/lib/attr-margin-view";
 
 const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : "—");
 
-export function MarginCells({ m, gmv, name, pending }: { m: MarginSum | null; gmv: number; name: string; pending: boolean }) {
+export function MarginCells({ m, gmv, name, pending }: { m: MarginSum | null; gmv: number; name: string; /** 还没有数时显示的状态：读取中 / 计算中 */ pending?: string }) {
   const [open, setOpen] = React.useState(false);
   const net = m ? netOf(m) : null;
   if (!m || net == null) {
-    const v = pending ? "计算中" : "—";
+    const v = pending || "—";
     return <><td className="text-right text-muted-foreground">{v}</td><td className="text-right text-muted-foreground">—</td><td className="text-right text-muted-foreground">{v}</td></>;
   }
   const lines: [string, number][] = [["商品毛利", m.goods!], ["广告费", -m.ad], ["样品成本", -m.sample], ["仓储费", -m.storage], ["税筹", -m.tax]];
