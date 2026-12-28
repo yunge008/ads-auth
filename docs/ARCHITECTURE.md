@@ -268,6 +268,10 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 同一次重算另写 `prod_day`（站点 × 下单日 × listing × SKU，保留 24 个月）→ `prod_day_read` → `hooks/prod-report` → `src/lib/prod-report.ts` → 页面 `/prod-report`，见 `docs/PRODUCT_REPORT.md`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 
+### SP 营收利润表（1229.845，migration 20261229020000；专题 docs/SP_FIN.md）
+- 浏览器解析 Shopee 财务表 / 订单表 → `hooks/sp-fin`（暂存 → 核对 → 整批生效）→ `sp_batches` + `sp_income_lines` / `sp_adjustments` / `sp_order_lines` → `sp_order_facts`（站点 × 创建月 JSON）→ `sp_panel()` → `src/lib/sp-fin/compute.ts` → `/fin-report` 左上切 SP。
+- 表只允许 service_role 读写；读要「营收利润表」权限，其余动作仅管理员。不存买家信息，不写飞书。
+
 ### 刻字订单客服跟进（2026-12-05，migration 20261205120000，1205.558）
 - pg_cron `engrave-followup`（1213.608 停用；1215.624 恢复为 UTC `0 0,4,9 * * *` = 新加坡/北京 08:00/12:00/17:00，migration 20261215030000；原 07:50/12:50/16:50）→ `/api/public/hooks/engrave-followup-cron`（逻辑 `src/lib/engrave-followup.server.ts`，规则纯函数 `_shared/engrave.ts`）。`engrave_followup_settings.enabled=false` 时跳过；管理员可带口令手动跑，`dry_run` 只返回候选不写。
 - 规则第 4 版（1215.628，负责人 12-15，**变更**）：刻字 ≥1 件且客户留言为空才登记，有留言不论件数都不登记（已登记的下一轮关「不符合规则」）。第 3 版（1205.571）：刻字件数 ≥ `min_engraved`(2)，或 刻字 ≥1 件且客户留言为空（`single_no_msg`）；`min_items`=1 不限整单件数。原规则：整单有效件数（去取消行、赠品）≥ 3 且至少 1 件刻字（卖家 SKU 按 + 拆分任一段 `-K`/`-2K` 结尾）→ 下单即登记；关闭 = 商家备注 `seller_note` 非空 / 飞书 O 列「已解决」/ 已发货（AWAITING_COLLECTION 起）/ 已取消 / 件数变化。客户留言只展示不作关闭依据。

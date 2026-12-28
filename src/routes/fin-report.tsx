@@ -1,4 +1,4 @@
-// TK 营收利润表（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等读飞书（缓存规则见 finPanelStore.ts），口径同 finance-order 主汇总
+// 营收利润表：TK / SP 两个平台。SP 见 components/sp-fin、docs/SP_FIN.md；以下是 TK（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等读飞书（缓存规则见 finPanelStore.ts），口径同 finance-order 主汇总
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, RotateCw } from "lucide-react";
@@ -16,6 +16,7 @@ import { SummaryTable } from "@/components/fin-report/SummaryTable";
 import { TkTable } from "@/components/fin-report/TkTable";
 import { WritebackButton } from "@/components/fin-report/WritebackButton";
 import { WritebackTable } from "@/components/fin-report/WritebackTable";
+import { SpReport } from "@/components/sp-fin/SpReport";
 import { useFinPanel } from "@/lib/finPanelStore";
 import { computePanel, sortCountry } from "@/lib/fin-panel/compute";
 import { panelLines, TOTAL } from "@/lib/fin-panel/total";
@@ -28,7 +29,25 @@ export const Route = createFileRoute("/fin-report")({
 
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
 
+const PLATFORMS = ["TK", "SP"] as const;
+
 function FinReportPage() {
+  const [platform, setPlatform] = React.useState<(typeof PLATFORMS)[number]>("TK");
+  const pick = (
+    <div role="radiogroup" aria-label="平台" className="inline-flex h-9 items-center rounded-md border p-0.5">
+      {PLATFORMS.map((p) => (
+        <button key={p} type="button" role="radio" aria-checked={platform === p} onClick={() => setPlatform(p)} className={`h-full rounded px-3 text-sm font-medium ${platform === p ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{p}</button>
+      ))}
+    </div>
+  );
+  return (
+    <TooltipProvider delayDuration={150}>
+      <div className="p-6">{platform === "TK" ? <TkReport platform={pick} /> : <SpReport platform={pick} />}</div>
+    </TooltipProvider>
+  );
+}
+
+function TkReport({ platform }: { platform: React.ReactNode }) {
   const [tab, setTab] = React.useState("summary");
   const [months, setMonths] = React.useState<string[]>([]);
   const [sites, setSites] = React.useState<string[]>([]);
@@ -63,11 +82,11 @@ function FinReportPage() {
   const feishuOld = !!data && Date.now() - Date.parse(data.syncedAt) > 30 * 3600_000;
 
   return (
-    <TooltipProvider delayDuration={150}>
-      <div className="p-6">
+    <>
         <PageLoading show={masked} error={err || calcError} onRetry={() => setVer((v) => v + 1)} />
         <Tabs value={tab} onValueChange={setTab}>
           <div className={`mb-3 flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
+            {platform}
             <TabsList className="w-fit">
               <TabsTrigger value="summary">主汇总</TabsTrigger>
               <TabsTrigger value="days">近 30 天</TabsTrigger>
@@ -112,7 +131,6 @@ function FinReportPage() {
           )}
           <TabsContent value="logic" className="mt-0"><LogicTable /></TabsContent>
         </Tabs>
-      </div>
-    </TooltipProvider>
+    </>
   );
 }

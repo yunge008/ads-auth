@@ -258,3 +258,7 @@
 
 ## Lovable 2026-12-27：sea-inventory 部署 + 修预览 typecheck
 - ✅ 1227.833：按 main（`60b9772` / 1227.832）部署 `sea-inventory`，不带口令 POST 返回 401。预览 typecheck 报 `src/lib/sku-stock.test.ts` 找不到 `"bun:test"`，新增 `src/lib/bun-test.d.ts` 声明该模块（不装 @types/bun、不动 tsconfig 的 types，避免引入 node 全局类型）。
+
+## Claude 2026-12-29：SP 营收利润表第一步
+- ✅ 1229.845 代码完成（claude）；🔧 跑 `20261229020000_sp_fin.sql` + Publish + 上传文件（ROADMAP G91）。涉及 `src/lib/sp-fin/`、`src/lib/sp-fin.server.ts`、`src/lib/spFinApi.ts`、`src/components/sp-fin/`、`src/routes/fin-report.tsx`、`hooks/sp-fin`、`fin-panel.server.ts`（只在每日飞书同步后加 SP 同步）
+- 剩余：第二步 Shopee API 并行对比、飞书回写

@@ -11,6 +11,8 @@ declare module "bun:test" {
     toBeFalsy(): void;
     toBeNull(): void;
     toContain(expected: unknown): void;
+    toMatchObject(expected: unknown): void;
+    toBeCloseTo(expected: number, digits?: number): void;
     toHaveLength(length: number): void;
     toThrow(message?: string | RegExp): void;
     readonly not: Matchers;

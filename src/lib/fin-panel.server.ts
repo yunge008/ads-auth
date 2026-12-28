@@ -1,6 +1,7 @@
 // TK 营收利润表面板服务端：读库内月度事实 + 飞书配置；回写飞书（默认关闭，fin_settings.writeback_enabled）。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { feishuToken, fs } from "./sample-digest-sheet.server";
+import { syncSpTables } from "./sp-fin.server";
 import { cellText } from "./fin-panel/config";
 import { missingFees, type MissingFee } from "./fin-panel/fees";
 import { refMonth } from "./fin-panel/forecast";
@@ -85,7 +86,12 @@ export async function dailySyncTables(db: SupabaseClient): Promise<{ error?: str
   if (error) return { error: `营收利润表飞书配置：${error.message}` };
   const age = data ? Date.now() - Date.parse(data.synced_at as string) : Infinity;
   if (age < 3600_000) return {};
-  try { await syncTables(db); return {}; } catch (e) {
+  try {
+    const { tables } = await syncTables(db);
+    // SP 表跟着同步；失败只记日志，页面沿用上一份并显示同步时间
+    await syncSpTables(db, tables.products).catch((e: Error) => console.error("[sp-fin] 飞书没同步成", e.message));
+    return {};
+  } catch (e) {
     const msg = `营收利润表飞书配置同步失败：${(e as Error).message}`;
     return { error: msg, alert: age > 40 * 3600_000 && age < Infinity ? msg : undefined };
   }

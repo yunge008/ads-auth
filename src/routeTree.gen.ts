@@ -62,6 +62,7 @@ import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/publ
 import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api/public/hooks/sample-digest-cron'
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
 import { Route as ApiPublicHooksSkuStockRouteImport } from './routes/api/public/hooks/sku-stock'
+import { Route as ApiPublicHooksSpFinRouteImport } from './routes/api/public/hooks/sp-fin'
 import { Route as ApiPublicHooksSyncStatusRouteImport } from './routes/api/public/hooks/sync-status'
 import { Route as ApiPublicHooksTtsSyncCronRouteImport } from './routes/api/public/hooks/tts-sync-cron'
 import { Route as ApiPublicHooksTtsTokenCronRouteImport } from './routes/api/public/hooks/tts-token-cron'
@@ -359,6 +360,11 @@ const ApiPublicHooksSkuStockRoute = ApiPublicHooksSkuStockRouteImport.update({
   path: '/api/public/hooks/sku-stock',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksSpFinRoute = ApiPublicHooksSpFinRouteImport.update({
+  id: '/api/public/hooks/sp-fin',
+  path: '/api/public/hooks/sp-fin',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHooksSyncStatusRoute =
   ApiPublicHooksSyncStatusRouteImport.update({
     id: '/api/public/hooks/sync-status',
@@ -454,6 +460,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
+  '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
@@ -516,6 +523,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
+  '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
@@ -579,6 +587,7 @@ export interface FileRoutesById {
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
+  '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
   '/api/public/hooks/tts-sync-cron': typeof ApiPublicHooksTtsSyncCronRoute
   '/api/public/hooks/tts-token-cron': typeof ApiPublicHooksTtsTokenCronRoute
@@ -643,6 +652,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/sku-stock'
+    | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
@@ -705,6 +715,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/sku-stock'
+    | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
@@ -767,6 +778,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/sku-stock'
+    | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
     | '/api/public/hooks/tts-sync-cron'
     | '/api/public/hooks/tts-token-cron'
@@ -830,6 +842,7 @@ export interface RootRouteChildren {
   ApiPublicHooksSampleDigestCronRoute: typeof ApiPublicHooksSampleDigestCronRoute
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
   ApiPublicHooksSkuStockRoute: typeof ApiPublicHooksSkuStockRoute
+  ApiPublicHooksSpFinRoute: typeof ApiPublicHooksSpFinRoute
   ApiPublicHooksSyncStatusRoute: typeof ApiPublicHooksSyncStatusRoute
   ApiPublicHooksTtsSyncCronRoute: typeof ApiPublicHooksTtsSyncCronRoute
   ApiPublicHooksTtsTokenCronRoute: typeof ApiPublicHooksTtsTokenCronRoute
@@ -1212,6 +1225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksSkuStockRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/sp-fin': {
+      id: '/api/public/hooks/sp-fin'
+      path: '/api/public/hooks/sp-fin'
+      fullPath: '/api/public/hooks/sp-fin'
+      preLoaderRoute: typeof ApiPublicHooksSpFinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/sync-status': {
       id: '/api/public/hooks/sync-status'
       path: '/api/public/hooks/sync-status'
@@ -1319,6 +1339,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksSampleDigestCronRoute: ApiPublicHooksSampleDigestCronRoute,
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,
   ApiPublicHooksSkuStockRoute: ApiPublicHooksSkuStockRoute,
+  ApiPublicHooksSpFinRoute: ApiPublicHooksSpFinRoute,
   ApiPublicHooksSyncStatusRoute: ApiPublicHooksSyncStatusRoute,
   ApiPublicHooksTtsSyncCronRoute: ApiPublicHooksTtsSyncCronRoute,
   ApiPublicHooksTtsTokenCronRoute: ApiPublicHooksTtsTokenCronRoute,
