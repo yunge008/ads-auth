@@ -12,6 +12,47 @@ function coSlot(ms: number): string {
   return `${sgDate(0, ms)}|${h < 9 ? "d" : h < 17 ? "n" : "e"}`;
 }
 
+/** 历史回补一步：从 co_settings.bf_cursor 起按户×天补，直到 deadline；没有回补任务时返回 null */
+async function backfillStep(db: ReturnType<typeof adminDb>, started: number, deadline: number) {
+  const { data: bf, error: be } = await db
+    .from("co_settings")
+    .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors,bf_total")
+    .eq("id", 1)
+    .maybeSingle();
+  if (!be && bf?.bf_cursor != null && bf.bf_from && bf.bf_to) {
+    const tries = (bf.bf_tries as number | null) ?? 0;
+    await db.from("co_settings").update({ bf_tries: tries + 1 }).eq("id", 1);
+    const r = await syncAll(db, {
+      days: backfillDays(String(bf.bf_from), String(bf.bf_to)),
+      deadline,
+      start: bf.bf_cursor as number,
+      skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
+      backfill: true,
+      retry: tries > 0,
+    });
+    // 总步数和上次不同 = 户 × 天列表变了（如 1225.781 改顺序），旧游标对不上 → 从头开始，免得漏补
+    const relisted = bf.bf_total != null && bf.bf_total !== r.total;
+    const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
+    // 可重试的失败（大户单日没跑完、接口报错；无授权不算）→ 跑完一遍后从头再走，只补缺的；bf_to 后 30 天内有效，防无限重跑
+    const retryable = r.report.filter((x) => x.error && !/授权|无权限|permission|40001/i.test(x.error)).length;
+    const failed = ((bf.bf_errors as number | null) ?? 0) + retryable;
+    const again =
+      !relisted && r.next == null && failed > 0 && started < Date.parse(String(bf.bf_to)) + 30 * 86400_000;
+    await db
+      .from("co_settings")
+      .update({
+        bf_cursor: relisted || again ? 0 : r.next,
+        bf_tries: 0,
+        bf_total: r.total,
+        bf_updated_at: new Date().toISOString(),
+        bf_errors: again ? 0 : failed,
+      })
+      .eq("id", 1);
+    return { done: relisted || again ? 0 : (r.next ?? r.total), total: r.total, errors: errs };
+  }
+  return null;
+}
+
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -22,7 +63,13 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
         if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
         const started = Date.now();
         const hour = new Date(started + 8 * 3600_000).getUTCHours();
-        if (!((hour >= 6 && hour < 9) || hour === 12 || hour === 17))
+        // { backfill: true } = 白天只跑历史回补（creator-orders-backfill，1228.841）；避开日常轮次 06–08、12:00–12:24、17:00–17:24 与夜间任务
+        const onlyBackfill = ((await request.json().catch(() => null)) as { backfill?: boolean } | null)?.backfill === true;
+        if (onlyBackfill) {
+          const min = new Date(started).getUTCMinutes();
+          if (hour < 9 || hour > 21 || ((hour === 12 || hour === 17) && min < 25))
+            return jsonRes({ ok: true, skipped: "不在回补时段" });
+        } else if (!((hour >= 6 && hour < 9) || hour === 12 || hour === 17))
           return jsonRes({ ok: true, skipped: "不在同步时段" });
         const db = adminDb();
         const leaseUntil = new Date(started + 360_000).toISOString();
@@ -35,6 +82,8 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
         if (!leaseErr && !leased?.length) return jsonRes({ ok: true, skipped: "上一步还在跑" });
         const hasLease = !leaseErr;
         try {
+          if (onlyBackfill)
+            return jsonRes({ ok: true, backfill: await backfillStep(db, started, started + 45_000), ms: Date.now() - started });
           const { data: st, error } = await db
             .from("co_settings")
             .select("sync_cursor,names_cursor,cycle_started_at,sync_tries")
@@ -87,42 +136,8 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders-cron")({
           // 进度在 co_settings.bf_*（migration 20261203180000）；列未建时整段跳过。
           const minute = new Date().getUTCMinutes();
           if (morning && syncCursor == null && namesCursor == null && minute % 30 < 15 && Date.now() < deadline - 3000) {
-            const { data: bf, error: be } = await db
-              .from("co_settings")
-              .select("bf_from,bf_to,bf_cursor,bf_tries,bf_errors,bf_total")
-              .eq("id", 1)
-              .maybeSingle();
-            if (!be && bf?.bf_cursor != null && bf.bf_from && bf.bf_to) {
-              const tries = (bf.bf_tries as number | null) ?? 0;
-              await db.from("co_settings").update({ bf_tries: tries + 1 }).eq("id", 1);
-              const r = await syncAll(db, {
-                days: backfillDays(String(bf.bf_from), String(bf.bf_to)),
-                deadline,
-                start: bf.bf_cursor as number,
-                skipAt: tries >= 2 ? (bf.bf_cursor as number) : undefined,
-                backfill: true,
-                retry: tries > 0,
-              });
-              // 总步数和上次不同 = 户 × 天列表变了（如 1225.781 改顺序），旧游标对不上 → 从头开始，免得漏补
-              const relisted = bf.bf_total != null && bf.bf_total !== r.total;
-              const errs = r.report.filter((x) => x.error && x.error !== "无授权，跳过").length;
-              // 可重试的失败（大户单日没跑完、接口报错；无授权不算）→ 跑完一遍后从头再走，只补缺的；bf_to 后 30 天内有效，防无限重跑
-              const retryable = r.report.filter((x) => x.error && !/授权|无权限|permission|40001/i.test(x.error)).length;
-              const failed = ((bf.bf_errors as number | null) ?? 0) + retryable;
-              const again =
-                !relisted && r.next == null && failed > 0 && started < Date.parse(String(bf.bf_to)) + 30 * 86400_000;
-              await db
-                .from("co_settings")
-                .update({
-                  bf_cursor: relisted || again ? 0 : r.next,
-                  bf_tries: 0,
-                  bf_total: r.total,
-                  bf_updated_at: new Date().toISOString(),
-                  bf_errors: again ? 0 : failed,
-                })
-                .eq("id", 1);
-              step = { step, backfill: { done: relisted ? 0 : (r.next ?? r.total), total: r.total, errors: errs } };
-            }
+            const backfill = await backfillStep(db, started, deadline);
+            if (backfill) step = { step, backfill };
           }
           return jsonRes({
             ok: true,
