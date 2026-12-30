@@ -942,3 +942,4 @@
 2026-12-29 | claude | [1229.845] SP 营收利润表第一步（负责人 12-28 批准）：/fin-report 左上切 TK / SP；浏览器解析 Shopee PH / TH 财务表、订单表，核对后整批生效，旧版本可恢复；月度汇总 91 列主副行、复制用汇总、结算文件、日广告费上传、锁定、待核对、导出；明细留 6 个月。变更：没付款的单 SP 也不计。验证：页面上传 123 份真实文件，旧口径下与验收基准 1,254 格 0 差异；上传 / 替换 / 恢复 / 锁定 / 清理本地库 9 项测试、单元测试 17 项通过；TK 页面 5 个 TAB 与导出 4,940 格改前改后相同；tsc、构建通过。线上未实测。需跑 20261229020000_sp_fin.sql + Publish | docs/SP_FIN.md
 | 2026-12-29 | claude | 1229.846 G85 平时写入量实测（12-28 16:24～12-29 16:35）：tts_orders ins 3,608 / upd 23,410、tts_finance_tx ins 4,089、creator_registry ins 80,657 / del 80,278、connection_material_registry ins 50,522 / del 50,143；结论不改 tts-export 只写有变化行 |
 2026-12-30 | claude | [1230.847] 商品表现：每日重算两天核对通过，更新文档 | docs/ROADMAP.md, docs/PLAN.md
+- 1230.848 [claude] SKU 新 PID 飞书卡片改固定列宽（负责人 12-30）：商品ID 170px 一行显示 19 位、SKU数 / 成本分开定宽、商品名吃剩余宽度，表头与各行对齐；只改 src/lib/sku-new-card.ts，发送条件不变。🔧 Publish

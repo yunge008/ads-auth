@@ -4,6 +4,7 @@
 export type NewProduct = { country: string; product_id: string; title: string; skus: string[]; no_cost: string[] };
 
 const MAX_ROWS = 30;
+const COL_PX = ["44px", "170px", "", "56px", "120px"]; // 站点 / 商品ID / 商品名（weighted）/ SKU数 / 成本
 
 /** 商家 SKU → 款号（AR808-1-K → AR808；AR402+AR406 → AR402、AR406）；取不到就原样。 */
 export function styleCodes(skus: string[]): string[] {
@@ -27,23 +28,24 @@ export function newProductsCard(news: NewProduct[], sheetUrl: string, info: Info
     tag: "column_set",
     flex_mode: "none",
     background_style: header ? "grey" : "default",
+    horizontal_spacing: "medium",
+    // 固定列宽（表头与各行同宽才对齐）：19 位商品 ID 给 170px 一行显示完（负责人 12-30）；商品名吃掉剩余宽度。
     columns: cells.map((content, i) => ({
       tag: "column",
-      width: "weighted",
-      weight: [1, 3, 4, 1, 3][i],
+      ...(i === 2 ? { width: "weighted", weight: 1 } : { width: COL_PX[i] }),
       vertical_align: "center",
-      elements: [{ tag: "markdown", content, text_align: i === 3 ? "right" : "left" }],
+      elements: [{ tag: "markdown", content, text_align: i === 3 ? "center" : "left" }],
     })),
   });
   const missing = news.filter((p) => p.no_cost.length).length;
   const elements: Record<string, unknown>[] = [
-    row(["**站点**", "**商品ID**", "**商品名**", "**SKU**", "**成本**"], true),
+    row(["**站点**", "**商品ID**", "**商品名**", "**SKU数**", "**成本**"], true),
     ...news.slice(0, MAX_ROWS).map((p) => {
       const miss = styleCodes(p.no_cost);
       return row([
         p.country,
         p.product_id,
-        p.title.length > 22 ? `${p.title.slice(0, 22)}…` : p.title,
+        p.title.length > 18 ? `${p.title.slice(0, 18)}…` : p.title,
         String(p.skus.length),
         miss.length ? `<font color='orange'>缺 ${miss.join("、")}</font>` : "<font color='green'>✓</font>",
       ]);
