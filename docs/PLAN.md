@@ -159,7 +159,7 @@
 
 ## 已完成
 - ✅ 1227.821 归因预估毛利每天算好存库（ROADMAP G84）：✅ Publish、SQL 已生效，历史 55 个已补齐（12-27 15:46）；12-28 早晨定时首次运行正常（claude 2026-12-27）
-- 🔶 1228.843 商品表现（ROADMAP G90）：两段 SQL 已执行、已 Publish 到 1228.842；1228.843 顶部布局待 Publish；待核 12-29 07:30 重算耗时（claude 2026-12-28）
+- 🔶 1228.843 商品表现（ROADMAP G90）：两段 SQL 已执行、已 Publish 到 1228.842；1228.843 顶部布局待 Publish；✅ 07:30 重算 12-29、12-30 两天正常（claude 2026-12-28）
 - ✅ 1227.831 没付款的单不计（ROADMAP G89）：SQL、Publish 均已生效，9～11 月飞书三张表已写并核对（claude 2026-12-27）
 
 - ✅ 2026-12-25 [claude] 1225.801 人员表点保存立刻生效，写库改后台进行（负责人 12-25）。待 Publish。 | src/lib/store.ts、src/components/settings/StaffTable.tsx
