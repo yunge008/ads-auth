@@ -10,6 +10,8 @@
 //   plugin_login                         → { name, token }：插件登录（校验本系统用户名+密码，只在这一步连数据库）。
 //              token = 用户名|签发时间|HMAC-SHA256(KOL_RELAY_SIGN_KEY)，Cloudflare Worker 用同一密钥验签，
 //              不向 Cloudflare 导出任何密码或密码哈希。
+//   cooldown_get → { sites, days }；cooldown_set { days: { VN: 7 } } 仅管理员：站点冷却天数，存 outreach_settings.cooldown_sites，
+//              随 snapshot 的 cd 字段下发插件（中转 07:40 换新）；没设的站点 cd = null，插件用本机填的天数
 //   touch_list { from, to, site?, bd?, result?, handle? }  群发记录只读（管理员全部；BD = 自己 + 负责站点），最多 2,000 行
 //   relay_sync { ops:[{site, handle, tag, remove, by}], touches:[{site, shop_id, handle, status, detail, content, owner, by, at}] }
 //              仅 Cloudflare 中转账号（页面权限 kol-relay）：写入插件白天攒下的标签改动与群发结果（outreach_touches kind=plugin_bulk），返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
@@ -39,6 +41,12 @@ async function resolveSite(b: { shop_id?: string; site?: string }): Promise<stri
   const s = (await shops()).find((x) => x.shop_id === id);
   if (!s) throw new Error(`tts_shops 里没有 shop_id=${id}`);
   return siteOfShop(s);
+}
+const COOLDOWN_KEY = "cooldown_sites";
+async function siteCooldowns(): Promise<Record<string, number>> {
+  const { data, error } = await admin().from("outreach_settings").select("value").eq("key", COOLDOWN_KEY).maybeSingle();
+  if (error) throw error;
+  return (data?.value ?? {}) as Record<string, number>;
 }
 const cleanTag = (t: unknown) => String(t ?? "").trim().replace(/\s+/g, " ").slice(0, 20);
 const toDate = (v: unknown): string | null => {
@@ -147,7 +155,28 @@ Deno.serve(async (req) => {
       const site = await resolveSite(b as { shop_id?: string; site?: string });
       const { data, error } = await db.rpc("creator_tag_snapshot", { p_site: site });
       if (error) throw error;
-      return json(data);
+      return json({ ...(data as Record<string, unknown>), cd: (await siteCooldowns())[site] ?? null });
+    }
+
+    if (action === "cooldown_get") {
+      const sites = [...new Set((await shops()).map(siteOfShop).filter(Boolean))].sort();
+      return json({ sites, days: await siteCooldowns() });
+    }
+    if (action === "cooldown_set") {
+      if (!acc.isAdmin) return json({ error: "仅管理员可改冷却天数" }, 403);
+      const known = new Set((await shops()).map(siteOfShop));
+      const days: Record<string, number> = {};
+      for (const [k, v] of Object.entries((b.days ?? {}) as Record<string, unknown>)) {
+        const site = k.trim().toUpperCase(), s = String(v ?? "").trim();
+        if (!s) continue;
+        if (!known.has(site)) throw new Error(`没有站点 ${site}`);
+        if (!/^\d+$/.test(s) || Number(s) < 1 || Number(s) > 90) throw new Error(`${site}：冷却天数须为 1–90 的整数`);
+        days[site] = Number(s);
+      }
+      const { error } = await db.from("outreach_settings").upsert(
+        { key: COOLDOWN_KEY, value: days, note: "插件群发站点冷却天数", updated_at: new Date().toISOString(), updated_by: acc.name }, { onConflict: "key" });
+      if (error) throw error;
+      return json({ days });
     }
 
     if ((action === "tag_add" || action === "tag_remove") && !acc.isAdmin && !relay) {
@@ -204,7 +233,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, received: rows.length, written: list.length, duplicate: rows.length - list.length - [...unknownShops.values()].reduce((a, n) => a + n, 0), unknown_shops: Object.fromEntries(unknownShops) });
     }
 
-    throw new Error("action 只能是 me / plugin_login / snapshot / tag_add / tag_remove / import_360 / relay_sync");
+    throw new Error("action 只能是 me / plugin_login / snapshot / cooldown_get / cooldown_set / touch_list / tag_add / tag_remove / import_360 / relay_sync");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

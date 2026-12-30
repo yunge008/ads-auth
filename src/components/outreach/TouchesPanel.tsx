@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { invokeFn } from "@/lib/api";
 import { exportName } from "@/lib/exportName";
 import { PageLoading } from "@/components/Loading";
+import { CooldownSettings } from "@/components/outreach/CooldownSettings";
 import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
@@ -35,8 +36,21 @@ function Help({ text }: { text: string[] }) {
   );
 }
 
-/** 群发记录（达人建联第 2 步）：只读。管理员看全部；BD 看自己 + 负责站点 */
+/** 群发记录 + 站点冷却天数设置（负责人 12-30） */
 export function TouchesPanel() {
+  const [view, setView] = React.useState<"list" | "set">("list");
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-1">{([["list", "记录"], ["set", "设置"]] as const).map(([k, t]) => (
+        <Button key={k} size="sm" variant={view === k ? "default" : "outline"} aria-pressed={view === k} className="h-9" onClick={() => setView(k)}>{t}</Button>
+      ))}</div>
+      {view === "list" ? <TouchList /> : <CooldownSettings />}
+    </div>
+  );
+}
+
+/** 只读。站长 / 管理员看全部；一般用户看自己发的 */
+function TouchList() {
   const [from, setFrom] = React.useState(sgDay(6));
   const [to, setTo] = React.useState(sgDay());
   const [site, setSite] = React.useState("");

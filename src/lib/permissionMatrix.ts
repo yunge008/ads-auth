@@ -12,6 +12,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "达人 · 达人建联", feature: "申样审核：批样", user: "自己", lead: "全部", admin: "全部", note: "只能批自己负责的站点 = 飞书绩效配置表当前在任、账号名 = 同事名；没有负责人的站点（如 SG）只有站长 / 管理员能批" },
   { page: "达人 · 达人建联", feature: "寄样跟踪", user: "✓", lead: "✓", admin: "✓" },
   { page: "达人 · 群发及定向", feature: "群发记录", user: "自己", lead: "全部", admin: "全部", note: "按发送 BD = 账号名" },
+  { page: "达人 · 群发及定向", feature: "群发记录：改站点冷却天数", user: "灰", lead: "灰", admin: "✓" },
   { page: "达人 · 群发及定向", feature: "定向计划：按商品 / 按达人 / 计划到期、导出", user: "自己", lead: "全部", admin: "全部", note: "归属自己的达人，或自己建的计划" },
   { page: "达人 · 群发及定向", feature: "定向计划：佣金核对、改佣金默认值", user: "—", lead: "✓", admin: "✓" },
   { page: "达人 · 群发及定向", feature: "重点达人名单、对话分析", user: "自己", lead: "全部", admin: "全部", note: "按当前归属 BD / 识别出的发送人" },
