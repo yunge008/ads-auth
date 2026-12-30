@@ -58,9 +58,15 @@ export function client({ functions_url, publishable_key, account_name, passcode 
   };
 }
 
-export async function feishu(webhook, text) {
-  if (!webhook) return;
-  try {
-    await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ msg_type: "text", content: { text } }) });
-  } catch { /* 提醒失败不影响主流程 */ }
+/** 发采集提醒：先发卡片，被拒 / 出错改发文字；返回是否发成功（没填 webhook 算成功，不用留着重发）。 */
+export async function sendAlert(webhook, { card, text }) {
+  if (!webhook) return true;
+  const post = async (body) => {
+    try {
+      const res = await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+      const j = await res.json().catch(() => null);
+      return res.ok && (j?.code ?? j?.StatusCode) === 0; // 飞书机器人拒收时也是 HTTP 200，要看 code
+    } catch { return false; }
+  };
+  return (await post({ msg_type: "interactive", card })) || (await post({ msg_type: "text", content: { text } }));
 }

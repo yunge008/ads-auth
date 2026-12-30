@@ -14,7 +14,9 @@ import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { crawlRange, learnTime, pageDay, prepareContext, settle, isPageClosed, CrawlError } from "./lib/crawl.js";
 import { buildUpload } from "./lib/payload.js";
-import { client, feishu } from "./lib/adsauth.js";
+import { client, sendAlert } from "./lib/adsauth.js";
+import { mergeRows, buildAlert } from "./lib/alert.js";
+import { retryDueMinutes } from "./lib/retryTask.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -69,6 +71,49 @@ const queueRetry = () => {
   } catch (e) { log("汇总", `记待补跑站点失败：${e.message}`); }
 };
 
+// 飞书提醒（1230，负责人 12-30：一晚只发一张）：定时全量有失败 → 结果记到 logs/alert-pending.json、先不发，等补跑任务跑完合并成一张卡片；
+// 补跑后全部成功 → 不发。补跑任务没建 / 已停用 → 当场发。发成功才删记录：补跑中途被杀、没启动的，下一次定时运行开头补发。
+const alertFile = path.join(logDir, "alert-pending.json");
+const readAlert = () => { try { const a = JSON.parse(fs.readFileSync(alertFile, "utf8")); return Array.isArray(a?.rows) ? a : null; } catch { return null; } };
+const dropAlert = () => { try { fs.unlinkSync(alertFile); } catch { /* 无 */ } };
+const saveAlert = (a) => { try { fs.writeFileSync(alertFile, JSON.stringify(a, null, 1)); return true; } catch (e) { log("汇总", `记待发提醒失败：${e.message}`); return false; } };
+const send = async (a) => {
+  const d = new Date(a.at), msg = buildAlert(a.rows, `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+  if (!msg) return true;
+  const ok = await sendAlert(cfg.feishu_webhook, msg);
+  log("汇总", ok ? "已发飞书提醒" : "飞书提醒发送失败，下次定时运行时补发");
+  return ok;
+};
+let reported = false;
+/** 汇报本次结果；startErr = 紫鸟没起来，本次该跑的站点全算失败。 */
+const report = async (startErr) => {
+  if (reported || flag("--dry-run") || flag("--learn-time") || flag("--list-stores")) return;
+  reported = true;
+  const enabled = (cfg.stores || []).filter((s) => s.enabled !== false).map((s) => String(s.site).toUpperCase());
+  const want = retrySites ?? (opt("--site") ? opt("--site").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean) : enabled);
+  const done = new Set(results.map((r) => r.site));
+  const prev = fullRun ? null : readAlert();
+  // 没跑到的站点（整次超时）：补跑时保留首跑的原因，不改成「未跑到」
+  const known = new Set(startErr ? [] : (prev?.rows || []).map((r) => r.site));
+  const mine = mergeRows([], [...results, ...want.filter((s) => !done.has(s) && !known.has(s)).map((site) => ({ site, ok: false, msg: startErr ? `启动失败：${startErr}` : "未跑到：整次运行超时" }))]);
+  const cur = prev ? { at: prev.at, rows: mergeRows(prev.rows, mine) } : { at: new Date().toISOString(), rows: mine };
+  if (fullRun && mine.some((r) => !r.ok)) {
+    const due = cfg.feishu_webhook && fs.existsSync(retryFile) ? await retryDueMinutes() : null;
+    if (due != null && due <= RETRY_MAX_AGE_H * 60 && saveAlert(cur)) { log("汇总", `补跑任务 ${due} 分钟后运行，飞书提醒等它跑完一起发`); return; }
+  }
+  if (!fullRun && !retryMode && prev) {
+    // 手动重跑、补跑任务还没跑：更新待发记录，全好了就不用发
+    if (cur.rows.every((r) => r.ok)) dropAlert(); else saveAlert(cur);
+    if (fs.existsSync(retryFile)) return;
+  }
+  if (await send(cur)) dropAlert(); else saveAlert(cur);
+};
+// 上一次的提醒还没发出去（补跑没启动、中途被杀、发送失败）：现在补发
+if (fullRun || (retryMode && !retrySites)) {
+  const left = readAlert();
+  if (left && await send(left)) dropAlert();
+}
+
 // 结束：设退出码让 Node 自然退出（Windows 上直接 process.exit 偶发 UV_HANDLE_CLOSING 断言）；10 秒后仍未退出再强制退出
 const finish = (code) => { process.exitCode = code; setTimeout(() => process.exit(code), 10000).unref(); };
 // 整次运行硬上限（1203：负责人发现 cmd 窗口卡住无反应）：超过就重开紫鸟并强制退出，nightly.bat 随之关窗口
@@ -76,6 +121,7 @@ const totalLimitMin = Math.max(10, Number(cfg.total_timeout_min || 90));
 setTimeout(async () => {
   log("汇总", `超过 ${totalLimitMin} 分钟仍未结束，强制退出`);
   queueRetry();
+  await report().catch(() => {});
   await Promise.race([restore().catch(() => {}), new Promise((r) => setTimeout(r, 30_000))]);
   process.exit(1);
 }, totalLimitMin * 60_000).unref();
@@ -118,7 +164,7 @@ if (retryMode && !retrySites) {
   } catch (e) {
     log("汇总", `失败：${e.message}`);
     queueRetry();
-    await feishu(cfg.feishu_webhook, `【评价自动采集】${retryMode ? "补跑" : ""}启动失败：${e.message}${fullRun ? "\n全部站点已记下，补跑任务会再试一次" : ""}\n日志：${logFile}`);
+    await report(e.message);
     await restore();
     finish(1);
   }
@@ -359,13 +405,7 @@ log("汇总", `成功 ${results.length - failed.length}，失败 ${failed.length
   for (const f of failed) log("汇总", `失败 ${f.site}：${f.msg}`);
 }
 queueRetry();
-// 因滑动验证 / 跳登录页失败的站点：飞书里附一条命令，你在紫鸟里手动过完验证或登录后复制到任意命令行运行，只重跑这几个站点（1211 负责人要求；1218 加登录页、改用全局命令 review-crawl）
-const manualFix = (re) => failed.filter((f) => re.test(f.msg)).map((f) => f.site);
-const capSites = manualFix(/滑动验证码/), loginSites = manualFix(/登录页/);
-const manSites = [...new Set([...capSites, ...loginSites])];
-const capTip = manSites.length ? `\n\n${[capSites.length ? `${capSites.join("、")} 滑动验证：在紫鸟里打开该店铺评价页手动过验证` : "", loginSites.length ? `${loginSites.join("、")} 跳登录页：在紫鸟里打开该店铺手动登录 Seller Center` : ""].filter(Boolean).join("；")}。然后在任意命令行运行（会自动关掉普通紫鸟，跑完再打开）：\nreview-crawl --reopen --site ${manSites.join(",")}\n（还没装全局命令时：cd "${here}"; node crawl.mjs --reopen --site ${manSites.join(",")}）` : "";
-if (retrySites) await feishu(cfg.feishu_webhook, `【评价自动采集】补跑：成功 ${results.length - failed.length}，失败 ${failed.length}${failed.length ? "\n" + failed.map((f) => `${f.site}：${f.msg}`).join("\n") : ""}\n日志：${logFile}${capTip}`);
-else if (failed.length && !dry) await feishu(cfg.feishu_webhook, `【评价自动采集】${failed.length} 个店铺失败\n${failed.map((f) => `${f.site}：${f.msg}`).join("\n")}${fullRun ? "\n这些站点已记下，补跑任务会再试一次" : ""}\n日志：${logFile}${capTip}`);
+await report();
 await restore();
 finish(failed.length ? 1 : 0);
 }

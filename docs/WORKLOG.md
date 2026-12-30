@@ -943,3 +943,4 @@
 | 2026-12-29 | claude | 1229.846 G85 平时写入量实测（12-28 16:24～12-29 16:35）：tts_orders ins 3,608 / upd 23,410、tts_finance_tx ins 4,089、creator_registry ins 80,657 / del 80,278、connection_material_registry ins 50,522 / del 50,143；结论不改 tts-export 只写有变化行 |
 2026-12-30 | claude | [1230.847] 商品表现：每日重算两天核对通过，更新文档 | docs/ROADMAP.md, docs/PLAN.md
 - 1230.848 [claude] SKU 新 PID 飞书卡片改固定列宽（负责人 12-30）：商品ID 170px 一行显示 19 位、SKU数 / 成本分开定宽、商品名吃剩余宽度，表头与各行对齐；只改 src/lib/sku-new-card.ts，发送条件不变。🔧 Publish
+2026-12-30 | claude | [1230.849] 评价采集飞书提醒：首跑 + 补跑合并成一张彩色表格卡片，最后放补跑命令；待发结果存 logs/alert-pending.json，漏发会补发；本地假紫鸟 / 假 webhook 8 项测试通过 | tools/review-crawler/{crawl.mjs,lib/alert.js,lib/retryTask.js,lib/adsauth.js,test/alert.test.mjs,README.md}
