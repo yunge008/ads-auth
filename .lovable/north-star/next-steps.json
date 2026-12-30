@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "run_id": "01a2c649-1bf5-7bf9-b783-6157854ba0a7",
+  "refreshed_at": "2026-12-30T09:32:12.596952417Z",
+  "nudged_at": "2026-12-30T09:30:08.887Z",
+  "title": "让更多达人视频授权到广告户的下一步",
+  "period": "2026年12月23日至12月30日",
+  "window": {
+    "from": "2026-12-23",
+    "to": "2026-12-30",
+    "visits": 27
+  },
+  "reports": [],
+  "steps": [
+    {
+      "id": "list-unmatched-videos-in-daily-alert",
+      "lane": "polish",
+      "title": "在飞书每日授权通知里按同事列出「无授权账号」的视频",
+      "status": "open",
+      "problem": "国家没对上广告户的达人视频，每天都授权不了",
+      "cause": "每天 08:00 的自动授权在飞书里只报「无授权账号」的条数，不写回建联表，也不说是哪位同事的哪条视频，这些视频就一直卡着没授权。",
+      "kind": "change",
+      "source": "code",
+      "target": {
+        "metric": "每天成功授权到广告户的达人视频数",
+        "window_days": 14
+      },
+      "cta": "列出没有广告户的视频",
+      "change": "在 08:00 的飞书通知里按同事列出这些视频和国家，同事改好国家后第二天就能自动授权。",
+      "message": "请在每天 08:00 自动授权的飞书通知里，按同事列出状态为「无授权账号」的视频（VID 和国家），方便他们在建联表里改好国家，第二天就能自动授权。现在通知只给条数，也不写回建联表。步骤 ID：list-unmatched-videos-in-daily-alert，文件：.lovable/north-star/next-steps.json。",
+      "context": "依据代码（src/routes/api/public/hooks/authorize-cron.ts）：自动授权只处理「待授权」和「API错误」且有广告户的行；回写飞书的状态里没有「无授权账号」，飞书通知只给「⚠️ 无授权账号 N 条」的总数。首页上手动下拉指派国家只改当前页面，不会保存，第二天自动授权读到的仍是没对上的国家。本次读不到每天「无授权账号」的实际条数（没有读数据库），所以没有基线。也可以考虑把这些行的状态写回建联表，但先按通知列出来做。近 7 天 27 次访问，太少，不能据此看人在哪里停下。"
+    },
+    {
+      "id": "fix-table-paging-freeze",
+      "lane": "polish",
+      "title": "修好行高不一的表格翻页卡死",
+      "status": "open",
+      "problem": "行高不一的表格（如申样审核列表）可能卡住或报错",
+      "cause": "「整屏显示」的自动分页遇到行高不一的表格，会在两种每页行数之间来回切换，页面卡住或显示错误，表格看不到。",
+      "kind": "change",
+      "source": "project-monitoring",
+      "cta": "修好表格翻页",
+      "change": "让自动分页在行高不一时也停在一个每页行数上，同事能正常查看和审核申样。",
+      "message": "请修好表格的「整屏显示」自动分页：行高不一的表格（比如多 SKU 或有备注的申样审核列表）会在两种每页行数之间来回切换，页面卡住或报错。修好后把这个问题标记为已修复。步骤 ID：fix-table-paging-freeze，文件：.lovable/north-star/next-steps.json。",
+      "finding_id": "97eb31ea-d820-544c-aa05-23f1d7ddbaa0",
+      "context": "Project monitoring 的中等问题 97eb31ea-d820-544c-aa05-23f1d7ddbaa0，涉及 src/hooks/use-fit-page-size.ts、src/components/PagedTable.tsx、src/components/outreach/SampleAdvicePanel.tsx。同一个分页钩子也用在首页的授权素材表（固定行高，风险较低）和其他十多张表上；每次渲染后都会重新测量并可能改每页行数，行高不一时可能不收敛。修完后核对首页授权素材表仍按整屏分页。"
+    },
+    {
+      "id": "keep-whitelist-materials-in-reattribution",
+      "lane": "polish",
+      "title": "让「立即重算」不再漏算白名单指定的素材",
+      "status": "open",
+      "problem": "白名单指定的素材，重算后可能显示为未归因",
+      "cause": "可能的原因是重算前的筛选会把只靠白名单才对得上的素材提前跳过，「GMV 归因」里就看不到它们带来的成交。",
+      "kind": "change",
+      "source": "dreaming",
+      "cta": "核对白名单归因",
+      "change": "用同一批素材核对重算前的筛选和最终归因，让白名单素材的成交都算进「GMV 归因」。",
+      "message": "请检查「立即重算」会不会把白名单指定的素材提前跳过、算成未归因：用同一批素材核对重算前的筛选和最终归因，归因判断仍放在原来的地方。步骤 ID：keep-whitelist-materials-in-reattribution，文件：.lovable/north-star/next-steps.json。",
+      "context": "dreaming 记录 SVDW2FBPJ6WYKMG6，files：supabase/functions/_shared/attribution.ts、supabase/migrations/20260914180000_snapshot_candidate_keys.sql、supabase/migrations/20260914200000_snapshot_chunked_judge.sql。fix：Add parity tests for SQL candidate routing and TypeScript matching while leaving match decisions in TypeScript。近 7 天访问最多的是归因两页（/gmv-attribution-admin 11 次、/gmv-attribution 9 次，共 27 次访问）。修改前读项目记忆里的归因历史月份重算政策：只自动重算当月，影响历史月份时提醒负责人手动回溯。"
+    }
+  ]
+}
