@@ -260,7 +260,7 @@
 - ✅ 1227.833：按 main（`60b9772` / 1227.832）部署 `sea-inventory`，不带口令 POST 返回 401。预览 typecheck 报 `src/lib/sku-stock.test.ts` 找不到 `"bun:test"`，新增 `src/lib/bun-test.d.ts` 声明该模块（不装 @types/bun、不动 tsconfig 的 types，避免引入 node 全局类型）。
 
 ## Claude 2026-12-30：Shopee 概览原型（API 申请截图）
-- ✅ 1230.850 代码完成（claude，分支 claude/project-thread-36d5sc，未进 main）：新页 `/sp-overview`（权限键 `sp-overview`，导航新组「Shopee」），示例数据、英文界面，概览 / 订单 / 结算 / 广告 / 数据来源 5 个 TAB；不读库、不调接口、不写飞书。涉及 `src/routes/sp-overview.tsx`、`src/components/sp-overview/Views.tsx`、`src/lib/sp-api-demo.ts`、`src/lib/tabs.ts`
+- ✅ 1230.850 代码完成（claude，负责人 12-30 同意并入 main）：新页 `/sp-overview`（权限键 `sp-overview`，导航新组「Shopee」），示例数据、英文界面，概览 / 订单 / 结算 / 广告 / 数据来源 5 个 TAB；不读库、不调接口、不写飞书。涉及 `src/routes/sp-overview.tsx`、`src/components/sp-overview/Views.tsx`、`src/lib/sp-api-demo.ts`、`src/lib/tabs.ts`
 - 剩余：负责人同意后并入 main；拿到 Shopee 接口后换成 sp-fin 标准行（docs/SP_FIN.md 第二步）
 
 ## Claude 2026-12-29：SP 营收利润表第一步
