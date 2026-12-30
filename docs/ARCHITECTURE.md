@@ -268,6 +268,9 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 同一次重算另写 `prod_day`（站点 × 下单日 × listing × SKU，保留 24 个月）→ `prod_day_read` → `hooks/prod-report` → `src/lib/prod-report.ts` → 页面 `/prod-report`，见 `docs/PRODUCT_REPORT.md`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 
+### Shopee 概览原型（1230.850）
+- `/sp-overview`：示例数据（`src/lib/sp-api-demo.ts` 固定种子生成），给 Shopee Open Platform Go Live 申请截图；不读库、不调接口。接口接入后改读 sp-fin 标准行。
+
 ### SP 营收利润表（1229.845，migration 20261229020000；专题 docs/SP_FIN.md）
 - 浏览器解析 Shopee 财务表 / 订单表 → `hooks/sp-fin`（暂存 → 核对 → 整批生效）→ `sp_batches` + `sp_income_lines` / `sp_adjustments` / `sp_order_lines` → `sp_order_facts`（站点 × 创建月 JSON）→ `sp_panel()` → `src/lib/sp-fin/compute.ts` → `/fin-report` 左上切 SP。
 - 表只允许 service_role 读写；读要「营收利润表」权限，其余动作仅管理员。不存买家信息，不写飞书。

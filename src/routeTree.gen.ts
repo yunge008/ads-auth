@@ -29,6 +29,7 @@ import { Route as ProdReportRouteImport } from './routes/prod-report'
 import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as SeaInventoryRouteImport } from './routes/sea-inventory'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SpOverviewRouteImport } from './routes/sp-overview'
 import { Route as TtsExportRouteImport } from './routes/tts-export'
 import { Route as VideoPostRouteImport } from './routes/video-post'
 import { Route as OauthTiktokCallbackRouteImport } from './routes/oauth.tiktok.callback'
@@ -169,6 +170,11 @@ const SeaInventoryRoute = SeaInventoryRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SpOverviewRoute = SpOverviewRouteImport.update({
+  id: '/sp-overview',
+  path: '/sp-overview',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TtsExportRoute = TtsExportRouteImport.update({
@@ -427,6 +433,7 @@ export interface FileRoutesByFullPath {
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
+  '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
@@ -490,6 +497,7 @@ export interface FileRoutesByTo {
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
+  '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
@@ -554,6 +562,7 @@ export interface FileRoutesById {
   '/reviews': typeof ReviewsRoute
   '/sea-inventory': typeof SeaInventoryRoute
   '/settings': typeof SettingsRoute
+  '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
@@ -619,6 +628,7 @@ export interface FileRouteTypes {
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
+    | '/sp-overview'
     | '/tts-export'
     | '/video-post'
     | '/oauth/tiktok/callback'
@@ -682,6 +692,7 @@ export interface FileRouteTypes {
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
+    | '/sp-overview'
     | '/tts-export'
     | '/video-post'
     | '/oauth/tiktok/callback'
@@ -745,6 +756,7 @@ export interface FileRouteTypes {
     | '/reviews'
     | '/sea-inventory'
     | '/settings'
+    | '/sp-overview'
     | '/tts-export'
     | '/video-post'
     | '/oauth/tiktok/callback'
@@ -809,6 +821,7 @@ export interface RootRouteChildren {
   ReviewsRoute: typeof ReviewsRoute
   SeaInventoryRoute: typeof SeaInventoryRoute
   SettingsRoute: typeof SettingsRoute
+  SpOverviewRoute: typeof SpOverviewRoute
   TtsExportRoute: typeof TtsExportRoute
   VideoPostRoute: typeof VideoPostRoute
   OauthTiktokCallbackRoute: typeof OauthTiktokCallbackRoute
@@ -992,6 +1005,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sp-overview': {
+      id: '/sp-overview'
+      path: '/sp-overview'
+      fullPath: '/sp-overview'
+      preLoaderRoute: typeof SpOverviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tts-export': {
@@ -1305,6 +1325,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReviewsRoute: ReviewsRoute,
   SeaInventoryRoute: SeaInventoryRoute,
   SettingsRoute: SettingsRoute,
+  SpOverviewRoute: SpOverviewRoute,
   TtsExportRoute: TtsExportRoute,
   VideoPostRoute: VideoPostRoute,
   OauthTiktokCallbackRoute: OauthTiktokCallbackRoute,

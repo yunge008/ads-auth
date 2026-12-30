@@ -4,9 +4,9 @@
 // `key` is the permission key stored in app_accounts.tab_permissions — never rename.
 // `label` = full name (permissions UI, toasts); `navLabel` = short name shown
 // inside its sidebar group.
-import { BellRing, ChartNoAxesCombined, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Send, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Video, Zap, type LucideIcon } from "lucide-react";
+import { BellRing, ShoppingBag, ChartNoAxesCombined, Calculator, Wallet, Tags, Boxes, FileDown, Flame, Handshake, Megaphone, MessageSquareText, PlusCircle, Send, Settings, Store, Target, TerminalSquare, TrendingUp, Users, Video, Zap, type LucideIcon } from "lucide-react";
 
-export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop";
+export type NavGroupKey = "creator" | "gmv-max" | "attribution" | "shop" | "sp";
 
 export type NavGroup = { key: NavGroupKey; label: string; icon: LucideIcon };
 
@@ -16,6 +16,8 @@ export const NAV_GROUPS: NavGroup[] = [
   { key: "gmv-max", label: "投放", icon: Megaphone },
   { key: "attribution", label: "业绩", icon: Target },
   { key: "shop", label: "店铺", icon: Store },
+  // 1230.850（负责人 12-30）：Shopee 板块；现在只有一页时导航直接显示该页
+  { key: "sp", label: "Shopee", icon: ShoppingBag },
 ];
 
 export type TabDef = {
@@ -54,6 +56,8 @@ export const TABS: TabDef[] = [
   { key: "tts-export", label: "店铺数据导出", navLabel: "数据导出", to: "/tts-export", icon: FileDown, group: "shop" },
   { key: "reviews", label: "评论查看", to: "/reviews", icon: MessageSquareText, group: "shop" },
   { key: "sea-inventory", label: "SEA库存监控", navLabel: "SEA 库存", to: "/sea-inventory", icon: Boxes, group: "shop" },
+  // 1230.850（负责人 12-30）：Shopee API 申请用的概览原型，示例数据，英文界面；可单独勾给审核测试账号
+  { key: "sp-overview", label: "Shopee 概览", to: "/sp-overview", icon: ShoppingBag, group: "sp" },
   // 1223.741（负责人 12-23）：自有号定时发布挂车视频，独立入口、只按页面权限
   { key: "video-post", label: "视频发布", to: "/video-post", icon: Video },
   // 「数据查阅」（feishu-data）不再进导航；设置里的两张飞书表预览 1225.798 已去掉（数据表与每晚同步照旧）；路由保留，旧权限键保留

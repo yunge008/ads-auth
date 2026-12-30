@@ -944,3 +944,4 @@
 2026-12-30 | claude | [1230.847] 商品表现：每日重算两天核对通过，更新文档 | docs/ROADMAP.md, docs/PLAN.md
 - 1230.848 [claude] SKU 新 PID 飞书卡片改固定列宽（负责人 12-30）：商品ID 170px 一行显示 19 位、SKU数 / 成本分开定宽、商品名吃剩余宽度，表头与各行对齐；只改 src/lib/sku-new-card.ts，发送条件不变。🔧 Publish
 2026-12-30 | claude | [1230.849] 评价采集飞书提醒：首跑 + 补跑合并成一张彩色表格卡片，最后放补跑命令；待发结果存 logs/alert-pending.json，漏发会补发；本地假紫鸟 / 假 webhook 8 项测试通过 | tools/review-crawler/{crawl.mjs,lib/alert.js,lib/retryTask.js,lib/adsauth.js,test/alert.test.mjs,README.md}
+2026-12-30 | claude | [1230.850] Shopee 概览原型页 /sp-overview（负责人 12-30，供 Shopee API Go Live 申请截图）：英文界面、示例数据（PH/TH × 2026-07～12），概览指标卡 + 月度图 + 站点×月汇总（订单 / 结算 / 广告 / 毛利四组，按接口标来源）、订单、结算明细、广告日花费与活动、数据来源（接口清单）；不读库不调接口；导航新组「Shopee」，权限键 sp-overview 可单独勾给审核测试账号。推在分支 claude/project-thread-36d5sc，未进 main | src/routes/sp-overview.tsx, src/components/sp-overview/Views.tsx, src/lib/sp-api-demo.ts, src/lib/tabs.ts, src/routeTree.gen.ts
