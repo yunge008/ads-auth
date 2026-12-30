@@ -21,6 +21,7 @@ import { MarginCells } from "@/components/attribution/MarginCells";
 import { addMargin, covers, emptyMargin, restOf, sumMargins, type MarginSum } from "@/lib/attr-margin-view";
 import { readMargins, recalcMargins } from "@/lib/attrMarginApi";
 import type { MarginItem, MarginPayload } from "@/lib/attr-margin.server";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { BlockLoading, PageLoading } from "@/components/Loading";
 
 export const Route = createFileRoute("/gmv-attribution")({
@@ -29,6 +30,9 @@ export const Route = createFileRoute("/gmv-attribution")({
 });
 
 // ---------- 数据 ----------
+
+/** 月度图下拉里的两个非同事选项 */
+const PICK_ALL = "__all__", PICK_CARD = "__product_card__";
 
 type Rep = { run: RunMeta | null; summary: AttributionReport | null };
 const reportCache = new Map<string, Rep>();
@@ -355,12 +359,25 @@ function GmvAttributionPage() {
   const bt = site ? M.byType.filter((t) => t.country === site) : M.byType;
   const sumB = (b: string[]) => bt.filter((t) => b.includes(t.bucket)).reduce((a, t) => a + t.gmv, 0);
   const tot = site ? { gmv: bt.reduce((a, t) => a + t.gmv, 0), cost: bt.reduce((a, t) => a + t.cost, 0), orders: bt.reduce((a, t) => a + t.orders, 0) } : M.totals;
-  const staffRows = M.staff
+  // 负责人 12-30：在职同事全部列出，没有归因 GMV 的也列（如 US 黄汝桦：没投 GMV Max，只有发样成本）
+  // 选了单个站点时，只补负责该站或在该站有发样的同事
+  const mg = sumMargins(margins.items, reps.map((r) => r.month), site);
+  const selMonths = summaries.length ? reps.filter((r) => r.summary).map((r) => r.month) : [];
+  const dutyIn = (name: string, c: string) => (duties ?? []).some((d) => d.staff_name === name && (!c || d.country === c)
+    && selMonths.some((m) => d.start_date.slice(0, 7) <= m && (!d.end_date || d.end_date.slice(0, 7) >= m)));
+  // 快照生成后才登记的同事（所选月份已负责站点、快照里还没有这个人）也补上，资料取自其他月份快照
+  const lateStaff = new Map<string, StaffAgg & { key: string }>();
+  for (const rep of [...Object.values(trendReps), ...Object.values(chartReps)]) for (const s of rep?.staff ?? []) {
+    const key = `${s.staff_name}|${s.role}`;
+    if (s.active && s.role === "BD" && !M.staff.some((x) => x.staff_name === s.staff_name) && dutyIn(s.staff_name, "")) lateStaff.set(key, { ...s, key, gmv: 0, cost: 0, orders: 0, by_match: {}, by_country: [] });
+  }
+  const listed = (s: StaffAgg & { key: string }) => s.active && (!site || (s.role === "BD" && dutyIn(s.staff_name, site)) || (mg.get(s.key)?.sample_orders ?? 0) > 0);
+  const staffRows = [...M.staff, ...lateStaff.values()]
     .map((s) => {
       const c = site ? s.by_country.find((x) => x.country === site) : null;
       return { s, gmv: site ? c?.gmv ?? 0 : s.gmv, cost: site ? c?.cost ?? 0 : s.cost, orders: site ? c?.orders ?? 0 : s.orders };
     })
-    .filter((r) => r.gmv > 0)
+    .filter((r) => r.gmv > 0 || listed(r.s))
     .sort((a, b) => b.gmv - a.gmv);
   // 离职同事收进「其他」，点开后列在「其他」各分类行下方（1203.471、1225.791 负责人定）
   const activeRows = staffRows.filter((r) => r.s.active);
@@ -373,7 +390,6 @@ function GmvAttributionPage() {
   const bucketRows = [bucketRow("未归因达人", "UNMATCHED"), bucketRow("未归因自有素材", "OWN"), bucketRow("商品卡", "PRODUCT_CARD"), bucketRow("图片/直播", "OTHER")].filter((x) => x.gmv || x.cost);
   const otherSum = [...otherRows, ...bucketRows].reduce((a, r) => ({ gmv: a.gmv + r.gmv, cost: a.cost + r.cost, orders: a.orders + r.orders }), { gmv: 0, cost: 0, orders: 0 });
   // 预估毛利：每行按订单数核对，对不上（站点没算完 / 2026-08 前）显示「—」
-  const mg = sumMargins(margins.items, reps.map((r) => r.month), site);
   const mgOf = (key: string, orders: number): MarginSum | null => { const m = mg.get(key); return covers(m, orders) ? m : null; };
   const mgAll = [...mg.values()].reduce(addMargin, emptyMargin());
   const mgTotal = covers(mgAll, tot.orders) ? mgAll : null;
@@ -425,24 +441,35 @@ function GmvAttributionPage() {
     const c = site ? st?.by_country.find((x) => x.country === site) : null;
     return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0 };
   });
-  const pickedKey = picked && staffRows.some((r) => r.s.key === picked) ? picked : staffRows[0]?.s.key ?? "";
+  // 图表对象：全部 / 商品卡按 by_type 汇总（与上表「合计」「商品卡」同口径），其余为同事（1230.852）
+  const pickedGroup = picked === PICK_ALL || picked === PICK_CARD ? picked : "";
+  const pickedKey = pickedGroup || (staffRows.some((r) => r.s.key === picked) ? picked : staffRows[0]?.s.key ?? PICK_ALL);
   const pickedRow = staffRows.find((r) => r.s.key === pickedKey);
   // 大图：自己的时间范围（不跟上方月份筛选），只画有快照的月份（1202.462）
   const chartAll = recentMonths(shiftMonth(lastMonth(), 1), chartSpan);
   const chartMonths = chartAll.filter((m) => !!chartReps[m]);
-  const pickedTrend = pickedRow
+  const pickedTrend = !pickedRow
     ? chartMonths.map((m) => {
+        const by = new Map<string, { country: string; gmv: number; cost: number }>();
+        for (const t of chartReps[m]?.by_type ?? []) {
+          if ((site && t.country !== site) || (pickedKey === PICK_CARD && t.bucket !== "PRODUCT_CARD")) continue;
+          const c = by.get(t.country) ?? { country: t.country, gmv: 0, cost: 0 };
+          c.gmv += t.gmv; c.cost += t.cost;
+          by.set(t.country, c);
+        }
+        const xs = [...by.values()].sort((a, b) => b.gmv - a.gmv);
+        return { gmv: xs.reduce((a, x) => a + x.gmv, 0), cost: xs.reduce((a, x) => a + x.cost, 0), by: xs };
+      })
+    : chartMonths.map((m) => {
         const st = chartReps[m]?.staff.find((x) => x.staff_name === pickedRow.s.staff_name && x.role === pickedRow.s.role);
         const c = site ? st?.by_country.find((x) => x.country === site) : null;
         return { gmv: site ? c?.gmv ?? 0 : st?.gmv ?? 0, cost: site ? c?.cost ?? 0 : st?.cost ?? 0, by: (st?.by_country ?? []).filter((x) => !site || x.country === site) };
-      })
-    : [];
+      });
   // 月度柱按站点堆叠：颜色取自同事表该行「站点分布」条（同一 siteShades），只在图里出现的站点接在后面
   const pickedStacks: StackSeg[][] = (() => {
-    if (!pickedRow) return [];
-    const main = mainSites[`${pickedRow.s.staff_name}|${pickedRow.s.role}`] ?? (pickedRow.s.role === "EDITOR" ? "ALL" : []);
+    const main = !pickedRow ? "ALL" : mainSites[`${pickedRow.s.staff_name}|${pickedRow.s.role}`] ?? (pickedRow.s.role === "EDITOR" ? "ALL" : []);
     const isMain = (c: string) => main === "ALL" || main.includes(c);
-    const ent = pickedRow.s.by_country.filter((c) => c.gmv > 0 && (!site || c.country === site));
+    const ent = (pickedRow?.s.by_country ?? []).filter((c) => c.gmv > 0 && (!site || c.country === site));
     // 只有消耗没有 GMV 的站点也进浮层（柱子不画），颜色同样接在后面
     const extra = [...new Set(pickedTrend.flatMap((t) => t.by.filter((x) => x.gmv > 0 || x.cost > 0).map((x) => x.country)))];
     const { order, color } = siteShades(ent, isMain, extra);
@@ -489,6 +516,13 @@ function GmvAttributionPage() {
 
   // 同一人另一角色还在职（如阿南：剪辑停用、BD 在职）→ 是转岗，不是离职
   const offTag = (name: string) => (M.staff.some((x) => x.staff_name === name && x.active) ? "转岗" : "离职");
+  const pickOption = ({ s }: (typeof staffRows)[number]) => (
+    <SelectItem key={s.key} value={s.key}>
+      {s.staff_name}
+      {staffRows.some((r) => r.s.staff_name === s.staff_name && r.s.key !== s.key) && <span className="ml-1 text-xs text-muted-foreground">{s.role === "EDITOR" ? "剪辑" : "BD"}</span>}
+      {!s.active && <span className="ml-1 rounded bg-muted px-1 text-[11px] font-normal text-muted-foreground">{offTag(s.staff_name)}</span>}
+    </SelectItem>
+  );
   const staffRow = ({ s, gmv, cost, orders }: (typeof staffRows)[number]) => {
     // 只取有快照的月份（没快照的月份不当 0 画，1202.462）
     const series = trendOf(s.staff_name, s.role).filter((_, i) => !!trendReps[trendMonths[i]]).map((x) => x.gmv);
@@ -593,7 +627,7 @@ function GmvAttributionPage() {
                   ))}
                   {showOthers && canRefresh && mgRest && mgRest.sample >= 0.5 && (
                     <tr className="border-t text-muted-foreground [&>td]:px-2 [&>td]:py-1.5">
-                      <td className="whitespace-nowrap !pl-8"><span className="inline-flex items-center gap-1">其余样品<Help label="其余样品说明" text={["发了样品、但所选范围没有归因 GMV 的 BD", "加上当月没人登记发样、分不到人的样品"]} /></span></td>
+                      <td className="whitespace-nowrap !pl-8"><span className="inline-flex items-center gap-1">其余样品<Help label="其余样品说明" text={["当月没人登记发样、分不到人的样品", "加上没有归因 GMV 的离职同事的发样", "在职同事的发样都在各自行里"]} /></span></td>
                       <td colSpan={4} />
                       <MarginCells m={mgRest} gmv={0} name="其余样品" />
                       <td colSpan={5} />
@@ -618,11 +652,19 @@ function GmvAttributionPage() {
               </table>
             </div>
 
-          {pickedRow && (
+          {(staffRows.length > 0 || tot.gmv > 0) && (
             <div className="rounded-lg border px-4 py-2">
               <div className="flex items-center gap-1 text-sm font-medium">
-                {pickedRow.s.staff_name}{site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
-                <Help label="月度图说明" text={["点同事表「走势」切换人", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "GMV 柱按站点堆叠，颜色 = 上表站点分布（负责站点绿、其他灰）", "悬停 / 点按柱子看各站点 GMV、消耗、ROI（按 GMV 降序）", "只画有快照的月份"]} />
+                <Select value={pickedKey} onValueChange={setPicked}>
+                  <SelectTrigger aria-label="图表对象" className="h-7 w-auto gap-1 px-2 text-sm font-medium"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={PICK_ALL}>全部</SelectItem>
+                    {[...activeRows, ...otherRows].map(pickOption)}
+                    <SelectItem value={PICK_CARD}>商品卡</SelectItem>
+                  </SelectContent>
+                </Select>
+                {site ? ` · ${site}` : ""} 月度 GMV / 消耗 / ROI
+                <Help label="月度图说明" text={["全部 = 上表合计，含未归因", "时间范围独立于上方月份筛选", "左轴 GMV、消耗；右轴 ROI，刻度按数据范围不从 0 起", "GMV 柱按站点堆叠，颜色 = 上表站点分布（负责站点绿、其他灰）", "悬停 / 点按柱子看各站点 GMV、消耗、ROI（按 GMV 降序）", "只画有快照的月份"]} />
                 <div className="ml-auto inline-flex overflow-hidden rounded-md border text-xs font-normal" role="group" aria-label="图表时间范围">
                   {([6, 12, 24] as const).map((n) => (
                     <button key={n} type="button" aria-pressed={chartSpan === n} className={`px-2 py-0.5 ${chartSpan === n ? "bg-secondary font-medium" : "hover:bg-muted"}`} onClick={() => setChartSpan(n)}>近 {n} 个月</button>
