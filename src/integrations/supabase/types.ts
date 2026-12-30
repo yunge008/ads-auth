@@ -459,9 +459,11 @@ export type Database = {
           created_at: string
           id: string
           is_admin: boolean
+          must_change: boolean
           name: string
           passcode: string | null
           passcode_hash: string
+          pwd_changed_at: string | null
           tab_permissions: string[]
           updated_at: string
         }
@@ -471,9 +473,11 @@ export type Database = {
           created_at?: string
           id?: string
           is_admin?: boolean
+          must_change?: boolean
           name: string
           passcode?: string | null
           passcode_hash: string
+          pwd_changed_at?: string | null
           tab_permissions?: string[]
           updated_at?: string
         }
@@ -482,9 +486,11 @@ export type Database = {
           created_at?: string
           id?: string
           is_admin?: boolean
+          must_change?: boolean
           name?: string
           passcode?: string | null
           passcode_hash?: string
+          pwd_changed_at?: string | null
           tab_permissions?: string[]
           updated_at?: string
         }
@@ -2816,6 +2822,59 @@ export type Database = {
         }
         Relationships: []
       }
+      fm_creators: {
+        Row: {
+          d: NonNullable<Json>
+          handle: string
+          imported_at: string
+          nickname: string
+          region: string
+        }
+        ComputedFields: never
+        Insert: {
+          d?: NonNullable<Json>
+          handle: string
+          imported_at?: string
+          nickname?: string
+          region: string
+        }
+        Update: {
+          d?: NonNullable<Json>
+          handle?: string
+          imported_at?: string
+          nickname?: string
+          region?: string
+        }
+        Relationships: []
+      }
+      fm_regions: {
+        Row: {
+          cols: NonNullable<Json>
+          file_name: string | null
+          imported_at: string | null
+          imported_by: string | null
+          region: string
+          rows: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          cols?: NonNullable<Json>
+          file_name?: string | null
+          imported_at?: string | null
+          imported_by?: string | null
+          region: string
+          rows?: number | null
+        }
+        Update: {
+          cols?: NonNullable<Json>
+          file_name?: string | null
+          imported_at?: string | null
+          imported_by?: string | null
+          region?: string
+          rows?: number | null
+        }
+        Relationships: []
+      }
       gmm_adv: {
         Row: {
           advertiser_id: number
@@ -3803,6 +3862,106 @@ export type Database = {
         }
         Relationships: []
       }
+      outreach_package_items: {
+        Row: {
+          at: string | null
+          handle: string
+          locked: boolean
+          nickname: string
+          package_id: string
+          reason: string | null
+          result: string | null
+          seq: number
+          site: string
+        }
+        ComputedFields: never
+        Insert: {
+          at?: string | null
+          handle: string
+          locked?: boolean
+          nickname?: string
+          package_id: string
+          reason?: string | null
+          result?: string | null
+          seq: number
+          site: string
+        }
+        Update: {
+          at?: string | null
+          handle?: string
+          locked?: boolean
+          nickname?: string
+          package_id?: string
+          reason?: string | null
+          result?: string | null
+          seq?: number
+          site?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "outreach_package_items_package_id_fkey"
+            columns: ["package_id"]
+            isOneToOne: false
+            referencedRelation: "outreach_packages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      outreach_packages: {
+        Row: {
+          bd: string
+          claimed_at: string | null
+          closed_at: string | null
+          created_at: string
+          created_by: string
+          expires_at: string
+          filters: Json | null
+          id: string
+          last_at: string | null
+          message: string
+          name: string
+          shop_id: string
+          site: string
+          state: string
+          total: number
+        }
+        ComputedFields: never
+        Insert: {
+          bd: string
+          claimed_at?: string | null
+          closed_at?: string | null
+          created_at?: string
+          created_by: string
+          expires_at: string
+          filters?: Json | null
+          id?: string
+          last_at?: string | null
+          message: string
+          name: string
+          shop_id: string
+          site: string
+          state?: string
+          total?: number
+        }
+        Update: {
+          bd?: string
+          claimed_at?: string | null
+          closed_at?: string | null
+          created_at?: string
+          created_by?: string
+          expires_at?: string
+          filters?: Json | null
+          id?: string
+          last_at?: string | null
+          message?: string
+          name?: string
+          shop_id?: string
+          site?: string
+          state?: string
+          total?: number
+        }
+        Relationships: []
+      }
       outreach_settings: {
         Row: {
           key: string
@@ -3904,6 +4063,79 @@ export type Database = {
           touch_date?: string
           touched_at?: string
           username?: string | null
+        }
+        Relationships: []
+      }
+      prod_day: {
+        Row: {
+          a: number
+          ad: number
+          b: number
+          d: string
+          fg: number
+          fr: number
+          g: number
+          n: number
+          name: string
+          ns: number
+          pid: string
+          r: number
+          s: number
+          seller: string
+          site: string
+          sku_id: string
+          sn: number
+          sns: number
+          ss: number
+          ux: number
+          w: Json | null
+        }
+        ComputedFields: never
+        Insert: {
+          a?: number
+          ad?: number
+          b?: number
+          d: string
+          fg?: number
+          fr?: number
+          g?: number
+          n?: number
+          name?: string
+          ns?: number
+          pid?: string
+          r?: number
+          s?: number
+          seller?: string
+          site: string
+          sku_id?: string
+          sn?: number
+          sns?: number
+          ss?: number
+          ux?: number
+          w?: Json | null
+        }
+        Update: {
+          a?: number
+          ad?: number
+          b?: number
+          d?: string
+          fg?: number
+          fr?: number
+          g?: number
+          n?: number
+          name?: string
+          ns?: number
+          pid?: string
+          r?: number
+          s?: number
+          seller?: string
+          site?: string
+          sku_id?: string
+          sn?: number
+          sns?: number
+          ss?: number
+          ux?: number
+          w?: Json | null
         }
         Relationships: []
       }
@@ -5318,6 +5550,449 @@ export type Database = {
           id?: string
           state?: NonNullable<Json>
           updated_at?: string
+        }
+        Relationships: []
+      }
+      sp_ad_days: {
+        Row: {
+          day: string
+          file: string
+          site: string
+          updated_at: string
+          updated_by: string
+          usd: number
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          file?: string
+          site: string
+          updated_at?: string
+          updated_by?: string
+          usd: number
+        }
+        Update: {
+          day?: string
+          file?: string
+          site?: string
+          updated_at?: string
+          updated_by?: string
+          usd?: number
+        }
+        Relationships: []
+      }
+      sp_adjustments: {
+        Row: {
+          amount: number
+          batch_id: number
+          dim: string
+          fee_type: string
+          line: number
+          note: string
+          order_id: string
+          scene: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          batch_id: number
+          dim: string
+          fee_type: string
+          line: number
+          note: string
+          order_id: string
+          scene: string
+        }
+        Update: {
+          amount?: number
+          batch_id?: number
+          dim?: string
+          fee_type?: string
+          line?: number
+          note?: string
+          order_id?: string
+          scene?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sp_adjustments_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "sp_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sp_batches: {
+        Row: {
+          activated_at: string | null
+          created_at: string
+          created_by: string
+          facts: NonNullable<Json>
+          file: string
+          hash: string
+          id: number
+          key: string
+          kind: string
+          lines: number
+          meta: NonNullable<Json>
+          off_chain: boolean
+          pruned_at: string | null
+          replaced_at: string | null
+          site: string
+          source: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          activated_at?: string | null
+          created_at?: string
+          created_by?: string
+          facts?: NonNullable<Json>
+          file: string
+          hash: string
+          id?: never
+          key: string
+          kind: string
+          lines: number
+          meta?: NonNullable<Json>
+          off_chain?: boolean
+          pruned_at?: string | null
+          replaced_at?: string | null
+          site: string
+          source?: string
+          status?: string
+        }
+        Update: {
+          activated_at?: string | null
+          created_at?: string
+          created_by?: string
+          facts?: NonNullable<Json>
+          file?: string
+          hash?: string
+          id?: never
+          key?: string
+          kind?: string
+          lines?: number
+          meta?: NonNullable<Json>
+          off_chain?: boolean
+          pruned_at?: string | null
+          replaced_at?: string | null
+          site?: string
+          source?: string
+          status?: string
+        }
+        Relationships: []
+      }
+      sp_feishu_snapshot: {
+        Row: {
+          data: NonNullable<Json>
+          id: number
+          synced_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          data: NonNullable<Json>
+          id: number
+          synced_at?: string
+        }
+        Update: {
+          data?: NonNullable<Json>
+          id?: number
+          synced_at?: string
+        }
+        Relationships: []
+      }
+      sp_income_lines: {
+        Row: {
+          batch_id: number
+          d: string
+          f0: number | null
+          f1: number | null
+          f10: number | null
+          f11: number | null
+          f12: number | null
+          f13: number | null
+          f14: number | null
+          f15: number | null
+          f16: number | null
+          f17: number | null
+          f18: number | null
+          f19: number | null
+          f2: number | null
+          f20: number | null
+          f21: number | null
+          f22: number | null
+          f23: number | null
+          f24: number | null
+          f25: number | null
+          f26: number | null
+          f27: number | null
+          f28: number | null
+          f29: number | null
+          f3: number | null
+          f30: number | null
+          f31: number | null
+          f32: number | null
+          f33: number | null
+          f34: number | null
+          f35: number | null
+          f36: number | null
+          f37: number | null
+          f38: number | null
+          f39: number | null
+          f4: number | null
+          f5: number | null
+          f6: number | null
+          f7: number | null
+          f8: number | null
+          f9: number | null
+          line: number
+          order_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          batch_id: number
+          d: string
+          f0?: number | null
+          f1?: number | null
+          f10?: number | null
+          f11?: number | null
+          f12?: number | null
+          f13?: number | null
+          f14?: number | null
+          f15?: number | null
+          f16?: number | null
+          f17?: number | null
+          f18?: number | null
+          f19?: number | null
+          f2?: number | null
+          f20?: number | null
+          f21?: number | null
+          f22?: number | null
+          f23?: number | null
+          f24?: number | null
+          f25?: number | null
+          f26?: number | null
+          f27?: number | null
+          f28?: number | null
+          f29?: number | null
+          f3?: number | null
+          f30?: number | null
+          f31?: number | null
+          f32?: number | null
+          f33?: number | null
+          f34?: number | null
+          f35?: number | null
+          f36?: number | null
+          f37?: number | null
+          f38?: number | null
+          f39?: number | null
+          f4?: number | null
+          f5?: number | null
+          f6?: number | null
+          f7?: number | null
+          f8?: number | null
+          f9?: number | null
+          line: number
+          order_id: string
+        }
+        Update: {
+          batch_id?: number
+          d?: string
+          f0?: number | null
+          f1?: number | null
+          f10?: number | null
+          f11?: number | null
+          f12?: number | null
+          f13?: number | null
+          f14?: number | null
+          f15?: number | null
+          f16?: number | null
+          f17?: number | null
+          f18?: number | null
+          f19?: number | null
+          f2?: number | null
+          f20?: number | null
+          f21?: number | null
+          f22?: number | null
+          f23?: number | null
+          f24?: number | null
+          f25?: number | null
+          f26?: number | null
+          f27?: number | null
+          f28?: number | null
+          f29?: number | null
+          f3?: number | null
+          f30?: number | null
+          f31?: number | null
+          f32?: number | null
+          f33?: number | null
+          f34?: number | null
+          f35?: number | null
+          f36?: number | null
+          f37?: number | null
+          f38?: number | null
+          f39?: number | null
+          f4?: number | null
+          f5?: number | null
+          f6?: number | null
+          f7?: number | null
+          f8?: number | null
+          f9?: number | null
+          line?: number
+          order_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sp_income_lines_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "sp_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sp_locks: {
+        Row: {
+          costs: Json | null
+          locked_at: string
+          locked_by: string
+          result: NonNullable<Json>
+          site: string
+          source: string
+          ym: string
+        }
+        ComputedFields: never
+        Insert: {
+          costs?: Json | null
+          locked_at?: string
+          locked_by?: string
+          result: NonNullable<Json>
+          site: string
+          source: string
+          ym: string
+        }
+        Update: {
+          costs?: Json | null
+          locked_at?: string
+          locked_by?: string
+          result?: NonNullable<Json>
+          site?: string
+          source?: string
+          ym?: string
+        }
+        Relationships: []
+      }
+      sp_order_facts: {
+        Row: {
+          batch_id: number | null
+          dirty: boolean
+          doc: NonNullable<Json>
+          pruned: boolean
+          refreshed_at: string | null
+          site: string
+          ym: string
+        }
+        ComputedFields: never
+        Insert: {
+          batch_id?: number | null
+          dirty?: boolean
+          doc?: NonNullable<Json>
+          pruned?: boolean
+          refreshed_at?: string | null
+          site: string
+          ym: string
+        }
+        Update: {
+          batch_id?: number | null
+          dirty?: boolean
+          doc?: NonNullable<Json>
+          pruned?: boolean
+          refreshed_at?: string | null
+          site?: string
+          ym?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sp_order_facts_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "sp_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sp_order_lines: {
+        Row: {
+          act: number | null
+          batch_id: number
+          d: string
+          est: number | null
+          flags: number
+          line: number
+          order_id: string
+          qty: number
+          sku: string
+          sub: number | null
+          v: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          act?: number | null
+          batch_id: number
+          d: string
+          est?: number | null
+          flags: number
+          line: number
+          order_id: string
+          qty: number
+          sku: string
+          sub?: number | null
+          v?: number | null
+        }
+        Update: {
+          act?: number | null
+          batch_id?: number
+          d?: string
+          est?: number | null
+          flags?: number
+          line?: number
+          order_id?: string
+          qty?: number
+          sku?: string
+          sub?: number | null
+          v?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sp_order_lines_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "sp_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      sp_rates: {
+        Row: {
+          from_day: string
+          rate: number
+          site: string
+          to_day: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          from_day: string
+          rate: number
+          site: string
+          to_day?: string | null
+        }
+        Update: {
+          from_day?: string
+          rate?: number
+          site?: string
+          to_day?: string | null
         }
         Relationships: []
       }
@@ -6840,6 +7515,44 @@ export type Database = {
       }
       fin_tx_ref: { Args: { raw: Json }; Returns: string }
       fin_unpaid_init: { Args: Record<PropertyKey, never>; Returns: number }
+      fm_match: {
+        Args: {
+          p_bd: string
+          p_conds: Json
+          p_days: number
+          p_q: string
+          p_region: string
+          p_shop: string
+          p_site: string
+        }
+        Returns: {
+          d: Json
+          handle: string
+          last_out: string
+          lock_bd: string
+          nickname: string
+          owner: string
+          reason: string
+        }[]
+      }
+      fm_ok: { Args: { p_conds: Json; p_d: Json }; Returns: boolean }
+      fm_page: {
+        Args: {
+          p_asc: boolean
+          p_bd: string
+          p_conds: Json
+          p_days: number
+          p_limit: number
+          p_offset: number
+          p_only: boolean
+          p_q: string
+          p_region: string
+          p_shop: string
+          p_site: string
+          p_sort: string
+        }
+        Returns: Json
+      }
       get_gmv_cron_secret: { Args: Record<PropertyKey, never>; Returns: string }
       gmv_api_upload_build: { Args: { _batch_id: string }; Returns: Json }
       gmv_attr_monthly_agg: {
@@ -6991,6 +7704,40 @@ export type Database = {
         }
         Returns: undefined
       }
+      pkg_apply: {
+        Args: {
+          p_claimed: string
+          p_id: string
+          p_items: Json
+          p_last: string
+          p_state: string
+        }
+        Returns: undefined
+      }
+      pkg_create: {
+        Args: {
+          p_asc: boolean
+          p_bd: string
+          p_by: string
+          p_conds: Json
+          p_days: number
+          p_message: string
+          p_n: number
+          p_name: string
+          p_q: string
+          p_region: string
+          p_shop: string
+          p_site: string
+          p_skip: string[]
+          p_sort: string
+        }
+        Returns: Json
+      }
+      prod_day_init: { Args: Record<PropertyKey, never>; Returns: number }
+      prod_day_read: {
+        Args: { p_from: string; p_money: boolean; p_site: string; p_to: string }
+        Returns: Json
+      }
       review_alert_scan: { Args: { p_commit?: boolean }; Returns: Json }
       review_edit_list: {
         Args: {
@@ -7131,7 +7878,34 @@ export type Database = {
         Args: { p_items: Json; p_shop: string }
         Returns: number
       }
+      sp_activate: {
+        Args: {
+          p_by: string
+          p_new: number[]
+          p_off: number[]
+          p_replace: number[]
+        }
+        Returns: Json
+      }
+      sp_overlap: { Args: { p_batch: number }; Returns: Json }
+      sp_panel: { Args: Record<PropertyKey, never>; Returns: Json }
+      sp_prune: { Args: { p_today?: string }; Returns: string }
+      sp_refresh_month: {
+        Args: { p_site: string; p_ym: string }
+        Returns: undefined
+      }
+      sp_stage_done: { Args: { p_batch: number }; Returns: Json }
       swap_creator_ownership: { Args: { p_batch: string }; Returns: number }
+      touch_overlaps: {
+        Args: {
+          p_bd: string
+          p_days: Json
+          p_from: string
+          p_shop: string
+          p_to: string
+        }
+        Returns: Json
+      }
       verify_gmv_cron_key: { Args: { _key: string }; Returns: boolean }
       vp_claim: {
         Args: { p_by: string; p_id: string; p_kind: string; p_limit: number }
