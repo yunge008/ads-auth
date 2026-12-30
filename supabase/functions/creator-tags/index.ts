@@ -13,6 +13,7 @@
 //   cooldown_get → { sites, days }；cooldown_set { days: { VN: 7 } } 仅管理员：站点冷却天数，存 outreach_settings.cooldown_sites，
 //              随 snapshot 的 cd 字段下发插件（中转 07:40 换新）；没设的站点 cd = null，插件用本机填的天数
 //   touch_list { from, to, site?, bd?, result?, handle? }  群发记录只读（管理员全部；BD = 自己 + 负责站点），最多 2,000 行
+//   touch_overlap { from, to, site? }    站点内重叠（1230.854）：冷却天数内被 2 个以上 BD 成功联系的达人；一般用户只看涉及自己的
 //   relay_sync { ops:[{site, handle, tag, remove, by}], touches:[{site, shop_id, handle, status, detail, content, owner, by, at}] }
 //              仅 Cloudflare 中转账号（页面权限 kol-relay）：写入插件白天攒下的标签改动与群发结果（outreach_touches kind=plugin_bulk），返回仍可用插件的账号名（停用/去掉权限的次日失效）与 店铺→站点。
 // 数据库用量（负责人 12-14 选 Cloudflare 中转）：插件白天只连 Cloudflare Worker `kol-relay`，
@@ -73,6 +74,9 @@ Deno.serve(async (req) => {
     if (action === "plugin_login") {
       const key = Deno.env.get("KOL_RELAY_SIGN_KEY");
       if (!key) throw new Error("未配置 KOL_RELAY_SIGN_KEY");
+      // 初始密码没改过：不发 token，插件弹出改密码（1230.854）
+      const { data: me } = await db.from("app_accounts").select("must_change").eq("id", acc.id).maybeSingle();
+      if (me?.must_change) return json({ name: acc.name, must_change: true });
       const payload = `${encodeURIComponent(acc.name)}|${Date.now()}`;
       const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
       const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(payload)));
@@ -81,9 +85,9 @@ Deno.serve(async (req) => {
     }
 
     if (action === "relay_sync") {
-      const { data: accs, error } = await db.from("app_accounts").select("name,is_admin,tab_permissions,active");
+      const { data: accs, error } = await db.from("app_accounts").select("name,is_admin,tab_permissions,active,pwd_changed_at");
       if (error) throw error;
-      const users = (accs ?? []) as { name: string; is_admin: boolean; tab_permissions: string[] | null; active: boolean }[];
+      const users = (accs ?? []) as { name: string; is_admin: boolean; tab_permissions: string[] | null; active: boolean; pwd_changed_at: string | null }[];
       const adminNames = new Set(users.filter((u) => u.is_admin).map((u) => u.name));
       const ops = Array.isArray(b.ops) ? (b.ops as Record<string, unknown>[]) : [];
       let applied = 0;
@@ -118,7 +122,7 @@ Deno.serve(async (req) => {
           touched_at: iso, touch_date: new Date(at + 8 * 3600e3).toISOString().slice(0, 10),
           content: String(t.content ?? "") || null, result: resultOf(st),
           reason: st === "发送成功" ? null : [st, String(t.detail ?? ""), t.owner ? `归属 ${t.owner}` : ""].filter(Boolean).join("；").slice(0, 500),
-          message_type: "TEXT", client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
+          message_type: "TEXT", batch_id: t.pkg ? String(t.pkg) : null, client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
         }];
       });
       for (let i = 0; i < rows.length; i += 500) {
@@ -127,7 +131,9 @@ Deno.serve(async (req) => {
       }
       const names = users.filter((u) => u.active && (u.is_admin || (u.tab_permissions ?? []).includes("outreach"))).map((u) => u.name);
       const shopSites = Object.fromEntries(shopList.map((s) => [s.shop_id, siteOfShop(s)]));
-      return json({ applied, touched: rows.length, names, admins: [...adminNames], shops: shopSites, sites: [...new Set(Object.values(shopSites))] });
+      // 改过密码 → 之前签发的插件 token 从本次同步起失效
+      const minToken = Object.fromEntries(users.filter((u) => u.pwd_changed_at).map((u) => [u.name, Date.parse(u.pwd_changed_at!)]));
+      return json({ applied, touched: rows.length, min_token: minToken, names, admins: [...adminNames], shops: shopSites, sites: [...new Set(Object.values(shopSites))] });
     }
 
     if (action === "me") return json({ name: acc.name, is_admin: acc.isAdmin });
@@ -141,14 +147,32 @@ Deno.serve(async (req) => {
       let q = db.from("outreach_touches")
         .select("site_pool,shop_id,username,bd,kind,source,touched_at,touch_date,content,result,reason")
         .gte("touch_date", from).lte("touch_date", to).order("touched_at", { ascending: false }).limit(2000);
-      if (b.site) q = q.eq("site_pool", String(b.site).toUpperCase());
+      // 站点按店铺算：PH 与 PH2 分开（负责人 12-30）；site_pool 仍是合并口径，只供归属计算
+      const list = await shops();
+      const siteBy = Object.fromEntries(list.map((s) => [s.shop_id, siteOfShop(s)]));
+      if (b.site) q = q.in("shop_id", list.filter((s) => siteOfShop(s) === String(b.site).toUpperCase()).map((s) => s.shop_id));
       if (ownOnly) q = q.eq("bd", acc.name);
       else if (b.bd) q = q.eq("bd", String(b.bd));
       if (b.result) q = q.eq("result", String(b.result));
       if (b.handle) q = q.ilike("creator_key", `%${normalizeHandle(String(b.handle)).replace(/[%_]/g, "")}%`);
       const { data, error: e } = await q;
       if (e) throw e;
-      return json({ rows: data ?? [], capped: (data ?? []).length >= 2000, own_only: ownOnly });
+      return json({ rows: (data ?? []).map((r) => ({ ...r, site: siteBy[r.shop_id ?? ""] ?? r.site_pool })), sites: [...new Set(Object.values(siteBy))].sort(), capped: (data ?? []).length >= 2000, own_only: ownOnly });
+    }
+
+    // 站点内重叠：同一店铺同一达人，冷却天数内被 2 个以上 BD 成功联系
+    if (action === "touch_overlap") {
+      const from = String(b.from ?? "").slice(0, 10), to = String(b.to ?? "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error("from / to 须为 YYYY-MM-DD");
+      const list = await shops(), cd = await siteCooldowns(), own = !seesAll(acc);
+      const siteBy = Object.fromEntries(list.map((s) => [s.shop_id, siteOfShop(s)]));
+      const shop = b.site ? list.find((s) => siteOfShop(s) === String(b.site).toUpperCase())?.shop_id ?? "-" : null;
+      const { data, error: e } = await db.rpc("touch_overlaps", {
+        p_from: from, p_to: to, p_shop: shop, p_bd: own ? acc.name : null,
+        p_days: Object.fromEntries(list.map((s) => [s.shop_id, cd[siteOfShop(s)] ?? 14])),
+      });
+      if (e) throw e;
+      return json({ rows: ((data ?? []) as { shop_id: string }[]).map((r) => ({ ...r, site: siteBy[r.shop_id] ?? "" })), sites: [...new Set(Object.values(siteBy))].sort(), own_only: own });
     }
 
     if (action === "snapshot") {
@@ -233,7 +257,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, received: rows.length, written: list.length, duplicate: rows.length - list.length - [...unknownShops.values()].reduce((a, n) => a + n, 0), unknown_shops: Object.fromEntries(unknownShops) });
     }
 
-    throw new Error("action 只能是 me / plugin_login / snapshot / cooldown_get / cooldown_set / touch_list / tag_add / tag_remove / import_360 / relay_sync");
+    throw new Error("action 只能是 me / plugin_login / snapshot / cooldown_get / cooldown_set / touch_list / touch_overlap / tag_add / tag_remove / import_360 / relay_sync");
   } catch (error) {
     const status = (error as Error & { status?: number }).status ?? 400;
     return json({ error: (error as Error).message }, status);

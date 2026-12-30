@@ -7,6 +7,8 @@ export type CurrentAccount = {
   name: string;
   isAdmin: boolean;
   tabs: string[];
+  /** 还在用管理员设的初始密码，必须先改（1230.854） */
+  mustChange?: boolean;
 };
 
 const KEY = "tt_current_account";

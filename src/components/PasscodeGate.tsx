@@ -12,10 +12,12 @@ import {
 import { accountStore, type CurrentAccount } from "@/lib/account";
 import { toast } from "sonner";
 import { LoadingText } from "@/components/Loading";
+import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 
 export function PasscodeGate({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [mustChange, setMustChange] = useState(false);
   const [name, setName] = useState("");
   const [val, setVal] = useState("");
   const [checking, setChecking] = useState(false);
@@ -36,6 +38,12 @@ export function PasscodeGate({ children }: { children: ReactNode }) {
           { op: "me" },
           { timeout: 20000 },
         );
+        if (account.mustChange) {
+          // 初始密码：先改密码，改完才写入登录账号、放行页面
+          accountStore.set(null);
+          setMustChange(true);
+          return;
+        }
         accountStore.set(account);
         setUnlocked(true);
         return;
@@ -76,6 +84,7 @@ export function PasscodeGate({ children }: { children: ReactNode }) {
 
     const onInvalid = () => {
       setUnlocked(false);
+      setMustChange(false);
       setVal("");
       accountStore.set(null);
       toast.error("登录已失效，请重新输入");
@@ -111,6 +120,26 @@ export function PasscodeGate({ children }: { children: ReactNode }) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
         {checking ? <LoadingText text="正在校验访问权限，请稍后…" /> : ""}
+      </div>
+    );
+  }
+
+  if (mustChange) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <div className="w-full max-w-sm space-y-4 rounded-lg border bg-card p-6 shadow-sm">
+          <div className="flex items-center gap-2">
+            <Lock className="h-5 w-5 text-primary" />
+            <h1 className="text-base font-semibold">首次登录，请设置新密码</h1>
+          </div>
+          <ChangePasswordForm
+            onDone={async () => {
+              setMustChange(false);
+              setChecking(true);
+              try { await login(); } catch (e) { toast.error((e as Error).message); } finally { setChecking(false); }
+            }}
+          />
+        </div>
       </div>
     );
   }

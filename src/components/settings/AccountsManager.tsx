@@ -33,6 +33,7 @@ type Account = {
   is_admin: boolean;
   tab_permissions: string[];
   active: boolean;
+  must_change?: boolean;
 };
 
 type Draft = Account & { passcode?: string; isNew?: boolean };
@@ -197,7 +198,7 @@ export function AccountsManager() {
               ) : (
                 pg.rows.map((a) => (
                   <TableRow key={a.id}>
-                    <TableCell className="font-medium">{a.name}</TableCell>
+                    <TableCell className="font-medium">{a.name}{a.must_change && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-normal text-amber-800">未改初始密码</span>}</TableCell>
                     <TableCell>
                       {a.is_admin ? (
                         <span className="text-primary text-xs">管理员</span>
@@ -278,14 +279,14 @@ export function AccountsManager() {
                 <Input
                   value={editing.name}
                   onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                  placeholder="李四"
+                  placeholder="与同事名一致，如 陈晓桃"
                   className="h-8"
                 />
               </div>
               <div className="space-y-1">
                 <label className="text-xs text-muted-foreground inline-flex items-center gap-1">
                   <KeyRound className="h-3 w-3" />
-                  密码
+                  {editing.isNew ? "初始密码" : "重设密码"}
                   {!editing.isNew && (
                     <span className="text-[10px]">（留空则不修改）</span>
                   )}
@@ -296,7 +297,7 @@ export function AccountsManager() {
                   onChange={(e) =>
                     setEditing({ ...editing, passcode: e.target.value })
                   }
-                  placeholder={editing.isNew ? "请输入密码" : "留空保持原密码"}
+                  placeholder={editing.isNew ? "本人首次登录时改掉" : "本人下次登录时改掉"}
                   className="h-8"
                 />
               </div>

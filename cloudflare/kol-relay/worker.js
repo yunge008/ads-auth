@@ -4,6 +4,11 @@
 //   POST /snapshot {shop_id}                       → 该店铺所在站点的标签快照（KV 原样返回）
 //   POST /tag {shop_id, handle, tag, remove?}      → 群发标签改动先存 D1，次日早上同步进 Lovable
 //   POST /touch {touches:[{shop_id, handle, status, detail, content, owner, at}]} → 群发结果（含话术全文）先存 D1，次日早上写进 outreach_touches
+//   POST /pkgs {shop_id}                           → 本人在该站点能用的任务包（不含名单）
+//   POST /pkg_claim {id}                           → 领取 / 继续：名单（去掉已发成功的）+ 默认话术；过期、取消的返回 410
+//   /touch 的每条可带 pkg = 任务包 id，任务包进度由此得出
+// Lovable 函数 outreach-packages → 本 Worker（#svc 短时签名）：
+//   POST /svc {op:"put", pkg} · {op:"cancel", id} · {op:"state", ids:[]}
 //   请求头 x-kol-token = 插件登录时 Lovable 签发的 token（用户名|签发时间|HMAC），本 Worker 用同一把 SIGN_KEY 验签
 // 本 Worker → Lovable（每天 UTC 23:40 = 新加坡 07:40（避开 07:00 快照与 5 号 07:20 上月重算），落在早晨已唤醒窗口，ads-auth docs/API_RATE_LIMITS.md §10.3）：
 //   creator-tags relay_sync（带上未同步的标签改动，取回可用账号名、店铺→站点）+ 每个站点 snapshot → 写 KV
@@ -23,6 +28,29 @@ async function hmacHex(key, msg) {
   return Array.from(sig).map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+// 任务包：创建后 24 小时没领取 → 过期；领取后 24 小时没有新进展 → 过期。每个达人都有结果 → 发完。
+const PKG_IDLE = 24 * 3600e3;
+const pkgState = (p, done, now = Date.now()) =>
+  p.closed || (done >= p.n ? "done" : !p.claimed_at ? (now > p.expires_at ? "expired" : "open") : now > Math.max(p.claimed_at, p.last_at || 0) + PKG_IDLE ? "expired" : "claimed");
+const resultOf = (st) => (st.startsWith("发送成功") ? "sent" : st.startsWith("跳过") ? "blocked" : "failed");
+/** 每个达人取最后一次结果；发送成功后不再被后面的结果覆盖 */
+async function pkgResults(env, id) {
+  const { results } = await env.DB.prepare("select handle, status, detail, at from touches where pkg = ? order by at").bind(id).all();
+  const m = new Map();
+  for (const t of results) {
+    const r = resultOf(t.status);
+    if ((m.get(t.handle) || [])[1] === "sent") continue;
+    m.set(t.handle, [t.handle, r, r === "sent" ? null : [t.status, t.detail].filter(Boolean).join("；").slice(0, 300), new Date(t.at).toISOString()]);
+  }
+  return m;
+}
+/** 过期后落库，之后补传的旧结果不会让它复活 */
+async function settle(env, p, done) {
+  const state = pkgState(p, done);
+  if (!p.closed && state === "expired") await env.DB.prepare("update pkgs set closed = 'expired', closed_at = ? where id = ? and closed is null").bind(Date.now(), p.id).run();
+  return state;
+}
+
 // token = encodeURIComponent(用户名)|毫秒时间|hex；账号停用 / 去掉「达人建联」权限后，次日同步的名单里没有它即失效。
 async function verify(req, env) {
   const t = req.headers.get("x-kol-token") || "";
@@ -35,8 +63,18 @@ async function verify(req, env) {
   if (diff) return null;
   const name = decodeURIComponent(parts[0]);
   const names = await env.KV.get("names", "json");
-  if (Array.isArray(names) && !names.includes(name)) return null;
+  // 名单每天 07:40 更新：之后才登录的（新账号）以登录时的校验为准；名单里没有、或改过密码之前签发的失效
+  const at = Number(parts[1]) || 0;
+  const meta = (await env.KV.get("names_meta", "json")) || {};
+  if (Array.isArray(names) && !names.includes(name) && !(meta.at && at > meta.at)) return null;
+  if (((meta.min || {})[name] || 0) > at) return null;
   return name;
+}
+
+/** Lovable 函数的短时签名：#svc|毫秒|hmac。用户名经 encodeURIComponent 后不会出现 #，不会冒充 */
+async function verifySvc(req, env) {
+  const p = (req.headers.get("x-kol-token") || "").split("|");
+  return p.length === 3 && p[0] === "#svc" && Math.abs(Date.now() - Number(p[1])) < 300e3 && p[2] === (await hmacHex(env.SIGN_KEY, `#svc|${p[1]}`));
 }
 
 async function siteOf(env, shopId) {
@@ -71,7 +109,7 @@ async function sync(env) {
   // 每批 ≤2000 条标签改动 + ≤2000 条群发记录，最多 5 批（免费版每次触发 50 个子请求，留给各站点快照）
   for (let round = 0; round < 5; round++) {
     const { results: ops } = await env.DB.prepare("select id, site, handle, tag, remove, by from tag_ops where synced_at is null order by id limit 2000").all();
-    const { results: touches } = await env.DB.prepare("select id, site, shop_id, handle, status, detail, content, owner, by, at from touches where synced_at is null order by id limit 2000").all();
+    const { results: touches } = await env.DB.prepare("select id, site, shop_id, handle, status, detail, content, owner, by, at, pkg from touches where synced_at is null order by id limit 2000").all();
     if (round > 0 && !ops.length && !touches.length) break;
     const res = await callFn(env, { action: "relay_sync", ops: ops.map((o) => ({ ...o, remove: !!o.remove })), touches });
     j = await res.json().catch(() => ({}));
@@ -84,7 +122,9 @@ async function sync(env) {
   const cutoff = Date.now() - 30 * 864e5;
   await env.DB.prepare("delete from tag_ops where synced_at < ?").bind(cutoff).run();
   await env.DB.prepare("delete from touches where synced_at < ?").bind(cutoff).run();
+  await env.DB.prepare("delete from pkgs where created_at < ?").bind(cutoff).run();
   await env.KV.put("names", JSON.stringify(j.names || []));
+  await env.KV.put("names_meta", JSON.stringify({ at: started, min: j.min_token || {} }));
   await env.KV.put("shops", JSON.stringify(j.shops || {}));
   const done = [];
   for (const site of j.sites || []) {
@@ -105,6 +145,31 @@ export default {
     if (url.pathname === "/health") return json({ ok: true, last_sync: await env.KV.get("last_sync", "json") });
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
     if (!env.SIGN_KEY) return json({ error: "中转未配置 SIGN_KEY" }, 503);
+    if (url.pathname === "/svc") {
+      if (!(await verifySvc(req, env))) return json({ error: "签名无效" }, 401);
+      const b = await req.json().catch(() => ({}));
+      if (b.op === "put") {
+        const p = b.pkg;
+        await env.DB.prepare("insert or ignore into pkgs (id, site, bd, name, message, items, n, created_at, expires_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(p.id, p.site, p.bd, p.name, p.message, JSON.stringify(p.items), p.items.length, p.created_at, p.expires_at).run();
+        return json({ ok: true });
+      }
+      if (b.op === "cancel") {
+        await env.DB.prepare("update pkgs set closed = 'cancelled', closed_at = ? where id = ? and closed is null").bind(Date.now(), b.id).run();
+        return json({ ok: true });
+      }
+      if (b.op === "state") {
+        const out = [];
+        for (const id of (b.ids || []).slice(0, 40)) {
+          const p = await env.DB.prepare("select id, n, expires_at, claimed_at, last_at, closed from pkgs where id = ?").bind(id).first();
+          if (!p) { out.push({ id, missing: true }); continue; }
+          const res = await pkgResults(env, id);
+          out.push({ id, state: await settle(env, p, res.size), claimed_at: p.claimed_at, last_at: p.last_at, items: [...res.values()] });
+        }
+        return json({ pkgs: out });
+      }
+      return json({ error: "op 无效" }, 400);
+    }
     const name = await verify(req, env);
     if (!name) return json({ error: "登录已失效，请在插件弹窗重新登录" }, 401);
     const b = await req.json().catch(() => ({}));
@@ -115,6 +180,29 @@ export default {
       const body = await env.KV.get(`snap:${site}`, "stream");
       if (!body) return json({ error: `站点 ${site} 还没有快照` }, 404);
       return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+
+    if (url.pathname === "/pkgs") {
+      const site = await siteOf(env, b.shop_id);
+      const { results } = await env.DB.prepare(
+        "select p.id, p.name, p.message, p.n, p.expires_at, p.claimed_at, p.last_at, p.closed, (select count(distinct handle) from touches t where t.pkg = p.id) as done from pkgs p where p.bd = ? and p.site = ? and p.closed is null order by p.created_at").bind(name, site).all();
+      const list = [];
+      for (const p of results) {
+        const state = await settle(env, p, p.done);
+        if (state !== "open" && state !== "claimed") continue;
+        list.push({ id: p.id, name: p.name, message: p.message, n: p.n, done: p.done, state, until: state === "open" ? p.expires_at : Math.max(p.claimed_at, p.last_at || 0) + PKG_IDLE });
+      }
+      return json({ site, list });
+    }
+
+    if (url.pathname === "/pkg_claim") {
+      const p = await env.DB.prepare("select * from pkgs where id = ? and bd = ?").bind(String(b.id || ""), name).first();
+      if (!p) return json({ error: "没有这个任务包" }, 404);
+      const res = await pkgResults(env, p.id);
+      const state = await settle(env, p, res.size);
+      if (state === "expired" || state === "cancelled") return json({ error: state === "expired" ? "任务包已过期，名单已放开" : "任务包已取消" }, 410);
+      if (!p.claimed_at) await env.DB.prepare("update pkgs set claimed_at = ? where id = ? and claimed_at is null").bind(Date.now(), p.id).run();
+      return json({ id: p.id, site: p.site, name: p.name, message: p.message, items: JSON.parse(p.items).filter(([h]) => (res.get(h) || [])[1] !== "sent") });
     }
 
     if (url.pathname === "/tag") {
@@ -131,17 +219,26 @@ export default {
       const list = Array.isArray(b.touches) ? b.touches.slice(0, 200) : [];
       const stmts = [];
       const shops = (await env.KV.get("shops", "json")) || {};
+      const mine = new Map();                         // 任务包 id → 是不是本人的
+      for (const id of new Set(list.map((t) => String(t.pkg || "")).filter(Boolean))) {
+        mine.set(id, !!(await env.DB.prepare("select 1 as x from pkgs where id = ? and bd = ?").bind(id, name).first()));
+      }
+      const last = new Map();
       for (const t of list) {
+        const pkg = mine.get(String(t.pkg || "")) ? String(t.pkg) : null;
         const site = shops[String(t.shop_id || "")] || "";
         const handle = normHandle(t.handle);
         const at = Number(t.at) || 0;
         if (!site || !handle || !at) continue;
-        stmts.push(env.DB.prepare("insert or ignore into touches (site, shop_id, handle, status, detail, content, owner, by, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        if (pkg) last.set(pkg, Math.max(last.get(pkg) || 0, at));
+        stmts.push(env.DB.prepare("insert or ignore into touches (site, shop_id, handle, status, detail, content, owner, by, at, pkg) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .bind(site, String(t.shop_id), handle, String(t.status || "").slice(0, 40), String(t.detail || "").slice(0, 300),
-            String(t.content || "").slice(0, 4000), t.owner ? String(t.owner).slice(0, 40) : null, name, at));
+            String(t.content || "").slice(0, 4000), t.owner ? String(t.owner).slice(0, 40) : null, name, at, pkg));
       }
+      for (const [id, at] of last) stmts.push(env.DB.prepare("update pkgs set last_at = max(coalesce(last_at, 0), ?) where id = ? and closed is null").bind(at, id));
       if (stmts.length) await env.DB.batch(stmts);
-      return json({ ok: true, n: stmts.length, dropped: list.length - stmts.length });
+      const n = stmts.length - last.size;
+      return json({ ok: true, n, dropped: list.length - n });
     }
 
     return json({ error: "not found" }, 404);

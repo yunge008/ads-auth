@@ -1,5 +1,5 @@
 import { Link, useRouter, useRouterState, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, LogOut, User } from "lucide-react";
+import { ChevronRight, KeyRound, LogOut, User } from "lucide-react";
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";
@@ -8,12 +8,15 @@ import { accountStore, useCurrentAccount, hasTab } from "@/lib/account";
 import { TABS, buildNav, tabByPath, type NavGroupKey, type TabDef } from "@/lib/tabs";
 import { toast } from "sonner";
 import { PageLoading } from "@/components/Loading";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ChangePasswordForm } from "@/components/ChangePasswordForm";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { location } = useRouterState();
   const navigate = useNavigate();
   const router = useRouter();
   const account = useCurrentAccount();
+  const [pwOpen, setPwOpen] = useState(false);
 
   const visibleTabs = useMemo(
     () =>
@@ -159,6 +162,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {account?.isAdmin && <span className="ml-1 text-primary">(管理员)</span>}
             </span>
           </div>
+          {account && account.id !== "root" && (
+            <button type="button" aria-label="修改密码" title="修改密码" onClick={() => setPwOpen(true)}
+              className="flex-none rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              <KeyRound className="h-4 w-4" />
+            </button>
+          )}
+          <Dialog open={pwOpen} onOpenChange={setPwOpen}>
+            <DialogContent className="max-w-sm" aria-describedby={undefined}>
+              <DialogHeader><DialogTitle>修改密码</DialogTitle></DialogHeader>
+              <ChangePasswordForm onDone={() => setPwOpen(false)} />
+            </DialogContent>
+          </Dialog>
           <button
             type="button"
             aria-label="退出登录"

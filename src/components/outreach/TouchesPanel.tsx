@@ -9,16 +9,17 @@ import { invokeFn } from "@/lib/api";
 import { exportName } from "@/lib/exportName";
 import { PageLoading } from "@/components/Loading";
 import { CooldownSettings } from "@/components/outreach/CooldownSettings";
+import { HubTable, Select, Two, type Col } from "@/components/outreach/HubParts";
 import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 
 /** creator-tags 未部署时线上返回 404 NOT_FOUND，换成能看懂的提示 */
 const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后台函数 creator-tags 尚未部署（待 Lovable 部署）" : (e as Error).message;
 
 type Touch = {
-  site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
+  site: string; site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
   touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null;
 };
-type Res = { rows: Touch[]; capped: boolean; own_only?: boolean };
+type Res = { rows: Touch[]; sites: string[]; capped: boolean; own_only?: boolean };
 
 const RESULT: Record<Touch["result"], string> = { sent: "已发", blocked: "跳过", failed: "失败" };
 const RESULT_CLS: Record<Touch["result"], string> = { sent: "text-emerald-700", blocked: "text-muted-foreground", failed: "text-red-600" };
@@ -38,13 +39,13 @@ function Help({ text }: { text: string[] }) {
 
 /** 群发记录 + 站点冷却天数设置（负责人 12-30） */
 export function TouchesPanel() {
-  const [view, setView] = React.useState<"list" | "set">("list");
+  const [view, setView] = React.useState<"list" | "dup" | "set">("list");
   return (
     <div className="space-y-3">
-      <div className="flex gap-1">{([["list", "记录"], ["set", "设置"]] as const).map(([k, t]) => (
+      <div className="flex gap-1">{([["list", "记录"], ["dup", "重叠"], ["set", "设置"]] as const).map(([k, t]) => (
         <Button key={k} size="sm" variant={view === k ? "default" : "outline"} aria-pressed={view === k} className="h-9" onClick={() => setView(k)}>{t}</Button>
       ))}</div>
-      {view === "list" ? <TouchList /> : <CooldownSettings />}
+      {view === "list" ? <TouchList /> : view === "dup" ? <OverlapList /> : <CooldownSettings />}
     </div>
   );
 }
@@ -81,13 +82,13 @@ function TouchList() {
   const rows = React.useMemo(() => res?.rows ?? [], [res]);
   // 分页（全站规范 12-19 / 12-24）：原为最多 2,000 行整表滚动
   const pg = usePagedRows(rows, { fallbackRow: 37, reset: [rows] });
-  const sites = [...new Set(rows.map((r) => r.site_pool))].sort();
+  const sites = res?.sites ?? [];
   const bds = [...new Set(rows.map((r) => r.bd))].sort();
   const sum = (k: Touch["result"]) => rows.filter((r) => r.result === k).length;
 
   function exportXlsx() {
     const ws = XLSX.utils.json_to_sheet(rows.map((r) => ({
-      时间: sgTime(r.touched_at), 站点: r.site_pool, BD: r.bd, 达人: r.username ?? "", 结果: RESULT[r.result],
+      时间: sgTime(r.touched_at), 站点: r.site, BD: r.bd, 达人: r.username ?? "", 结果: RESULT[r.result],
       原因: r.reason ?? "", 话术: r.content ?? "", 来源: r.source === "plugin" ? "插件" : "系统",
     })));
     const wb = XLSX.utils.book_new();
@@ -117,7 +118,7 @@ function TouchList() {
         <Help text={[
           "来源 = 插件群发（登录本系统后）· 次日新加坡 07:40 入库",
           "已发 = 发送成功，存话术全文；跳过 / 失败存原因",
-          "跳过含：他人归属 · 未回复 2 条 · 冷却期内 · 达人有回复",
+          "跳过含：冷却期内 · 达人有回复 · 勿扰达人",
           "一般用户只看自己发的 · 站长 / 管理员看全部",
           "日期 = 新加坡自然日 · 单次最多 2,000 行",
         ]} />
@@ -136,7 +137,7 @@ function TouchList() {
             {pg.rows.map((r, j) => { const i = pg.offset + j; return (
               <tr key={i} data-row className="border-t align-top">
                 <td className="p-2 whitespace-nowrap tabular-nums">{sgTime(r.touched_at)}</td>
-                <td className="p-2">{r.site_pool}</td>
+                <td className="p-2">{r.site}</td>
                 <td className="p-2 whitespace-nowrap">{r.bd}</td>
                 <td className="p-2">{r.username}</td>
                 <td className={`p-2 whitespace-nowrap ${RESULT_CLS[r.result]}`}>{RESULT[r.result]}</td>
@@ -154,6 +155,62 @@ function TouchList() {
         </table>
       </div>
       <PagerBar {...pg.nav} info={`共 ${rows.length.toLocaleString("en-US")} 行`} />
+    </div>
+  );
+}
+
+type Overlap = { shop_id: string; site: string; handle: string; bds: number; last: string; list: [bd: string, at: string, content: string | null][] };
+
+/** 站点内重叠（1230.854）：同一店铺同一达人，冷却天数内被 2 个以上 BD 成功联系 */
+function OverlapList() {
+  const [from, setFrom] = React.useState(sgDay(29));
+  const [to, setTo] = React.useState(sgDay());
+  const [site, setSite] = React.useState("");
+  const [busy, setBusy] = React.useState(true);
+  const [err, setErr] = React.useState("");
+  const [res, setRes] = React.useState<{ rows: Overlap[]; sites: string[] } | null>(null);
+  const seq = React.useRef(0);
+  const load = React.useCallback(async () => {
+    const me = ++seq.current;
+    setBusy(true); setErr("");
+    try {
+      const r = await invokeFn<{ rows: Overlap[]; sites: string[] }>("creator-tags", { action: "touch_overlap", from, to, ...(site ? { site } : {}) }, { timeout: 60_000 });
+      if (me === seq.current) setRes(r);
+    } catch (e) { if (me === seq.current) setErr(fnErr(e)); } finally { if (me === seq.current) setBusy(false); }
+  }, [from, to, site]);
+  React.useEffect(() => { void load(); }, [load]);
+  const rows = res?.rows ?? [];
+  const cols: Col<Overlap>[] = [
+    { k: "site", title: "站点", w: "6rem", sort: (r) => r.site, cell: (r) => r.site },
+    { k: "h", title: "达人", w: "14rem", cell: (r) => <span title={r.handle}>{r.handle}</span> },
+    { k: "n", title: "BD 数", w: "6rem", right: true, sort: (r) => r.bds, cell: (r) => r.bds },
+    { k: "seq", title: "先后", cell: (r) => r.list.map(([b, at]) => `${b} ${sgTime(at)}`).join(" → ") },
+    { k: "last", title: "最近", w: "8rem", sort: (r) => r.last, cell: (r) => sgTime(r.last) },
+  ];
+  return (
+    <div className="space-y-3">
+      <PageLoading show={busy} error={err} onRetry={() => void load()} />
+      <div className="flex flex-wrap items-center gap-2">
+        <DateRangePicker className="h-9" start={from} end={to} onChange={(s, e) => { setFrom(s); setTo(e); }} />
+        <Select label="站点" value={site} onChange={setSite} options={res?.sites ?? []} all="全部站点" />
+        <Button size="sm" variant="outline" aria-label="导出" disabled={!rows.length} onClick={() => {
+          const ws = XLSX.utils.json_to_sheet(rows.flatMap((r) => r.list.map(([bd, at, content]) => ({ 站点: r.site, 达人: r.handle, BD: bd, 时间: sgTime(at), 话术: content ?? "" }))));
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, "重叠");
+          XLSX.writeFile(wb, exportName(`群发重叠_${from}_${to}.xlsx`));
+        }}><Download className="h-4 w-4" /></Button>
+        <Help text={[
+          "重叠 = 同一站点、同一达人，在冷却天数内被 2 个以上 BD 发送成功",
+          "PH 与 PH2 分开算，互不算重叠",
+          "冷却天数 = 本站点设置值，没设按 14 天",
+          "只含登录插件后的群发 · 次日新加坡 07:40 入库",
+          "一般用户只看涉及自己的 · 最多 1,000 个达人",
+        ]} />
+      </div>
+      {res && <HubTable cols={cols} rows={rows} rowKey={(r) => r.shop_id + r.handle} initSort="last" empty="无重叠"
+        expand={(r) => <ol className="space-y-2">{r.list.map(([bd, at, content], i) => (
+          <li key={i} className="text-sm"><Two a={`${bd} · ${sgTime(at)}`} /><p className="whitespace-pre-wrap text-muted-foreground">{content}</p></li>
+        ))}</ol>} />}
     </div>
   );
 }

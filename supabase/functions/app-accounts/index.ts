@@ -1,5 +1,7 @@
 // CRUD for app_accounts (multi-passcode + per-tab permissions).
 // op: "me" -> any active account; returns current account info.
+// op: "change_password" { new_pass } -> 本人改密码（口令头 = 旧密码）；首次登录必须改（must_change，1230.854）
+// 密码只存 sha256，不再写明文列 passcode。
 // op: "list" | "create" | "update" | "delete" -> admin only.
 import { corsHeaders } from "../_shared/feishu.ts";
 import {
@@ -25,6 +27,7 @@ Deno.serve(async (req) => {
       op?: string;
       account?: AccountInput;
       id?: string;
+      new_pass?: string;
     };
     const op = body.op ?? "me";
     // 用户名唯一（app_accounts_name_key）；密码允许重复（负责人 2026-11-30）
@@ -34,18 +37,35 @@ Deno.serve(async (req) => {
 
     if (op === "me") {
       const me = await verifyPasscode(req);
-      return new Response(JSON.stringify({ account: me }), {
+      // 列还没建（SQL 未跑）时按不用改处理，不影响登录
+      const { data } = me.id === "root" ? { data: null } : await db.from("app_accounts").select("must_change").eq("id", me.id).maybeSingle();
+      return new Response(JSON.stringify({ account: { ...me, mustChange: !!data?.must_change } }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (op === "change_password") {
+      const me = await verifyPasscode(req);
+      if (me.id === "root") throw new Error("救援口令不能在这里改");
+      const pass = String(body.new_pass ?? "").trim();
+      if (pass.length < 8) throw new Error("新密码至少 8 位");
+      if (pass === (req.headers.get("x-admin-passcode") ?? "").trim()) throw new Error("新密码不能与原密码相同");
+      const { error } = await db.from("app_accounts").update({
+        passcode: null, passcode_hash: await sha256Hex(pass), must_change: false, pwd_changed_at: new Date().toISOString(),
+      }).eq("id", me.id);
+      if (error) throw new Error(error.message);
+      return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     // All remaining ops require admin.
-    await requireAdmin(req);
+    const who = await requireAdmin(req);
 
     if (op === "list") {
       const { data, error } = await db
         .from("app_accounts")
-        .select("id,name,is_admin,tab_permissions,active,created_at,updated_at")
+        .select("id,name,is_admin,tab_permissions,active,must_change,created_at,updated_at")
         .order("created_at", { ascending: true });
       if (error) throw new Error(error.message);
       return new Response(JSON.stringify({ accounts: data ?? [] }), {
@@ -62,8 +82,9 @@ Deno.serve(async (req) => {
         .from("app_accounts")
         .insert({
           name,
-          passcode: pass,
+          passcode: null,
           passcode_hash: await sha256Hex(pass),
+          must_change: true,
           is_admin: !!a?.is_admin,
           tab_permissions: a?.tab_permissions ?? [],
           active: a?.active ?? true,
@@ -89,8 +110,10 @@ Deno.serve(async (req) => {
       };
       if (a.passcode && a.passcode.trim()) {
         const pass = a.passcode.trim();
-        patch.passcode = pass;
+        patch.passcode = null;
         patch.passcode_hash = await sha256Hex(pass);
+        patch.pwd_changed_at = new Date().toISOString();
+        patch.must_change = a.id !== who.id; // 管理员代改 = 新的初始密码；改自己的不用再改
       }
       const { data, error } = await db
         .from("app_accounts")
