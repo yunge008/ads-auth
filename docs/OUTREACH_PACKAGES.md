@@ -33,7 +33,7 @@
 
 ## 中转 kol-relay
 
-`cloudflare/kol-relay/schema_v2.sql` 跑一次 + 部署 `worker.js`。`outreach-packages` 用 `KOL_RELAY_SIGN_KEY` 短时签名调 `/svc`。中转没更新时不能生成任务包，筛选、导出、Excel 发送不受影响。
+`cloudflare/kol-relay/schema_v2.sql` 跑一次 + 部署 `worker.js`。`outreach-packages` 用 `KOL_RELAY_SIGN_KEY` 短时签名调 `/svc`。中转没更新时不能生成任务包，筛选、导出、Excel 发送不受影响。 ✅ 12-30 18:38（新加坡）已部署；回退：Worker 切回版本 `7fdb2c90-a179-421c-99ab-a012e7ffceb9`，D1 不用动。
 
 ## 回退
 
