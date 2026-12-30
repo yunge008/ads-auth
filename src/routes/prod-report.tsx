@@ -29,6 +29,9 @@ export const Route = createFileRoute("/prod-report")({
 });
 
 type Tab = "cancel" | "margin";
+/** 折线每点往前多含几天 */
+const TRAIL = 6;
+const TRAIL_HELP = "按天的折线 = 近 7 天合计比率（例：7 天取消 3 单 ÷ 7 天 70 单 = 4.3%）；柱 = 当天";
 const HELP: Record<Tab, string[]> = {
   cancel: [
     "按下单日（站点当地）；不含样品单、没付款的单",
@@ -36,11 +39,13 @@ const HELP: Record<Tab, string[]> = {
     "发货后取消和退款 = 已取消且已揽收 + 有退货退款申请",
     "退款 = 有退货退款申请的单，已含在上一条里",
     "listing、全站：一单只计一次；SKU：单内每个 SKU 各计一次",
+    TRAIL_HELP,
     "未定型 = 近 14 天，退款还没发生完，比率偏低",
   ],
   margin: [
     "毛利 = 结算额 − 商品成本 − 广告费（扣 4.5% 返点）− 样品 − 仓储费、税筹",
     "毛利率 = 毛利 ÷ 销售 GMV",
+    TRAIL_HELP,
     "预估 = 当天结算不到 99%：按往前 45～15 天的留存、退款、费率推算",
     "广告费只到 listing：按近 30 天各 SKU 的 GMV 占比分；30 天没成交 → 现有 SKU 均分",
     "下拉里订单量 0 = 这段只有广告费或样品",
@@ -86,7 +91,7 @@ function ProdReportPage() {
     const fresh = seen.current !== ver;
     seen.current = ver;
     setErr("");
-    const [lo, hi] = tab === "margin" ? marginWindow(from, to, yday) : [from, to];
+    const [lo, hi] = tab === "margin" ? marginWindow(from, to, yday) : [[shiftDay(from, -TRAIL), PROD_FROM].sort()[1], to];
     Promise.all([loadProd(site, lo, hi, tab === "margin", fresh), tab === "margin" ? loadProdTables() : null]).then(([d, tables]) => {
       if (stale) return;
       setSites([...d.sites].sort(bySiteOrder));
@@ -110,8 +115,10 @@ function ProdReportPage() {
     const end = got.to > got.last ? got.last : got.to;
     if (end < got.from) return null;
     const bs = buckets(got.from, end, weekly), all = [{ from: got.from, to: end, label: "" }];
-    const cancel = (p: Pick) => ({ points: cancelSeries(got.d.rows, p, bs, got.last), total: cancelSeries(got.d.rows, p, all, got.last)[0] });
-    const margin = (p: Pick) => ({ points: marginSeries(model!, p, bs), total: marginSeries(model!, p, all)[0] });
+    const floor = got.tab === "margin" ? MARGIN_FROM : PROD_FROM;
+    const week = weekly ? null : bs.map((b) => { const f = shiftDay(b.from, -TRAIL); return { ...b, from: f < floor ? floor : f }; });
+    const cancel = (p: Pick) => ({ points: cancelSeries(got.d.rows, p, bs, got.last), trail: week ? cancelSeries(got.d.rows, p, week, got.last) : undefined, total: cancelSeries(got.d.rows, p, all, got.last)[0] });
+    const margin = (p: Pick) => ({ points: marginSeries(model!, p, bs), trail: week ? marginSeries(model!, p, week) : undefined, total: marginSeries(model!, p, all)[0] });
     return { cancel, margin };
   }, [got, model, weekly]);
   const ready = calc && typeof calc !== "string" ? calc : null;

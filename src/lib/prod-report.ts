@@ -172,13 +172,21 @@ export function marginModel(site: string, { rows, skus }: MarginData, tables: Fe
   let ref = refOf((d) => d >= old && d < refTo);
   if (ref.all.n < 30 || ref.all.G <= 0) ref = refOf((d) => !est.has(d));
   const base = ref.all.G > 0 && ref.all.g > 0 ? ratios(ref.all) : null;
-  const memo = new Map<string, ReturnType<typeof ratios> | null>();
+  type Rate = ReturnType<typeof ratios> & { w: number; perOrder: number | null };
+  const memo = new Map<string, Rate | null>();
   const rate = (pid: string) => {
     if (!memo.has(pid)) {
       const a = ref.by.get(pid), own = base && a && a.G > 0 && a.g > 0 && a.c > 0 ? ratios(a) : null, w = own ? a!.n / (a!.n + 100) : 0;
-      memo.set(pid, base && own ? { keep: w * own.keep + (1 - w) * base.keep, refund: w * own.refund + (1 - w) * base.refund, fee: w * own.fee + (1 - w) * base.fee, cost: w * own.cost + (1 - w) * base.cost } : base);
+      // 结算合计为负（如 0.01 元链接，运费是售价的几千倍）：费率不能乘售价，改按每单结算额算
+      const perOrder = own && a!.S < 0 ? a!.S / a!.n / fx : null, mix = own && perOrder == null ? w : 0;
+      const at = (k: keyof NonNullable<typeof base>, v: number) => (own ? v * own[k] + (1 - v) * base![k] : base![k]);
+      memo.set(pid, base ? { keep: at("keep", mix), refund: at("refund", mix), fee: at("fee", mix), cost: at("cost", w), w, perOrder } : null);
     }
     return memo.get(pid)!;
+  };
+  const settle = (q: Rate, n: number, gmv: number) => {
+    const v = gmv * q.keep * (1 - q.refund - q.fee);
+    return q.perOrder == null ? v : q.w * n * q.perOrder + (1 - q.w) * v;
   };
 
   // 仓储费、税筹：当月金额 ÷ 当月订单，每单一样多；没过完的月份按已过天数折
@@ -199,7 +207,7 @@ export function marginModel(site: string, { rows, skus }: MarginData, tables: Fe
   lines.forEach((r, i) => {
     const [c, sc, su, sus] = costs[i], m = nil(), soft = est.has(r[0]), q = soft ? rate(r[1]) : null;
     m.gmv = r[12]! / fx;
-    m.goods = q ? m.gmv * q.keep * (1 - q.refund - q.fee) - c * q.cost : r[13]! / fx - sc;
+    m.goods = q ? settle(q, r[5], m.gmv) - c * q.cost : r[13]! / fx - sc;
     m.sample = -r[16]! / fx + (soft ? su + (r[10]! - r[11]!) * ref.freight : sus);
     m.fees = r[5] * (perOrder.get(r[0].slice(0, 7)) ?? 0);
     out.sku.push({ d: r[0], pid: r[1], sku: skuOf(r), m });
