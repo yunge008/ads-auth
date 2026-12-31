@@ -122,7 +122,7 @@ Deno.serve(async (req) => {
           touched_at: iso, touch_date: new Date(at + 8 * 3600e3).toISOString().slice(0, 10),
           content: String(t.content ?? "") || null, result: resultOf(st),
           reason: st === "发送成功" ? null : [st, String(t.detail ?? ""), t.owner ? `归属 ${t.owner}` : ""].filter(Boolean).join("；").slice(0, 500),
-          message_type: "TEXT", batch_id: t.pkg ? String(t.pkg) : null, client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
+          message_type: "TEXT", batch_id: t.pkg ? String(t.pkg) : null, label: String(t.label ?? "").trim() || null, client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
         }];
       });
       for (let i = 0; i < rows.length; i += 500) {
@@ -145,7 +145,7 @@ Deno.serve(async (req) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error("from / to 须为 YYYY-MM-DD");
       const ownOnly = !seesAll(acc);
       let q = db.from("outreach_touches")
-        .select("site_pool,shop_id,username,bd,kind,source,touched_at,touch_date,content,result,reason")
+        .select("site_pool,shop_id,username,bd,kind,source,touched_at,touch_date,content,result,reason,label")
         .gte("touch_date", from).lte("touch_date", to).order("touched_at", { ascending: false }).limit(2000);
       // 站点按店铺算：PH 与 PH2 分开（负责人 12-30）；site_pool 仍是合并口径，只供归属计算
       const list = await shops();

@@ -4,6 +4,7 @@
 //   POST /snapshot {shop_id}                       → 该店铺所在站点的标签快照（KV 原样返回）
 //   POST /tag {shop_id, handle, tag, remove?}      → 群发标签改动先存 D1，次日早上同步进 Lovable
 //   POST /touch {touches:[{shop_id, handle, status, detail, content, owner, at}]} → 群发结果（含话术全文）先存 D1，次日早上写进 outreach_touches
+//   POST /hist {shop_id, after}                    → 该站点全部 BD 发送成功的记录，按 id 增量：rows [id, 用户名, 群发标签, 群发人, 毫秒]
 //   POST /pkgs {shop_id}                           → 本人在该站点能用的任务包（不含名单）
 //   POST /pkg_claim {id}                           → 领取 / 继续：名单（去掉已发成功的）+ 默认话术；过期、取消的返回 410
 //   /touch 的每条可带 pkg = 任务包 id，任务包进度由此得出
@@ -109,7 +110,7 @@ async function sync(env) {
   // 每批 ≤2000 条标签改动 + ≤2000 条群发记录，最多 5 批（免费版每次触发 50 个子请求，留给各站点快照）
   for (let round = 0; round < 5; round++) {
     const { results: ops } = await env.DB.prepare("select id, site, handle, tag, remove, by from tag_ops where synced_at is null order by id limit 2000").all();
-    const { results: touches } = await env.DB.prepare("select id, site, shop_id, handle, status, detail, content, owner, by, at, pkg from touches where synced_at is null order by id limit 2000").all();
+    const { results: touches } = await env.DB.prepare("select id, site, shop_id, handle, status, detail, content, owner, by, at, pkg, label from touches where synced_at is null order by id limit 2000").all();
     if (round > 0 && !ops.length && !touches.length) break;
     const res = await callFn(env, { action: "relay_sync", ops: ops.map((o) => ({ ...o, remove: !!o.remove })), touches });
     j = await res.json().catch(() => ({}));
@@ -121,7 +122,9 @@ async function sync(env) {
   }
   const cutoff = Date.now() - 30 * 864e5;
   await env.DB.prepare("delete from tag_ops where synced_at < ?").bind(cutoff).run();
-  await env.DB.prepare("delete from touches where synced_at < ?").bind(cutoff).run();
+  // 发送成功的长期留（插件悬停看全部群发历史），只清掉话术全文（Lovable 里有）；跳过 / 失败的 30 天删
+  await env.DB.prepare("delete from touches where synced_at < ? and status not like '发送成功%'").bind(cutoff).run();
+  await env.DB.prepare("update touches set content = null where synced_at < ? and content is not null").bind(cutoff).run();
   await env.DB.prepare("delete from pkgs where created_at < ?").bind(cutoff).run();
   await env.KV.put("names", JSON.stringify(j.names || []));
   await env.KV.put("names_meta", JSON.stringify({ at: started, min: j.min_token || {} }));
@@ -182,6 +185,13 @@ export default {
       return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
 
+    if (url.pathname === "/hist") {
+      const site = await siteOf(env, b.shop_id);
+      if (!site) return json({ error: `未知店铺 ${b.shop_id}` }, 404);
+      const { results } = await env.DB.prepare("select id, handle, label, by, at from touches where site = ? and id > ? and status like '发送成功%' order by id limit 5000").bind(site, Number(b.after) || 0).all();
+      return json({ rows: results.map((t) => [t.id, t.handle, t.label, t.by, t.at]), more: results.length === 5000 });
+    }
+
     if (url.pathname === "/pkgs") {
       const site = await siteOf(env, b.shop_id);
       const { results } = await env.DB.prepare(
@@ -231,9 +241,9 @@ export default {
         const at = Number(t.at) || 0;
         if (!site || !handle || !at) continue;
         if (pkg) last.set(pkg, Math.max(last.get(pkg) || 0, at));
-        stmts.push(env.DB.prepare("insert or ignore into touches (site, shop_id, handle, status, detail, content, owner, by, at, pkg) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        stmts.push(env.DB.prepare("insert or ignore into touches (site, shop_id, handle, status, detail, content, owner, by, at, pkg, label) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .bind(site, String(t.shop_id), handle, String(t.status || "").slice(0, 40), String(t.detail || "").slice(0, 300),
-            String(t.content || "").slice(0, 4000), t.owner ? String(t.owner).slice(0, 40) : null, name, at, pkg));
+            String(t.content || "").slice(0, 4000), t.owner ? String(t.owner).slice(0, 40) : null, name, at, pkg, String(t.label || "").trim().slice(0, 30) || null));
       }
       for (const [id, at] of last) stmts.push(env.DB.prepare("update pkgs set last_at = max(coalesce(last_at, 0), ?) where id = ? and closed is null").bind(at, id));
       if (stmts.length) await env.DB.batch(stmts);

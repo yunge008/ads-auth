@@ -17,7 +17,7 @@ const fnErr = (e: unknown) => /NOT_FOUND|404/.test((e as Error).message) ? "后�
 
 type Touch = {
   site: string; site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
-  touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null;
+  touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null; label?: string | null;
 };
 type Res = { rows: Touch[]; sites: string[]; capped: boolean; own_only?: boolean };
 
@@ -88,7 +88,7 @@ function TouchList() {
 
   function exportXlsx() {
     const ws = XLSX.utils.json_to_sheet(rows.map((r) => ({
-      时间: sgTime(r.touched_at), 站点: r.site, BD: r.bd, 达人: r.username ?? "", 结果: RESULT[r.result],
+      时间: sgTime(r.touched_at), 站点: r.site, BD: r.bd, 达人: r.username ?? "", 群发标签: r.label ?? "", 结果: RESULT[r.result],
       原因: r.reason ?? "", 话术: r.content ?? "", 来源: r.source === "plugin" ? "插件" : "系统",
     })));
     const wb = XLSX.utils.book_new();
@@ -118,6 +118,7 @@ function TouchList() {
         <Help text={[
           "来源 = 插件群发（登录本系统后）· 次日新加坡 07:40 入库",
           "已发 = 发送成功，存话术全文；跳过 / 失败存原因",
+          "群发标签 = 插件面板里填的 · 没填用任务包名 / Excel 文件名",
           "跳过含：冷却期内 · 达人有回复 · 勿扰达人",
           "一般用户只看自己发的 · 站长 / 管理员看全部",
           "日期 = 新加坡自然日 · 单次最多 2,000 行",
@@ -131,7 +132,7 @@ function TouchList() {
       <div ref={pg.wrapRef} className="overflow-x-auto border rounded-md">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
-            <tr><th className="p-2">时间</th><th className="p-2">站点</th><th className="p-2">BD</th><th className="p-2">达人</th><th className="p-2">结果</th><th className="p-2">话术 / 原因</th></tr>
+            <tr><th className="p-2">时间</th><th className="p-2">站点</th><th className="p-2">BD</th><th className="p-2">达人</th><th className="p-2">群发标签</th><th className="p-2">结果</th><th className="p-2">话术 / 原因</th></tr>
           </thead>
           <tbody>
             {pg.rows.map((r, j) => { const i = pg.offset + j; return (
@@ -140,6 +141,7 @@ function TouchList() {
                 <td className="p-2">{r.site}</td>
                 <td className="p-2 whitespace-nowrap">{r.bd}</td>
                 <td className="p-2">{r.username}</td>
+                <td className="p-2 max-w-48 truncate" title={r.label ?? undefined}>{r.label}</td>
                 <td className={`p-2 whitespace-nowrap ${RESULT_CLS[r.result]}`}>{RESULT[r.result]}</td>
                 <td className="p-2 max-w-xl">
                   <button type="button" className={`text-left ${open === i ? "whitespace-pre-wrap" : "line-clamp-1"}`}
@@ -149,8 +151,8 @@ function TouchList() {
                 </td>
               </tr>
             ); })}
-            {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
-            {open === null && <PadRows n={pg.pad} cols={6} h={pg.padH} className="border-t" />}
+            {!rows.length && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
+            {open === null && <PadRows n={pg.pad} cols={7} h={pg.padH} className="border-t" />}
           </tbody>
         </table>
       </div>
