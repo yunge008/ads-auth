@@ -4000,6 +4000,7 @@ export type Database = {
           creator_open_id: string | null
           id: string
           kind: string
+          label: string | null
           message_id: string | null
           message_type: string | null
           nickname: string | null
@@ -4026,6 +4027,7 @@ export type Database = {
           creator_open_id?: string | null
           id?: string
           kind: string
+          label?: string | null
           message_id?: string | null
           message_type?: string | null
           nickname?: string | null
@@ -4051,6 +4053,7 @@ export type Database = {
           creator_open_id?: string | null
           id?: string
           kind?: string
+          label?: string | null
           message_id?: string | null
           message_type?: string | null
           nickname?: string | null
