@@ -5,6 +5,8 @@
 //   POST /tag {shop_id, handle, tag, remove?}      → 群发标签改动先存 D1，次日早上同步进 Lovable
 //   POST /touch {touches:[{shop_id, handle, status, detail, content, owner, at}]} → 群发结果（含话术全文）先存 D1，次日早上写进 outreach_touches
 //   POST /hist {shop_id, after}                    → 该站点全部 BD 发送成功的记录，按 id 增量：rows [id, 用户名, 群发标签, 群发人, 毫秒]
+//        带 after_note 时另返回备注 notes [id, 用户名, 归因人, 起始日, 备注, 毫秒]
+//   POST /note {shop_id, handle, owner, start, text} → 达人备注（所有 BD 可见；只追加，最新一条为准，空 = 清掉）
 //   POST /pkgs {shop_id}                           → 本人在该站点能用的任务包（不含名单）
 //   POST /pkg_claim {id}                           → 领取 / 继续：名单（去掉已发成功的）+ 默认话术；过期、取消的返回 410
 //   /touch 的每条可带 pkg = 任务包 id，任务包进度由此得出
@@ -189,7 +191,23 @@ export default {
       const site = await siteOf(env, b.shop_id);
       if (!site) return json({ error: `未知店铺 ${b.shop_id}` }, 404);
       const { results } = await env.DB.prepare("select id, handle, label, by, at from touches where site = ? and id > ? and status like '发送成功%' order by id limit 5000").bind(site, Number(b.after) || 0).all();
-      return json({ rows: results.map((t) => [t.id, t.handle, t.label, t.by, t.at]), more: results.length === 5000 });
+      const out = { rows: results.map((t) => [t.id, t.handle, t.label, t.by, t.at]), more: results.length === 5000 };
+      if (b.after_note !== undefined) {
+        const { results: ns } = await env.DB.prepare("select id, handle, owner, start, text, at from notes where site = ? and id > ? order by id limit 5000").bind(site, Number(b.after_note) || 0).all();
+        out.notes = ns.map((t) => [t.id, t.handle, t.owner, t.start, t.text, t.at]);
+        out.more = out.more || ns.length === 5000;
+      }
+      return json(out);
+    }
+
+    if (url.pathname === "/note") {
+      const site = await siteOf(env, b.shop_id);
+      const handle = normHandle(b.handle);
+      if (!site || !handle) return json({ error: "shop_id / handle 不完整" }, 400);
+      const start = /^\d{4}-\d{2}-\d{2}$/.test(b.start || "") ? b.start : "";
+      await env.DB.prepare("insert into notes (site, handle, owner, start, text, by, at) values (?, ?, ?, ?, ?, ?, ?)")
+        .bind(site, handle, String(b.owner || "").slice(0, 40), start, String(b.text || "").trim().slice(0, 300), name, Date.now()).run();
+      return json({ ok: true });
     }
 
     if (url.pathname === "/pkgs") {
