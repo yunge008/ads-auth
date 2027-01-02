@@ -83,7 +83,8 @@ export function MultiSelect({
               </button>
             )}
           </div>
-          <div className="max-h-64 overflow-auto mt-1">
+          {/* 短名单（站点、状态等）全部显示不滑动，只有窗口放不下时才滚动；长名单（广告户等）照旧限高 */}
+          <div className={cn("overflow-auto mt-1", options.length <= 16 ? "max-h-[calc(var(--radix-popover-content-available-height)-5rem)]" : "max-h-64")}>
             {options.length === 0 ? (
               <div className="px-2 py-3 text-xs text-muted-foreground text-center">无选项</div>
             ) : (
