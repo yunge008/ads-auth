@@ -960,3 +960,4 @@
 
 - 2027-01-02 0102.863 [claude] 插件群发定型（负责人 01-02：周一先只用 Excel 群发、不开放网页，登记记录和标签要完善）：kol-relay 失败重试（cron UTC `10,40 0,23 * * *`，当天成功过直接返回；站点快照缺一个也算失败）+ `/svc` op=touches；creator-tags touch_list 并入中转里当天未入库的记录、新权限键 `plugin-send`（只能 plugin_login）；群发记录页显示标签同步失败。无 SQL。回退：git revert 本提交 + 重新部署 creator-tags + Worker 切回 8bfc9b86、cron 改回 `40 23 * * *`
 - 2027-01-02 0102.864 [claude] 自动授权飞书通知按同事列出「无授权账号」素材（新 `src/lib/authorize-notice.ts`，authorize-cron 两个通知分支都带；没有就不加行）。只读核对：authorize_log 178 次定时运行 no_account 全为 0，9 张建联表当前待授权 0 条。需 Publish，无 SQL / 部署。回退：git revert 本提交
+- 2027-01-02 0102.865 [claude] 归因预筛补人工白名单「归给」（G99）：attribution_month_keys_ext 命中启用中 ASSIGN 规则（VID / 昵称 / 用户名 / 通配，用户名展开到登记昵称、co_vid 与接口来源 VID）的行也送引擎。核验：10 个月最新快照无 MANUAL / MANUAL_VID 行、无「归给」规则，win 系全部未归因 → 影响 0；本地 PG16 25 万键无规则时逐行一致、用时不变（4.2 秒），8 种规则写法都进候选，停用 / 未到月份 / 不归给的不进；线上表结构只读跑 2027-01（去掉归属名单部分）候选数一致。回退：重跑 20261226100000、20261227190000 两个 SQL
