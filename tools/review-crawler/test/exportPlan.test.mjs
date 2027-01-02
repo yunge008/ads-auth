@@ -82,9 +82,9 @@ test("财务：整月文件已下好、旧截断文件还在（上次漏删）�
   assert.deepEqual(p.superseded, ["MY 财务 261001-261118.xlsx"]);
 });
 
-test("不带 --only：1～15 日 订单+联盟，16 日起 财务", () => {
-  assert.deepEqual(defaultKinds("2027-01-02"), ["orders", "affiliate"]);
-  assert.deepEqual(defaultKinds("2027-02-15"), ["orders", "affiliate"]);
+test("不带 --only：1～15 日 订单+联盟+GMV Max，16 日起 财务", () => {
+  assert.deepEqual(defaultKinds("2027-01-02"), ["orders", "affiliate", "gmvmax"]);
+  assert.deepEqual(defaultKinds("2027-02-15"), ["orders", "affiliate", "gmvmax"]);
   assert.deepEqual(defaultKinds("2027-02-16"), ["finance"]);
   assert.deepEqual(defaultKinds("2027-01-20"), ["finance"]);
 });

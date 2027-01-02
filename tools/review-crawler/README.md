@@ -108,20 +108,20 @@ powershell -ExecutionPolicy Bypass -File .\install-path.ps1
 | `node crawl.mjs --close-ziniao` / `--open-ziniao` | 只关 / 只开紫鸟 |
 | `node crawl.mjs --retry-failed` | 只补跑上一次定时全量运行失败的站点（记录在 `logs\retry-pending.json`，20 小时内有效，只补一次） |
 
-## 手动批量下载订单 / 财务 / 联盟订单（export.mjs，只手动运行）
+## 手动批量下载订单 / 财务 / 联盟订单 / GMV Max（export.mjs，只手动运行）
 
 **每月两次，命令都是 `.\export.bat`**（负责人 2027-01-02，**变更**：原来不带参数三类全下）：
 
 | 哪天跑 | 下载 | 例 |
 |---|---|---|
-| 每月 2 日（1～15 日都算月初） | 订单 + 联盟订单 | 2027-02-02 → `TH 订单 270101-270202`、27.1 月联盟 |
-| 1 月 2 日 | 订单改为上一年整年；联盟仍是上个整月 | 2027-01-02 → `TH 订单 260101-261231`、`PH 订单 260801-261231`、26.12 月联盟 |
+| 每月 2 日（1～15 日都算月初） | 订单 + 联盟订单 + GMV Max | 2027-02-02 → `TH 订单 270101-270202`、27.1 月联盟、`TH MAX 202701.xlsx` |
+| 1 月 2 日 | 订单改为上一年整年；联盟、GMV Max 仍是上个整月 | 2027-01-02 → `TH 订单 260101-261231`、`PH 订单 260801-261231`、26.12 月联盟、`TH MAX 202612.xlsx` |
 | 每月 20 日（16 日起都算） | 财务 | 2027-01-20 → 上月整月 + `TH 财务 270101-270120` |
 
 - 月初别在 1 日跑：美国、墨西哥店铺当地还是上月最后一天，联盟会按「上一个整月」取到再前一个月。
 - 订单超过 `exports.orders_max`（默认 200000 单）时不点导出，自动按整月拆成几个文件（例：27 万单 → `260101-260630` + `260701-261231`），某段仍超再拆；拆法记在本机 `export-split.json`，补跑只补缺的段。
 - 要下别的类型加 `--only`；只带某类表的日期参数时只下那一类（`--month` = 联盟，`--from` / `--to` = 订单，`--finance-from` = 财务）。
-- GMV Max 表还在测试，未并入。
+- **GMV Max**（0102.904 并入，负责人 2027-01-02）：店铺三类表都下完后，调 `../gmvmax-export/web.js`（紫鸟环境「TK广告-ECO」，11 个广告户并行，输出记进同一份日志），存到订单目录上一级的「1. GMV MAX素材维度」，文件 `{站点} MAX yyyymm.xlsx`，已有就跳过。要先在 `tools/gmvmax-export` 里 `npm install` 一次。只补 GMV Max：`node export.mjs --only gmvmax`；指定月份：`--only gmvmax --month 2026-11`（只写 `--month` 仍只下联盟）。`--site` 只传有广告户的站点（PHL 没有，自动跳过）。细节见 `tools/gmvmax-export/README.md`。
 
 和评价采集共用紫鸟连接与 `config.json`，但**不进计划任务**（`nightly.bat`、`install-task.ps1`、`scheduler.mjs` 都不调用它）。先按本机日期列出计划矩阵，再只打开有待下载文件的紫鸟店铺；所有店铺同时跑，每个站点的订单 / 财务 / 联盟各开一个页签同时下载（细节见下面「运行时屏幕上看到的」）：
 
@@ -141,10 +141,11 @@ powershell -ExecutionPolicy Bypass -File .\install-path.ps1
 
 | 命令 | 作用 |
 |---|---|
-| `node export.mjs --only orders,finance,affiliate` | 三类都下 |
+| `node export.mjs --only orders,finance,affiliate,gmvmax` | 四类都下 |
+| `node export.mjs --only gmvmax` | 只下 GMV Max 上个整月（`--month 2026-11` 指定月份） |
 | `node export.mjs --plan` | 只列出每个站点要下哪些文件（按本机日期算），不打开紫鸟。**先跑这个核对** |
 | `node export.mjs --site MY` | 只跑 MY（下哪几类按日期，见上） |
-| `node export.mjs --site MY,PH --only finance` | 只下财务表（`--only` 可写 `orders,finance,affiliate` 任意组合） |
+| `node export.mjs --site MY,PH --only finance` | 只下财务表（`--only` 可写 `orders,finance,affiliate,gmvmax` 任意组合） |
 | `node export.mjs --from 2026-03-01 --to 2026-11-30` | 订单表指定日期段 |
 | `node export.mjs --finance-from 2026-06-01` | 财务表不看目录里已有文件，从 6 月起重下 |
 | `node export.mjs --month 2026-10` | 联盟订单下 10 月 |

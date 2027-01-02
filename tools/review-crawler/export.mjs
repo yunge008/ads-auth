@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 // 手动批量下载报表（负责人 12-17）：紫鸟按店铺顺序打开各站点，依次下载
-// 不带 --only 时按日期决定下哪几类（负责人 2027-01-02）：1～15 日 = 订单 + 联盟订单；16 日起 = 财务
+// 不带 --only 时按日期决定下哪几类（负责人 2027-01-02）：1～15 日 = 订单 + 联盟订单 + GMV Max；16 日起 = 财务
 //   1. 订单表：本年 1 月 1 日起（站点可设 orders_from，如 PH 2026-08-01）到今天；1 月改下上一年整年。按订单创建时间筛选后导出 Excel；
 //      超过 orders_max（默认 20 万单）自动拆成几个文件
 //   2. 财务表：看 finance_dir 里已有的「{站点} 财务 yymmdd-yymmdd.xlsx」，从缺的整月开始，2～3 个整月一个文件（一次最多 90 天）+ 本月 1 日至今一个文件
 //   3. 联盟订单：上一个整月，「订单类型」里每种各一个文件（达人订单 / 联盟服务商订单）
+//   4. GMV Max 素材维度（0102.904 并入）：上一个整月，调 ../gmvmax-export/web.js（紫鸟环境「TK广告-ECO」，11 个广告户），
+//      店铺三类表都下完后再跑；文件存到订单目录上一级的「1. GMV MAX素材维度」
 // 只手动运行，不进计划任务（nightly.bat / install-task.ps1 / scheduler.mjs 都不调用它）。
 // 用法见 README.md「手动批量下载订单 / 财务 / 联盟订单」。常用：
 //   node export.mjs --plan                      只列出每个站点要下载哪些文件，不打开紫鸟
-//   node export.mjs                             月初跑 = 订单 + 联盟；20 号左右跑 = 财务
-//   node export.mjs --only orders,finance,affiliate  三类都下
+//   node export.mjs                             月初跑 = 订单 + 联盟 + GMV Max；20 号左右跑 = 财务
+//   node export.mjs --only orders,finance,affiliate,gmvmax  四类都下
+//   node export.mjs --only gmvmax --month 2026-11     只下 GMV Max 11 月
 //   node export.mjs --site MY                   只跑 MY
 //   node export.mjs --site MY,PH --only finance 只下财务表
 //   node export.mjs --from 2026-03-01 --to 2026-11-30   订单表指定日期段
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn, spawnSync } from "node:child_process";
 import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
@@ -39,9 +43,10 @@ const finish = (code) => { process.exitCode = code; setTimeout(() => process.exi
 const localDay = () => { const d = new Date(), p = (x) => String(x).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
 // ── 参数
-const KINDS = ["orders", "finance", "affiliate"];
+const KINDS = ["orders", "finance", "affiliate", "gmvmax"];
 const oFrom = opt("--from"), oTo = opt("--to"), fFrom = opt("--finance-from"), month = opt("--month");
 // 没写 --only：带了某类表的日期参数就只下那一类（--month 2026-10 = 只下联盟），都没带就按今天几号决定
+// GMV Max 用 --month 指定月份要写 --only gmvmax --month 2026-10（只写 --month 仍只下联盟，和原来一样）
 const byParam = [(oFrom || oTo) && "orders", fFrom && "finance", month && "affiliate"].filter(Boolean);
 const only = opt("--only") ? opt("--only").split(",").map((s) => s.trim()).filter(Boolean) : byParam.length ? byParam : defaultKinds(localDay());
 for (const k of only) if (!KINDS.includes(k)) { console.error(`--only 只能是 ${KINDS.join(" / ")}，收到 ${k}`); process.exit(2); }
@@ -49,7 +54,9 @@ for (const [n, v] of [["--from", oFrom], ["--to", oTo], ["--finance-from", fFrom
 if (month && !/^\d{4}-\d{2}$/.test(month)) { console.error(`--month 要写成 YYYY-MM，收到 ${month}`); process.exit(2); }
 const force = flag("--force"), planOnly = flag("--plan");
 const dirs = { orders: ex.orders_dir, finance: ex.finance_dir, affiliate: ex.affiliate_dir };
-for (const k of only) if (!dirs[k]) { console.error(`config.json 的 "exports" 里没填 ${k}_dir（${k === "orders" ? "订单" : k === "finance" ? "财务" : "联盟订单"}表存放目录）`); process.exit(2); }
+const wantGmv = only.includes("gmvmax");
+const shopKinds = only.filter((k) => k !== "gmvmax");
+for (const k of shopKinds) if (!dirs[k]) { console.error(`config.json 的 "exports" 里没填 ${k}_dir（${k === "orders" ? "订单" : k === "finance" ? "财务" : "联盟订单"}表存放目录）`); process.exit(2); }
 const waitMs = Math.max(1, Number(ex.wait_min || 60)) * 60_000; // 默认 60 分钟（1217.661，原 15）：大站点生成要几十分钟
 const fallbackDir = ex.browser_download_dir || null;
 // 并行（负责人 12-17：PH/TH/VN/MY/SG 在同一个紫鸟店铺里，多开一起跑）：同一紫鸟店铺最多几个站点同时跑；--parallel 1 = 一个一个跑
@@ -70,7 +77,7 @@ const parallelSet = Math.floor(Number(opt("--parallel") ?? ex.parallel ?? 0)) ||
 const tabsCap = parallelSet === 1 ? 1 : Math.max(1, Math.floor(Number(ex.tabs_per_store ?? 6)) || 6);
 const laneGap = Array.isArray(ex.lane_gap_sec) && ex.lane_gap_sec.length === 2 ? ex.lane_gap_sec.map(Number) : [8, 25]; // 同一店铺两个任务开始之间随机隔几秒
 const parallel = (() => { const v = Math.floor(Number(opt("--parallel") ?? ex.parallel ?? 0)) || 0; return v > 0 ? v : Math.max(1, stores.length); })();
-if (!stores.length) { console.error(sitesArg.length ? `config.stores 里没有站点 ${sitesArg.join("、")}` : "config.stores 里没有要下载的店铺"); process.exit(2); }
+if (!stores.length && only.some((k) => k !== "gmvmax")) { console.error(sitesArg.length ? `config.stores 里没有站点 ${sitesArg.join("、")}` : "config.stores 里没有要下载的店铺"); process.exit(2); }
 const region = (st) => { try { const r = new URL(st.url).searchParams.get("shop_region"); if (r) return r; } catch { /* 无 */ } return String(st.site).toUpperCase().replace(/[-\d].*$/, "").replace(/L$/, ""); };
 const origin = (st) => { try { return new URL(st.url).origin; } catch { return "https://seller.tiktokshopglobalselling.com"; } };
 const urls = (st) => ({
@@ -102,7 +109,7 @@ function plan(st, today) {
   }
   return jobs;
 }
-const names = { orders: "订单", finance: "财务", affiliate: "联盟" };
+const names = { orders: "订单", finance: "财务", affiliate: "联盟", gmvmax: "GMV Max" };
 const out = makeOut(logFile);
 const sec = (ms) => `${Math.round(ms / 1000)} 秒`;
 const defaultTypes = () => (Array.isArray(ex.affiliate_types) && ex.affiliate_types.length ? ex.affiliate_types : ["达人订单", "联盟服务商订单"]);
@@ -162,7 +169,7 @@ function printSite(st, zsName, today, jobs, tasks) {
   const site = String(st.site).toUpperCase();
   out.head(`${site} · ${zsName ?? st.ziniao_store ?? ""} · 店铺今天 ${today}`);
   out.sub("已有数据");
-  for (const l of table(["类型", "覆盖"], coverage(site, Object.fromEntries(only.map((k) => [k, dirs[k]]))), { indent: "    " }).slice(1)) out.line(l);
+  for (const l of table(["类型", "覆盖"], coverage(site, Object.fromEntries(shopKinds.map((k) => [k, dirs[k]]))), { indent: "    " }).slice(1)) out.line(l);
   if (jobs.finInfo) out.line(c.dim(`    ${jobs.finInfo}`));
   // 要下的文件放到最后的矩阵里（1217.662）；这里只列完整文件名，方便对照
   const todo = tasks.filter((t) => t.state === "todo");
@@ -180,9 +187,12 @@ function printMatrix(title, rows) {
 }
 const planRows = [];
 
-const KIND_WHY = opt("--only") || byParam.length ? "按参数" : `按今天 ${localDay()}：1～15 日下订单 + 联盟，16 日起下财务；要别的加 --only`;
+const KIND_WHY = opt("--only") || byParam.length ? "按参数" : `按今天 ${localDay()}：1～15 日下订单 + 联盟 + GMV Max，16 日起下财务；要别的加 --only`;
 out.line(`${c.bold(`本次下载：${only.map((k) => names[k]).join("、")}`)}${c.dim(`（${KIND_WHY}）`)}`);
-if (planOnly) {
+if (planOnly && !shopKinds.length) {
+  gmvPlan();
+  finish(0);
+} else if (planOnly) {
   const today = oTo && oTo > localDay() ? oTo : localDay();
   out.line(c.dim(`按本机日期 ${today} 计算（真跑时按各店铺页面时区的今天）。联盟订单类型按 ${defaultTypes().join("、")} 列出，真跑时以页面为准。`));
   for (const st of stores) {
@@ -193,9 +203,57 @@ if (planOnly) {
     planRows.push({ site: String(st.site).toUpperCase(), tasks });
   }
   printMatrix("计划", planRows);
+  if (wantGmv) gmvPlan();
   finish(0);
+} else if (!shopKinds.length) {
+  finish(await runGmv());
 } else {
   await run();
+}
+
+// ── GMV Max（0102.904，负责人 2027-01-02：并入月初这次下载）：调 ../gmvmax-export/web.js，输出原样记进本次日志。
+// 店铺三类表全部跑完后才跑（不和店铺同时开，免得紫鸟同时开关太多窗口）；紫鸟已在自动化模式时 web.js 只开关自己的「TK广告-ECO」，
+// 退出自动化模式、重开普通紫鸟仍由本脚本最后统一做。--site 只传 accounts.json 里有的站点（PHL 没有广告户）。
+function gmvArgs() {
+  const dir = path.join(here, "..", "gmvmax-export");
+  let sites = null;
+  if (sitesArg.length) {
+    let have = [];
+    try { have = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "accounts.json"), "utf8"))).map((x) => x.toUpperCase()); } catch { /* 读不了就全部跳过，web.js 自己会报 */ }
+    sites = sitesArg.filter((x) => have.includes(x));
+  }
+  const a = ["--config", path.resolve(cfgPath)];
+  if (wantGmv && month && opt("--only")) a.push("--month", month);
+  if (sites) a.push("--site", sites.join(","));
+  if (force) a.push("--force");
+  if (parallelSet === 1) a.push("--parallel", "1");
+  if (keepOpen) a.push("--keep-open");
+  return { dir, sites, a };
+}
+function gmvPlan() {
+  const { dir, sites, a } = gmvArgs();
+  out.head("GMV Max 素材维度（网页导出）");
+  if (sites && !sites.length) { out.line(c.dim("    --site 里没有 GMV Max 广告户的站点，跳过")); return; }
+  const r = spawnSync(process.execPath, [path.join(dir, "web.js"), ...a, "--plan"], { cwd: dir, encoding: "utf8" });
+  // 页面地址那几行对核对计划没用，不抄
+  for (const l of `${r.stdout || ""}${r.stderr || ""}`.split(/\r?\n/)) if (l.trim() && !/--plan：|https?:\/\//.test(l)) out.line(`    ${l}`);
+  if (r.error) out.line(c.red(`    GMV Max 计划读不出来：${r.error.message}`));
+}
+async function runGmv() {
+  const { dir, sites, a } = gmvArgs();
+  out.head("GMV Max 素材维度（网页导出）");
+  if (sites && !sites.length) { out.line(c.dim("    --site 里没有 GMV Max 广告户的站点，跳过")); return 0; }
+  if (!fs.existsSync(path.join(dir, "web.js"))) { out.line(c.red(`    找不到 ${dir}\\web.js：git pull 后再跑`)); return 1; }
+  if (!fs.existsSync(path.join(dir, "node_modules", "exceljs"))) { out.line(c.red(`    ${dir} 没装依赖：在那个文件夹里先运行 npm install`)); return 1; }
+  const code = await new Promise((resolve) => {
+    const p = spawn(process.execPath, [path.join(dir, "web.js"), ...a], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+    const pipe = (st) => { let buf = ""; st.setEncoding("utf8"); st.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { out.line(`    ${buf.slice(0, i).replace(/\r$/, "")}`); buf = buf.slice(i + 1); } }); st.on("end", () => { if (buf.trim()) out.line(`    ${buf}`); }); };
+    pipe(p.stdout); pipe(p.stderr);
+    p.on("error", (e) => { out.line(c.red(`    启动 GMV Max 失败：${e.message}`)); resolve(1); });
+    p.on("close", (c0) => resolve(c0 ?? 1));
+  });
+  if (code) out.line(c.yellow(`    GMV Max 有站点没成功，只补 GMV Max：node export.mjs --only gmvmax${sites ? ` --site ${sites.join(",")}` : ""}${month && opt("--only") ? ` --month ${month}` : ""}（已下好的站点会跳过）`));
+  return code;
 }
 
 async function run() {
@@ -235,7 +293,12 @@ async function run() {
   for (const st of idle) { all.push(...(pre.get(st).tasks || [])); if (pre.get(st).err) siteFail.push({ site: String(st.site).toUpperCase(), msg: pre.get(st).err }); }
   liveRowsAll = () => stores.map(preRow);
   const needStores = [...new Set(need.map((st) => st.ziniao_store))];
-  if (!need.length) { out.line(c.green("  没有要下载的文件，不启动紫鸟")); summary(all, siteFail, deletions, stores.map(preRow)); finish(siteFail.length || all.some((t) => t.state === "fail") ? 1 : 0); return; }
+  if (!need.length) {
+    out.line(c.green(`  店铺${shopKinds.map((k) => names[k]).join("、")}没有要下载的文件，不为它们打开店铺`));
+    summary(all, siteFail, deletions, stores.map(preRow));
+    const g = wantGmv ? await runGmv() : 0;
+    finish(g || siteFail.length || all.some((t) => t.state === "fail") ? 1 : 0); return;
+  }
   out.line(`  ${c.bold("只启动这些紫鸟店铺")}：${needStores.map((n) => `${n}（${need.filter((st) => st.ziniao_store === n).map((st) => String(st.site).toUpperCase()).join("、")}）`).join("；")}${idle.length ? c.dim(`；不用开：${idle.map((st) => String(st.site).toUpperCase()).join("、")}（没有待执行的文件）`) : ""}`);
   try {
     closedNormal = cfg.ziniao.close_normal !== false ? await zn.closeNormal(zlog) : false;
@@ -677,8 +740,9 @@ async function run() {
     out.line(c.red(`  出错：${e.message}`));
   }
   summary(all, siteFail, deletions, liveRowsAll?.());
+  const gmvBad = wantGmv ? await runGmv() : 0; // 紫鸟还在自动化模式，web.js 不会重复开关
   await restore();
-  const bad = all.filter((t) => t.state === "fail").length + siteFail.length + deletions.filter((d) => d.ok === false).length;
+  const bad = all.filter((t) => t.state === "fail").length + siteFail.length + deletions.filter((d) => d.ok === false).length + (gmvBad ? 1 : 0);
   finish(bad ? 1 : 0);
 }
 
@@ -703,7 +767,7 @@ function summary(all, siteFail, deletions, rows) {
       if (t.pic) out.line(c.dim(`      截图：${t.pic}`));
     }
     const sites = [...new Set([...failed.map((t) => t.site), ...siteFail.map((f) => f.site).filter((s) => s !== "-")])];
-    const kinds = siteFail.length ? only : [...new Set(failed.map((t) => t.kind))];
+    const kinds = siteFail.length ? shopKinds : [...new Set(failed.map((t) => t.kind))];
     const extra = [opt("--parallel") && `--parallel ${opt("--parallel")}`, oFrom && `--from ${oFrom}`, oTo && `--to ${oTo}`, month && `--month ${month}`, fFrom && `--finance-from ${fFrom}`].filter(Boolean).join(" ");
     out.blank();
     out.sub("补跑命令（已下好的文件会自动跳过）");

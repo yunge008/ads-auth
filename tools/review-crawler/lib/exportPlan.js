@@ -28,8 +28,8 @@ export function parseRangeFile(name, site, kind) {
   return DATE.test(from) && DATE.test(to) && from <= to && !Number.isNaN(t(from)) && !Number.isNaN(t(to)) ? { from, to, name } : null;
 }
 
-// 不带 --only 时下哪几类表（负责人 2027-01-02）：1～15 日 = 月初，订单 + 联盟；16 日起 = 20 号左右那次，财务
-export const defaultKinds = (today) => (Number(today.slice(8, 10)) <= 15 ? ["orders", "affiliate"] : ["finance"]);
+// 不带 --only 时下哪几类表（负责人 2027-01-02）：1～15 日 = 月初，订单 + 联盟 + GMV Max（0102.904 并入）；16 日起 = 20 号左右那次，财务
+export const defaultKinds = (today) => (Number(today.slice(8, 10)) <= 15 ? ["orders", "affiliate", "gmvmax"] : ["finance"]);
 
 // 订单表日期段：本年 1 月 1 日起；站点设了 orders_from（如 PH 2026-08-01）且更晚就从它起；结束 = 今天（可指定更早）
 // 1 月（没指定 --from / --to）：上一年整年（负责人 2027-01-02）。例：2027-01-02 → TH 260101-261231、PH 260801-261231；
