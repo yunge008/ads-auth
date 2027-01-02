@@ -2,5 +2,7 @@
   "ziniao_store": "TK广告-ECO",
   "bc_id": "7637439051548688400",
   "wait_min": 30,
-  "captcha_wait_min": 30
+  "captcha_wait_min": 30,
+  "parallel": 11,
+  "parallel_stagger_sec": 15
 }

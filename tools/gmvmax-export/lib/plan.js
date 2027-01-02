@@ -5,7 +5,7 @@ import path from "node:path";
 export const SITE_ORDER = ["PH", "PH2", "TH", "VN", "MY", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ"];
 
 export function parseArgs(argv, extraFlags = []) {
-  const o = { month: null, sites: null, plan: false, force: false, config: null, accounts: null, help: false };
+  const o = { month: null, sites: null, plan: false, force: false, config: null, accounts: null, help: false, parallel: null };
   for (const f of extraFlags) o[f.replace(/^--/, "").replace(/-(\w)/g, (_, c) => c.toUpperCase())] = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -16,6 +16,7 @@ export function parseArgs(argv, extraFlags = []) {
     else if (a === "--site") o.sites = [...(o.sites ?? []), ...val().split(/[,，\s]+/).filter(Boolean).map((s) => s.toUpperCase())];
     else if (a === "--config") o.config = val();
     else if (a === "--accounts") o.accounts = val();
+    else if (a === "--parallel") { const n = Number(val()); if (!Number.isInteger(n) || n < 1) throw new Error(`--parallel 要写正整数，收到 ${argv[i]}`); o.parallel = n; }
     else if (a === "--help" || a === "-h") o.help = true;
     else if (extraFlags.includes(a)) o[a.replace(/^--/, "").replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
     else throw new Error(`不认识的参数：${a}`);

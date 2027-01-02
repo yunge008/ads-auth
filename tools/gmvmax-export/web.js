@@ -21,8 +21,8 @@ if (Number(process.versions.node.split(".")[0]) < 20) fail(`需要 Node.js 20 �
 let args;
 try { args = parseArgs(process.argv.slice(2), ["--keep-open"]); } catch (e) { fail(e.message); }
 if (args.help) {
-  say("用法：node web.js [--month 2026-12] [--site PH,SG] [--plan] [--force] [--keep-open]");
-  say("  默认：上一个整月、全部站点，已有网页文件跳过；--keep-open 跑完不关紫鸟环境");
+  say("用法：node web.js [--month 2026-12] [--site PH,SG] [--plan] [--force] [--keep-open] [--parallel 4]");
+  say("  默认：上一个整月、全部站点同时跑（同一紫鸟环境的不同页签），已有网页文件跳过；--parallel 1 = 一个一个跑；--keep-open 跑完不关紫鸟环境");
   process.exit(0);
 }
 
@@ -48,7 +48,10 @@ const plans = accounts.map((a) => {
     action: have ? (args.force ? "覆盖（--force）" : "跳过（已有文件）") : "下载" };
 });
 
-say(`GMV Max 网页导出  ${month}（${startDate} ~ ${endDate}）　紫鸟环境：${web.ziniao_store}`);
+// 并行（负责人 2027-01-02：TK广告-ECO 里 11 个账号可以并行）：同一紫鸟环境开多个页签，点页面时轮流切到前面
+const parallel = args.parallel ?? Math.max(1, Math.floor(Number(web.parallel ?? 11)) || 11);
+const staggerMs = Math.max(0, Number(web.parallel_stagger_sec ?? 15)) * 1000;
+say(`GMV Max 网页导出  ${month}（${startDate} ~ ${endDate}）　紫鸟环境：${web.ziniao_store}　最多 ${parallel} 个同时跑`);
 say(`保存到：${outDir}`);
 say("");
 say(table(["站点", "广告户ID", "文件", "操作", "接口文件"], plans.map((p) => [p.site, p.advertiser_id, path.basename(p.file), p.action, fs.existsSync(p.apiFile) ? "有" : "无"])));
@@ -89,7 +92,8 @@ if (todo.length) {
   const zn = ziniao(cfg.ziniao || {});
   const waitMs = Math.max(5, Number(web.wait_min || 30)) * 60_000;
   ui.setHumanGate({ waitMs: Math.max(5, Number(web.captcha_wait_min || 30)) * 60_000, onStart: () => { process.stdout.write("\x07"); say(`  遇到滑动验证：请到紫鸟「${web.ziniao_store}」窗口手动拖完，过了会自动继续`); } });
-  let closedNormal = false, browser = null, store = null, page = null;
+  let closedNormal = false, browser = null, store = null;
+  const pages = [];
   try {
     closedNormal = cfg.ziniao?.close_normal !== false ? await zn.closeNormal(zlog) : false;
     await zn.start(zlog);
@@ -101,20 +105,26 @@ if (todo.length) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60000 });
     const context = browser.contexts()[0] ?? (await browser.newContext());
     await new Promise((r) => setTimeout(r, 5000)); // 紫鸟刚打开时会自己开关启动页
-    page = await context.newPage();
-    for (const p of todo) {
+    const n = Math.min(parallel, todo.length);
+    ui.setTabMode(n > 1); // 多个页签时，点页面的步骤排队切到前台做
+    const fg = (page, fn) => ui.front(page, fn);
+    let broken = null, next = 0;
+    const runOne = async (p, page) => {
       const r = { site: p.site, status: "", file: "" };
       results.push(r);
-      say(`\n[${p.site}] ${p.name}（${p.advertiser_id}）`);
+      const log = (m) => say(n > 1 ? `[${p.site}] ${String(m).trim()}` : m);
+      say(`\n[${p.site}] ${p.name}（${p.advertiser_id}）开始`);
       const t0 = Date.now();
       try {
-        await openDashboard(page, { url: p.url, advertiserId: p.advertiser_id, name: p.name, log: say });
-        await ui.humanGate(page, say);
-        await openCreatives(page, say);
-        await setMonthRange(page, { startDate, endDate, log: say });
+        await fg(page, async () => {
+          await openDashboard(page, { url: p.url, advertiserId: p.advertiser_id, name: p.name, log });
+          await ui.humanGate(page, log);
+          await openCreatives(page, log);
+          await setMonthRange(page, { startDate, endDate, log });
+        });
         const got = await exportAggregated(page, {
-          startDate, endDate, target: p.file, waitMs, log: say, gate: () => ui.humanGate(page, say),
-          download: (pg, row, target) => ui.download(pg, row, target, { fallbackDir: cfg.exports?.browser_download_dir || "", log: say, timeoutMs: 120000 }),
+          startDate, endDate, target: p.file, waitMs, log, gate: () => ui.humanGate(page, log), fg: (fn) => fg(page, fn),
+          download: (pg, row, target) => ui.download(pg, row, target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }),
         });
         r.file = got.file;
         const w = await readWebFile(got.file);
@@ -122,23 +132,30 @@ if (todo.length) {
         r.cost = round2(w.rows.reduce((s, x) => s + x.cost, 0));
         r.gmv = round2(w.rows.reduce((s, x) => s + x.gross_revenue, 0));
         r.status = r.rows >= WEB_TRUNCATE_ROWS ? "成功·截断" : r.rows === 0 ? "0 行" : "成功";
-        say(`  已保存 ${path.basename(got.file)}（${r.rows} 行，${Math.round((Date.now() - t0) / 1000)} 秒，${got.via}）`);
+        log(`  已保存 ${path.basename(got.file)}（${r.rows} 行，${Math.round((Date.now() - t0) / 1000)} 秒，${got.via}）`);
         r.cmp = await compareOne(p, got.file);
-        if (r.cmp !== "无接口文件") say(`  对照：${r.cmp} → ${path.basename(p.cmpFile)}`);
+        if (r.cmp !== "无接口文件") log(`  对照：${r.cmp} → ${path.basename(p.cmpFile)}`);
       } catch (e) {
         r.status = "失败"; r.err = String(e.message).split("\n")[0];
-        say(`  失败：${r.err}`);
+        log(`  失败：${r.err}`);
         const shot = await ui.evidence(page, logDir, `gmvmax-${p.site}`).catch(() => null);
-        if (shot) say(`  截图：${shot}`);
-        if (/紫鸟|Target closed|has been closed/i.test(e.message)) break;
+        if (shot) log(`  截图：${shot}`);
+        if (/紫鸟|Target closed|has been closed/i.test(e.message)) broken = e.message;
       }
-    }
+    };
+    const worker = async (j) => {
+      if (j) await new Promise((r) => setTimeout(r, staggerMs * j)); // 错开启动
+      const page = await context.newPage();
+      pages.push(page);
+      while (!broken && next < todo.length) await runOne(todo[next++], page);
+    };
+    await Promise.all(Array.from({ length: n }, (_, j) => worker(j)));
   } catch (e) {
     say(`\n错误：${e.message}`);
     for (const p of todo) if (!results.some((r) => r.site === p.site)) results.push({ site: p.site, status: "未跑", err: e.message });
   } finally {
     for (const p of todo) if (!results.some((r) => r.site === p.site)) results.push({ site: p.site, status: "未跑", err: "前面出错中断" });
-    await page?.close().catch(() => {});
+    for (const pg of pages) await pg.close().catch(() => {});
     await browser?.close().catch(() => {});
     if (store && !args.keepOpen) await zn.close(store);
     if (closedNormal && cfg.ziniao?.reopen_after !== false && !args.keepOpen) { await zn.exitWebdriver(zlog); zn.openNormal(zlog); }

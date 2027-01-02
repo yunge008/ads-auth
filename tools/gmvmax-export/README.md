@@ -43,7 +43,7 @@ node gmvmax.js --month 2026-12 --site PH --force   覆盖已有文件
 
 ## 规则
 
-1. 广告户一个一个跑，不并行。
+1. 接口版：广告户一个一个跑，不并行（网页版可以并行，见下）。
 2. 分片：`next_cursor` 不为 null 就原样带回继续请求，直到 null；同一个 cursor 连续两次返回就停止并判失败。
 3. 单次请求超时 150 秒；网络错误（含超时）或 HTTP 502 / 503 / 504 / 546 最多重试 3 次（等 5 / 15 / 30 秒）。其他 HTTP 错误（如 400「该广告户没有可用的 TikTok 授权」）不重试。401 / 403（密码或权限）后面的站点不再请求，标「未跑」。
 4. xlsx：
@@ -70,15 +70,18 @@ gmvmax.bat --month 2026-12 --site TH,JP
 - 紫鸟环境名、BC ID、等文件最长分钟数在 `web.config.json`；每个站点的 shop_id（页面地址里的 `oec_seller_id`）在 `accounts.json`。
 - 页面地址：`https://ads.tiktok.com/i18n/gmv-max/dashboard?aadvid=广告户ID&navigate_from=dashboard&oec_seller_id=shop_id&bc_id=BC ID`。
 - 每个站点：打开地址 → 核对页面上有广告户名 → 下方列表 Product GMV Max → 左侧 **Creatives** → 日期设成整月（读回日期框核对）→ **Export → Aggregated** → 等 Export history 里新的「Creative data 开始 - 结束」生成完 → 点它下载。
+- 并行（负责人 2027-01-02）：默认 11 个广告户同时跑，都在「TK广告-ECO」同一窗口的不同页签里，每个页签错开 `parallel_stagger_sec` 秒（默认 15）开始；点页面的步骤排队切到前台做，等文件生成时不占前台。`web.config.json` 的 `parallel` 或 `--parallel N` 改同时数，`--parallel 1` = 一个一个跑。别最小化紫鸟窗口。
+- 日期框：先找列表区的，没有就找整页离列表最近的；都找不到时报错里列出页面上带年份的文字。
 - 紫鸟：沿用 review-crawler 的做法（只引用它的代码）。普通模式的紫鸟开着会先关掉，跑完重新打开；`config.json` 的 `ziniao.close_normal` / `reopen_after` 同样生效。`--keep-open` = 跑完不关「TK广告-ECO」窗口。
 - 遇到滑动验证会响一声、等人在紫鸟里拖完（最多 `captcha_wait_min` 分钟）。
-- 一步失败：截图和页面 HTML 存在本目录 `logs\`，该站点标失败，接着跑下一个站点。
+- 一步失败：截图和页面 HTML 存在本目录 `logs\`，该站点标失败，其他站点照跑。
 - 前提：review-crawler 目录已 `npm install`（用它的 playwright-core）、`config.json` 里紫鸟账号已填、「TK广告-ECO」在紫鸟里登录过 Ads Manager。
 
 ```bat
 node web.js --plan                          列计划和每个站点的页面地址，不开紫鸟
 node web.js --month 2026-12 --site SG       只下 SG
 node web.js --month 2026-12 --site SG --force   重新下载覆盖
+node web.js --month 2026-12 --parallel 1    一个一个跑
 ```
 
 ## 对照口径

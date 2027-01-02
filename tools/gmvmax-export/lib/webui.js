@@ -98,31 +98,47 @@ export function parseMonthHeader(text) {
   return null;
 }
 
-/** 找下方列表区的日期框（文字像「Dec 26, 2026 – Jan 2, 2027」），打标记；返回框里的文字或 null。 */
-async function markRangeBox(page, top) {
-  return page.evaluate((top) => {
+// 日期框文字：「Dec 26, 2026 – Jan 2, 2027」「2026-12-26 ~ 2027-01-02」「26/12/2026 - 02/01/2027」，后面可以带时区等小字
+const RANGE_RE_SRC = "[A-Za-z]{3,9}\\.? \\d{1,2}, \\d{4} ?[–—~-] ?[A-Za-z]{3,9}\\.? \\d{1,2}, \\d{4}|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2} ?[–—~-] ?\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}/\\d{1,2}/\\d{4} ?[–—~-] ?\\d{1,2}/\\d{1,2}/\\d{4}";
+
+/**
+ * 找列表区的日期框（文字像「Dec 26, 2026 – Jan 2, 2027」），打标记；返回框里的文字或 null。
+ * 先找「Campaign list」以下的；没有再找整页离列表最近的（SG 这种没跑广告的户，日期框可能在别处）。
+ * 找不到时 out.seen 记下页面上带年份的短文字，报错时给人看。
+ */
+async function markRangeBox(page, top, out = {}) {
+  const r = await page.evaluate(({ top, src }) => {
     const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
     const y = (el) => el.getBoundingClientRect().top + window.scrollY;
-    const re = /^[A-Za-z]{3,9}\.? \d{1,2}, \d{4} ?[–—-] ?[A-Za-z]{3,9}\.? \d{1,2}, \d{4}$|^\d{4}-\d{2}-\d{2} ?[–—~-] ?\d{4}-\d{2}-\d{2}$/;
+    const re = new RegExp(src);
     const text = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").replace(/\s+/g, " ").trim();
-    let best = null;
+    const cands = [];
     for (const el of document.querySelectorAll("body *")) {
-      if (!vis(el) || y(el) < top) continue;
+      if (!vis(el)) continue;
       const t = text(el);
-      if (!re.test(t)) {
+      let hit = t.length <= 80 && re.test(t);
+      if (!hit) {
         // 开始、结束是两个输入框的写法
         const ins = [...el.querySelectorAll(":scope > input, :scope > * > input")].filter(vis);
-        if (ins.length === 2 && /\d{4}/.test(ins[0].value) && /\d{4}/.test(ins[1].value) && (el.innerText || "").length < 80) { if (!best || el.contains(best)) best = el; }
-        continue;
+        hit = ins.length === 2 && /\d{4}/.test(ins[0].value) && /\d{4}/.test(ins[1].value) && (el.innerText || "").length < 80;
       }
-      if (!best || best.contains(el)) best = el; // 取最里层
+      if (hit) cands.push(el);
     }
-    if (!best) return null;
+    const inner = cands.filter((el) => !cands.some((o) => o !== el && el.contains(o))); // 最里层
+    const pick = inner.filter((el) => y(el) >= top).sort((a, b) => y(a) - y(b))[0]
+      || inner.sort((a, b) => Math.abs(y(a) - top) - Math.abs(y(b) - top))[0];
+    if (!pick) {
+      const seen = [...new Set([...document.querySelectorAll("body *")].filter((el) => vis(el) && el.children.length <= 2)
+        .map((el) => text(el)).filter((t) => t.length <= 60 && /20\d\d/.test(t)))].slice(0, 8);
+      return { box: null, seen };
+    }
     document.querySelectorAll("[data-gmx=range]").forEach((e) => e.removeAttribute("data-gmx"));
-    best.setAttribute("data-gmx", "range");
-    const ins = [...best.querySelectorAll("input")];
-    return ins.length === 2 ? `${ins[0].value} - ${ins[1].value}` : text(best);
-  }, top);
+    pick.setAttribute("data-gmx", "range");
+    const ins = [...pick.querySelectorAll("input")];
+    return { box: ins.length === 2 ? `${ins[0].value} - ${ins[1].value}` : (text(pick).match(re)?.[0] ?? text(pick)) };
+  }, { top, src: RANGE_RE_SRC });
+  out.seen = r.seen ?? [];
+  return r.box;
 }
 
 /** 日历弹层：两个月份头（按左右排），打标记；给翻页箭头打标记（prev1 = ‹，next1 = ›）。 */
@@ -205,8 +221,9 @@ async function markDay(page, panel, day, tag) {
 /** 把下方列表的日期设成 startDate ~ endDate（同一个月）。设完读回日期框核对。 */
 export async function setMonthRange(page, { startDate, endDate, log }) {
   const top = await listTop(page);
-  const before = await markRangeBox(page, top);
-  if (!before) throw new UiError("找不到列表区的日期框（像「Dec 26, 2026 – Jan 2, 2027」）");
+  const info = {};
+  const before = await markRangeBox(page, top, info);
+  if (!before) throw new UiError(`找不到日期框（像「Dec 26, 2026 – Jan 2, 2027」）；页面上带年份的文字：${info.seen.length ? info.seen.map((t) => `「${t}」`).join(" ") : "没有"}`);
   const cur = parseRangeText(before);
   if (cur && cur[0] === startDate && cur[1] === endDate) { log(`  日期已经是 ${startDate} ~ ${endDate}`); return; }
   await clickMarked(page, "data-gmx", "range", "日期框");
@@ -292,28 +309,18 @@ async function historyEntries(page, want) {
  * 点 Export → Aggregated，等 Export history 里新生成的「Creative data start - end」，点它下载到 target。
  * download(page, row, target) 用 review-crawler 的下载函数（含下载目录兜底）。
  */
-export async function exportAggregated(page, { startDate, endDate, target, waitMs, log, download, gate }) {
+export async function exportAggregated(page, { startDate, endDate, target, waitMs, log, download, gate, fg = (fn) => fn() }) {
   const want = `Creative data ${startDate} - ${endDate}`;
-  const top = await listTop(page);
-  if (!(await openExportMenu(page, top))) throw new UiError("点了 Export，没看到 Aggregated / Export history");
-  const before = await historyEntries(page, want);
-  const agg = await page.evaluate(() => {
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const el = [...document.querySelectorAll("body *")].find((e) => own(e) === "Aggregated" && e.getBoundingClientRect().width > 0);
-    if (!el) return false;
-    (el.closest("li,[role=menuitem],[role=option],button,[role=button]") || el).setAttribute("data-gmx", "agg");
-    return true;
-  });
-  if (!agg) throw new UiError("Export 下拉里找不到「Aggregated」");
-  await clickMarked(page, "data-gmx", "agg", "Aggregated");
+  // fg：并行时把「点页面」的几步切到前台排队做（review-crawler 的 front）；等文件生成时不占前台
+  const before = await fg(() => startExport(page, want));
   log(`  已点 Aggregated，等 Export history 出现「${want}」（原来有 ${before.length} 条同名）`);
   const t0 = Date.now();
   let seenBusy = false, lastMsg = 0, tries = 0;
   while (Date.now() - t0 < waitMs) {
     if (gate) await gate();
-    await sleep(rnd(4000, 7000));
-    if (!(await openExportMenu(page, await listTop(page)).catch(() => false))) continue;
-    const now = await historyEntries(page, want);
+    await sleep(rnd(8000, 14000));
+    const now = await fg(async () => ((await openExportMenu(page, await listTop(page)).catch(() => false)) ? historyEntries(page, want) : null));
+    if (!now) continue;
     const head = now[0];
     if (head?.busy) seenBusy = true;
     const fresh = now.length > before.length || seenBusy;
@@ -331,4 +338,20 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
     if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`  文件生成中（已等 ${Math.floor((Date.now() - t0) / 60000)} 分钟）`); }
   }
   throw new UiError(`等了 ${Math.round(waitMs / 60000)} 分钟，「${want}」还没生成完`);
+}
+
+async function startExport(page, want) {
+  const top = await listTop(page);
+  if (!(await openExportMenu(page, top))) throw new UiError("点了 Export，没看到 Aggregated / Export history");
+  const before = await historyEntries(page, want);
+  const agg = await page.evaluate(() => {
+    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    const el = [...document.querySelectorAll("body *")].find((e) => own(e) === "Aggregated" && e.getBoundingClientRect().width > 0);
+    if (!el) return false;
+    (el.closest("li,[role=menuitem],[role=option],button,[role=button]") || el).setAttribute("data-gmx", "agg");
+    return true;
+  });
+  if (!agg) throw new UiError("Export 下拉里找不到「Aggregated」");
+  await clickMarked(page, "data-gmx", "agg", "Aggregated");
+  return before;
 }

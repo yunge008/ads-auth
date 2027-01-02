@@ -150,7 +150,7 @@ Lovable 积分已充值 → Edge Function 改动可以部署（B 类：给 Lovab
 | P1 | 按决定实现：rollup 表 + 保留期清理 cron；或去掉落库代码 | 需部署 `gmv-max-sync` |
 | P1 | 前端显示「上次自动刷新时间」（读 `gmv_max_sync_state`） | PLAN 老任务，依赖 P0 决定 |
 | — | 每月下载表格（0102.880，负责人 01-02）：紫鸟电脑 `export.bat`，每月 2 日 = 订单 + 联盟（1 月订单下上一年整年），20 日 = 财务；超 20 万单自动拆文件 | 🔧 紫鸟电脑 git pull；⚠️ 拆段未在真实页面实测；GMV Max 测试完再并入 |
-| P1 🆕 🔧 | **GMV Max 明细按月存 Excel**（0102.874，负责人 01-02）：紫鸟电脑 `tools/gmvmax-export`：接口版 `gmvmax.js`（调 `gmv-max-raw-export`）+ 网页版 `web.js`（紫鸟「TK广告-ECO」→ Ads Manager → Creatives → Export → Aggregated）+ `compare.js` 两边对照；11 个广告户逐个跑，存到订单目录上一级「1. GMV MAX素材维度」（0102.879）；用法见该目录 README | ⚠️ 未连真接口、网页点击步骤未实跑（本地单测通过）；🔧 负责人：git pull → `npm install` → 两个 `--plan` → SG 2026-12 各跑一次回传，确认后再跑全部；「评论自动采集」账号需「投放分析」权限 |
+| P1 🆕 🔧 | **GMV Max 明细按月存 Excel**（0102.874，负责人 01-02）：紫鸟电脑 `tools/gmvmax-export`：接口版 `gmvmax.js`（调 `gmv-max-raw-export`）+ 网页版 `web.js`（紫鸟「TK广告-ECO」→ Ads Manager → Creatives → Export → Aggregated）+ `compare.js` 两边对照；11 个广告户逐个跑，存到订单目录上一级「1. GMV MAX素材维度」（0102.879）；网页版 11 户默认并行（0102.882）；测试通过后并入订单下载 export.mjs（负责人 01-02）；用法见该目录 README | ⚠️ 未连真接口、网页点击步骤未实跑（本地单测通过）；🔧 负责人：git pull → `npm install` → 两个 `--plan` → SG 2026-12 各跑一次回传，确认后再跑全部；「评论自动采集」账号需「投放分析」权限 |
 | P2 | 数据查阅页（`/feishu-data`）的 GMV Max 日报改读新数据源 | |
 | P1 🆕 🔧 | **GMV MAX监控规则**（负责人 2026-11-30，GMV Max 组「监控规则」页；先 MX-AR）：①低 ROI 高消耗 ②花费或 GMV 占比 ≥40%（组内 2–4 个品 ≥80%）→拆分（含全店组）③单品组连续 N 天低消耗→合并 ④户内超过 5 个品的组重分组（20–30 个/组）⑤素材爆款 ⑥素材衰退（⑤⑥ 每 30 分钟和昨天同时段比）⑦建议加热；只出建议不改广告，只在页面看 | 🔶 1130.387 代码完成、1130.388 全店组进②/③只判单品组；1130.396 ②小组门槛 80%；🙋 ①④⑦ 细节待确认（PLAN §8）：本地用 MX-AR 真实日数据试算通过；昵称覆盖（按花费）84.2% → 95.1%（需上传 11 月导出表）。🔧 跑 `20261130130000` + 刷新只读授权 + Lovable 部署 `feishu-read-sku`（**必须先跑 SQL**）+ Publish + 分配页面权限 + 页面「回补近 14 天」；⚠️ 线上快照未实测 |
 

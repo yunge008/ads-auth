@@ -55,6 +55,8 @@ test("月份与文件名", () => {
   assert.equal(outputDir({ exports: { orders_dir: "/a/b/2. 订单/" } }), path.join("/a/b", "1. GMV MAX素材维度"));
   assert.throws(() => parseArgs(["--month", "2026-13"]));
   assert.deepEqual(parseArgs(["--site", "sg,ph"]).sites, ["SG", "PH"]);
+  assert.equal(parseArgs(["--parallel", "4"]).parallel, 4);
+  assert.throws(() => parseArgs(["--parallel", "0"]));
 });
 
 test("真实 accounts.json：11 个站点，ID 是字符串", async () => {
