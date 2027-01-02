@@ -959,3 +959,5 @@
 2027-01-01 | claude | [0101.862] 只改文档：达人登记同步 12-25～12-31 连续 7 晚成功，监控结束（G74）；补 07:00 快照与 1102 统计，07:50 补跑待负责人定（G87）
 
 - 2027-01-02 0102.863 [claude] 插件群发定型（负责人 01-02：周一先只用 Excel 群发、不开放网页，登记记录和标签要完善）：kol-relay 失败重试（cron UTC `10,40 0,23 * * *`，当天成功过直接返回；站点快照缺一个也算失败）+ `/svc` op=touches；creator-tags touch_list 并入中转里当天未入库的记录、新权限键 `plugin-send`（只能 plugin_login）；群发记录页显示标签同步失败。无 SQL。回退：git revert 本提交 + 重新部署 creator-tags + Worker 切回 8bfc9b86、cron 改回 `40 23 * * *`
+- 2027-01-02 0102.864 [claude] 新增 `tools/gmvmax-export`（负责人 01-02）：按月把 GMV Max 明细存成 xlsx，只调 `gmv-max-raw-export`（不开浏览器 / 紫鸟）；11 个广告户写在 accounts.json，一个一个跑；cursor 续跑、同一 cursor 连续两次即停；150 秒超时、网络错误 / 502/503/504/546 重试 3 次、401/403 停后续站点；四个 ID 列存文本；按 campaign 与 campaign_totals 对账（>0.01 写「对账差异」，无汇总写「未对账」）；errors 不为空不保存；0 行照存；已有文件跳过、--force 覆盖、--plan / --month / --site；gmvmax.bat 双击。本地模拟服务器 8 组测试通过；未连真接口。注意：接口要「GMV Max 日报」页面权限，review-crawler 的「评论自动采集」账号按 README 只勾了评论权限，可能 403
+

@@ -1,0 +1,13 @@
+{
+  "PH":    { "advertiser_id": "7708595969667153926", "name": "ECO9B-有只鲸-PH" },
+  "PH2":   { "advertiser_id": "7708596047823716372", "name": "ECO9B-有只鲸-PH2" },
+  "TH":    { "advertiser_id": "7708596021529690164", "name": "ECO9B-有只鲸-TH" },
+  "VN":    { "advertiser_id": "7672321541291737108", "name": "ECO9-有只鲸-VN" },
+  "MY":    { "advertiser_id": "7708595635267665941", "name": "ECO9B-有只鲸-MY" },
+  "SG":    { "advertiser_id": "7707158768131473429", "name": "ECO9B-有只鲸-SG" },
+  "JP":    { "advertiser_id": "7674934918541213717", "name": "ECO9-有只鲸-JP" },
+  "US":    { "advertiser_id": "7708595973726994438", "name": "ECO9B-有只鲸-US" },
+  "MX-AR": { "advertiser_id": "7701255463977222164", "name": "ECO9B-有只鲸-MX-AR" },
+  "MX-NE": { "advertiser_id": "7701255463977156628", "name": "ECO9B-有只鲸-MX-NE" },
+  "MX-SJ": { "advertiser_id": "7700878668716834817", "name": "ECO9B-有只鲸-MX-SJ" }
+}
