@@ -163,7 +163,7 @@ function AdAnalysisPage() {
           <MultiSelect label="站点" hideLabel options={[...SITE_ORDER].filter((s) => s !== "BR" && s !== "PHL")} value={sites} onChange={(v) => setSites([...v].sort(bySiteOrder))} />
           {tab === "mat" && <>
             <KindSelect label="素材分组" value={matKind} onChange={setMatKind} items={MAT_KINDS.map(([k, l]) => [k, l, matHits[k].length])} />
-            <Input type="search" value={matQ} onChange={(e) => setMatQ(e.target.value)} placeholder="VID / 达人 / 状态 / SKU" aria-label="搜索素材" className="h-8 w-48" />
+            <Input type="search" value={matQ} onChange={(e) => setMatQ(e.target.value)} placeholder="VID / 达人 / 状态 / SKU" aria-label="搜索素材" className="h-8 w-56 2xl:w-72" />
             <MultiSelect label="状态" hideLabel options={DELIVERY_ORDER.filter((s) => statusCount[s] || status.includes(s))} counts={statusCount} value={status} onChange={setStatus} />
           </>}
           {tab === "group" && <KindSelect label="广告组分组" value={groupKind} onChange={setGroupKind} items={GROUP_KINDS.map(([k, l]) => [k, l, groupHits[k].length])} />}
@@ -182,7 +182,7 @@ function AdAnalysisPage() {
         </div>
         {(tab === "group" || kind) && (
           <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
-            {tab === "group" && <Input type="search" value={groupQ} onChange={(e) => setGroupQ(e.target.value)} placeholder="组 / SKU / 商品ID" aria-label="搜索广告组" className="h-8 w-36" />}
+            {tab === "group" && <Input type="search" value={groupQ} onChange={(e) => setGroupQ(e.target.value)} placeholder="组 / SKU / 商品ID" aria-label="搜索广告组" className={cn("h-8", kind ? "w-36 2xl:w-56" : "w-64 2xl:w-72")} />}
             {kind && <LimitBar key={kind} kind={kind} limits={limits} onChange={setLimits} />}
             {tab === "group" && <Legend mats={mats} />}
           </div>
@@ -376,7 +376,7 @@ function StatusBar({ n }: { n?: Record<string, number> }) {
   if (!n || !parts.length) return <span className="text-muted-foreground">—</span>;
   const text = parts.map((s) => `${s} ${n[s]}`);
   return (
-    <span className="flex h-3.5 w-36 overflow-hidden rounded-sm" role="img" aria-label={text.join("，")} title={text.join("\n")}>
+    <span className="ml-auto flex h-3.5 w-36 overflow-hidden rounded-sm" role="img" aria-label={text.join("，")} title={text.join("\n")}>
       {parts.map((s) => <i key={s} style={{ flex: n[s], background: ST_COLOR[s] }} />)}
     </span>
   );
@@ -402,7 +402,7 @@ function GroupTable({ rows, mats, kind, ready, resetKey }: { rows: Group[]; mats
               <th className={`${TH} text-left`}>广告组</th><th className={`${TH} text-left`}>站点</th>
               <SortTh k="g" label="GMV" sort={sort} set={setSort} /><SortTh k="c" label="花费" sort={sort} set={setSort} /><SortTh k="r" label="ROI" sort={sort} set={setSort} /><SortTh k="o" label="订单" sort={sort} set={setSort} />
               <th className={`${TH} text-right`}>CTR</th><th className={`${TH} text-right`}>CVR</th>
-              <th className={`${TH} text-right`}>品数</th><th className={`${TH} text-left`}>最大单品占比</th><th className={`${TH} text-left`}>素材状态</th>
+              <th className={`${TH} text-right`}>品数</th><th className={`${TH} text-left`}>最大单品占比</th><th className={`${TH} text-right`}>素材状态</th>
             </tr>
           </thead>
           <tbody>
@@ -422,9 +422,9 @@ function GroupTable({ rows, mats, kind, ready, resetKey }: { rows: Group[]; mats
                     <NumCells m={g} />
                     <td className="text-right">{g.pids.length}</td>
                     <td className="whitespace-nowrap">{top && <><span className={cn("inline-block w-12 text-right", kind === "split" && "font-medium")}>{(top.share * 100).toFixed(0)}%</span> <span className="text-xs text-muted-foreground">{shortSku(top.p.sku?.split(",")[0]) || top.p.pid}</span></>}</td>
-                    <td><StatusBar n={byGroup.get(g.idx)} /></td>
+                    <td className="text-right"><StatusBar n={byGroup.get(g.idx)} /></td>
                   </tr>
-                  {isOpen && <tr className="border-t bg-muted/20"><td colSpan={11} className="p-2"><GroupPids g={g} /></td></tr>}
+                  {isOpen && <GroupPids g={g} />}
                 </React.Fragment>
               );
             })}
@@ -438,36 +438,40 @@ function GroupTable({ rows, mats, kind, ready, resetKey }: { rows: Group[]; mats
   );
 }
 
+/** 展开的商品行：直接用总表的列，数据列才能对齐；接口没有商品级的展示、点击，CTR / CVR 留「—」 */
 function GroupPids({ g }: { g: Group }) {
   const pg = usePagedRows(g.pids, { size: 10, padSingle: false });
   return (
-    <div className="rounded-md border bg-background">
-      <table className="w-full text-sm tabular-nums">
-        <thead className="text-xs text-muted-foreground"><tr>
-          <th className={`${TH} text-left`}>SKU / 商品</th><th className={`${TH} text-right`}>GMV</th><th className={`${TH} text-right`}>GMV 占比</th><th className={`${TH} text-right`}>花费</th><th className={`${TH} text-right`}>花费占比</th><th className={`${TH} text-right`}>ROI</th><th className={`${TH} text-right`}>订单</th>
-        </tr></thead>
-        <tbody>
-          {pg.rows.map((p) => (
-            <tr key={p.pid} className={`border-t ${TD}`}>
-              <td><PidCell p={p} wide /></td>
-              <td className="text-right font-medium">{fmtMoney(p.g)}</td><td className="text-right">{pct(p.g, g.g, 1)}</td>
-              <td className="text-right">{fmtMoney(p.c)}</td><td className="text-right">{pct(p.c, g.c, 1)}</td>
-              <td className="text-right">{r2(p)}</td><td className="text-right">{fmtInt(p.o)}</td>
-            </tr>
-          ))}
-          <PadRows n={pg.pad} cols={7} h={45} />
-        </tbody>
-      </table>
-      {pg.pages > 1 && <PagerBar {...pg.nav} className="px-2 pb-2" />}
-    </div>
+    <>
+      {pg.rows.map((p) => {
+        const gs = g.g > 0 ? p.g / g.g : 0, cs = g.c > 0 ? p.c / g.c : 0;
+        return (
+          <tr key={p.pid} className={`border-t bg-muted/40 ${TD}`}>
+            <td colSpan={2} className="max-w-0">
+              <span className="block truncate pl-5" title={`${p.pid}\n${p.title ?? ""}`}>
+                {shortSku(p.sku?.split(",")[0]) || <span className="font-mono text-xs">{p.pid}</span>}
+                <small className="ml-2 text-xs text-muted-foreground"><ListingTitle title={p.title} fallback={p.pid} /></small>
+              </span>
+            </td>
+            <td className="text-right font-medium">{fmtMoney(p.g)}</td><td className="text-right">{fmtMoney(p.c)}</td>
+            <td className="text-right">{r2(p)}</td><td className="text-right">{fmtInt(p.o)}</td>
+            <td className="text-right text-muted-foreground">—</td><td className="text-right text-muted-foreground">—</td><td />
+            <td><span className="inline-block w-12 text-right">{(Math.max(gs, cs) * 100).toFixed(0)}%</span></td>
+            <td className="whitespace-nowrap text-right text-xs text-muted-foreground">GMV {(gs * 100).toFixed(1)}% · 花费 {(cs * 100).toFixed(1)}%</td>
+          </tr>
+        );
+      })}
+      <PadRows n={pg.pad} cols={11} h={33} />
+      {pg.pages > 1 && <tr className="border-t bg-muted/40"><td colSpan={11} className="px-2 pb-2"><PagerBar {...pg.nav} /></td></tr>}
+    </>
   );
 }
 
 /* ---------------- 素材表现 ---------------- */
 
-function PidCell({ p, n = 1, wide }: { p: { pid: string; title: string | null; sku: string | null }; n?: number; wide?: boolean }) {
+function PidCell({ p, n = 1 }: { p: { pid: string; title: string | null; sku: string | null }; n?: number }) {
   return (
-    <span className={cn("flex flex-col leading-tight", wide ? "max-w-xl" : "max-w-40")}>
+    <span className={"flex max-w-40 flex-col leading-tight"}>
       <span className="truncate">{shortSku(p.sku?.split(",")[0]) || <span className="font-mono text-xs">{p.pid}</span>}{n > 1 && <span className="ml-1 text-xs text-muted-foreground">+{n - 1}</span>}</span>
       <small className="truncate text-[11.5px] text-muted-foreground" title={`${p.pid}\n${p.title ?? ""}`}><ListingTitle title={p.title} fallback={p.pid} /></small>
     </span>

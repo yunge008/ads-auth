@@ -995,3 +995,4 @@
 - 2027-01-02 0102.889 [claude] gmvmax-export 网页版：MX-NE 点 Aggregated 已生成「Creative data 2026-12-01 - 2026-12-31」，但记录没认出来 → 按「Creative data + 起止日期」放宽匹配、点右侧下载图标；认不出时日志列出看到的文字；只有同名旧记录时重点一次后下载它。未实测
 - 2027-01-02 0102.890 [claude] gmvmax-export 网页版：MX-NE 记录已认出，但点下载图标 Playwright 判定不可点（15 秒超时 ×3）→ 新 mouseDownload：按图标中心坐标用鼠标点，没反应再在页面里直接 click，都没下载事件再去 browser_download_dir 找新文件；多站点下载排队。不再用 review-crawler 的 download。未实测
 - 2027-01-02 0102.891、0102.892 [claude] Shopee 读取重挂：20270102190000 后 `shopee-backfill` 只跑了一步（读取本身正常）→ `20270102200000_shopee_restart_week.sql` 重挂 3 个定时任务，并先读 7 家有单店近 7 天订单，用来和店小秘导出逐单核对。本地 PG16 连跑两次通过；线上待执行。更正：订单号前 6 位是新加坡日期
+- 2027-01-02 0102.892 [claude] 投放分析：搜索框加宽；广告组表「素材状态」右对齐；展开的商品改为总表里的行，GMV / 花费 / ROI / 订单 / 占比与总表同列对齐，商品名单行截断（悬停看全名）；接口没有商品级展示、点击，CTR / CVR 显示「—」。只改 material-performance.tsx，需 Publish；回退 = revert 本提交
