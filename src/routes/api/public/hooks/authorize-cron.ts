@@ -7,13 +7,13 @@
 // Downstream edge fns are called with `x-cron-key` (vault secret) which they
 // verify via verify_gmv_cron_key RPC to bypass the admin passcode.
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { noAccountLines } from "@/lib/authorize-notice";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
 const HARD_BUDGET_MS = 10 * 60 * 1000;
 const MAX_ROUNDS = 4;
-const TIMEZONE_OFFSET_MINUTES = 8 * 60; // CST
 const RECORDS_LINK =
   "https://lnihysziqd.feishu.cn/sheets/ZWA7s1iqTh63j1t6PJfcuPnunBe?sheet=1SBV4u&rangeId=1SBV4u_pPvTdlNlkj&rangeVer=1";
 
@@ -46,52 +46,7 @@ const WRITE_STATUSES = new Set([
   "API错误",
 ]);
 
-function pad(n: number) {
-  return n < 10 ? `0${n}` : `${n}`;
-}
-function beijingNowLabel(): string {
-  const ms = Date.now() + TIMEZONE_OFFSET_MINUTES * 60_000;
-  const d = new Date(ms);
-  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-}
-
-async function postFeishuBot(payload: unknown): Promise<void> {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) {
-    console.warn("[authorize-cron] FEISHU_BOT_WEBHOOK not set, skip notification");
-    return;
-  }
-  try {
-    const r = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!r.ok) {
-      const text = await r.text().catch(() => "");
-      console.warn(`[authorize-cron] feishu bot HTTP ${r.status}: ${text.slice(0, 200)}`);
-    }
-  } catch (e) {
-    console.warn(`[authorize-cron] feishu bot fetch failed: ${(e as Error).message}`);
-  }
-}
-
-function buildSummaryPost(args: {
-  title: string;
-  lines: string[];
-  withLink?: boolean;
-}): unknown {
-  const content: Array<Array<{ tag: string; text?: string; href?: string }>> = args.lines.map((t) => [
-    { tag: "text", text: t },
-  ]);
-  if (args.withLink) {
-    content.push([{ tag: "a", text: "查看授权记录", href: RECORDS_LINK }]);
-  }
-  return {
-    msg_type: "post",
-    content: { post: { zh_cn: { title: args.title, content } } },
-  };
-}
+const JOB = "authorize-daily-1900-bjt";
 
 export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
   server: {
@@ -153,11 +108,7 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
           if (staffErr) throw new Error(`staff_sheets: ${staffErr.message}`);
           const staff = (staffRows ?? []).filter((s) => s.name && s.sheet_name);
           if (staff.length === 0) {
-            const payload = buildSummaryPost({
-              title: `📋 自动授权（${beijingNowLabel()}）`,
-              lines: ["⚠️ 未配置启用人员，跳过本次执行"],
-            });
-            await postFeishuBot(payload);
+            await notice({ job: JOB, level: "warn", title: "素材授权：没有启用人员，没执行" }, admin);
             await admin.from("authorize_cron_state").upsert({
               id: "daily",
               last_run_at: new Date().toISOString(),
@@ -203,11 +154,10 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
 
           // 5. Nothing to do?
           if (!materials.some(isActionable)) {
-            const payload = buildSummaryPost({
-              title: `📋 自动授权（${beijingNowLabel()}）`,
-              lines: ["今日无待授权素材", ...noAcctLines],
-            });
-            await postFeishuBot(payload);
+            await notice({
+              job: JOB, level: noAcctLines.length ? "warn" : "ok",
+              title: noAcctRows.length ? `素材授权：没有待授权素材，${noAcctRows.length} 条无授权账号` : "素材授权：没有待授权素材", lines: noAcctLines,
+            }, admin);
             const noActionNote = `read ${materials.length} rows; none actionable`;
             const noAcct = noAcctRows.length;
             await admin.from("authorize_cron_state").upsert({
@@ -314,23 +264,14 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
           for (const m of failedRows) breakdown.set(m.status, (breakdown.get(m.status) ?? 0) + 1);
 
           // 9. Feishu notification
-          const lines = [
-            `✅ 成功 ${success} 条 ｜ ❌ 失败 ${failed} 条 ｜ ⚠️ 无授权账号 ${no_account} 条`,
-          ];
-          if (failed > 0) {
-            const parts = [...breakdown.entries()].map(([k, v]) => `${k} ×${v}`).join("、");
-            lines.push(`失败原因：${parts}`);
-          }
-          lines.push(...noAcctLines);
-          for (const err of errors.slice(0, 5)) {
-            lines.push(`🚨 ${err.stage}: ${err.error.slice(0, 150)}`);
-          }
-          const payload = buildSummaryPost({
-            title: `📋 自动授权${errors.length > 0 ? "异常" : "完成"}（${beijingNowLabel()}）`,
-            lines,
-            withLink: failed > 0,
-          });
-          await postFeishuBot(payload);
+          const lines: string[] = [];
+          if (failed > 0) lines.push(`失败原因：${[...breakdown.entries()].map(([k, v]) => `${k} ×${v}`).join("、")}`);
+          lines.push(...noAcctLines, ...errors.slice(0, 5).map((err) => `${err.stage}：${err.error.slice(0, 150)}`));
+          await notice({
+            job: JOB, level: errors.length ? "fail" : failed || no_account ? "warn" : "ok",
+            title: `素材授权：成功 ${success}${failed ? ` · 失败 ${failed}` : ""}${no_account ? ` · 无授权账号 ${no_account}` : ""}${errors.length ? " · 执行出错" : ""}`,
+            lines, links: failed > 0 ? [{ text: "授权记录", url: RECORDS_LINK }] : [],
+          }, admin);
 
           // 10. Persist state
           const cronNote = `read=${materials.length} rounds=${rounds} elapsed_ms=${Date.now() - startedAt}`;
@@ -367,11 +308,7 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
           const msg = (e as Error).message;
           console.error("[authorize-cron] fatal", e);
           errors.push({ stage: "fatal", error: msg });
-          const payload = buildSummaryPost({
-            title: `📋 自动授权失败（${beijingNowLabel()}）`,
-            lines: [`❌ ${msg.slice(0, 200)}`],
-          });
-          await postFeishuBot(payload);
+          await notice({ job: JOB, level: "fail", title: `素材授权任务失败：${msg.slice(0, 200)}` }, admin);
           await admin.from("authorize_cron_state").upsert({
             id: "daily",
             last_run_at: new Date().toISOString(),

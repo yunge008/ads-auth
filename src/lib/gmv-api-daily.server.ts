@@ -4,8 +4,9 @@
 //   ident     VID 缺 handle / 发布时间的，用 TikTok Shop batch_performance 补进 co_vid（与达人出单共用）
 //   build     gmv_api_upload_build → 一份 source='api' 的上传（来源开关未切到接口前是 STANDBY，不进归因）
 //   reconcile 有 Excel 上传的 站点×月 自动对账；GMV 差 ≥10 USD、订单差 ≥5、接口花费比上传少 >1 USD → 飞书
-// 每次调用 ≤45 秒，进度存 gmv_api_daily；全部结束后有问题才发一条飞书汇总。
+// 每次调用 ≤45 秒，进度存 gmv_api_daily；全部结束后有问题才记进每日飞书日报。
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { notice } from "@/lib/notice.server";
 import {
   retryFailed,
   reconcileBatch,
@@ -331,28 +332,13 @@ async function authCoverage(db: SupabaseClient, before: string[]) {
 }
 
 async function notifyFeishu(runDate: string, bad: Row[], authNew: string[] = []) {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
   const lines = [
     ...bad.map((r) => `${r.country} ${r.month}：${r.phase === "failed" ? "失败 · " : ""}${r.error ?? ""}`),
     ...authNew.map((a) => `无授权连接：${a}（取不到该户数据，需重新授权）`),
   ];
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      msg_type: "post",
-      content: {
-        post: {
-          zh_cn: {
-            title: `GMV MAX 接口取数 ${runDate}：${lines.length} 项需处理`,
-            content: lines.map((t) => [{ tag: "text", text: t }]),
-          },
-        },
-      },
-    }),
+  const r = await notice({
+    job: "gmv-api-daily", level: bad.some((x) => x.phase === "failed") ? "fail" : "warn",
+    title: `GMV Max 取数 ${runDate}：${lines.length} 项需处理`, lines,
   });
-  const j = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
-  const code = j.code ?? j.StatusCode ?? (res.ok ? 0 : res.status);
-  if (code !== 0) throw new Error(`飞书机器人发送失败 code=${code}: ${j.msg ?? ""}`);
+  if (r === "lost") throw new Error("飞书提醒没记成功");
 }

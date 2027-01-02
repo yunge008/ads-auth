@@ -44,6 +44,7 @@ import { Route as ApiPublicHooksCoMediaRouteImport } from './routes/api/public/h
 import { Route as ApiPublicHooksCreatorOrdersRouteImport } from './routes/api/public/hooks/creator-orders'
 import { Route as ApiPublicHooksCreatorOrdersCronRouteImport } from './routes/api/public/hooks/creator-orders-cron'
 import { Route as ApiPublicHooksCronOverviewRouteImport } from './routes/api/public/hooks/cron-overview'
+import { Route as ApiPublicHooksDailyDigestCronRouteImport } from './routes/api/public/hooks/daily-digest-cron'
 import { Route as ApiPublicHooksEcoRouteImport } from './routes/api/public/hooks/eco'
 import { Route as ApiPublicHooksEcoPingRouteImport } from './routes/api/public/hooks/eco-ping'
 import { Route as ApiPublicHooksEngraveAskTokenRouteImport } from './routes/api/public/hooks/engrave-ask-token'
@@ -258,6 +259,12 @@ const ApiPublicHooksCronOverviewRoute =
   ApiPublicHooksCronOverviewRouteImport.update({
     id: '/api/public/hooks/cron-overview',
     path: '/api/public/hooks/cron-overview',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiPublicHooksDailyDigestCronRoute =
+  ApiPublicHooksDailyDigestCronRouteImport.update({
+    id: '/api/public/hooks/daily-digest-cron',
+    path: '/api/public/hooks/daily-digest-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicHooksEcoRoute = ApiPublicHooksEcoRouteImport.update({
@@ -481,6 +488,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
+  '/api/public/hooks/daily-digest-cron': typeof ApiPublicHooksDailyDigestCronRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
@@ -550,6 +558,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
+  '/api/public/hooks/daily-digest-cron': typeof ApiPublicHooksDailyDigestCronRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
@@ -620,6 +629,7 @@ export interface FileRoutesById {
   '/api/public/hooks/creator-orders': typeof ApiPublicHooksCreatorOrdersRoute
   '/api/public/hooks/creator-orders-cron': typeof ApiPublicHooksCreatorOrdersCronRoute
   '/api/public/hooks/cron-overview': typeof ApiPublicHooksCronOverviewRoute
+  '/api/public/hooks/daily-digest-cron': typeof ApiPublicHooksDailyDigestCronRoute
   '/api/public/hooks/eco': typeof ApiPublicHooksEcoRoute
   '/api/public/hooks/eco-ping': typeof ApiPublicHooksEcoPingRoute
   '/api/public/hooks/engrave-ask-token': typeof ApiPublicHooksEngraveAskTokenRoute
@@ -691,6 +701,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
+    | '/api/public/hooks/daily-digest-cron'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/engrave-ask-token'
@@ -760,6 +771,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
+    | '/api/public/hooks/daily-digest-cron'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/engrave-ask-token'
@@ -829,6 +841,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/creator-orders'
     | '/api/public/hooks/creator-orders-cron'
     | '/api/public/hooks/cron-overview'
+    | '/api/public/hooks/daily-digest-cron'
     | '/api/public/hooks/eco'
     | '/api/public/hooks/eco-ping'
     | '/api/public/hooks/engrave-ask-token'
@@ -899,6 +912,7 @@ export interface RootRouteChildren {
   ApiPublicHooksCreatorOrdersRoute: typeof ApiPublicHooksCreatorOrdersRoute
   ApiPublicHooksCreatorOrdersCronRoute: typeof ApiPublicHooksCreatorOrdersCronRoute
   ApiPublicHooksCronOverviewRoute: typeof ApiPublicHooksCronOverviewRoute
+  ApiPublicHooksDailyDigestCronRoute: typeof ApiPublicHooksDailyDigestCronRoute
   ApiPublicHooksEcoRoute: typeof ApiPublicHooksEcoRoute
   ApiPublicHooksEcoPingRoute: typeof ApiPublicHooksEcoPingRoute
   ApiPublicHooksEngraveAskTokenRoute: typeof ApiPublicHooksEngraveAskTokenRoute
@@ -1180,6 +1194,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksCronOverviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/daily-digest-cron': {
+      id: '/api/public/hooks/daily-digest-cron'
+      path: '/api/public/hooks/daily-digest-cron'
+      fullPath: '/api/public/hooks/daily-digest-cron'
+      preLoaderRoute: typeof ApiPublicHooksDailyDigestCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/eco': {
       id: '/api/public/hooks/eco'
       path: '/api/public/hooks/eco'
@@ -1443,6 +1464,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksCreatorOrdersRoute: ApiPublicHooksCreatorOrdersRoute,
   ApiPublicHooksCreatorOrdersCronRoute: ApiPublicHooksCreatorOrdersCronRoute,
   ApiPublicHooksCronOverviewRoute: ApiPublicHooksCronOverviewRoute,
+  ApiPublicHooksDailyDigestCronRoute: ApiPublicHooksDailyDigestCronRoute,
   ApiPublicHooksEcoRoute: ApiPublicHooksEcoRoute,
   ApiPublicHooksEcoPingRoute: ApiPublicHooksEcoPingRoute,
   ApiPublicHooksEngraveAskTokenRoute: ApiPublicHooksEngraveAskTokenRoute,

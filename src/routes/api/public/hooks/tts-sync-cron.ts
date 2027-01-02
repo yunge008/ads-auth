@@ -5,10 +5,11 @@
 //   ② 管理员手动：带 x-admin-passcode / x-admin-name，body 可选 {shop_ids?: string[], parts?: ("orders"|"finance")[]}。
 // 范围：tts_shops.daily_sync = true 的店铺（migration 20261125120000 先开 PH、TH）。
 // 每店每部分循环调 Edge Function tts-export kind=sync 直到 finished 或本轮时间用完（下轮从 tts_sync_state.cursor 续跑）。
-// 飞书（FEISHU_BOT_WEBHOOK）只发需要处理的，规则见 src/lib/sync-alerts.ts；其余写进返回体 problems 与 tts_sync_state.unknown_fields。
+// 每日飞书日报（src/lib/notice.server.ts）只记需要处理的，规则见 src/lib/sync-alerts.ts；其余写进返回体 problems 与 tts_sync_state.unknown_fields。
 // 空间监控（负责人 2026-11-25：明细永久保存，到 80% 提示）：每轮查数据库大小，≥ 上限 80% 时发飞书，每天最多一次。
 //   上限 = 环境变量 DB_DISK_LIMIT_BYTES，未设时 7.6e9（Lovable Cloud 数据盘 8GB − 约 0.4GB 非数据库开销）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { checkCoPasscode } from "@/lib/creator-orders.server";
 import { dailySyncTables } from "@/lib/fin-panel.server";
 import { failAlerts, fieldAlert } from "@/lib/sync-alerts";
@@ -27,16 +28,6 @@ const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 type SyncResult = { part: string; finished: boolean; done?: number; total?: number; tx?: number; errors?: string[]; new_unknown?: string[] };
-
-async function postFeishu(title: string, lines: string[]) {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) return;
-  await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ msg_type: "post", content: { post: { zh_cn: { title, content: lines.map((t) => [{ tag: "text", text: t }]) } } } }),
-  }).catch((e) => console.error("[tts-sync-cron] 飞书发送失败", (e as Error).message));
-}
 
 export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
   server: {
@@ -142,10 +133,10 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
             const lastAlert = (st?.cursor as { last_alert_date?: string } | null)?.last_alert_date;
             const alert = dbUsage.ratio >= DISK_ALERT_RATIO && lastAlert !== today;
             if (alert) {
-              await postFeishu("数据库空间告警", [
+              await notice({ job: "tts-daily-sync", level: "warn", title: "数据库空间快满", lines: [
                 `当前约 ${(b / 1e9).toFixed(2)} GB，占上限 ${(DISK_LIMIT_BYTES / 1e9).toFixed(2)} GB 的 ${(dbUsage.ratio * 100).toFixed(0)}%（阈值 80%）。`,
-                "请在 Lovable Cloud 查看实际磁盘占用，并决定清理或扩容（订单/财务明细按负责人要求永久保存）。",
-              ]);
+                "请在 Lovable Cloud 查看实际磁盘占用，并决定清理或扩容。",
+              ] }, db);
             }
             await db.from("tts_sync_state").upsert({
               shop_id: "_global", kind: "db_size", last_run_at: new Date().toISOString(),
@@ -169,10 +160,10 @@ export const Route = createFileRoute("/api/public/hooks/tts-sync-cron")({
           if (fsErr || saveErr) alerts.push(...jobs.filter((j) => j.error).map((j) => `${j.label} ${PART_NAME[j.part] ?? j.part}：${j.error.slice(0, 300)}`));
         }
         if (alerts.length) {
-          await postFeishu("TikTok Shop 订单/结算入库：需处理", [
+          await notice({ job: "tts-daily-sync", level: "warn", title: `TikTok 订单结算入库：${alerts.length} 处需处理`, lines: [
             ...alerts.slice(0, 30),
             ...(alerts.length > 30 ? [`……共 ${alerts.length} 条`] : []),
-          ]);
+          ] }, db);
         }
         return jsonRes({ ok: problems.length === 0, elapsed_ms: Date.now() - started, problems, alerts, report, db_usage: dbUsage });
       },

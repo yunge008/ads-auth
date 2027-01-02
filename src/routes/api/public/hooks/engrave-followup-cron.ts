@@ -5,8 +5,9 @@
 //      engrave_followup_settings.enabled = false 时直接跳过（开关不用改 cron）。
 //   ② 管理员手动：x-admin-passcode / x-admin-name，body 可选 {dry_run?: boolean, shop_ids?: string[]}。
 //      dry_run = 只取数返回候选单，不写库、不写飞书（上线前逐单核对用）。手动不受 enabled 限制。
-// 有问题（接口失败、飞书读写失败、上次成功检查超过 16 小时）发 FEISHU_BOT_WEBHOOK；正常不发。
+// 有问题（接口失败、飞书读写失败、上次成功检查超过 16 小时）记进每日飞书日报；正常不记。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { checkCoPasscode } from "@/lib/creator-orders.server";
 import { loadSettings, runEngraveFollowup } from "@/lib/engrave-followup.server";
 import { createFileRoute } from "@tanstack/react-router";
@@ -14,16 +15,6 @@ import { createClient } from "@supabase/supabase-js";
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-
-async function postFeishu(title: string, lines: string[]) {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) return;
-  await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ msg_type: "post", content: { post: { zh_cn: { title, content: lines.map((t) => [{ tag: "text", text: t }]) } } } }),
-  }).catch((e) => console.error("[engrave-followup] 飞书发送失败", (e as Error).message));
-}
 
 export const Route = createFileRoute("/api/public/hooks/engrave-followup-cron")({
   server: {
@@ -46,7 +37,7 @@ export const Route = createFileRoute("/api/public/hooks/engrave-followup-cron")(
         try {
           settings = await loadSettings(db);
         } catch (e) {
-          await postFeishu("刻字订单跟进：任务失败", [(e as Error).message]);
+          await notice({ job: "engrave-followup", level: "fail", title: `刻字订单跟进任务失败：${(e as Error).message}` }, db);
           return jsonRes({ error: (e as Error).message }, 500);
         }
         if (!manual && !settings.enabled) return jsonRes({ skipped: "disabled" });
@@ -75,7 +66,7 @@ export const Route = createFileRoute("/api/public/hooks/engrave-followup-cron")(
             ...(ok ? { last_ok_at: new Date().toISOString() } : {}),
             last_report: report,
           }).eq("id", 1);
-          if (report.problems.length) await postFeishu("刻字订单跟进：需处理", report.problems.slice(0, 20));
+          if (report.problems.length) await notice({ job: "engrave-followup", level: "warn", title: `刻字订单跟进：${report.problems.length} 处需处理`, lines: report.problems.slice(0, 20) }, db);
         }
         return jsonRes(report);
       },

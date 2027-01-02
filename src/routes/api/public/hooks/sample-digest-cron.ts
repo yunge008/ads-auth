@@ -1,4 +1,4 @@
-// 每日「快过期的推荐批准申样」飞书（负责人 2026-12-16 选：新加坡 08:40、发 FEISHU_BOT_WEBHOOK 群、48 小时内到期）。
+// 每日「快过期的推荐批准申样」飞书（负责人 2026-12-16 选 48 小时内到期；0102.897 起新加坡 07:56 跑，结果进 08:00 的每日日报，不再单独发卡片）。
 //
 // pg_cron `sample-digest`（UTC 00:40）带 x-cron-key 调本路由 → 逐店调 Edge Function tts-export
 // {kind:"samples", lite:true}（只读：申样单 search + 库内建联表 / 归属表，不逐达人调接口）→
@@ -16,10 +16,11 @@
 // 数据：当天读完的店改读 sample_applications（1218.685 起申样单落这张表，sample_review_cache.rows 已删——上轮遗漏：
 // 1218.685 之后本路由仍读 rows，查询报错后每家店都退回现读 lite）；已通过 = 同达人同店 3 天内批过的单（网页批或 TikTok 后台批）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { DEFAULT_RULES, groupByCreator, parse, type Chunk, type SampleRaw } from "@/lib/sampleRules";
-import { creatorRows, digestCard, digestPost, isNoScopeError, planColumns, sheetRows, type ApprovedSku, type DigestItem } from "@/lib/sample-digest";
+import { creatorRows, digestNotices, isNoScopeError, planColumns, sheetRows, type ApprovedSku, type DigestItem } from "@/lib/sample-digest";
 import { SITE_ORDER } from "@/lib/sites";
 import { writeDigestSheet } from "@/lib/sample-digest-sheet.server";
 
@@ -43,19 +44,6 @@ async function readAll(q: (from: number, to: number) => PromiseLike<{ data: unkn
     data.push(...rows);
     if (rows.length < 1000) return { data, error: null };
   }
-}
-
-async function postFeishu(payload: Record<string, unknown>) {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) throw new Error("服务端未配置 FEISHU_BOT_WEBHOOK");
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const j = (await r.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
-  const code = j.code ?? j.StatusCode ?? (r.ok ? 0 : r.status);
-  if (code !== 0) throw new Error(`飞书机器人发送失败 code=${code}: ${j.msg ?? ""}`);
 }
 
 const siteOf = (s: Shop) => (s.app_code && s.app_code !== "sea" ? s.app_code.toUpperCase() : (s.region ?? "").toUpperCase());
@@ -192,27 +180,17 @@ export const Route = createFileRoute("/api/public/hooks/sample-digest-cron")({
         const input = () => ({ items, rows, withinHours: WITHIN_HOURS, now, errors, sheetError, pageUrl: PAGE_URL, noAuth: noAuthList, quietSites });
         if (body.dry_run) {
           const plan = planColumns([]);
-          return jsonRes({ ok: true, dry_run: true, elapsed_ms: Date.now() - started, card: digestCard(input()), header: plan.header, rows: sheetRows(rows, plan.cols, now), errors });
+          return jsonRes({ ok: true, dry_run: true, elapsed_ms: Date.now() - started, notices: digestNotices(input()), header: plan.header, rows: sheetRows(rows, plan.cols, now), errors });
         }
         // 没有到期的也写（= 清空上一轮明细，免得表里留着过期的）
         try { sheet = await writeDigestSheet(rows, now); } catch (e) {
           if (rows.length) sheetError = (e as Error).message;
           else errors.push(`清空飞书明细表：${(e as Error).message}`);
         }
-        let sent: "card" | "post" = "card";
-        try {
-          try {
-            await postFeishu({ msg_type: "interactive", card: digestCard(input()) });
-          } catch (e) {
-            console.error("[sample-digest-cron] 卡片发送失败，改发富文本", (e as Error).message);
-            const p = digestPost(input());
-            await postFeishu({ msg_type: "post", content: { post: { zh_cn: p } } });
-            sent = "post";
-          }
-        } catch (e) {
-          return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: (e as Error).message, sheet, sheet_error: sheetError }, 500);
+        for (const n of digestNotices(input())) {
+          if ((await notice({ job: "sample-digest", ...n }, admin)) === "lost") return jsonRes({ ok: false, elapsed_ms: Date.now() - started, error: "飞书提醒没记成功", sheet, sheet_error: sheetError }, 500);
         }
-        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, creators: rows.length, approved: approved.length, sent, sheet, sheet_error: sheetError, errors: errors.length, no_auth: noAuthList, quiet_sites: quietSites });
+        return jsonRes({ ok: true, elapsed_ms: Date.now() - started, shops: shops.length, from_cache: fromCache, skus: items.length, creators: rows.length, approved: approved.length, sheet, sheet_error: sheetError, errors: errors.length, no_auth: noAuthList, quiet_sites: quietSites });
       },
     },
   },

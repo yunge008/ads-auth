@@ -3,20 +3,17 @@
 //   {action:"query", start, end}   整页数据（库内按日期范围缓存，达人出单同步后才重算）
 //   {action:"prefs"} / {action:"save_prefs", limits}   本账号的门槛
 //   {action:"media", vids}         封面 / 播放地址，与达人出单同一个函数
-// 定时（x-cron-key，pg_cron ad-auth-sheet 新加坡 08:13）：{dry_run?:true} → 需要授权素材写飞书「素材重新授权」，失败发飞书群。
+// 定时（x-cron-key，pg_cron ad-auth-sheet 新加坡 08:13）：{dry_run?:true} → 需要授权素材写飞书「素材重新授权」，结果记进每日飞书日报。
 import { createFileRoute } from "@tanstack/react-router";
 import { analysisText, readPrefs, savePrefs, syncAuthSheet } from "@/lib/ad-analysis.server";
 import { adminDb, checkCoPasscode, fetchMedia } from "@/lib/creator-orders.server";
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
+import { AUTH_SHEET } from "@/lib/auth-sheet";
 
 const TAB = "material-performance";
 const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-
-async function alertFeishu(text: string) {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (url) await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ msg_type: "text", content: { text } }) }).catch(() => null);
-}
 
 export const Route = createFileRoute("/api/public/hooks/ad-analysis")({
   server: {
@@ -29,10 +26,11 @@ export const Route = createFileRoute("/api/public/hooks/ad-analysis")({
           if (!(await isCronCaller(request))) return jsonRes({ error: "unauthorized" }, 401);
           try {
             const r = await syncAuthSheet(db, body.dry_run === true);
+            if (!body.dry_run && r.appended) await notice({ job: "ad-auth-sheet", level: "warn", title: `素材需要重新授权：新增 ${r.appended} 条`, links: [{ text: "素材重新授权表", url: AUTH_SHEET.url }] }, db);
             return jsonRes({ elapsed_ms: Date.now() - t0, ok: true, ...r });
           } catch (e) {
             const m = (e as Error).message;
-            await alertFeishu(`需要授权素材写飞书失败：${m}`);
+            await notice({ job: "ad-auth-sheet", level: "fail", title: `素材重新授权表写飞书失败：${m}` }, db);
             return jsonRes({ elapsed_ms: Date.now() - t0, ok: false, error: m }, 500);
           }
         }

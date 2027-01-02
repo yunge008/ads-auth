@@ -5,10 +5,11 @@
 //
 // 两种调用：
 //   ① pg_cron（每天北京 10:00）：`apikey: <SUPABASE_PUBLISHABLE_KEY>` 头 → 下游带 x-cron-key；
-//      先同步 ECO 余额（src/lib/eco.server.ts）→ refresh（分片续跑到 remaining 为空）→ build_message，每天都发完整列表（交互卡片，绿/黄/红）。
+//      先同步 ECO 余额（src/lib/eco.server.ts）→ refresh（分片续跑到 remaining 为空）→ build_message，结果进 08:00 的每日日报（0102.897）：不足门槛的户逐个列，其余一句话；完整列表看页面。
 //   ② 页面「发送到飞书」按钮：带 x-admin-passcode / x-admin-name，原样转给 Edge Function 校验（需 settings 权限）；
 //      body `{ manual: true }`，不刷新，只按库里当前快照组装并强制发送（无预警也发一条，用于确认通道）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { db, ecoStatus, syncEcoBalances } from "@/lib/eco.server";
@@ -255,7 +256,28 @@ export const Route = createFileRoute("/api/public/hooks/balance-alert-cron")({
             msg.send = true;
           }
           let sent = false;
-          if (msg.send) {
+          if (!manual) {
+            const ids = (msg.alert_ids as string[]) ?? [];
+            const { data: rows } = ids.length
+              ? await db().from("balance_alert_accounts").select("advertiser_id,advertiser_name,balance,currency,avg_daily_spend,days_left").in("advertiser_id", ids).order("days_left", { ascending: true, nullsFirst: true })
+              : { data: [] };
+            const n = (v: unknown) => (v == null ? "—" : Math.round(Number(v)).toLocaleString("en-US"));
+            const broken = Number(msg.broken ?? 0);
+            const r = await notice({
+              job: "balance-alert-daily",
+              level: warnings.length ? "fail" : ids.length || broken ? "warn" : "ok",
+              title: String(msg.title ?? "账户余额"),
+              lines: [
+                ...warnings.map((w) => w.replace(/^⚠ /, "")),
+                ...(rows ?? []).map((a) => `${a.advertiser_name ?? a.advertiser_id}：还能用 ${a.days_left == null ? "—" : Number(a.days_left).toFixed(1)} 天 · 余额 ${n(a.balance)} ${a.currency ?? ""} · 日耗 ${n(a.avg_daily_spend)}`),
+                ...(broken ? [`${broken} 个账户算不出可用天数`] : []),
+              ],
+              links: [{ text: "余额预警", url: "https://ads-auth.lovable.app/balance-alert" }],
+            });
+            if (r === "lost") throw new Error("飞书提醒没记成功");
+            sent = true;
+            if (ids.length) await callFn({ action: "mark_alerted", advertiser_ids: ids });
+          } else if (msg.send) {
             await postFeishuBot(msg);
             sent = true;
             const ids = (msg.alert_ids as string[]) ?? [];
@@ -280,30 +302,11 @@ export const Route = createFileRoute("/api/public/hooks/balance-alert-cron")({
           const err = (e as Error).message;
           console.error("[balance-alert-cron]", err);
           // 任务本身失败也必须通知，否则当天就没有任何预警
-          try {
-            await postFeishu({
-              msg_type: "interactive",
-              card: {
-                config: { wide_screen_mode: true },
-                header: {
-                  template: "red",
-                  title: { tag: "plain_text", content: "⚠ 账户余额预警任务失败，今日余额未更新" },
-                },
-                elements: [
-                  {
-                    tag: "markdown",
-                    content: [
-                      `**错误**：${err.slice(0, 400)}`,
-                      `**进度**：已刷新 ${checked} 户 / ${rounds} 轮`,
-                      `**时间**：${bj(new Date().toISOString())}`,
-                      "请到「设置 → 账户余额预警」点「立即刷新」重试，并人工核对 ECO 后台余额。",
-                    ].join("\n"),
-                  },
-                ],
-              },
+          if (!manual) {
+            await notice({
+              job: "balance-alert-daily", level: "fail", title: "账户余额没更新：任务失败",
+              lines: [err.slice(0, 300), `已刷新 ${checked} 户 / ${rounds} 轮；到余额预警页点「立即刷新」重试，并人工核对 ECO 后台余额`],
             });
-          } catch (notifyErr) {
-            console.error("[balance-alert-cron] 失败通知也发送失败", (notifyErr as Error).message);
           }
           return jsonRes({ ok: false, error: err, rounds, checked }, 500);
         }

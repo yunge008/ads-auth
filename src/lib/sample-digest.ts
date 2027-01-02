@@ -189,68 +189,21 @@ export function digestTitle(p: Pick<DigestInput, "items" | "rows" | "withinHours
     : `申样快过期·推荐批准：今天没有 ${p.withinHours} 小时内到期的`;
 }
 
-/** 群消息：交互卡片（column_set 表格，与账户余额预警卡片同写法）+ 底部文字链接 */
-export function digestCard(p: DigestInput): Record<string, unknown> {
+/** 每日日报里的一条（0102.897，原来单独发一张卡片）。写表失败时附逐达人明细，信息不丢 */
+export function digestNotices(p: DigestInput) {
   const counts = siteCounts(p.items, p.now);
   const h24 = counts.reduce((s, c) => s + c.h24, 0);
-  const row = (cells: string[], header = false) => ({
-    tag: "column_set",
-    flex_mode: "none",
-    background_style: header ? "grey" : "default",
-    columns: cells.map((content, i) => ({
-      tag: "column",
-      width: "weighted",
-      weight: i === 0 ? 2 : 1,
-      vertical_align: "center",
-      elements: [{ tag: "markdown", content, text_align: i === 0 ? "left" : "right" }],
-    })),
-  });
-  const elements: Record<string, unknown>[] = [];
-  if (counts.length) {
-    elements.push(
-      row(["**站点**", "**24小时内**", "**24–48小时**", "**总数**"], true),
-      ...counts.map((c) => row([c.site, String(c.h24), String(c.h48), String(c.total)])),
-      row(["**合计**", `**${h24}**`, `**${p.items.length - h24}**`, `**${p.items.length}**`]),
-    );
-  }
-  if (p.sheetError !== null && p.rows.length) {
-    elements.push({ tag: "hr" }, {
-      tag: "markdown",
-      content: [`<font color='red'>⚠ 明细写飞书表失败：${p.sheetError.slice(0, 160)}</font>`, ...legacyLines(p.rows, p.now).slice(0, 80)].join("\n"),
-    });
-  }
-  if (p.errors.length) {
-    elements.push({ tag: "hr" }, {
-      tag: "markdown",
-      content: [`<font color='red'>⚠ 读取失败 ${p.errors.length} 处</font>`, ...p.errors.slice(0, 8).map((e) => `- ${e.slice(0, 160)}`)].join("\n"),
-    });
-  }
   const note = siteNote(p);
-  if (note) elements.push({ tag: "note", elements: [{ tag: "plain_text", content: note }] });
-  elements.push({ tag: "hr" }, {
-    tag: "markdown",
-    content: p.rows.length && p.sheetError === null ? `[去批样](${p.pageUrl})　　[飞书明细表](${SHEET_URL})` : `[去批样](${p.pageUrl})`,
-  });
-  return {
-    config: { wide_screen_mode: true },
-    // 负责人 12-18：卡片不标红，一律绿色
-    header: { template: "green", title: { tag: "plain_text", content: digestTitle(p) } },
-    elements,
+  const bad = [...(p.sheetError !== null && p.rows.length ? [`明细写飞书表失败：${p.sheetError.slice(0, 160)}`] : []), ...p.errors.slice(0, 8).map((e) => e.slice(0, 160))];
+  const main = {
+    level: (p.items.length ? "warn" : "ok") as "warn" | "ok",
+    title: digestTitle(p) + (h24 ? `，其中 ${h24} 个 24 小时内到期` : ""),
+    lines: [
+      ...(counts.length ? [counts.map((c) => `${c.site} ${c.total}${c.h24 ? `（急 ${c.h24}）` : ""}`).join(" · ")] : []),
+      ...(note ? [note] : []),
+      ...(p.sheetError !== null ? legacyLines(p.rows, p.now) : []),
+    ],
+    links: [{ text: "去批样", url: p.pageUrl }, ...(p.rows.length && p.sheetError === null ? [{ text: "明细表", url: SHEET_URL }] : [])],
   };
-}
-
-type PostNode = { tag: "text"; text: string } | { tag: "a"; text: string; href: string };
-/** 卡片被拒时的兜底：富文本 post（同样有文字链接） */
-export function digestPost(p: DigestInput): { title: string; content: PostNode[][] } {
-  const lines: PostNode[][] = siteCounts(p.items, p.now).map((c) => [{ tag: "text", text: `${c.site}　24小时内 ${c.h24}　24–48小时 ${c.h48}　总数 ${c.total}` }]);
-  if (p.sheetError !== null && p.rows.length) {
-    lines.push([{ tag: "text", text: `⚠ 明细写飞书表失败：${p.sheetError.slice(0, 160)}` }], ...legacyLines(p.rows, p.now).slice(0, 80).map((t): PostNode[] => [{ tag: "text", text: t }]));
-  }
-  if (p.errors.length) lines.push([{ tag: "text", text: `⚠ 读取失败 ${p.errors.length} 处：${p.errors.slice(0, 3).join("；").slice(0, 300)}` }]);
-  const note = siteNote(p);
-  if (note) lines.push([{ tag: "text", text: note }]);
-  const links: PostNode[] = [{ tag: "a", text: "去批样", href: p.pageUrl }];
-  if (p.rows.length && p.sheetError === null) links.push({ tag: "text", text: "　　" }, { tag: "a", text: "飞书明细表", href: SHEET_URL });
-  lines.push(links);
-  return { title: digestTitle(p), content: lines };
+  return bad.length ? [main, { level: "fail" as const, title: `申样到期提醒：${bad.length} 处读写失败，上面的数量可能不全`, lines: bad, links: [] }] : [main];
 }

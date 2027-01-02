@@ -7,31 +7,13 @@
 // cron 身份不接受请求体里的表链接，避免被改成写源表。
 // 失败发飞书机器人（FEISHU_BOT_WEBHOOK）：连续失败满 6 轮（≈半天）才发，之后每再满 6 轮发一次；单次偶发失败只记 gmv_max_sync_state（负责人 12-17）。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { notice } from "@/lib/notice.server";
 import { XINPIN_U_ALERT_EVERY, failStreak, shouldAlert, streakNote } from "@/lib/fail-streak";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
 const TIMEOUT_MS = 140 * 1000;
 
-async function postFeishuBot(title: string, lines: string[]): Promise<void> {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) {
-    console.warn("[xinpin-calc-cron] FEISHU_BOT_WEBHOOK not set, skip notification");
-    return;
-  }
-  try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        msg_type: "post",
-        content: { post: { zh_cn: { title, content: lines.map((t) => [{ tag: "text", text: t }]) } } },
-      }),
-    });
-  } catch (e) {
-    console.warn(`[xinpin-calc-cron] feishu bot failed: ${(e as Error).message}`);
-  }
-}
 
 export const Route = createFileRoute("/api/public/hooks/xinpin-calc-cron")({
   server: {
@@ -99,10 +81,10 @@ export const Route = createFileRoute("/api/public/hooks/xinpin-calc-cron")({
           note: streakNote(streak, summary),
         });
         if (shouldAlert(streak)) {
-          await postFeishuBot("建联表「其他同事已建联」刷新连续失败", [
+          await notice({ job: "xinpin-u-10min", level: "fail", title: "建联表「其他同事已建联」刷新连续失败", lines: [
             `已连续失败 ${streak} 轮（每小时一轮），最近一次：${summary}`,
             `下一轮继续自动重试；再连续失败 ${XINPIN_U_ALERT_EVERY} 轮才会再提醒`,
-          ]);
+          ] }, admin);
         }
         return new Response(JSON.stringify({ ok, summary }), {
           status: ok ? 200 : 500,

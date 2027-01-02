@@ -209,7 +209,7 @@ const NO_ADS = /permission/;
 const left = (d: string | null, today: string) => (d ? Math.round((Date.parse(d.slice(0, 10)) - Date.parse(today)) / DAY) : Infinity);
 /** 到期提醒：30、14、7 天各一次，最后 3 天每天 */
 export const dueNotice = (n: number) => n === 30 || n === 14 || n === 7 || n <= 3;
-export async function daily(db: SupabaseClient, notify: (text: string) => Promise<void>, final: boolean): Promise<Json> {
+export async function daily(db: SupabaseClient, notify: (level: "fail" | "warn", title: string, lines: string[]) => Promise<void>, final: boolean): Promise<Json> {
   const has = must(await db.from("shopee_app").select("id").maybeSingle());
   if (!has) return { skipped: "还没填应用" };
   const app = await loadApp(db), today = sgDay();
@@ -251,7 +251,9 @@ export async function daily(db: SupabaseClient, notify: (text: string) => Promis
     if (dueNotice(k)) due.push(`Partner Key ${k < 0 ? "已过期" : `还剩 ${k} 天`}，到 Shopee 后台换新后填到 设置 → Shopee授权`);
     const active = await idleNotice(db, shops, today);
     if (failed.length || due.length || active.length) {
-      await notify([failed.length || due.length ? "⚠️ Shopee 每日同步" : "❗ Shopee 店铺", ...failed.map((x) => `· ${x.slice(0, 300)}`), ...due.map((x) => `· ${x}`), ...active.map((x, i) => (i ? `· ${x}` : x)), "处理：设置 → Shopee授权"].join("\n"));
+      if (failed.length) await notify("fail", `Shopee 每日同步：${failed.length} 处失败`, failed.map((x) => x.slice(0, 300)));
+      if (due.length) await notify("warn", "Shopee 授权快到期，到 设置 → Shopee授权 处理", due);
+      if (active.length) await notify("warn", `Shopee ${active[0].replace(/：$/, "")}`, active.slice(1));
       await db.from("shopee_app").update({ notified_on: today }).eq("id", 1);
     }
   }

@@ -10,12 +10,13 @@
 // 快照是拿「当下的登记数据」现算的，所以必须先把登记/目标/交接同步完，快照才用得上当天的新数据。
 //
 // 四步互相独立、按顺序串行执行：其中一步失败不影响后面几步，最后一起汇总；
-// 有失败时发一条飞书机器人通知（FEISHU_BOT_WEBHOOK 未配置则只打日志）。
+// 失败和新商品记进次日 08:00 的飞书日报（src/lib/notice.server.ts）。
 //
 // Auth: 需要 `apikey: <SUPABASE_PUBLISHABLE_KEY>` 头（pg_cron 传入）。
 // 调下游 Edge Function 时带 `x-cron-key`（vault secret），由 verify_gmv_cron_key RPC 校验以跳过管理口令。
 import { isCronCaller } from "@/lib/cron-caller.server";
-import { newProductsCard, newProductsText, newProductsTitle } from "@/lib/sku-new-card";
+import { notice } from "@/lib/notice.server";
+import { newProductsNotice } from "@/lib/sku-new-card";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -29,45 +30,6 @@ type StepResult = {
   error?: string;
   elapsed_ms: number;
 };
-
-/** 发飞书卡片；被拒（非 2xx 或 code≠0）时退回富文本。 */
-async function postFeishuCard(card: Record<string, unknown>, title: string, fallback: string[]): Promise<void> {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) return postFeishuBot(title, fallback);
-  try {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ msg_type: "interactive", card }) });
-    const j = (await r.json().catch(() => ({}))) as { code?: number; StatusCode?: number };
-    if (r.ok && !(j.code ?? j.StatusCode)) return;
-    console.warn(`[feishu-sync-cron] card rejected HTTP ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
-  } catch (e) {
-    console.warn(`[feishu-sync-cron] card fetch failed: ${(e as Error).message}`);
-  }
-  await postFeishuBot(title, fallback);
-}
-
-async function postFeishuBot(title: string, lines: string[]): Promise<void> {
-  const url = process.env.FEISHU_BOT_WEBHOOK;
-  if (!url) {
-    console.warn("[feishu-sync-cron] FEISHU_BOT_WEBHOOK not set, skip notification");
-    return;
-  }
-  try {
-    const r = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        msg_type: "post",
-        content: { post: { zh_cn: { title, content: lines.map((t) => [{ tag: "text", text: t }]) } } },
-      }),
-    });
-    if (!r.ok) {
-      const text = await r.text().catch(() => "");
-      console.warn(`[feishu-sync-cron] feishu bot HTTP ${r.status}: ${text.slice(0, 200)}`);
-    }
-  } catch (e) {
-    console.warn(`[feishu-sync-cron] feishu bot fetch failed: ${(e as Error).message}`);
-  }
-}
 
 export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
   server: {
@@ -234,14 +196,14 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
                 // 1222.718（负责人 12-22）：卡片表格，一行一个 PID，缺成本橙色
                 const sheetUrl = String(c.sheet_url ?? "");
                 const info = { appended: num(c.info_appended), url: c.info_url ? String(c.info_url) : undefined, error: c.info_append_error ? String(c.info_append_error) : undefined };
-                await postFeishuCard(newProductsCard(news, sheetUrl, info), newProductsTitle(news), newProductsText(news, sheetUrl, info));
+                await notice({ job: "feishu-sync-nightly", ...newProductsNotice(news, sheetUrl, info) }, admin);
               }
               const apiErrs = Array.isArray(a.errors) ? (a.errors as string[]) : [];
               const show = ["一致", "新增", "商家SKU不同", "商品ID不同", "名称不同", "变体不同", "接口无", "已删除", "国家不同", "重复", "无授权店"]
                 .filter((k) => counts[k]).map((k) => `${k} ${counts[k]}`).join(" · ");
               let s = `接口 ${num(a.skus)} 个 SKU · 比对 ${num(c.compare_rows)} 行：${show}`;
               if (num(c.detail_pending)) s += ` · 待补变体 ${num(c.detail_pending)} 个商品`;
-              if (news.length) s += ` · 新 PID ${news.length} 个已发群`;
+              if (news.length) s += ` · 新 PID ${news.length} 个已进日报`;
               if (num(c.info_appended)) s += ` · 商品信息表追加 ${num(c.info_appended)} 个待补成本 SKU`;
               if (c.info_append_error) s += ` · 写商品信息表失败：${String(c.info_append_error)}`;
               if (apiErrs.length) throw new Error(`${s}；接口列表失败：${apiErrs.join("；")}`);
@@ -300,10 +262,10 @@ export const Route = createFileRoute("/api/public/hooks/feishu-sync-cron")({
         });
 
         if (failed.length) {
-          await postFeishuBot(
-            "飞书基础数据自动同步异常",
-            results.map((r) => `${r.ok ? "✅" : "❌"} ${labelOf(r.step)}：${r.ok ? r.summary : r.error}`),
-          );
+          await notice({
+            job: "feishu-sync-nightly", level: "fail", title: `飞书基础数据同步：${failed.length}/${results.length} 项失败`,
+            lines: failed.map((r) => `${labelOf(r.step)}：${r.error}`),
+          }, admin);
         }
 
         console.log(

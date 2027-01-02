@@ -1,7 +1,7 @@
 // 跑法：node --experimental-strip-types src/lib/sample-digest.test.ts
 import assert from "node:assert/strict";
 import {
-  creatorRows, DEFAULT_HEADER, digestCard, digestPost, isNoScopeError, planColumns, sheetRows, siteCounts, skuCell, SHEET_URL,
+  creatorRows, DEFAULT_HEADER, digestNotices, isNoScopeError, planColumns, sheetRows, siteCounts, skuCell, SHEET_URL,
   type ApprovedSku, type DigestItem,
 } from "./sample-digest.ts";
 
@@ -56,54 +56,34 @@ const own = planColumns(["审核截止（新加坡）", "站点", "达人账号"
 assert.deepEqual(own.cols, ["deadline", "site", "username", null, "sku"]);
 assert.throws(() => planColumns(["订单号", "金额", "日期"]), /表头对不上/);
 
-// 群卡片：一个站点一行 + 合计 + 底部两个文字链接
+// 日报里的一条：各站数量一行 + 两个链接
 const input = { items, rows, withinHours: 48, now, errors: [], sheetError: null, pageUrl: "https://x/outreach" };
-const card = digestCard(input) as { header: { template: string; title: { content: string } }; elements: Record<string, unknown>[] };
-assert.equal(card.header.title.content, "申样快过期·推荐批准：6 个 SKU · 4 位达人");
-assert.equal(card.header.template, "green"); // 负责人 12-18：一律绿色
-const cells = (e: Record<string, unknown>) => (e.columns as { elements: { content: string }[] }[]).map((c) => c.elements[0].content);
-const sets = card.elements.filter((e) => e.tag === "column_set");
-assert.deepEqual(sets.map(cells), [
-  ["**站点**", "**24小时内**", "**24–48小时**", "**总数**"],
-  ["JP", "0", "1", "1"],
-  ["MX-AR", "1", "0", "1"],
-  ["PH", "2", "2", "4"],
-  ["**合计**", "**3**", "**3**", "**6**"],
-]);
-const last = card.elements[card.elements.length - 1] as { content: string };
-assert.equal(last.content, `[去批样](https://x/outreach)　　[飞书明细表](${SHEET_URL})`);
+assert.deepEqual(digestNotices(input), [{
+  level: "warn",
+  title: "申样快过期·推荐批准：6 个 SKU · 4 位达人，其中 3 个 24 小时内到期",
+  lines: ["JP 1 · MX-AR 1（急 1） · PH 4（急 2）"],
+  links: [{ text: "去批样", url: "https://x/outreach" }, { text: "明细表", url: SHEET_URL }],
+}]);
 
-// 写表失败 → 卡片里兜底列逐达人明细，不给明细表链接
-const fb = digestCard({ ...input, sheetError: "飞书 token：99991663 invalid" }) as { elements: { tag: string; content?: string }[] };
-const fbText = fb.elements.map((e) => e.content ?? "").join("\n");
-assert.match(fbText, /明细写飞书表失败：飞书 token/);
-assert.match(fbText, /PH｜@creator_a（CREATOR_A）｜截止 12-19 23:47（剩 29 小时）｜GMV \$14,420｜已通过：AR101,AR111；待审批：AR108,AR333/);
-assert.ok(!fbText.includes(SHEET_URL));
+// 写表失败 → 附逐达人明细，不给明细表链接，另报一条失败
+const fb = digestNotices({ ...input, sheetError: "飞书 token：99991663 invalid" });
+assert.equal(fb.length, 2);
+assert.match(fb[0].lines.join("\n"), /PH｜@creator_a（CREATOR_A）｜截止 12-19 23:47（剩 29 小时）｜GMV \$14,420｜已通过：AR101,AR111；待审批：AR108,AR333/);
+assert.equal(fb[0].links.length, 1);
+assert.equal(fb[1].level, "fail");
+assert.match(fb[1].lines[0], /明细写飞书表失败：飞书 token/);
 
-// 卡片被拒时的富文本兜底：同样有文字链接
-const post = digestPost(input);
-assert.equal(post.title, "申样快过期·推荐批准：6 个 SKU · 4 位达人");
-assert.deepEqual(post.content[0], [{ tag: "text", text: "JP　24小时内 0　24–48小时 1　总数 1" }]);
-assert.deepEqual(post.content[post.content.length - 1], [
-  { tag: "a", text: "去批样", href: "https://x/outreach" }, { tag: "text", text: "　　" }, { tag: "a", text: "飞书明细表", href: SHEET_URL },
-]);
+// 没有到期的 = 正常；有站点读失败另报
+const none = digestNotices({ ...input, items: [], rows: [], errors: ["MY：HTTP 500"] });
+assert.equal(none[0].level, "ok");
+assert.equal(none[0].title, "申样快过期·推荐批准：今天没有 48 小时内到期的");
+assert.deepEqual(none[1].lines, ["MY：HTTP 500"]);
 
-// 没有到期的：绿色标题、无表格、只给批样链接
-const none = digestCard({ ...input, items: [], rows: [], errors: ["MY：HTTP 500"] }) as { header: { template: string; title: { content: string } }; elements: { tag: string; content?: string }[] };
-assert.equal(none.header.title.content, "申样快过期·推荐批准：今天没有 48 小时内到期的");
-assert.equal(none.header.template, "green");
-assert.ok(!none.elements.some((e) => e.tag === "column_set"));
-assert.match(none.elements.map((e) => e.content ?? "").join("\n"), /读取失败 1 处[\s\S]*MY：HTTP 500/);
-
-// 负责人 12-19：没授权的站点不算读取失败，底部一行小字；读到但无到期的站点也列在同一行
+// 负责人 12-19：没授权的站点不算读取失败，一行带过
 assert.ok(isNoScopeError("sample_applications/search 失败：http=401 code=105005 Access denied. This app has not been granted any access scope"));
 assert.ok(!isNoScopeError("HTTP 500"));
-const noted = digestCard({ ...input, noAuth: ["US"], quietSites: ["TH", "VN"] }) as { elements: { tag: string; content?: string; elements?: { content: string }[] }[] };
-const noteEl = noted.elements.find((e) => e.tag === "note");
-assert.equal(noteEl?.elements?.[0].content, "未授权申样接口：US　·　无到期：TH、VN");
-assert.ok(!noted.elements.some((e) => (e.content ?? "").includes("读取失败")));
-assert.ok(!(digestCard(input) as typeof noted).elements.some((e) => e.tag === "note"));
-const notedPost = digestPost({ ...input, noAuth: ["US"] });
-assert.deepEqual(notedPost.content[notedPost.content.length - 2], [{ tag: "text", text: "未授权申样接口：US" }]);
+const noted = digestNotices({ ...input, noAuth: ["US"], quietSites: ["TH", "VN"] });
+assert.equal(noted.length, 1);
+assert.equal(noted[0].lines[1], "未授权申样接口：US　·　无到期：TH、VN");
 
 console.log("sample-digest: all pass");
