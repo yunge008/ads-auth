@@ -6,8 +6,8 @@ import type { Mat } from "@/lib/ad-analysis";
 export const AUTH_SHEET = { token: "ZWA7s1iqTh63j1t6PJfcuPnunBe", id: "i9Xq25", url: "https://lnihysziqd.feishu.cn/sheets/ZWA7s1iqTh63j1t6PJfcuPnunBe?sheet=i9Xq25" };
 /** 表头必须与飞书一致，对不上就停写，防止同事改了列之后写错位置 */
 export const AUTH_HEAD = ["国家", "商品ID", "SKU", "视频 ID", "TikTok 昵称", "视频发布时间", "状态", "授权类型", "负责人", "登记时间", "当前进度反馈", "当前反馈日期"];
-/** 处理完又失效：进度写了「已授权 / 已重新剪辑」且超过这些天仍需授权 → 另加一行重新跟 */
-export const REOPEN_DAYS = 14;
+/** 表里已有的 VID：登记时间、反馈日期中较晚的一个超过这些天仍需授权 → 另加一行；否则不加（负责人 2027-01-02 定 1 个月，不看进度写了什么） */
+export const REOPEN_DAYS = 30;
 
 const serial = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86400_000) + 25569;
 const s = (x: unknown) => (x == null ? "" : String(x).trim());
@@ -47,10 +47,8 @@ export function planAuthSheet(values: unknown[][], items: Mat[], owners: Map<str
     const row = rowOf.get(m.vid);
     if (row) {
       const r = values[row - 1];
-      const done = /已授权|已重新剪辑/.test(s(r[10]));
-      const d = cellDate(r[11]) ?? cellDate(r[9]);
-      const old = !d || Date.parse(today) - Date.parse(d) > REOPEN_DAYS * 86400_000;
-      if (!done || !old) { skipped++; continue; }
+      const d = [cellDate(r[9]), cellDate(r[11])].filter((x) => x != null).sort().at(-1);
+      if (d && Date.parse(today) - Date.parse(d) <= REOPEN_DAYS * 86400_000) { skipped++; continue; }
     }
     append.push([
       m.site, m.pid.pid, shortSku(m.pid.sku?.split(",")[0]), m.vid, m.nick || m.handle || "", m.posted ? serial(m.posted.slice(0, 10)) : "", m.status,

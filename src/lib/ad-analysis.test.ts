@@ -37,14 +37,20 @@ describe("素材分组", () => {
 describe("素材重新授权", () => {
   const row = (vid: string, st: string, k = "", l = "", j = "") => ["PH", "", "", vid, "n", 1, st, "", "", j, k, l];
   test("新素材接在最后一行后面；已有的只更新状态", () => {
-    const v = [AUTH_HEAD, row("1", "不可用"), row("2", "需要授权"), [null, null, null, null, null, null, null, null, null, null, null, null]];
+    const v = [AUTH_HEAD, row("1", "不可用"), row("2", "需要授权", "", "", "2026/12/20"), [null, null, null, null, null, null, null, null, null, null, null, null]];
     const p = planAuthSheet(v, [mat({ vid: "2", status: "需要授权" }), mat({ vid: "3", status: "不可用" })], new Map([["3", "张"]]), new Map([["1", "投放中"], ["2", "需要授权"]]), "2027-01-02");
     expect([p.at, p.append.length, p.skipped, p.append[0][3], p.append[0][2], p.append[0][8]]).toEqual([4, 1, 1, "3", "AR333", "张"]);
     expect(p.updates).toEqual([{ row: 2, status: "投放中", from: "不可用", vid: "1" }]);
   });
-  test("已授权过又失效：超过 14 天另加一行，14 天内不加", () => {
-    const run = (d: string) => planAuthSheet([AUTH_HEAD, row("2", "不可用", "已复核，已授权", d)], [mat({ vid: "2" })], new Map(), new Map([["2", "需要授权"]]), "2027-01-02");
-    expect([run("2026/12/1").append.length, run("2026/12/1").updates.length, run("2026/12/30").append.length, run("2026/12/30").updates.length]).toEqual([1, 0, 0, 1]);
+  test("已在表里：登记 / 反馈较晚的一个超过 30 天才另加一行，不看进度", () => {
+    const run = (j: string, l = "", k = "") => {
+      const p = planAuthSheet([AUTH_HEAD, row("2", "不可用", k, l, j)], [mat({ vid: "2" })], new Map(), new Map([["2", "需要授权"]]), "2027-01-02");
+      return [p.append.length, p.updates.length];
+    };
+    expect(run("2026/12/2")).toEqual([1, 0]);  // 31 天
+    expect(run("2026/12/3")).toEqual([0, 1]);  // 30 天
+    expect(run("2026/10/1", "2026/12/20", "已授权")).toEqual([0, 1]);
+    expect(run("2026/10/1", "2026/11/1")).toEqual([1, 0]);
   });
   test("表头变了就停写；日期格式", () => {
     expect(() => planAuthSheet([["国家", "SKU"]], [], new Map(), new Map(), "2027-01-02")).toThrow("第 2 列");
