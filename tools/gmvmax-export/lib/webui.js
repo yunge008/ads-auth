@@ -225,7 +225,7 @@ async function calendarState(page) {
     const right = arrows.filter((a) => a.getBoundingClientRect().left >= R.right - 2).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     if (left[0]) G.clickable(left[0]).setAttribute("data-gmx", "calprev");
     if (right[0]) G.clickable(right[0]).setAttribute("data-gmx", "calnext");
-    return { heads: row.map((h) => G.own(h) || G.text(h)), prev: !!left[0], next: !!right[0] };
+    return { heads: row.map((h) => (re.test(G.own(h)) ? G.own(h) : G.text(h))), prev: !!left[0], next: !!right[0] };
   });
 }
 
