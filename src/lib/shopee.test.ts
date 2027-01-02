@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { adEarliest, adRanges, authUrl, call, checkState, dueNotice, fresh, scrub, sign, type App, type Shop } from "./shopee.server";
+import { escrowOf, orderRow, step } from "./shopee-sync.server";
 import { parseLink } from "./shopeeApi";
 
 const app: App = { partner_id: 1, partner_secret: "k", key_until: null, notified_on: null };
@@ -61,4 +62,60 @@ test("换令牌：抢到锁才换，新令牌存失败会再存", async () => {
   free = false;
   await expect(fresh(db, app, shop)).rejects.toThrow("另一个任务");
   expect(calls).toBe(1);
+});
+
+test("订单、结算精简：去 0 和买家信息，保留计算用的字段", () => {
+  const o = orderRow({ order_sn: "270101AAA", order_status: "CANCELLED", create_time: 5, pay_time: null, cod: true, buyer_username: "x", fulfillment_flag: "fulfilled_by_shopee", estimated_shipping_fee: 0, package_list: [{ logistics_status: "L" }], item_list: [{ model_sku: "A-1", item_sku: "A", model_name: "n", model_quantity_purchased: 2, model_discounted_price: 3, model_original_price: 4 }] });
+  expect(o).toEqual({ sn: "270101AAA", st: "CANCELLED", ct: 5, doc: { cod: true, ff: "fulfilled_by_shopee", log: "L", items: [["A-1", 2, 3, 4, 0, 0]] } });
+  expect(escrowOf({ escrow_detail: { order_sn: "S", order_income: { escrow_amount: 1.5, service_fee: 0, items: [{ a: 1 }], buyer_payment_method: "x", order_adjustment: [{ amount: -1, adjustment_reason: "r" }] }, return_order_sn_list: ["r"] } })).toEqual(["S", { escrow_amount: 1.5, order_adjustment: [{ amount: -1, adjustment_reason: "r" }], returns: 1 }]);
+});
+
+/** 假库：只认任务表和几个 rpc */
+function fakeDb(job: Record<string, unknown>) {
+  const saved: Record<string, unknown>[] = [], rpcs: [string, Record<string, unknown>][] = [];
+  let given = false;
+  const shop = { shop_id: 9, access_token: "t", refresh_token: "r", access_until: new Date(Date.now() + 3600_000).toISOString() };
+  const chain = (data: unknown) => { const c: Record<string, unknown> = {}; for (const k of ["select", "eq"]) c[k] = () => c; c.maybeSingle = async () => ({ data, error: null }); c.then = (ok: (v: unknown) => void) => ok({ data, count: 0, error: null }); return c; };
+  const db = {
+    rpc: async (fn: string, args: Record<string, unknown>) => { rpcs.push([fn, args]); if (fn === "shopee_claim") { if (given) return { data: [], error: null }; given = true; return { data: [job], error: null }; } return { data: fn === "shopee_release" ? ["A"] : null, error: null }; },
+    from: (t: string) => ({ ...chain(t === "shopee_app" ? app : shop), update: (v: Record<string, unknown>) => { saved.push(v); return chain(null); }, upsert: async () => ({ error: null }) }),
+  };
+  return { db: db as never, saved, rpcs };
+}
+const JOB = { id: 1, shop_id: 9, t0: "2026-12-01T00:00:00Z", t1: "2026-12-15T00:00:00Z", prio: 10, cursor: "", n: 0, doc: {}, tries: 1 };
+
+test("单量：翻页累计，按订单号归月", async () => {
+  const f = fakeDb({ ...JOB, kind: "cnt" });
+  stub((u) => ({ response: u.searchParams.get("cursor") ? { more: false, order_list: [{ order_sn: "261202B", order_status: "SHIPPED" }] } : { more: true, next_cursor: "1", order_list: [{ order_sn: "261201A", order_status: "CANCELLED" }] } }));
+  expect((await step(f.db)).pages).toBe(2);
+  const last = f.saved[f.saved.length - 1];
+  expect([last.status, last.n, last.doc]).toEqual(["done", 2, { "2026-12": [2, 1] }]);
+});
+test("订单：一单读不出结算明细，其余照存；回的单数不对就报错不丢单", async () => {
+  const f = fakeDb({ ...JOB, kind: "ord" }), all = ["261201A", "261201B", "261201C"];
+  let lose = false;
+  stub((u, init) => {
+    if (u.pathname.endsWith("get_order_list")) return { response: { more: false, order_list: all.map((order_sn) => ({ order_sn, order_status: "SHIPPED" })) } };
+    if (u.pathname.endsWith("get_order_detail")) return { response: { order_list: all.slice(lose ? 1 : 0).map((order_sn) => ({ order_sn, create_time: 1, item_list: [] })) } };
+    const sns = (JSON.parse(String(init?.body)) as { order_sn_list: string[] }).order_sn_list;
+    return sns.includes("261201B") ? { error: "order_not_found" } : { response: sns.map((order_sn) => ({ escrow_detail: { order_sn, order_income: { escrow_amount: 1 } } })) };
+  });
+  expect((await step(f.db)).err).toBe(undefined);
+  const rows = f.rpcs.find(([n]) => n === "shopee_put")![1].p_rows as { sn: string; esc: unknown }[];
+  expect(rows.map((r) => [r.sn, !!r.esc])).toEqual([["261201A", true], ["261201B", false], ["261201C", true]]);
+  lose = true;
+  const g = fakeDb({ ...JOB, kind: "ord" });
+  expect((await step(g.db)).err?.includes("只回 2 单")).toBe(true);
+  expect(g.saved[g.saved.length - 1].status).toBe("todo");
+});
+test("到账：逐笔逐页读，订单收入只记合计，其余逐行存", async () => {
+  const f = fakeDb({ ...JOB, kind: "pay" });
+  stub((u, init) => {
+    if (u.pathname.endsWith("get_payout_info")) return { response: { more: false, payout_list: [{ payout_time: 2, from_amount: 7, encrypted_payout_id: "y" }, { payout_time: 1, from_amount: 5, encrypted_payout_id: "x" }] } };
+    const b = JSON.parse(String(init?.body)) as { encrypted_payout_ids: string[]; cursor: string };
+    return { response: { more: b.encrypted_payout_ids[0] === "x" && !b.cursor, next_cursor: "c2", transactions: [{ amount: 6, billing_transaction_type: "Escrow" }, { amount: -1, billing_transaction_type: "ADJUSTMENT", scenario: "s" }] } };
+  });
+  expect((await step(f.db)).pages).toBe(3);
+  const calls = f.rpcs.filter(([n]) => n === "shopee_bill_page").map(([, a]) => [a.p_pid, a.p_first, a.p_sum, (a.p_rows as unknown[]).length, a.p_cursor]);
+  expect(calls).toEqual([["1-5", true, 6, 1, "0|c2"], ["1-5", false, 6, 1, "1|"], ["2-7", true, 6, 1, "1|"]]);
 });

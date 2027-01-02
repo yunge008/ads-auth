@@ -274,3 +274,7 @@
 - ✅ 0102.874 代码完成（claude，负责人 01-02 要求、同意并入 main）：`tools/gmvmax-export` 接口版 `gmvmax.js` + 网页版 `web.js` + 对照 `compare.js`；不改后端、不改 review-crawler。涉及 `tools/gmvmax-export/**`
 - 剩余：负责人在紫鸟电脑跑两个 `--plan` 和 SG 2026-12，回传输出与文件，确认后再跑全部；「评论自动采集」账号加「投放分析」权限
 
+
+## Claude 2027-01-02：Shopee 订单、结算接口入库
+- 🔶 0102.886 代码完成：`shopee-sync.server.ts`、`hooks/shopee-sync-cron`、migration 20270102190000；待 SQL + Publish
+- 剩余：负责人按单量定其余店铺 → 字段映射、与上传数据逐单比对 → 营收利润表切换、上传页改「比对」入口

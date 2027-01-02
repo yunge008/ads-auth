@@ -23,6 +23,8 @@ export const shopeeApi = {
   authUrl: (host: AuthHost) => post<{ url: string }>({ action: "authUrl", host }).then((r) => r.url),
   exchange: (v: CodeLink) => post<{ shops: number[] }>({ action: "exchange", ...v }).then((r) => r.shops),
   setup: (shop_id: number) => post<SetupResult>({ action: "setup", shop_id }),
+  sync: (shop_id: number, on: boolean) => post<ShopeeList>({ action: "sync", shop_id, on }),
+  step: () => post<{ pages: number; left: number; err?: string }>({ action: "step" }),
   refresh: (shop_id: number) => post<{ ok: true }>({ action: "refresh", shop_id }),
 };
 

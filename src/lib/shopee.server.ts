@@ -1,6 +1,7 @@
 // Shopee 开放平台 v2（只读）：签名、令牌、店铺、日广告费、字段样例。说明见 docs/SHOPEE_API.md
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { seedDaily, syncState, syncTrouble } from "./shopee-sync.server";
 
 export const HOST = "https://partner.shopeemobile.com";
 export const REDIRECT = "https://ads-auth.lovable.app/oauth/shopee/callback";
@@ -12,9 +13,9 @@ export type App = { partner_id: number; partner_secret: string; key_until: strin
 export type Shop = {
   shop_id: number; region: string | null; shop_name: string | null; status: string | null; is_cb: boolean | null; is_sip: boolean | null;
   access_token: string; refresh_token: string; access_until: string | null; refresh_until: string | null; auth_until: string | null;
-  daily_on: string | null; ads_from: string | null; ads_error: string | null; last_error: string | null; last_refresh_at: string | null; authorized_by: string;
+  daily_on: string | null; ads_from: string | null; ads_error: string | null; last_error: string | null; last_refresh_at: string | null; authorized_by: string; sync?: boolean;
 };
-const PUBLIC = "shop_id,region,shop_name,status,is_cb,is_sip,access_until,refresh_until,auth_until,daily_on,ads_from,ads_error,last_error,last_refresh_at,authorized_by";
+const PUBLIC = "sync,shop_id,region,shop_name,status,is_cb,is_sip,access_until,refresh_until,auth_until,daily_on,ads_from,ads_error,last_error,last_refresh_at,authorized_by";
 type Json = Record<string, unknown>;
 type Q = Record<string, string | number>;
 
@@ -38,7 +39,7 @@ export async function loadApp(db: SupabaseClient): Promise<App> {
 // ── 调用 ──
 export type Result = { error: string; message: string; body: Json };
 /** shop 传了 = 店铺级接口；body 传了 = POST。限流退避重试；其他错误原样返回 */
-export async function call(app: App, path: string, opt: { query?: Q; body?: Json; shop?: { shop_id: number; access_token: string } } = {}): Promise<Result> {
+export async function call(app: App, path: string, opt: { query?: Q; body?: Json; shop?: { shop_id: number; access_token: string }; /** POST 但只读，可以重试 */ retry?: boolean } = {}): Promise<Result> {
   for (let i = 0; ; i++) {
     const ts = Math.floor(Date.now() / 1000), s = opt.shop;
     const u = new URL(HOST + path);
@@ -54,7 +55,7 @@ export async function call(app: App, path: string, opt: { query?: Q; body?: Json
       r = { error: "network", message: "连接 Shopee 失败或超时", body: {} };
     }
     // 换令牌接口（POST）一律不重试：refresh_token 只能用一次
-    if (!opt.body && i < 2 && /rate_limit|^network$|^http_5|error_server|error_network/.test(r.error)) { await new Promise((ok) => setTimeout(ok, 1500 * (i + 1))); continue; }
+    if ((!opt.body || opt.retry) && i < 2 && /rate_limit|^network$|^http_5|error_server|error_network/.test(r.error)) { await new Promise((ok) => setTimeout(ok, 1500 * (i + 1))); continue; }
     return r;
   }
 }
@@ -120,13 +121,17 @@ export async function loadShop(db: SupabaseClient, id: unknown): Promise<Shop> {
   return s;
 }
 export async function listShops(db: SupabaseClient) {
-  const [app, shops] = await Promise.all([db.from("shopee_app").select("partner_id,key_until").eq("id", 1).maybeSingle(), db.from("shopee_shops").select(PUBLIC).order("region").order("shop_id")]);
-  return { app: must(app) as { partner_id: number; key_until: string | null } | null, shops: must(shops) as unknown as Omit<Shop, "access_token" | "refresh_token">[], redirect: REDIRECT };
+  const [app, shops, sync] = await Promise.all([db.from("shopee_app").select("partner_id,key_until").eq("id", 1).maybeSingle(), db.from("shopee_shops").select(PUBLIC).order("region").order("shop_id"), syncState(db)]);
+  return { app: must(app) as { partner_id: number; key_until: string | null } | null, shops: must(shops) as unknown as Omit<Shop, "access_token" | "refresh_token">[], sync, redirect: REDIRECT };
 }
 
+/** Shopee 已关停的市场（CO、CL）：不再读取、不提醒 */
+const OFFLINE = /shop_market_offline/;
 /** 店铺名、站点、是否跨境 / SIP、授权到期日 */
 export async function syncInfo(db: SupabaseClient, app: App, shop: Shop): Promise<void> {
-  const b = okOr(await call(app, "/api/v2/shop/get_shop_info", { shop }), "读取店铺信息失败");
+  const r = await call(app, "/api/v2/shop/get_shop_info", { shop });
+  if (OFFLINE.test(`${r.error} ${r.message}`)) await db.from("shopee_shops").update({ status: "OFFLINE", last_error: null }).eq("shop_id", shop.shop_id);
+  const b = okOr(r, "读取店铺信息失败");
   const info = (b.response && typeof b.response === "object" ? b.response : b) as Json, { request_id: _r, error: _e, message: _m, ...rest } = info;
   must(await db.from("shopee_shops").update({
     shop_name: info.shop_name ?? null, region: info.region ?? null, status: info.status ?? null, is_cb: info.is_cb ?? null, is_sip: info.is_sip ?? null, merchant_id: info.merchant_id || null,
@@ -152,6 +157,7 @@ export function adEarliest(today: string): string {
 type AdDay = { date: string; expense?: number; broad_gmv?: number; clicks?: number; impression?: number };
 /** full = 补到最早；否则最近 4 天（归因窗口、各站日界不同，数会变） */
 export async function pullAds(db: SupabaseClient, app: App, shop: Shop, full: boolean): Promise<{ days: number; errors: string[] }> {
+  // 没有这个接口权限的店（SIP 副店）：状态不算错误
   const today = sgDay(), to = addDays(today, -1), first = adEarliest(today), errors: string[] = [];
   let days = 0;
   for (const [a, b] of adRanges(full ? first : addDays(today, -4), to)) {
@@ -210,6 +216,7 @@ export async function daily(db: SupabaseClient, notify: (text: string) => Promis
   const failed: string[] = [], name = (s: Shop) => `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`.trim(), start = Date.now();
   let done = 0;
   for (const s of shops) {
+    if (s.status === "OFFLINE") continue;
     if (s.daily_on === today) { if (s.ads_error && !NO_ADS.test(s.ads_error)) failed.push(`${name(s)}：广告费 ${s.ads_error}`); continue; }
     if (Date.now() - start > 240_000) { failed.push(`${name(s)}：时间不够，没跑到`); continue; }
     try {
@@ -219,10 +226,13 @@ export async function daily(db: SupabaseClient, notify: (text: string) => Promis
       if (ads.errors.length && !NO_ADS.test(ads.errors[0])) failed.push(`${name(s)}：广告费 ${ads.errors[0]}`);
       must(await db.from("shopee_shops").update({ daily_on: today }).eq("shop_id", s.shop_id));
       done++;
-    } catch (e) { failed.push(`${name(s)}：${(e as Error).message}`); }
+    } catch (e) { if (!OFFLINE.test((e as Error).message)) failed.push(`${name(s)}：${(e as Error).message}`); }
   }
+  // 订单、结算入库的每日任务，由 shopee-sync（04:44 起）做
+  if (!final) try { await seedDaily(db, shops.filter((s) => s.sync && s.status !== "OFFLINE").map((s) => s.shop_id)); } catch (e) { failed.push((e as Error).message); }
+  else failed.push(...(await syncTrouble(db)));
   if (final && app.notified_on !== today) {
-    const now = must(await db.from("shopee_shops").select("shop_id,region,shop_name,auth_until")) as unknown as Shop[];
+    const now = (must(await db.from("shopee_shops").select("shop_id,region,shop_name,status,auth_until")) as unknown as Shop[]).filter((s) => s.status !== "OFFLINE");
     const due = now.flatMap((s) => { const n = left(s.auth_until, today); return dueNotice(n) ? [`${name(s)}：授权${n < 0 ? "已过期" : `还剩 ${n} 天`}`] : []; });
     const k = left(app.key_until, today);
     if (dueNotice(k)) due.push(`Partner Key ${k < 0 ? "已过期" : `还剩 ${k} 天`}，到 Shopee 后台换新后填到 设置 → Shopee授权`);

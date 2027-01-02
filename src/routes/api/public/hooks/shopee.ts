@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { adminDb, checkCoPasscode } from "@/lib/creator-orders.server";
 import * as sh from "@/lib/shopee.server";
+import { setSync, step } from "@/lib/shopee-sync.server";
 
 const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const text = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
@@ -45,6 +46,9 @@ export const Route = createFileRoute("/api/public/hooks/shopee")({
               const ads = await sh.pullAds(db, app, s, true);
               return jsonRes({ ads, samples: await sh.pullSamples(db, app, s) });
             }
+            // 订单、结算入库：开关；手动接着读（定时任务没跑时用）
+            case "sync": await setSync(db, Number(b.shop_id), b.on === true); return jsonRes(await sh.listShops(db));
+            case "step": return jsonRes(await step(db));
             case "refresh": await sh.fresh(db, app, await sh.loadShop(db, b.shop_id), true); return jsonRes({ ok: true });
             default: return jsonRes({ error: "未知操作" }, 400);
           }

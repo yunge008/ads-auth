@@ -66,6 +66,7 @@ import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
 import { Route as ApiPublicHooksShopeeRouteImport } from './routes/api/public/hooks/shopee'
 import { Route as ApiPublicHooksShopeeCronRouteImport } from './routes/api/public/hooks/shopee-cron'
+import { Route as ApiPublicHooksShopeeSyncCronRouteImport } from './routes/api/public/hooks/shopee-sync-cron'
 import { Route as ApiPublicHooksSkuStockRouteImport } from './routes/api/public/hooks/sku-stock'
 import { Route as ApiPublicHooksSpFinRouteImport } from './routes/api/public/hooks/sp-fin'
 import { Route as ApiPublicHooksSyncStatusRouteImport } from './routes/api/public/hooks/sync-status'
@@ -387,6 +388,12 @@ const ApiPublicHooksShopeeCronRoute =
     path: '/api/public/hooks/shopee-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksShopeeSyncCronRoute =
+  ApiPublicHooksShopeeSyncCronRouteImport.update({
+    id: '/api/public/hooks/shopee-sync-cron',
+    path: '/api/public/hooks/shopee-sync-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksSkuStockRoute = ApiPublicHooksSkuStockRouteImport.update({
   id: '/api/public/hooks/sku-stock',
   path: '/api/public/hooks/sku-stock',
@@ -496,6 +503,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
   '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
+  '/api/public/hooks/shopee-sync-cron': typeof ApiPublicHooksShopeeSyncCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -564,6 +572,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
   '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
+  '/api/public/hooks/shopee-sync-cron': typeof ApiPublicHooksShopeeSyncCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -633,6 +642,7 @@ export interface FileRoutesById {
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
   '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
   '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
+  '/api/public/hooks/shopee-sync-cron': typeof ApiPublicHooksShopeeSyncCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -703,6 +713,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/shopee'
     | '/api/public/hooks/shopee-cron'
+    | '/api/public/hooks/shopee-sync-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -771,6 +782,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/shopee'
     | '/api/public/hooks/shopee-cron'
+    | '/api/public/hooks/shopee-sync-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -839,6 +851,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/sea-inventory-cron'
     | '/api/public/hooks/shopee'
     | '/api/public/hooks/shopee-cron'
+    | '/api/public/hooks/shopee-sync-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -908,6 +921,7 @@ export interface RootRouteChildren {
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
   ApiPublicHooksShopeeRoute: typeof ApiPublicHooksShopeeRoute
   ApiPublicHooksShopeeCronRoute: typeof ApiPublicHooksShopeeCronRoute
+  ApiPublicHooksShopeeSyncCronRoute: typeof ApiPublicHooksShopeeSyncCronRoute
   ApiPublicHooksSkuStockRoute: typeof ApiPublicHooksSkuStockRoute
   ApiPublicHooksSpFinRoute: typeof ApiPublicHooksSpFinRoute
   ApiPublicHooksSyncStatusRoute: typeof ApiPublicHooksSyncStatusRoute
@@ -1320,6 +1334,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksShopeeCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/shopee-sync-cron': {
+      id: '/api/public/hooks/shopee-sync-cron'
+      path: '/api/public/hooks/shopee-sync-cron'
+      fullPath: '/api/public/hooks/shopee-sync-cron'
+      preLoaderRoute: typeof ApiPublicHooksShopeeSyncCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/sku-stock': {
       id: '/api/public/hooks/sku-stock'
       path: '/api/public/hooks/sku-stock'
@@ -1445,6 +1466,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,
   ApiPublicHooksShopeeRoute: ApiPublicHooksShopeeRoute,
   ApiPublicHooksShopeeCronRoute: ApiPublicHooksShopeeCronRoute,
+  ApiPublicHooksShopeeSyncCronRoute: ApiPublicHooksShopeeSyncCronRoute,
   ApiPublicHooksSkuStockRoute: ApiPublicHooksSkuStockRoute,
   ApiPublicHooksSpFinRoute: ApiPublicHooksSpFinRoute,
   ApiPublicHooksSyncStatusRoute: ApiPublicHooksSyncStatusRoute,
