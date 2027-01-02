@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { BlockLoading, LoadingText } from "@/components/Loading";
 import { PadRows, PagerBar } from "@/components/PagedTable";
+import { useFitPageSize } from "@/hooks/use-fit-page-size";
 import { useMedia, type MediaResp } from "@/components/VideoMedia";
 import { exportName } from "@/lib/exportName";
 import { shiftMonth, type Mix } from "@/lib/mat";
@@ -41,21 +42,15 @@ export const MonthView = React.forwardRef<MonthHandle, {
   const vm = useMedia((req) => api<MediaResp>({ action: "media", ...req }), p.aside);
   const months = React.useMemo(() => { const a: number[] = []; for (let m = from; m <= to; m = shiftMonth(m, 1)) a.push(m); return a; }, [from, to]);
   const [sort, setSort] = React.useState<{ k: number; dir: "asc" | "desc" }>({ k: to, dir: "desc" });
-  const [page, setPage] = React.useState(0);
+  const [offset, setOffset] = React.useState(0);
   const [open, setOpen] = React.useState<Set<string>>(new Set());
   const [q, setQ] = React.useState(p.q.trim());
   React.useEffect(() => { const t = setTimeout(() => setQ(p.q.trim()), 400); return () => clearTimeout(t); }, [p.q]);
 
-  // 每页行数 = 一屏放得下；只随窗口变，不随内容变（后台分页，随内容变会反复请求）
-  const box = React.useRef<HTMLDivElement>(null);
-  const [size, setSize] = React.useState(0);
-  const rowH = dim === "vid" ? 60 : 50;
-  React.useLayoutEffect(() => {
-    const calc = () => setSize(Math.max(5, Math.floor((window.innerHeight - Math.max(60, Math.min(260, box.current?.getBoundingClientRect().top ?? 120)) - 130) / rowH)));
-    calc();
-    window.addEventListener("resize", calc);
-    return () => window.removeEventListener("resize", calc);
-  }, [rowH]);
+  // 每页行数按实际行高量，整页一屏放得下（全站表格同一套）；首次量完再请求
+  const { wrapRef: sx, pageSize: size, rowHeight } = useFitPageSize({ fallbackRow: dim === "sku" ? 53 : 49 });
+  const [sized, setSized] = React.useState(false);
+  React.useLayoutEffect(() => setSized(true), []);
 
   const mixKey = dim === "vid" && mixFilter.has ? `${mixFilter.has}${mixFilter.site}` : "";
   const args = React.useMemo(
@@ -64,22 +59,27 @@ export const MonthView = React.forwardRef<MonthHandle, {
     [dim, met, from, to, sites, q, mixKey, sort],
   );
   const argKey = JSON.stringify(args);
-  React.useEffect(() => { setPage(0); setOpen(new Set()); }, [argKey]);
+  React.useEffect(() => { setOffset(0); setOpen(new Set()); }, [argKey]);
   const [data, setData] = React.useState<(Resp & { dim: Dim; met: Met }) | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [err, setErr] = React.useState("");
   const req = React.useRef(0);
+  const got = React.useRef({ key: "", rows: 0 }); // 手上这批数据：同一起点已够一页时，行数变少不再请求
   const load = React.useCallback(() => {
-    if (!size) return;
+    if (!sized) return;
     const id = ++req.current;
     setLoading(true); setErr("");
-    api<Resp>({ ...args, offset: page * size, limit: size })
-      .then((r) => id === req.current && setData({ ...r, dim, met }))
+    api<Resp>({ ...args, offset, limit: size })
+      .then((r) => {
+        if (id !== req.current) return;
+        got.current = { key: `${argKey}|${offset}`, rows: r.rows.length < size ? Infinity : r.rows.length };
+        setData({ ...r, dim, met });
+      })
       .catch((e) => id === req.current && setErr((e as Error).message))
       .finally(() => id === req.current && setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [argKey, page, size, api]);
-  React.useEffect(load, [load]);
+  }, [argKey, offset, size, sized, api]);
+  React.useEffect(() => { if (got.current.key !== `${argKey}|${offset}` || got.current.rows < size) load(); }, [load, argKey, offset, size]);
   // 按混剪筛选时，登记 / 删除后列表要重取
   const rev = React.useRef(p.mixRev);
   React.useEffect(() => { if (rev.current !== p.mixRev) { rev.current = p.mixRev; if (mixKey) load(); } }, [p.mixRev, mixKey, load]);
@@ -93,8 +93,7 @@ export const MonthView = React.forwardRef<MonthHandle, {
   const TD = "border-b px-2 py-1.5 align-middle";
   // 月份多时横向滚动：名称列钉在左侧，打开停在最右（最近月份）
   const LEAD_TD = `${TD} sticky left-0 z-10 bg-card`;
-  const sx = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => { if (sx.current) sx.current.scrollLeft = sx.current.scrollWidth; }, [from, dim]);
+  React.useLayoutEffect(() => { if (sx.current) sx.current.scrollLeft = sx.current.scrollWidth; }, [from, dim, sx]);
   const nums = (r: Row, name: string, jumpQ: string) => {
     const t = total(r[2]);
     return [
@@ -132,15 +131,15 @@ export const MonthView = React.forwardRef<MonthHandle, {
     const [, , posted, sku] = (r[3] ?? []) as (string | null)[];
     const v: VideoInfo = { site: r[0], vid: r[1], sku, name: handle || nick };
     return (
-      <tr key={`${child ? "k" : ""}${r[0]}|${r[1]}`} className={child ? "bg-muted/50" : undefined}>
+      <tr key={`${child ? "k" : ""}${r[0]}|${r[1]}`} data-row={child ? undefined : ""} className={child ? "bg-muted/50" : undefined}>
         <td className={`${LEAD_TD} ${child ? "pl-9" : ""}`} style={child ? { background: "color-mix(in srgb, var(--color-muted) 50%, var(--color-card))" } : undefined}>
           <span className="flex min-w-0 items-center gap-2 select-text">
             {p.check(v)}{vm.cover(r[0], r[1], v)}
             {two(name, <span className="font-mono">{r[1]}</span>)}
           </span>
         </td>
-        <td className={TD}>{child ? null : <SiteTag s={r[0]} />}</td>
-        {!child && <td className={TD}>{two(sku || "—", posted ?? "")}</td>}
+        <td className={TD}><span className="grid justify-items-start gap-0.5"><SiteTag s={r[0]} /><small className="text-[11.5px] leading-tight text-muted-foreground tabular-nums">{posted ?? ""}</small></span></td>
+        {!child && <td className={`${TD} truncate font-medium`}>{sku || "—"}</td>}
         {nums(r, `${name} ${r[1]}`, r[1])}
         <td className={TD}><MixCell vid={r[1]} list={p.mixes.get(r[1])} onAdd={() => vm.open(v)} /></td>
       </tr>
@@ -182,10 +181,13 @@ export const MonthView = React.forwardRef<MonthHandle, {
     },
   }));
 
-  const rows = ready?.rows ?? [];
+  const rows = (ready?.rows ?? []).slice(0, size);
+  const n = ready?.n ?? 0, page = Math.ceil(offset / size), pages = page + Math.max(1, Math.ceil((n - offset) / size));
+  // 下一页从本页最后一行之后接着排（行数会随行高微调，不能按页码 × 行数）
+  const onPage = (k: number) => setOffset(k === page + 1 ? offset + size : k === page - 1 ? Math.max(0, offset - size) : k * size);
   const sumRow = ready?.sum && !(err || !rows.length) ? ready.sum : null;
   return (
-    <section ref={box} className="relative min-w-0 rounded-lg border bg-card" aria-busy={loading}>
+    <section className="relative min-w-0 rounded-lg border bg-card" aria-busy={loading}>
       <BlockLoading show={loading} error={err} onRetry={load} />
       <div ref={sx} className="overflow-x-auto">
         <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: `${(dim === "creator" ? 420 : dim === "vid" ? 700 : 620) + months.length * 90 + 110}px` }}>
@@ -204,8 +206,6 @@ export const MonthView = React.forwardRef<MonthHandle, {
               {sortTh(0, "合计")}
               {dim !== "creator" && <th className={`${th} text-left`}>{dim === "vid" ? <MixFilter value={mixFilter} onChange={p.onMixFilter} /> : "混剪到"}</th>}
             </tr>
-          </thead>
-          <tbody>
             {sumRow && (
               <tr className="bg-muted/40 font-medium">
                 <td className={LEAD_TD}>合计</td>
@@ -216,12 +216,14 @@ export const MonthView = React.forwardRef<MonthHandle, {
                 {dim !== "creator" && <td className={TD} />}
               </tr>
             )}
+          </thead>
+          <tbody>
             {rows.map((r) => {
               if (dim === "vid") return matCells(r, false);
               if (dim === "creator") {
                 const c = creatorName(r);
                 return (
-                  <tr key={`${r[0]}|${r[1]}`}>
+                  <tr key={`${r[0]}|${r[1]}`} data-row="">
                     <td className={LEAD_TD}><span className="flex min-w-0 items-center gap-2 select-text">{avatar(r[0], c.handle, c.name)}{two(c.name, c.nick ? (c.handle ?? "") : "")}</span></td>
                     <td className={TD}><SiteTag s={r[0]} /></td>
                     {nums(r, c.name, c.handle || c.nick || r[1])}
@@ -231,7 +233,7 @@ export const MonthView = React.forwardRef<MonthHandle, {
               const k = `${r[0]}|${r[1]}`, on = open.has(k), pids = (r[3]?.[0] ?? []) as [string, number][];
               return (
                 <React.Fragment key={k}>
-                  <tr>
+                  <tr data-row="">
                     <td className={LEAD_TD}>
                       <span className="flex min-w-0 items-center">
                         <button type="button" disabled={!r[1]} aria-expanded={on} aria-label={`${on ? "收起" : "展开"} ${r[1]}`} onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} className="mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted disabled:opacity-30">
@@ -249,11 +251,11 @@ export const MonthView = React.forwardRef<MonthHandle, {
               );
             })}
             {!rows.length && !loading && !err && <tr><td colSpan={cols} className="p-8 text-center text-muted-foreground">没有符合条件的数据</td></tr>}
-            {!open.size && <PadRows n={size - Math.max(1, rows.length)} cols={cols} h={rowH} />}
+            {!open.size && <PadRows n={size - Math.max(1, rows.length)} cols={cols} h={rowHeight} />}
           </tbody>
         </table>
       </div>
-      <PagerBar page={page} pages={Math.max(1, Math.ceil((ready?.n ?? 0) / Math.max(1, size)))} onPage={setPage} info={`${(ready?.n ?? 0).toLocaleString("en-US")} 条`} />
+      <PagerBar className="px-3 pb-2" page={page} pages={pages} onPage={onPage} info={`${n.toLocaleString("en-US")} 条`} />
       {vm.dialog}
     </section>
   );
