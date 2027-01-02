@@ -5,6 +5,7 @@
 // Auth: 需要 `apikey: <SUPABASE_PUBLISHABLE_KEY>` 头（pg_cron 传入）。
 // 调下游 Edge Function 时带 `x-cron-key`（vault secret），由 verify_gmv_cron_key RPC 校验以跳过管理口令。
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { changedSites, type Fetched } from "@/lib/refetch-diff";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -58,9 +59,12 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
         let calendarOffset: number | undefined;
         // 1227.815：补跑（新加坡 07:50）。07:00 那次成功了就什么都不做；没成功（如 12-27 服务端 1102 中断）才重算。
         let onlyIfMissing = false;
+        // 0103.907：上月重抓后，数据与上次快照所用的一致就不重算
+        let onlyIfChanged = false;
         try {
-          const body = (await request.json()) as { lookback_months?: number; months?: string[]; offset?: number; count?: number; calendar_offset?: number; only_if_missing?: boolean };
+          const body = (await request.json()) as { lookback_months?: number; months?: string[]; offset?: number; count?: number; calendar_offset?: number; only_if_missing?: boolean; only_if_changed?: boolean };
           onlyIfMissing = body?.only_if_missing === true;
+          onlyIfChanged = body?.only_if_changed === true;
           if (Number.isFinite(body?.calendar_offset)) calendarOffset = Math.max(0, Math.min(24, Math.round(Number(body.calendar_offset))));
           if (Number.isFinite(body?.offset)) offset = Math.max(0, Math.round(Number(body.offset)));
           if (Number.isFinite(body?.count)) count = Math.max(1, Math.min(24, Math.round(Number(body.count))));
@@ -163,6 +167,22 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
             );
           }
           monthList = [month!];
+        }
+
+        if (onlyIfChanged && monthList[0]) {
+          const month = monthList[0];
+          const [last, got] = await Promise.all([
+            admin.from("attribution_runs").select("started_at").eq("month", month).eq("status", "READY").order("started_at", { ascending: false }).limit(1),
+            admin.from("gmv_api_daily").select("country, updated_at, detail").eq("month", month).eq("phase", "done").order("updated_at", { ascending: false }).limit(200),
+          ]);
+          const since = (last.data?.[0] as { started_at: string } | undefined)?.started_at;
+          // 读不到比对依据就照常重算
+          if (!last.error && !got.error && since && got.data?.length && !changedSites(got.data as Fetched[], since).length) {
+            return new Response(
+              JSON.stringify({ ok: true, elapsed_ms: Date.now() - startedAt, skipped: "重抓数据与上次快照一致", months: monthList }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
         }
 
         const payload: RefreshResult = { months: monthList, plans: [] };
