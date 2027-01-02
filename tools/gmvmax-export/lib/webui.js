@@ -201,6 +201,23 @@ async function calendarState(page) {
     const G = window.__gmx;
     const re = /^(\d{4}) ?[-/年.] ?(\d{1,2})月?$|^[A-Za-z]{3,9}\.? \d{4}$/;
     const vis = G.all().filter(G.vis);
+    const cls = (el, c) => (el.classList && el.classList.contains(c));
+    // ks 日历（MX-NE 05:35 页面结构）：每个月一个 .date-grid；头 = .date-grid-header__labels 里两个按钮「December」「2026」；
+    // 翻页 = 头两侧 .date-grid-header__controls 里的 ks-icon（chevron-left / chevron-right），另一侧带 --hidden。
+    const ksHeads = vis.filter((el) => cls(el, "date-grid-header__labels")).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).slice(0, 2);
+    if (ksHeads.length) {
+      G.unmark("cal");
+      ksHeads.forEach((h, i) => h.setAttribute("data-gmx", `calh${i}`));
+      const arrow = (h, name) => {
+        const hdr = G.closest(h, ".date-grid-header") || G.up(h);
+        const ic = G.all(hdr).find((e) => e.tagName === "KS-ICON" && e.getAttribute("name") === name && G.vis(e) && !G.closest(e, ".date-grid-header__controls--hidden"));
+        return ic ? (G.closest(ic, "ks-icon-button-940") || (() => { for (let x = ic; x; x = G.up(x)) if (/^KS-ICON-BUTTON/.test(x.tagName)) return x; return ic; })()) : null;
+      };
+      const prev = arrow(ksHeads[0], "chevron-left"), next = arrow(ksHeads[ksHeads.length - 1], "chevron-right");
+      if (prev) prev.setAttribute("data-gmx", "calprev");
+      if (next) next.setAttribute("data-gmx", "calnext");
+      return { heads: ksHeads.map((h) => G.kids(h).map((c) => G.text(c)).filter(Boolean).join(" ") || G.text(h)), prev: !!prev, next: !!next, ks: true };
+    }
     const heads = G.innermost(vis.filter((el) => { if (re.test(G.own(el))) return true; const t = G.text(el); return t.length < 20 && re.test(t) && G.kids(el).length <= 3; }));
     if (!heads.length) return { heads: [] };
     // 只要最后弹出的那个日历里的（遍历里靠后），同一行的最多两个
@@ -237,6 +254,16 @@ async function markDay(page, panel, day, tag) {
     const h = find(`calh${panel}`);
     if (!h) return "没找到月份头";
     const other = find(`calh${1 - panel}`);
+    if (h.classList && h.classList.contains("date-grid-header__labels")) {
+      const grid = G.closest(h, ".date-grid");
+      if (!grid) return "没找到月份面板（.date-grid）";
+      const items = G.all(grid).filter((c) => c.classList && c.classList.contains("date-grid-body__date-item") && !c.classList.contains("date-grid-body__date-item--outside-current-period"));
+      const el = items.find((c) => (c.textContent || "").trim() === String(day));
+      if (!el) return `本月没有 ${day} 号（本月格子 ${items.length} 个）`;
+      if (el.classList.contains("date-grid-body__date-item--disabled")) return `${day} 号是灰的不能选`;
+      G.mark(el, tag);
+      return "ok";
+    }
     const hb = h.getBoundingClientRect();
     const cells = (el) => G.all(el).filter((c) => G.vis(c) && G.kids(c).length === 0 && /^\d{1,2}$/.test((c.textContent || "").trim()));
     // 面板 = 月份头往上找，第一个包含 ≥ 28 个纯数字小格子的元素；它不能同时包含另一个月份头
@@ -304,8 +331,16 @@ export async function setMonthRange(page, { startDate, endDate, log }) {
     await sleep(rnd(500, 900));
   }
   // 有「确认 / Apply」按钮就点（getByRole 也穿透 shadow）
-  const confirm = page.getByRole("button", { name: /^(Confirm|Apply|OK|Done|确认|确定|应用)$/ }).filter({ visible: true });
-  if (await confirm.count().catch(() => 0)) { await sleep(rnd(300, 700)); await confirm.last().click({ timeout: 8000 }).catch(() => {}); }
+  const okKey = await ev(page, () => {
+    const G = window.__gmx;
+    const b = G.all().filter((e) => /^KS-BUTTON/.test(e.tagName) && G.vis(e) && /^(Confirm|Apply|OK|确认|确定|应用)$/.test(G.text(e))).pop();
+    return b ? G.mark(b, "calok") : null;
+  });
+  if (okKey) { await sleep(rnd(300, 700)); await clickMarked(page, "calok", "Confirm"); }
+  else {
+    const confirm = page.getByRole("button", { name: /^(Confirm|Apply|OK|Done|确认|确定|应用)$/ }).filter({ visible: true });
+    if (await confirm.count().catch(() => 0)) { await sleep(rnd(300, 700)); await confirm.last().click({ timeout: 8000 }).catch(() => {}); }
+  }
   await sleep(1500);
   await page.keyboard.press("Escape").catch(() => {});
   await sleep(1000);
