@@ -449,8 +449,18 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
     const fresh = now.length > before.length || seenBusy || (reclicked && now.length > 0 && Date.now() - t0 > 90000);
     if (head && fresh && !head.busy) {
       tries++;
+      // 0102.902：01-02 14:2x 11 站并行，PH 下载成功，其余全报「点了没反应 / 下载图标不见了」。
+      // 原因：上面找记录和下面点下载不在同一次前台里，中间排队等别的站下载（PH 就占了 12 分钟），
+      // 切走前台后 Export 下拉会自己收起，记下的图标位置就失效了。改为：轮到下载时再打开下拉、重新找记录再点。
+      const locate = async () => {
+        if (!(await openExportMenu(page, await listTop(page)))) throw new UiError("轮到下载时 Export 下拉打不开");
+        const cur = await historyEntries(page, want);
+        if (!cur[0]) throw new UiError(`轮到下载时 Export history 里找不到「${want}」`);
+        if (cur[0].busy) throw new UiError("轮到下载时这条记录又在生成中");
+        return { key: cur[0].key };
+      };
       try {
-        const r = await download(page, { key: head.key }, target);
+        const r = await download(page, locate, target);
         return { ...r, waitedSec: Math.round((Date.now() - t0) / 1000) };
       } catch (e) {
         log(`  点下载没拿到文件（第 ${tries} 次）：${String(e.message).split("\n")[0]}`);
@@ -518,7 +528,15 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
     return { x: r.right - 18, y: (r.top + r.bottom) / 2, how: "记录最右端", tag: row.tagName };
   }, row.key);
   if (!pos || pos.err) throw new UiError(`下载图标不见了（${pos?.err || "页面没返回"}，下拉菜单可能关了）`);
-  log(`  点下载：${pos.how}（${pos.tag}，坐标 ${Math.round(pos.x)},${Math.round(pos.y)}）`);
+  // 0102.902：点之前确认这个坐标上真的是这条记录（下拉收起、被别的东西盖住时直接改用页面内点击）
+  const onTarget = await ev(page, ({ key, x, y }) => {
+    const G = window.__gmx;
+    const row = G.all().find((e) => e.getAttribute("data-zexp-row") === key);
+    let e = document.elementFromPoint(x, y);
+    for (let k = 0; e && e.shadowRoot && k < 10; k++) { const d = e.shadowRoot.elementFromPoint(x, y); if (!d || d === e) break; e = d; }
+    return !!(row && e && (G.contains(row, e) || G.contains(e, row)));
+  }, { key: row.key, x: pos.x, y: pos.y }).catch(() => true);
+  log(`  点下载：${pos.how}（${pos.tag}，坐标 ${Math.round(pos.x)},${Math.round(pos.y)}${onTarget ? "" : "，这个位置上不是这条记录"}）`);
   // 0102.899：MX-NE 13:5x 日志——鼠标点了其实有效，但下载事件 20 秒后才到，被当成没反应又点了一次，
   // 浏览器里就多出几个 GUID 名、没扩展名的临时文件（负责人「本地打不开」）。改为：整段只挂一个监听，
   // 鼠标点后等 60 秒；还没有再页面内点一次、再等 60 秒；拿到第一个后，之后 10 秒内多来的下载直接删掉。
@@ -531,18 +549,21 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
   context.on("page", onPop);
   const waitDl = (ms) => got.length ? Promise.resolve(got[0]) : Promise.race([new Promise((r) => { wake = () => r(got[0]); }), sleep(ms).then(() => got[0] || null)]);
   let dl = null;
+  const inPage = () => ev(page, (key) => {
+    const G = window.__gmx;
+    const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key) || G.all().find((e) => e.getAttribute("data-zexp-row") === key);
+    if (!el) return;
+    const inner = el.shadowRoot?.querySelector("button") || G.all(el).find((c) => c.tagName === "BUTTON") || el;
+    inner.click();
+  }, row.key).catch(() => {});
   try {
-    await page.mouse.click(pos.x, pos.y);
-    dl = await waitDl(60000);
+    if (onTarget) {
+      await page.mouse.click(pos.x, pos.y);
+      dl = await waitDl(60000);
+    }
     if (!dl) {
-      log("  鼠标点下载 60 秒没反应，改在页面里直接点");
-      await ev(page, (key) => {
-        const G = window.__gmx;
-        const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key) || G.all().find((e) => e.getAttribute("data-zexp-row") === key);
-        if (!el) return;
-        const inner = el.shadowRoot?.querySelector("button") || G.all(el).find((c) => c.tagName === "BUTTON") || el;
-        inner.click();
-      }, row.key).catch(() => {});
+      log(onTarget ? "  鼠标点下载 60 秒没反应，改在页面里直接点" : "  改在页面里直接点");
+      await inPage();
       dl = await waitDl(60000);
     }
   } finally {
@@ -558,6 +579,7 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
     await dl.saveAs(tmp);
     fs.renameSync(tmp, out);
     await dl.delete().catch(() => {});
+    log(`  下载地址：${String(dl.url()).replace(/[?#].*$/, "").slice(0, 120)}`);
     return { file: out, via: "下载事件", original: dl.suggestedFilename() };
   }
   if (!fallbackDir) throw new UiError("点了下载图标但没收到下载事件（紫鸟的下载可能直接存进了浏览器下载目录：在 ../review-crawler/config.json 的 exports.browser_download_dir 填那个目录后重试）");

@@ -127,7 +127,8 @@ if (todo.length) {
         });
         const got = await exportAggregated(page, {
           startDate, endDate, target: p.file, waitMs, log, gate: () => ui.humanGate(page, log), fg: (fn) => fg(page, fn),
-          download: (pg, row, target) => dlLock(() => fg(pg, () => mouseDownload(pg, row, target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }))),
+          // 0102.902：轮到下载（排队 + 切到前台）之后才重新打开下拉、找记录，再点
+          download: (pg, locate, target) => dlLock(() => fg(pg, async () => mouseDownload(pg, await locate(), target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }))),
         });
         r.file = got.file;
         const w = await readWebFile(got.file);
