@@ -383,22 +383,32 @@ async function historyEntries(page, want) {
   return ev(page, (want) => {
     const G = window.__gmx;
     const vis = G.all().filter(G.vis);
-    const leaf = G.innermost(vis.filter((el) => G.text(el) === want));
-    return leaf.map((el, i) => {
+    // MX-NE 05:50：记录已生成（截图里「Creative data 2026-12-01 - 2026-12-31」+ 下载图标），但按全文完全相等没认出来 → 放宽：
+    // 文字里有 Creative data + 起止日期（中间的横线、空格不限）就算
+    const [s, e] = want.replace(/^Creative data /, "").split(" - ");
+    const re = new RegExp("Creative data\\s*" + s + "\\s*[-–—~至]\\s*" + e);
+    const leaf = G.innermost(vis.filter((el) => { const t = G.text(el); return t.length < want.length + 40 && re.test(t); }));
+    const out = leaf.map((el, i) => {
       // 记录行 = 往上到文字明显变长前的那一层（含右侧转圈 / 下载图标）
       let row = el;
-      for (let k = 0; k < 5 && G.up(row); k++) {
+      for (let k = 0; k < 6 && G.up(row); k++) {
         const p = G.up(row);
-        const t = G.text(p);
-        if (t !== want && t.length > want.length + 30) break;
+        if (G.text(p).length > want.length + 40) break;
         row = p;
       }
-      const spinning = [row, ...G.all(row)].some((c) => /spin|loading|loader|rotat/i.test(String(c.getAttribute("class") || "")) || /^KS-SPINNER/.test(c.tagName) || (getComputedStyle(c).animationName || "none") !== "none");
+      const all = [row, ...G.all(row)];
+      const spinning = all.some((c) => /spin|loading|loader|rotat/i.test(String(c.getAttribute("class") || "")) || /^KS-SPINNER/.test(c.tagName) || (getComputedStyle(c).animationName || "none") !== "none");
+      // 点右侧下载图标（ks-icon name 含 download），没有才点整行
+      const ic = all.find((c) => c.tagName === "KS-ICON" && /download/i.test(c.getAttribute("name") || "") && G.vis(c));
+      let btn = row;
+      if (ic) { btn = ic; for (let x = ic, k = 0; x && x !== row && k < 4; x = G.up(x), k++) if (/^(BUTTON|A|KS-ICON-BUTTON|KS-BUTTON)/.test(x.tagName) || x.getAttribute("role") === "button") { btn = x; break; } }
       const key = `H${Date.now()}${i}`;
-      row.setAttribute("data-zexp-dl", key);
-      return { key, busy: spinning, top: row.getBoundingClientRect().top };
+      btn.setAttribute("data-zexp-dl", key);
+      return { key, busy: spinning, icon: !!ic, top: row.getBoundingClientRect().top };
     }).sort((a, b) => a.top - b.top);
-  }, want);
+    if (!out.length) out.seen = vis.filter((el) => /Creative data/.test(G.own(el)) || (G.kids(el).length === 0 && /Creative data/.test(el.textContent || ""))).map((el) => G.text(el).slice(0, 80)).slice(0, 5);
+    return out.length ? out : { list: [], seen: out.seen };
+  }, want).then((r) => (Array.isArray(r) ? r : Object.assign(r.list, { seen: r.seen })));
 }
 
 /**
@@ -423,15 +433,17 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
   const before = await fg(() => startExport(page, want));
   log(`  已点 Aggregated，等 Export history 出现「${want}」（原来有 ${before.length} 条同名）`);
   const t0 = Date.now();
-  let seenBusy = false, lastMsg = 0, tries = 0, reclicked = false;
+  let seenBusy = false, lastMsg = 0, tries = 0, reclicked = false, seenLogged = false;
   while (Date.now() - t0 < waitMs) {
     if (gate) await gate();
     await sleep(rnd(8000, 14000));
     const now = await fg(async () => ((await openExportMenu(page, await listTop(page)).catch(() => false)) ? historyEntries(page, want) : null));
     if (!now) continue;
+    if (!now.length && now.seen?.length && !seenLogged) { seenLogged = true; log(`  Export history 里看到的文字：${now.seen.map((t) => `「${t}」`).join(" ")}（和要找的格式对不上）`); }
     const head = now[0];
     if (head?.busy) seenBusy = true;
-    const fresh = now.length > before.length || seenBusy;
+    // 同名旧记录（比如上一次运行点出来的）：重点过一次还没有新记录，就下载现有这条（同一个日期范围，内容相同）
+    const fresh = now.length > before.length || seenBusy || (reclicked && now.length > 0 && Date.now() - t0 > 90000);
     if (head && fresh && !head.busy) {
       tries++;
       try {

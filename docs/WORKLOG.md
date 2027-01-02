@@ -992,3 +992,4 @@
 - 2027-01-02 0102.886 [claude] Shopee 第二步：订单、结算明细、到账按任务段入库（先 ARTPHRO.PH、artphro.th，其余店只数近 12 个月单量；设置页加「近 12 个月订单」「入库」「继续读取」）；CO / CL 市场已关停的店不再读取、不提醒；SIP 副店没有广告接口不再标红。本地 PG16 migration 连跑 2 次、真实样例入库和重读、单测 12 条、tsc、build 通过；接口分页读取未对线上实测。需跑 20270102190000 + Publish。
 - 2027-01-02 0102.887 [claude] gmvmax-export 网页版：按 MX-NE 05:35 页面结构（.deep.html）直接认 ks 日历——月份头 = .date-grid-header__labels 里「December」「2026」两个按钮，翻页 = 两侧 chevron-left/right 图标按钮，日期格 = .date-grid-body__date-item（排除前后月、灰格），Confirm = ks-button；认不出时仍走原来按文字找。未实测
 - 2027-01-02 0102.888 [claude] gmvmax-export 网页版：MX-NE 日期已设上（12-01～12-31），但「点 Aggregated」实际点到整个下拉菜单外壳（Aggregated 是 ks-text，外层 ks-dropdown-menu 被当成可点元素）→ 改点 div.granularityItem；45 秒没新记录再点一次。未实测
+- 2027-01-02 0102.889 [claude] gmvmax-export 网页版：MX-NE 点 Aggregated 已生成「Creative data 2026-12-01 - 2026-12-31」，但记录没认出来 → 按「Creative data + 起止日期」放宽匹配、点右侧下载图标；认不出时日志列出看到的文字；只有同名旧记录时重点一次后下载它。未实测
