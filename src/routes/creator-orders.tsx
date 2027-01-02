@@ -2,11 +2,11 @@ import { onStaff } from "../../supabase/functions/_shared/onStaff.ts";
 import * as React from "react";
 import { PageNav } from "@/components/PageNav";
 import { PadRows } from "@/components/PagedTable";
-import { bySiteOrder } from "@/lib/sites";
+import { SITE_ORDER, bySiteOrder } from "@/lib/sites";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight, FileDown, RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
@@ -16,6 +16,13 @@ import { MultiSelect } from "@/components/MultiSelect";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { DATE_PRESETS, presetRange, sgToday, type DateRange } from "@/lib/date-range";
 import { ABOVE_MASK, PageLoading } from "@/components/Loading";
+import { MonthView, type Met, type MonthHandle } from "@/components/creator-orders/MonthView";
+import { MixCell, MixFilter, PidPeek, RatioBar, SiteFilter, SiteTag, mixPass, type MixFilterValue, type Split } from "@/components/creator-orders/parts";
+import { SpecsLine } from "@/components/creator-orders/SpecsLine";
+import { useMix } from "@/components/creator-orders/useMix";
+import { exportName } from "@/lib/exportName";
+import { shiftMonth } from "@/lib/mat";
+import type { VideoInfo } from "@/lib/tikwm";
 /** 申样审核跳转参数（与 src/lib/sampleAdvice.ts CO_JUMP_KEY 相同） */
 const CO_JUMP_KEY = "co-jump";
 
@@ -499,19 +506,31 @@ function Spark({ daily, hot }: { daily: { o: number }[]; hot: boolean }) {
 
 /** 列：名称、排序键、是否数字列、宽度、「?」说明、只给读屏（头像 / 封面列不显示表头文字） */
 type Col = [string, string | null, boolean, string, string?, boolean?];
-const SKU_TIP = "主 SKU：商品对应货号 AR / NE + 3–4 位数字；下行为 PID";
+const SKU_TIP = "货号 = SKU匹配表里该商品的第一行（去包装后缀 +B4）；下行为 PID";
+const SKU_ROW_TIP = "按 站点 + 货号 合并，不按商品 ID 分行 · 只算视频，不含商品卡 · 一个链接含两个货号时单独一行，如 AR402+AR406";
 const MET_COLS: Col[] = [
   ["归属", null, false, "8.5em"],
   ["订单", "o", true, "5%"],
   ["GMV (USD)", "g", true, "7%"],
   ["花费", "c", true, "6%"],
   ["ROI", "roi", true, "4.5%", "GMV ÷ 花费"],
-  ["CTR", "ctr", true, "4.5%", "商品点击 ÷ 商品曝光"],
-  ["CVR", "cvr", true, "4.5%", "订单 ÷ 商品点击"],
+  ["CTR", "ctr", true, "6em", "商品点击 ÷ 商品曝光"],
+  ["CVR", "cvr", true, "6em", "订单 ÷ 商品点击"],
   ["CPM", "cpm", true, "4.5%", "花费 ÷ 商品曝光 × 1000"],
   ["CPA", "cpa", true, "4.5%", "花费 ÷ 订单"],
   ["走势", null, true, "6%"],
 ];
+// 素材 / SKU 多两列：自然|广告、广告 ROI（负责人 2026-12-29）；METS(split) 与 metrics() 的顺序必须一致
+const metCols = (dim: "creator" | "vid" | "sku"): Col[] =>
+  dim === "creator"
+    ? MET_COLS
+    : MET_COLS.flatMap((c): Col[] =>
+        c[0] === "订单"
+          ? [c, ["自然 | 广告", null, true, "9.5em", "左 = 自然，右 = 广告，按联盟订单数（10-24 起） · 广告 = 按广告佣金计佣的单 · 官号拆不出，显示 —"]]
+          : c[0] === "ROI"
+            ? [["总 ROI", "roi", true, "6.5em", "GMV ÷ 花费"], ["广告 ROI", null, true, "6.5em", "GMV × 广告单金额占比 ÷ 花费"]]
+            : [c],
+      );
 // 各维度左侧列（1209.595 负责人：达人表加头像列；素材表 = 封面 / VID / 站点 / 达人 / SKU；SKU 表 = SKU→PID→达人→VID）
 const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
   creator: [
@@ -522,7 +541,7 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
     ["SKU/PID", null, false, "11.5em", SKU_TIP],
   ],
   vid: [
-    ["封面", null, false, "52px", undefined, true],
+    ["封面", null, false, "78px", undefined, true],
     [
       "素材 VID",
       null,
@@ -534,12 +553,14 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
     ["达人", "handle", false, "13.5%"],
     ["发布时间", null, false, "8em", "站点当地时间"],
     ["SKU/PID", null, false, "11.5em", SKU_TIP],
+    ["混剪到", null, false, "12em"],
   ],
   sku: [
-    ["SKU/PID", "sku", false, "16%", SKU_TIP],
+    ["SKU", "sku", false, "14em", SKU_ROW_TIP],
     ["站点", null, false, "4.5%"],
-    ["达人", null, false, "15%"],
-    ["素材 VID", null, false, "14%"],
+    ["达人", null, false, "11%"],
+    ["素材 VID", null, false, "15%"],
+    ["混剪到", null, false, "12em"],
   ],
 };
 
@@ -547,14 +568,22 @@ function CreatorOrdersPage() {
   const isAdmin = useIsAdmin(); // 1221.713：同步 / 改门槛只给管理员
   const [tab, setTab] = React.useState<"data" | "set" | "help">("data");
   const [dim, setDim] = React.useState<"creator" | "vid" | "sku">("creator");
-  const COLS = [...LEAD[dim], ...MET_COLS];
+  const COLS = [...LEAD[dim], ...metCols(dim)];
+  // 视图：区间（按天数据）/ 月度（mat_month，2025-04 起）
+  const [mode, setMode] = React.useState<"range" | "month">("range");
+  const [met, setMet] = React.useState<Met>("o");
+  const [nMonth, setNMonth] = React.useState(6); // 0 = 全部
+  const monthRef = React.useRef<MonthHandle>(null);
+  const [exporting, setExporting] = React.useState(false);
+  const mix = useMix(api);
+  const [mixFilter, setMixFilter] = React.useState<MixFilterValue>({ has: "", site: "" });
   // 封面 / 头像 / 主图 / 视频预览与投放分析共用（src/components/VideoMedia.tsx）
-  const vm = useMedia((req) => api<MediaResp>({ action: "media", ...req }));
+  const vm = useMedia((req) => api<MediaResp>({ action: "media", ...req }), mix.aside);
   const { media, px, broken, imgFail } = vm;
   const [imgPreview, setImgPreview] = React.useState<{ pid: string; url: string } | null>(null);
   const [span, setSpan] = React.useState("7"); // DATE_PRESETS 的 k；空 = 自选（custom）
   const [custom, setCustom] = React.useState<DateRange>(() => [sgToday(), sgToday()]);
-  const [sites, setSites] = React.useState<Set<string> | null>(null);
+  const [sites, setSites] = React.useState<string[]>([]); // 空 = 全部
   // 账号类型 / 归属同事：多选（负责人 2026-12-03），空 = 全部；账号存显示名，过滤时换成代码
   const [acct, setAcct] = React.useState<string[]>([]);
   const [owner, setOwner] = React.useState<string[]>([]);
@@ -578,7 +607,7 @@ function CreatorOrdersPage() {
       let j: { q?: string; span?: string; t?: number } | null = null;
       try { j = JSON.parse(sessionStorage.getItem(CO_JUMP_KEY) ?? "null"); sessionStorage.removeItem(CO_JUMP_KEY); } catch { /* 忽略 */ }
       if (!j?.q || Date.now() - (j.t ?? 0) > 60_000) return;
-      setTab("data"); setDim("creator"); setSpan(j.span ?? "30"); setSites(null); setAcct([]); setOwner([]); setQ(j.q); setPage(0);
+      setTab("data"); setMode("range"); setDim("creator"); setSpan(j.span ?? "30"); setSites([]); setAcct([]); setOwner([]); setQ(j.q); setPage(0);
     };
     take();
     window.addEventListener(CO_JUMP_KEY, take);
@@ -651,14 +680,14 @@ function CreatorOrdersPage() {
     ]);
     return [...s].sort(bySiteOrder);
   }, [data]);
-  const on = React.useMemo(() => sites ?? new Set(allSites), [sites, allSites]);
+  const on = React.useMemo(() => new Set(sites.length ? sites : allSites), [sites, allSites]);
   const st = data?.settings ?? { t_vid: 10, t_cr: 20, own_kw: "artphro" };
   // 第一屏数据只对默认视图（达人维度、按订单降序、不筛选）成立；其他视图等全量
   const defaultView =
     dim === "creator" &&
     sort.k === "o" &&
     sort.dir === -1 &&
-    !sites &&
+    !sites.length &&
     !acct.length &&
     !owner.length &&
     !q.trim();
@@ -671,6 +700,8 @@ function CreatorOrdersPage() {
     return (data?.rows ?? []).filter(
       (r) =>
         on.has(r.site) &&
+        (dim !== "sku" || r.vid !== "-1") && // SKU 只算视频（负责人 2026-12-29）
+        (dim !== "vid" || !mixFilter.has || (r.vid !== "-1" && mixPass(mixFilter, mix.byVid.get(r.vid)))) &&
         (!acct.length || acct.includes(ACCT[r.acct][0])) &&
         (!owner.length || owner.includes(r.owner ?? "未归属")) &&
         (!qq ||
@@ -680,7 +711,24 @@ function CreatorOrdersPage() {
               .includes(qq),
           )),
     );
-  }, [data, on, acct, owner, q, waitFull]);
+  }, [data, on, acct, owner, q, waitFull, dim, mixFilter, mix.byVid]);
+  // 素材 / SKU：联盟订单拆自然 / 广告，主数据之外单独取
+  const [split, setSplit] = React.useState<{ k: string; m: Map<string, Split> } | null>(null);
+  const splitKey = `${start}|${end}`;
+  React.useEffect(() => {
+    if (dim === "creator" || mode !== "range" || split?.k === splitKey) return;
+    let live = true;
+    api<{ rows: [string, string, string, number, number, number, number][] }>({ action: "split", start, end })
+      .then((r) => live && setSplit({ k: splitKey, m: new Map(r.rows.map((x) => [`${x[0]}|${x[1]}|${x[2]}`, [x[3], x[4], x[5], x[6]]])) }))
+      .catch((e) => live && toast.error(`自然 / 广告没读到：${(e as Error).message}`));
+    return () => { live = false; };
+  }, [dim, mode, splitKey, split?.k, start, end]);
+  const splitOf = (rs: Row[]): Split | null => {
+    if (!split || split.k !== splitKey) return null;
+    const t: Split = [0, 0, 0, 0];
+    for (const r of rs) split.m.get(`${r.site}|${r.vid}|${r.spu}`)?.forEach((v, i) => { t[i] += v; });
+    return t[0] ? t : null;
+  };
   // 同事下拉：BD → 剪辑 → 官号 → 其他 → 未归属（负责人 2026-12-03），组内按中文名
   const owners = React.useMemo(() => {
     const rank = (o: string) =>
@@ -737,7 +785,7 @@ function CreatorOrdersPage() {
         ? crG
         : dim === "vid"
           ? vidSkuG
-          : by(rows, (r) => `${r.site}|${r.sku || `pid:${r.spu}`}`, days);
+          : by(rows, (r) => `${r.site}|${r.sku}`, days);
     const k = sort.k;
     const val = (g: Group): string | number =>
       k === "handle"
@@ -752,7 +800,7 @@ function CreatorOrdersPage() {
     });
   }, [dim, crG, vidSkuG, rows, days, sort]);
 
-  React.useEffect(() => setPage(0), [dim, start, end, sites, acct, owner, q, sort]);
+  React.useEffect(() => setPage(0), [dim, mode, start, end, sites, acct, owner, q, sort, mixFilter]);
   // 每页行数：表头贴住屏幕顶部、拉到底刚好看到本页最后一行和页脚
   React.useLayoutEffect(() => {
     const calc = () => {
@@ -769,7 +817,7 @@ function CreatorOrdersPage() {
     calc();
     window.addEventListener("resize", calc);
     return () => window.removeEventListener("resize", calc);
-  }, [data, dim, tab]);
+  }, [data, dim, tab, mode]);
   const totalGroups = partial && !waitFull ? partial.groups : groups.length;
   const pages = Math.max(1, Math.ceil(totalGroups / pageSize));
   // 第一屏只带了前几页：翻到未加载的页先等全量
@@ -882,7 +930,9 @@ function CreatorOrdersPage() {
       </span>
     );
   };
-  const cover = (r: Row) => vm.cover(r.site, r.vid);
+  const info = (r: Row): VideoInfo => ({ site: r.site, vid: r.vid, sku: r.sku, name: r.handle || r.nick });
+  const cover = (r: Row) => vm.cover(r.site, r.vid, info(r));
+  const mixCell = (r: Row) => (r.vid === "-1" ? "" : <MixCell vid={r.vid} list={mix.byVid.get(r.vid)} onAdd={() => vm.open(info(r))} />);
   // 达人：主行昵称、副行用户名（1209.595 负责人，**变更**：原主行用户名）；无昵称时主行用户名
   const who = (r: Row, withAvatar = false) =>
     r.acct === "card" ? (
@@ -963,11 +1013,16 @@ function CreatorOrdersPage() {
       <ChevronRight className={`h-5 w-5 transition-transform ${open.has(k) ? "rotate-90" : ""}`} />
     </button>
   );
-  const metrics = (x: Agg, hot: boolean) => [
+  const adRoi = (x: Agg & { rows?: Row[] }) => {
+    const t = splitOf(x.rows ?? []);
+    return t && t[2] && x.c ? ((x.g * t[3]) / t[2] / x.c).toFixed(2) : "—";
+  };
+  const metrics = (x: Agg & { rows?: Row[] }, hot: boolean) => [
     <>
       {hot && <span className="text-orange-600">🔥 </span>}
       {f(x.o)}
     </>,
+    ...(dim === "creator" ? [] : [<RatioBar s={splitOf(x.rows ?? [])} />]),
     money(x.g),
     x.c ? money(x.c) : "—",
     x.roi == null ? (
@@ -985,6 +1040,7 @@ function CreatorOrdersPage() {
         {x.roi.toFixed(2)}
       </span>
     ),
+    ...(dim === "creator" ? [] : [adRoi(x)]),
     pct(x.ctr),
     pct(x.cvr),
     f(x.cpm, 2),
@@ -1022,8 +1078,6 @@ function CreatorOrdersPage() {
   const CHILD = "co-child bg-muted/50 text-[13px] shadow-[inset_3px_0_0_hsl(var(--primary))]";
 
   const body: React.ReactNode[] = [];
-  const CHILD2 = "co-child bg-muted/70 text-[13px] shadow-[inset_6px_0_0_hsl(var(--primary))]";
-  const CHILD3 = "co-child bg-muted text-[13px] shadow-[inset_9px_0_0_hsl(var(--primary))]";
   const nCre = (rs: Row[]) => (
     <span className="text-muted-foreground">{new Set(rs.map(creatorKey)).size} 位</span>
   );
@@ -1044,7 +1098,7 @@ function CreatorOrdersPage() {
               <Tog k={g.k} />
               {who(r)}
             </span>,
-            r.site,
+            <SiteTag s={r.site} />,
             nVid(g.rows),
             r.acct === "card" ? "" : r.sku || "—",
             ownerCell(g.rows),
@@ -1119,7 +1173,7 @@ function CreatorOrdersPage() {
       body.push(
         tr(
           [
-            cover(r),
+            <span className="flex items-center gap-2">{r.vid !== "-1" && mix.check(info(r))}{cover(r)}</span>,
             <span className="inline-flex min-w-0 flex-col leading-tight select-text">
               <span className="truncate font-mono text-[12.5px]">
                 {r.vid === "-1" ? "" : r.vid}
@@ -1130,10 +1184,11 @@ function CreatorOrdersPage() {
                 <DeliveryTag s={media.s[r.vid]} />
               )}
             </span>,
-            r.site,
+            <SiteTag s={r.site} />,
             who(r, true),
             postedCell(r.vid),
             skuCell(r),
+            mixCell(r),
             ownerCell(g.rows),
             ...metrics(g, isHot),
           ],
@@ -1142,32 +1197,25 @@ function CreatorOrdersPage() {
         ),
       );
     } else {
-      // SKU → PID（链接）→ 达人 → VID（1209.595 负责人）：同站点同主 SKU 的链接合并一行
-      const nP = new Set(g.rows.map((y) => y.spu)).size;
-      // 主图取出单最多的 PID
-      const topP = (() => {
-        const m = new Map<string, number>();
-        for (const y of g.rows) m.set(y.spu, (m.get(y.spu) ?? 0) + y.o);
-        return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? r.spu;
-      })();
+      // 站点 + 货号一行（负责人 2026-12-29，**变更**：原 SKU → PID → 达人 → VID 四层）；展开 = 下单规格 + 素材，数字只算该视频 × 该货号
+      const pm = new Map<string, number>();
+      for (const y of g.rows) pm.set(y.spu, (pm.get(y.spu) ?? 0) + y.o);
+      const pids = [...pm.entries()].sort((a, b) => b[1] - a[1]);
       body.push(
         tr(
           [
             <span className="flex items-center">
               <Tog k={g.k} />
-              {pidImg(r.site, topP)}
-              <span className="inline-flex min-w-0 flex-col leading-tight select-text">
-                <span className="truncate">
-                  {r.sku || <span className="text-muted-foreground">—</span>}
-                </span>
-                <small className="truncate font-mono text-[11.5px] text-muted-foreground">
-                  {nP > 1 ? `${nP} 个 PID` : r.spu}
-                </small>
+              {pidImg(r.site, pids[0][0])}
+              <span className="inline-flex min-w-0 flex-col items-start leading-tight select-text">
+                <span className="truncate">{r.sku || <span className="text-muted-foreground">未匹配</span>}</span>
+                <PidPeek pids={pids} render={(pid) => pidImg(r.site, pid)} />
               </span>
             </span>,
-            r.site,
+            <SiteTag s={r.site} />,
             nCre(g.rows),
-            nVid(g.rows),
+            nVid(g.rows.filter((y) => y.o > 0)),
+            "",
             ownerCell(g.rows),
             ...metrics(g, false),
           ],
@@ -1176,90 +1224,71 @@ function CreatorOrdersPage() {
         ),
       );
       if (!open.has(g.k)) continue;
-      const pl = subSlice(
+      if (r.sku) body.push(<SpecsLine key={`${g.k}/specs`} api={api} site={r.site} sku={r.sku} start={start} end={end} cols={COLS.length} />);
+      const vl = subSlice(
         g.k,
-        by(g.rows, (y) => y.spu, days).sort((a, b) => b.o - a.o),
+        by(g.rows, (y) => y.vid, days).sort((a, b) => b.o - a.o),
       );
-      for (const pg of pl.list) {
-        const pk = `${g.k}/${pg.k}`;
-        const pr = pg.rows[0];
+      for (const x of vl.list)
         body.push(
           tr(
             [
-              <span className="flex items-center pl-6">
-                <Tog k={pk} />
-                {pidImg(pr.site, pr.spu)}
-                <span
-                  className="inline-flex min-w-0 flex-col leading-tight select-text"
-                  title={pr.pname ?? undefined}
-                >
-                  <span className="truncate font-mono text-[12.5px]">{pr.spu}</span>
-                  <small className="truncate text-[11.5px] text-muted-foreground">
-                    <ListingTitle title={pr.pname} />
-                  </small>
-                </span>
-              </span>,
+              <span className="flex justify-end">{mix.check(info(x.rows[0]))}</span>,
               "",
-              nCre(pg.rows),
-              nVid(pg.rows),
-              ownerCell(pg.rows),
-              ...metrics(pg, false),
+              who(x.rows[0], true),
+              vidCell(x.rows[0], true, false),
+              mixCell(x.rows[0]),
+              ownerCell(x.rows),
+              ...metrics(x, false),
             ],
             CHILD,
-            pk,
+            `${g.k}/${x.k}`,
           ),
         );
-        if (!open.has(pk)) continue;
-        const cl = subSlice(
-          pk,
-          by(pg.rows, creatorKey, days).sort((a, b) => b.o - a.o),
-        );
-        for (const cg of cl.list) {
-          const ck = `${pk}/${cg.k}`;
-          body.push(
-            tr(
-              [
-                "",
-                "",
-                <span className="flex items-center">
-                  <Tog k={ck} />
-                  {who(cg.rows[0], true)}
-                </span>,
-                nVid(cg.rows),
-                ownerCell(cg.rows),
-                ...metrics(cg, false),
-              ],
-              CHILD2,
-              ck,
-            ),
-          );
-          if (!open.has(ck)) continue;
-          const vl = subSlice(
-            ck,
-            by(cg.rows, (y) => y.vid, days).sort((a, b) => b.o - a.o),
-          );
-          for (const vg of vl.list)
-            body.push(
-              tr(
-                [
-                  "",
-                  "",
-                  "",
-                  vidCell(vg.rows[0], true, false),
-                  ownerCell(vg.rows),
-                  ...metrics(vg, false),
-                ],
-                CHILD3,
-                `${ck}/${vg.k}`,
-              ),
-            );
-          body.push(subPager(ck, vl.p, vl.n));
-        }
-        body.push(subPager(pk, cl.p, cl.n));
-      }
-      body.push(subPager(g.k, pl.p, pl.n));
+      body.push(subPager(g.k, vl.p, vl.n));
     }
   }
+  const nowMonth = +sgToday().slice(0, 7).replace("-", "");
+  const monthSites = SITE_ORDER.filter((x) => x !== "BR") as string[];
+  // 按当前筛选导出全部行；素材表列序同飞书「素材表现表」
+  const doExport = async () => {
+    setExporting(true);
+    try {
+      if (mode === "month") return await monthRef.current?.exportXlsx();
+      const r2 = (x: number | null) => (x == null ? "" : Math.round(x * 100) / 100), r4 = (x: number | null) => (x == null ? "" : Math.round(x * 1e4) / 1e4);
+      const ratio = (x: Group) => { const t = splitOf(x.rows); return [t ? r4(1 - t[1] / t[0]) : "", t ? r4(t[1] / t[0]) : ""]; };
+      const roi2 = (x: Group) => { const v = adRoi(x); return v === "—" ? "" : +v; };
+      const period = start === end ? start : `${start} ~ ${end}`;
+      let head: string[], aoa: unknown[][];
+      if (dim === "vid") {
+        const gs = groups.filter((x) => x.rows[0].vid !== "-1");
+        const pd = await api<Record<string, string>>({ action: "posted", vids: gs.map((x) => x.rows[0].vid) });
+        head = ["站点", "商品 ID", "TikTok 账号", "视频 ID", "发布时间", "日期", "SKU", "SKU订单数", "成本", "ROI", "CTR", "CVR", "总收入", "商品广告曝光数", "商品广告点击数", "混剪账号", "混剪人员", "昵称", "归属", "自然占比", "广告占比", "广告 ROI"];
+        aoa = gs.map((x) => {
+          const r = x.rows[0], mx = mix.byVid.get(r.vid) ?? [];
+          return [r.site, r.spu, r.handle ?? "", r.vid, pd[r.vid] ?? "", period, r.sku, x.o, r2(x.c), r2(x.roi), r4(x.ctr), r4(x.cvr), r2(x.g), x.imp, x.clk,
+            mx.map((m) => `${m[2]}-${m[3]}`).join(","), [...new Set(mx.map((m) => m[4]).filter(Boolean))].join(","), r.nick ?? "", r.owner ?? "", ...ratio(x), roi2(x)];
+        });
+      } else {
+        const c = dim === "creator";
+        head = [...(c ? ["站点", "用户名", "昵称", "账号类型"] : ["站点", "SKU", "商品 ID", "达人数"]), "出单素材", "订单", "GMV (USD)", "花费", "ROI", "CTR", "CVR", "CPM", "CPA", ...(c ? [] : ["自然占比", "广告占比", "广告 ROI"])];
+        aoa = groups.map((x) => {
+          const r = x.rows[0];
+          return [...(c ? [r.site, r.handle ?? (r.acct === "card" ? "商品卡" : ""), r.nick ?? "", ACCT[r.acct][0]] : [r.site, r.sku || "未匹配", [...new Set(x.rows.map((y) => y.spu))].join(","), new Set(x.rows.map(creatorKey)).size]),
+            new Set(x.rows.filter((y) => y.o > 0 && y.vid !== "-1").map((y) => y.vid)).size, x.o, r2(x.g), r2(x.c), r2(x.roi), r4(x.ctr), r4(x.cvr), r2(x.cpm), r2(x.cpa), ...(c ? [] : [...ratio(x), roi2(x)])];
+        });
+      }
+      const XLSX = await import("xlsx");
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...aoa]), "区间");
+      XLSX.writeFile(wb, exportName(`${{ creator: "达人", vid: "素材", sku: "SKU" }[dim]}_${start}_${end}.xlsx`));
+      toast.success(`已导出 ${aoa.length.toLocaleString("en-US")} 行`);
+    } catch (e) {
+      toast.error(`导出失败：${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
   const kpi = (k: MetKey, val: string) => {
     const sel = multi && pick.includes(k),
       color = pick[0] === k ? C1 : C2;
@@ -1300,8 +1329,6 @@ function CreatorOrdersPage() {
       {s2 && <span className="truncate text-xs text-muted-foreground">{s2}</span>}
     </div>
   );
-  const chip = (on: boolean) =>
-    `h-6 rounded-full border px-2.5 text-xs ${on ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background hover:bg-muted"}`;
   const lastOk = (data?.states ?? [])
     .map((s) => s.last_ok_at)
     .filter(Boolean)
@@ -1355,39 +1382,30 @@ function CreatorOrdersPage() {
                   </button>
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-1" aria-label="站点">
-                <button
-                  type="button"
-                  className="px-1 text-xs text-primary"
-                  onClick={() => setSites(new Set(allSites))}
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  className="px-1 text-xs text-primary"
-                  onClick={() => setSites(new Set())}
-                >
-                  全不选
-                </button>
-                {allSites.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    aria-pressed={on.has(s)}
-                    className={chip(on.has(s))}
-                    onClick={() => {
-                      const n = new Set(on);
-                      if (n.has(s)) n.delete(s);
-                      else n.add(s);
-                      setSites(n);
-                    }}
-                  >
-                    {s}
+              <div className="flex gap-0.5 rounded-md bg-muted p-0.5" aria-label="视图">
+                {(["range", "month"] as const).map((m) => (
+                  <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`rounded px-3 py-0.5 text-sm ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>
+                    {{ range: "区间", month: "月度" }[m]}
                   </button>
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              {mode === "month" && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex gap-0.5 rounded-md bg-muted p-0.5" aria-label="月度指标">
+                    {(["o", "g", "c", "r"] as const).map((m) => (
+                      <button key={m} type="button" aria-pressed={met === m} onClick={() => setMet(m)} className={`rounded px-3 py-0.5 text-sm ${met === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>
+                        {{ o: "订单", g: "GMV", c: "花费", r: "ROI" }[m]}
+                      </button>
+                    ))}
+                  </div>
+                  <select aria-label="月份范围" value={nMonth} onChange={(e) => setNMonth(+e.target.value)} className="h-7 rounded-md border bg-background px-1.5 text-sm">
+                    <option value={6}>近 6 个月</option>
+                    <option value={12}>近 12 个月</option>
+                    <option value={0}>2025-04 起</option>
+                  </select>
+                </div>
+              )}
+              {mode === "range" && <div className="flex flex-wrap items-center gap-1.5">
                 <DateRangePicker
                   className="h-7"
                   start={start}
@@ -1421,19 +1439,37 @@ function CreatorOrdersPage() {
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 </button>
-              </div>
-              <div className="ml-auto">
+              </div>}
+              <div className="ml-auto flex items-center gap-2">
+                {mix.batch}
                 <input
                   aria-label="搜索"
                   type="search"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="达人 / 昵称 / VID / SKU / PID"
-                  className="h-7 w-60 rounded-md border bg-background px-2 text-sm"
+                  placeholder="达人名称 / VID / SKU"
+                  className="h-7 w-56 rounded-md border bg-background px-2 text-sm"
                 />
+                <button type="button" disabled={exporting || (mode === "range" && (!data || !!partial))} aria-label="按当前筛选导出 Excel" title="按当前筛选导出 Excel" onClick={() => void doExport()} className="grid h-7 w-7 place-items-center rounded-md border hover:bg-muted disabled:opacity-50">
+                  <FileDown className={`h-3.5 w-3.5 ${exporting ? "animate-pulse" : ""}`} />
+                </button>
               </div>
             </div>
 
+            {mode === "month" ? (
+              <MonthView
+                ref={monthRef} api={api} dim={dim} met={met} q={q}
+                from={nMonth ? shiftMonth(nowMonth, 1 - nMonth) : 202504} to={nowMonth}
+                siteList={monthSites} sites={sites} onSites={setSites} mixFilter={mixFilter} onMixFilter={setMixFilter}
+                mixes={mix.byVid} mixRev={mix.byVid} check={mix.check} aside={mix.aside}
+                onJump={(m, s, k) => {
+                  const a = `${Math.floor(m / 100)}-${String(m % 100).padStart(2, "0")}`, t = sgToday();
+                  const z = new Date(Date.UTC(Math.floor(m / 100), m % 100, 0)).toISOString().slice(0, 10);
+                  setSpan(""); setCustom([`${a}-01`, z > t ? t : z]); setSites([s]); setQ(k); setMode("range");
+                }}
+              />
+            ) : (
+            <>
             {/* 换日期 / 筛选后等数据期间：盖住旧数据，免得误以为数据没变（负责人 2026-12-03） */}
             <PageLoading show={refreshing} error={err} onRetry={load} text={!loading && waitFull ? "正在读取全部数据，请稍后…" : undefined} />
             <div className="grid min-w-0 gap-3" aria-busy={refreshing}>
@@ -1461,10 +1497,10 @@ function CreatorOrdersPage() {
 
               <section ref={tableRef} className="min-w-0 scroll-mt-0 rounded-lg border bg-card">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1640px] table-fixed border-collapse text-sm">
+                  <table className={`w-full ${dim === "creator" ? "min-w-[1640px]" : dim === "vid" ? "min-w-[2080px]" : "min-w-[1840px]"} table-fixed border-collapse text-sm`}>
                     <colgroup>
                       {COLS.map((c) => (
-                        <col key={c[0]} style={{ width: c[3] }} />
+                        <col key={c[0]} style={{ width: c[0] === "站点" ? (sites.length ? "10em" : "6.5em") : c[3] }} />
                       ))}
                     </colgroup>
                     <thead ref={theadRef}>
@@ -1480,7 +1516,15 @@ function CreatorOrdersPage() {
                                 : undefined
                             }
                           >
-                            {sr ? <span className="sr-only">{n}</span> : n}
+                            {sr ? (
+                              <span className="sr-only">{n}</span>
+                            ) : n === "站点" ? (
+                              <SiteFilter sites={allSites} value={sites} onChange={setSites} />
+                            ) : n === "混剪到" && dim === "vid" ? (
+                              <MixFilter value={mixFilter} onChange={setMixFilter} />
+                            ) : (
+                              n
+                            )}
                             {tip && <Help text={tip} />}
                             {sort.k === k ? (sort.dir < 0 ? " ↓" : " ↑") : ""}
                           </th>
@@ -1533,6 +1577,8 @@ function CreatorOrdersPage() {
                 </div>
               </section>
             </div>
+            </>
+            )}
           </>
         )}
 
@@ -1618,6 +1664,39 @@ function CreatorOrdersPage() {
               </button>
             </div>
             <div className="flex items-center gap-3 border-t pt-3">
+              <h3 className="font-medium">月度数据</h3>
+              <Help text="当月每天新加坡 08:56 更新，每月 1–5 号顺带重算上月 · 导入 = 重算 2026-01 至今 + 从飞书「素材表现表」读 2025-04～12 和混剪登记（只读飞书，网页已有的登记不覆盖）" />
+              <button
+                type="button"
+                disabled={busy || !isAdmin}
+                title={isAdmin ? undefined : ADMIN_ONLY_TIP}
+                className="ml-auto h-8 rounded-md border px-3 hover:bg-muted disabled:opacity-60"
+                onClick={async () => {
+                  setBusy(true);
+                  const bad = new Set<string>();
+                  try {
+                    let cursor: number | null = 0;
+                    while (cursor != null) {
+                      const r: { next: number | null; total: number; label: string; bad: string[] } = await api({ action: "mat_import", cursor });
+                      r.bad.forEach((x) => bad.add(x));
+                      cursor = r.next;
+                      setProgress(`导入 ${cursor ?? r.total} / ${r.total} · ${r.label}`);
+                    }
+                    await mix.load();
+                    if (bad.size) toast.warning(`已导入；${bad.size} 个混剪账号认不出国家，没导入：${[...bad].slice(0, 5).join("、")}`, { duration: 20_000 });
+                    else toast.success("已导入飞书历史");
+                  } catch (e) {
+                    toast.error(`导入中断，请重新点一次：${(e as Error).message}`, { duration: 20_000 });
+                  } finally {
+                    setBusy(false);
+                    setProgress("");
+                  }
+                }}
+              >
+                {busy && progress.startsWith("导入") ? progress : "导入飞书历史"}
+              </button>
+            </div>
+            <div className="flex items-center gap-3 border-t pt-3">
               <h3 className="font-medium">各广告户同步</h3>
               <button
                 type="button"
@@ -1659,7 +1738,7 @@ function CreatorOrdersPage() {
                   }
                 }}
               >
-                {busy ? progress || "刷新中…" : "立即刷新"}
+                {busy && !progress.startsWith("导入") ? progress || "刷新中…" : "立即刷新"}
               </button>
             </div>
             <table className="w-full table-fixed border-collapse text-[13px]">
@@ -1764,9 +1843,27 @@ function CreatorOrdersPage() {
                 </tr>
                 <tr>
                   <td>SKU</td>
-                  <td>飞书「SKU匹配表-TK」，取商品对应的基础货号</td>
+                  <td>飞书「SKU匹配表-TK」该商品的第一行，去掉包装后缀 +B4；两个货号写成 AR402+AR406</td>
                   <td>每晚</td>
                   <td>报表只到商品（PID）</td>
+                </tr>
+                <tr>
+                  <td>月度数据</td>
+                  <td>2025-04～12 飞书「素材表现表」（只有出单素材）· 2026-01～10 归因上传表 · 2026-11 起 GMV Max 报表</td>
+                  <td>新加坡时间每天 08:56</td>
+                  <td>只算视频，不含商品卡</td>
+                </tr>
+                <tr>
+                  <td>自然 | 广告</td>
+                  <td>联盟订单：有广告佣金比例 = 广告单，其余 = 自然单</td>
+                  <td>新加坡时间每天 08:00 开始</td>
+                  <td>2026-10-24 起；官号不走联盟，拆不出</td>
+                </tr>
+                <tr>
+                  <td>混剪到</td>
+                  <td>网页登记；历史从飞书导入（飞书没有日期）</td>
+                  <td>实时</td>
+                  <td>只能删自己登记的，站长 / 管理员可删全部</td>
                 </tr>
                 <tr>
                   <td>归属</td>
@@ -1789,7 +1886,7 @@ function CreatorOrdersPage() {
                 </tr>
                 <tr>
                   <td>ROI</td>
-                  <td>GMV ÷ 花费</td>
+                  <td>GMV ÷ 花费；广告 ROI = GMV × 广告单金额占比 ÷ 花费</td>
                 </tr>
                 <tr>
                   <td>CTR / CVR</td>

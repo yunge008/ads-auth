@@ -82,6 +82,7 @@ const DESC: Record<string, string> = {
   "authorize-daily": "素材授权：每日自动授权",
   "sea-inventory": "SEA 库存监控同步",
   "ad-auth-sheet": "投放分析：需要授权素材写飞书「素材重新授权」",
+  "mat-month-daily": "达人出单：月度数据重算（只读库内数据）",
   "balance-alert": "账户余额预警：刷新余额 + 飞书卡片",
   "feishu-sync-nightly": "飞书同步：达人登记 / GMV 目标 / 站点交接 / 发样统计",
   "attribution-snapshot-nightly": "GMV 归因：每日快照（最近有数据的月份）",

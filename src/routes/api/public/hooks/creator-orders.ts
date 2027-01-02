@@ -4,6 +4,10 @@
 //   {action:"refresh_step", cursor}             立即刷新今天和昨天，分步（≤20 秒/步），返回 next 续跑
 //   {action:"names_step", cursor}               给新 VID 补达人名，分步
 //   {action:"settings", t_vid, t_cr, own_kw}    保存爆单门槛 / 官号关键词
+//   {action:"month", dim:"C|M|S", met:"o|g|c|r", from, to, sites?, q?, mix?, mixSite?, sku?, sort, dir, offset, limit}   月度视图（库内分页）
+//   {action:"split", start, end}                联盟订单拆自然 / 广告；{action:"specs", site, sku, start, end}  货号下单规格
+//   {action:"mix_list"} / {action:"mix_add", vid, site, account, out_vid?} / {action:"mix_del", id}   混剪登记（一般用户只能删自己的）
+//   {action:"mat_import", cursor}               管理员：导入飞书历史 + 逐月汇总，分步
 //   {action:"own_status"}                       自有账号表（飞书「发布账号表」）现有数量与最近同步时间
 //   {action:"own_sync"}                         立即同步「发布账号表」（经 cron key 调 feishu-read-editors，免另配页面权限）
 import { createFileRoute } from "@tanstack/react-router";
@@ -19,6 +23,7 @@ import {
   sgDate,
   syncAll,
 } from "@/lib/creator-orders.server";
+import { applySku, importStep, mixAdd, mixDelete, mixList, monthQuery, posted, specs, split, whoami } from "@/lib/mat.server";
 
 /** 整页结果缓存（co_payload_cache，1 天内的都用）；表未建（migration 20261202100000 未执行）时返回 null */
 async function readPayloadCache(db: ReturnType<typeof adminDb>, start: string, end: string, siteKey: string) {
@@ -55,7 +60,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
         if (authErr) return jsonRes({ error: authErr }, 401);
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         // 1221.713（负责人 12-21）：手动同步 / 补名 / 改门槛 / 同步发布账号表（写库、重运算）只给管理员
-        if (["refresh_step", "names_step", "settings", "own_sync"].includes(String(body.action))) {
+        if (["refresh_step", "names_step", "settings", "own_sync", "mat_import"].includes(String(body.action))) {
           const adminErr = await checkCoPasscode(db, request, "", "管理员");
           if (adminErr) return jsonRes({ error: adminErr }, 403);
         }
@@ -94,6 +99,7 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 stale ??
                 t ??
                 (await queryRange(db, String(body.start), String(body.end), countries));
+              await applySku(db, r.rows);
               const tDb = Date.now();
               const core = JSON.stringify({
                 packed: packRows(r.rows, String(body.start), String(body.end)),
@@ -144,6 +150,24 @@ export const Route = createFileRoute("/api/public/hooks/creator-orders")({
                 ),
               );
             }
+            case "month":
+              return jsonRes(await monthQuery(db, body));
+            case "split":
+              if (!isDate(body.start) || !isDate(body.end)) return jsonRes({ error: "start / end 需为 YYYY-MM-DD" }, 400);
+              return jsonRes({ rows: await split(db, String(body.start), String(body.end)) });
+            case "specs":
+              if (!isDate(body.start) || !isDate(body.end)) return jsonRes({ error: "start / end 需为 YYYY-MM-DD" }, 400);
+              return jsonRes({ rows: await specs(db, String(body.site), String(body.sku), String(body.start), String(body.end)) });
+            case "posted": // 导出用：{vids} → {VID: 发布日期}
+              return jsonRes(await posted(db, body.vids));
+            case "mix_list":
+              return jsonRes(await mixList(db, await whoami(db, request)));
+            case "mix_add":
+              return jsonRes(await mixAdd(db, await whoami(db, request), body));
+            case "mix_del":
+              return jsonRes(await mixDelete(db, await whoami(db, request), Number(body.id) || 0));
+            case "mat_import":
+              return jsonRes(await importStep(db, Math.max(0, Math.round(Number(body.cursor) || 0))));
             case "names_step": {
               const r = await enrichNames(db, Date.now() + 20_000, Number(body.cursor) || 0);
               return jsonRes(r);

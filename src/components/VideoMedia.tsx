@@ -55,12 +55,14 @@ export function DeliveryTag({ s }: { s?: string | null }) {
  * 渲染时用 cover(站点, VID) 或往 need 里登记要取的头像 / 主图，渲染后统一去取；页面里放一次 dialog。
  * need 每次渲染重建，所以 useMedia 要在用它的组件里每次渲染都调用。
  */
-export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
+export type PreviewInfo = { site: string; vid: string; sku?: string | null; name?: string | null };
+/** aside：弹窗右侧内容（达人出单：下载 + 混剪登记）；不传就只有视频 */
+export function useMedia(load: (req: MediaReq) => Promise<MediaResp>, aside?: (v: PreviewInfo) => React.ReactNode) {
   const [media, setMedia] = React.useState<Media>({ v: {}, a: {}, s: {}, sig: {}, p: {}, t: {} });
   // 浏览器直连 TikTok CDN 失败一次后，全部改走本站中转（1214.613）
   const [proxyAll, setProxyAll] = React.useState(false);
   const [broken, setBroken] = React.useState<Set<string>>(new Set());
-  const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
+  const [preview, setPreview] = React.useState<(PreviewInfo & { play: string | null }) | null>(null);
   const [playFailed, setPlayFailed] = React.useState(false);
   const pending = React.useRef<Set<string>>(new Set());
   const loadRef = React.useRef(load);
@@ -76,7 +78,12 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
     else setBroken((b) => new Set(b).add(u));
   };
 
-  const cover = (site: string, vid: string) => {
+  const open = (v: PreviewInfo) => {
+    const m = media.v[v.vid];
+    setPreview({ ...v, play: m && Date.now() - m[2] < MEDIA_TTL ? m[1] : null });
+    setPlayFailed(false);
+  };
+  const cover = (site: string, vid: string, info?: Partial<PreviewInfo>) => {
     if (vid === "-1")
       return <span aria-hidden className="block h-9 w-[27px] shrink-0 rounded bg-muted" />;
     const m = media.v[vid];
@@ -88,8 +95,7 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
         aria-label={`预览视频 ${vid}`}
         onClick={(e) => {
           e.stopPropagation();
-          setPreview({ vid, play: m && Date.now() - m[2] < MEDIA_TTL ? m[1] : null });
-          setPlayFailed(false);
+          open({ ...info, site, vid });
         }}
         className="group relative block h-9 w-[27px] shrink-0 overflow-hidden rounded bg-muted ring-primary hover:ring-2 focus-visible:ring-2"
       >
@@ -157,7 +163,7 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
 
   const dialog = (
     <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
-      <DialogContent className="w-auto max-w-[min(92vw,420px)] gap-2 p-3">
+      <DialogContent className={`max-h-[96vh] w-auto gap-2 overflow-auto p-3 ${aside ? "max-w-[min(94vw,880px)]" : "max-w-[min(92vw,420px)]"}`}>
         <DialogTitle className="flex items-center gap-2 pr-6 font-mono text-sm font-normal">
           {preview?.vid}
           <a
@@ -171,6 +177,7 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </DialogTitle>
+        <div className={aside ? "grid gap-4 md:grid-cols-[auto_minmax(300px,1fr)]" : undefined}>
         {preview &&
           (preview.play && !playFailed ? (
             <video
@@ -183,7 +190,7 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
                 if (!proxyAll && preview.play && media.sig[preview.play]) setProxyAll(true);
                 else setPlayFailed(true);
               }}
-              className="max-h-[80vh] w-full rounded bg-black"
+              className={`max-h-[80vh] rounded bg-black ${aside ? "mx-auto max-w-full" : "w-full"}`}
             />
           ) : (
             <iframe
@@ -195,8 +202,10 @@ export function useMedia(load: (req: MediaReq) => Promise<MediaResp>) {
               className="h-[min(80vh,700px)] w-[min(88vw,394px)] rounded"
             />
           ))}
+        {preview && aside?.(preview)}
+        </div>
       </DialogContent>
     </Dialog>
   );
-  return { media, px, broken, imgFail, cover, dialog, need };
+  return { media, px, broken, imgFail, cover, open, dialog, need };
 }
