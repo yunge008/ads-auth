@@ -155,10 +155,26 @@ test("手动读取：出错重试，连续 3 次才停；结果留着；离开�
   const { pull, useShopeeRun: _u } = await import("./shopeeRun");
   const { shopeeApi } = await import("./shopeeApi");
   const old = shopeeApi.step, kept: string[] = [];
-  (globalThis as { sessionStorage?: unknown }).sessionStorage = { getItem: () => null, setItem: (_k: string, v: string) => kept.push(JSON.parse(v).text) };
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = { getItem: () => null, setItem: (k: string, v: string) => { if (k === "shopee-run-log") kept.push(JSON.parse(v).text); }, removeItem: () => {} };
   const play = async (xs: ({ pages: number; left: number; err?: string } | Error)[]) => { let i = 0; shopeeApi.step = async () => { const x = xs[i++]; if (x instanceof Error) throw x; return x; }; await pull(10, 0); return [kept[kept.length - 1], i]; };
   expect(await play([{ pages: 5, left: 4 }, new Error("HTTP 503"), { pages: 2, left: 0 }])).toEqual(["订单、结算全部读完", 3]);
   expect(await play([{ pages: 5, left: 4 }, new Error("a"), new Error("b"), new Error("c")])).toEqual(["读取中断，读完 6 段，还剩 4 段；c", 4]);
   expect(await play(Array(4).fill({ pages: 0, left: 10 }))).toEqual(["另一个任务正在读，本次先停，读完 0 段，还剩 10 段", 4]);
   shopeeApi.step = old;
+});
+test("总进度：只算启用的店；3 分钟内有新数据 = 在读；刷新后接着读的标记", async () => {
+  const { progress, pull, wasPulling } = await import("./shopeeRun");
+  const t = Date.parse("2027-01-02T16:00:00Z"), x = (todo: number, bad: number, at: string) => ({ all: 82, todo, bad, at });
+  const s = { 1: x(74, 0, "2027-01-02T15:49:00Z"), 2: x(72, 1, "2027-01-02T15:52:00+00:00"), 3: x(80, 0, "2027-01-02T15:59:59Z") };
+  expect(progress(s, (id) => id !== 3, t)).toMatchObject({ all: 164, left: 146, done: 17, live: false, auto: false, next: "今天 10:00", at: "2027-01-02T15:52:00+00:00" });
+  expect(progress(s, () => true, t).live).toBe(true);
+  expect(progress(s, () => true, Date.parse("2027-01-03T02:00:00Z")).auto).toBe(true);
+  expect(progress({}, () => true, t)).toMatchObject({ all: 0, live: false, at: null });
+  const m = new Map<string, string>();
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, v), removeItem: (k: string) => m.delete(k) };
+  const { shopeeApi } = await import("./shopeeApi"), old = shopeeApi.step;
+  let mid = false;
+  shopeeApi.step = async () => { mid = wasPulling(); return { pages: 1, left: 0 }; };
+  await pull(3, 0); shopeeApi.step = old;
+  expect([mid, wasPulling()]).toEqual([true, false]);
 });

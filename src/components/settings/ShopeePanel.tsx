@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { parseLink, setupShops, shopeeApi, type ShopeeList } from "@/lib/shopeeApi";
-import { pull, run, setStep, stopPull, useShopeeRun } from "@/lib/shopeeRun";
+import { progress, pull, run, setStep, wasPulling, stopPull, useShopeeRun } from "@/lib/shopeeRun";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AuthHost } from "@/lib/shopee.server";
 import { cn } from "@/lib/utils";
@@ -42,7 +42,14 @@ export function ShopeePanel() {
   const shops = data?.shops ?? [];
   const pg = usePagedRows(shops, { fallbackRow: 41, pager: 60 });
 
-  const todo = Object.values(data?.sync ?? {}).reduce((a, x) => a + x.todo, 0);
+  const sync = data?.sync, p = progress(sync ?? {}, (id) => !!shops.find((s) => s.shop_id === id)?.sync), todo = p.left;
+  const resumed = React.useRef(false);
+  React.useEffect(() => { if (!sync || resumed.current) return; resumed.current = true; if (todo && wasPulling()) void pull(todo); }, [sync, todo]);
+  // 别处（定时任务、别的标签）在读时每分钟看一次；没在读就不碰数据库
+  const watch = !pulling && (p.live || (todo > 0 && p.auto));
+  React.useEffect(() => { if (!watch) return; const id = setInterval(() => { if (!document.hidden) void load(true); }, 60_000); return () => clearInterval(id); }, [watch, load]);
+  // 离开页面会停：浏览器先问一句
+  React.useEffect(() => { if (!pulling) return; const f = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", f); return () => window.removeEventListener("beforeunload", f); }, [pulling]);
   const setup = async (ids: number[]) => {
     const bad = await setupShops(ids, (n) => setStep(`更新店铺信息、广告费 ${n} / ${ids.length}`));
     const name = ids.length === 1 ? (shops.find((s) => s.shop_id === ids[0])?.shop_name ?? String(ids[0])) : `${ids.length} 家店`;
@@ -75,13 +82,21 @@ export function ShopeePanel() {
             ? <Button asChild size="sm" className="h-8"><a href={authLink} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1 h-4 w-4" />授权</a></Button>
             : <Button size="sm" className="h-8" disabled><ExternalLink className="mr-1 h-4 w-4" />授权</Button>}
           <Button size="sm" variant="outline" className="h-8" disabled={!authLink || !!step} onClick={copyAuth}>复制授权链接</Button>
-          <TooltipProvider><Help label="授权说明" text={["登录页默认是单店账号 → 点「Switch to Main account」，用主账号（XXX:main）登录", "勾全部店铺，有效期 365 天；子账号不能授权", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "启用 → 读日广告费、订单、结算、到账，2026-01 起；历史每天 10:00–18:00 自动读，「读取订单、结算」= 现在就读，可切到别的页面，不要关浏览器标签", "没启用 → 只续授权，不读数据、不进汇总；每周一看近 30 天，有订单或广告费才发飞书", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
+          <TooltipProvider><Help label="授权说明" text={["登录页默认是单店账号 → 点「Switch to Main account」，用主账号（XXX:main）登录", "勾全部店铺，有效期 365 天；子账号不能授权", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "启用 → 读日广告费、订单、结算、到账，2026-01 起；历史每天 10:00–18:00 自动读，「读取订单、结算」= 现在就读，可切到别的页面；刷新后自动接着读，关掉标签就停", "没启用 → 只续授权，不读数据、不进汇总；每周一看近 30 天，有订单或广告费才发飞书", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
           <Input className="h-8 w-64" aria-label="授权后跳转的完整链接" placeholder="授权后跳转的完整链接" value={link} onChange={(e) => setLink(e.target.value)} />
           <Button size="sm" variant="outline" className="h-8" disabled={!link || !!step} onClick={finish}>完成授权</Button>
         </div>
       </div>
+      {p.all > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-3 text-sm tabular-nums">
+          <span className={cn("flex w-24 items-center gap-1.5", !pulling && !p.live && todo > 0 && "text-amber-600")}>{pulling || p.live ? <><Loader2 className="h-4 w-4 animate-spin" />{pulling ? step : "自动读取中"}</> : todo ? "已停" : "✓ 已读完"}</span>
+          <div role="progressbar" aria-label="订单、结算读取进度" aria-valuemin={0} aria-valuemax={p.all} aria-valuenow={p.done} className="h-2 w-64 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${(p.done / p.all) * 100}%` }} /></div>
+          <span>{p.done} / {p.all} 段 · {Math.floor((p.done / p.all) * 100)}%</span>
+          <span className="text-muted-foreground">最近读到 {stamp(p.at)}{!pulling && !p.live && todo > 0 && !p.auto && ` · ${p.next} 自动继续`}</span>
+        </div>
+      )}
       <div role="status" className="mb-2 flex h-5 items-center gap-1.5 text-sm">
-        {step ? <><Loader2 className="h-4 w-4 animate-spin" />{step}</> : log && <span className={cn("truncate", log.ok ? "text-emerald-600" : "text-destructive")} title={log.text}>{log.ok ? "✓" : "✕"} {stamp(new Date(log.at).toISOString())} {log.text}</span>}
+        {step && !pulling ? <><Loader2 className="h-4 w-4 animate-spin" />{step}</> : log && <span className={cn("truncate", log.ok ? "text-emerald-600" : "text-destructive")} title={log.text}>{log.ok ? "✓" : "✕"} {stamp(new Date(log.at).toISOString())} {log.text}</span>}
       </div>
       <div ref={pg.wrapRef} className="overflow-x-auto rounded-md border">
         <table className="w-full min-w-max text-sm">

@@ -283,4 +283,5 @@
 - 🔶 0102.886 代码完成：`shopee-sync.server.ts`、`hooks/shopee-sync-cron`、migration 20270102190000 已执行、已 Publish；0102.891 重挂定时 + 近 7 天优先：待跑 20270102210000（取代 20270102200000）+ Publish 0102.894 启用开关
 - 🔶 0102.896 没启用的店每周一检查（`shopee-idle.server.ts`）：代码完成，待 Publish，01-04 首跑待核
 - 🔶 0102.901 设置页读取反馈（`shopeeRun.ts`、`ShopeePanel.tsx`）：代码完成，待 Publish
+- 🔶 0103.905 总进度条 + 刷新后接着读：代码完成，待 Publish
 - 剩余：负责人按单量定其余店铺 → 字段映射、与上传数据逐单比对 → 营收利润表切换、上传页改「比对」入口
