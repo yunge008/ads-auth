@@ -39,8 +39,17 @@ export function ShopeePanel() {
     try { const bad = await fn(); if (bad?.length) toast.error(bad.join("；")); else toast.success("完成"); await load(); } catch (e) { toast.error((e as Error).message); } finally { setStep(""); }
   };
   const setup = (ids: number[]) => setupShops(ids, (n) => setStep(`读取店铺数据 ${n} / ${ids.length}`));
-  const auth = async () => { const w = window.open("", "_blank"); try { const u = await shopeeApi.authUrl(host); if (w) { w.opener = null; w.location.href = u; } else { await navigator.clipboard.writeText(u); toast.success("弹窗被拦截，授权链接已复制"); } } catch (e) { w?.close(); toast.error((e as Error).message); } };
-  const copyAuth = () => shopeeApi.authUrl(host).then((u) => navigator.clipboard.writeText(u)).then(() => toast.success("授权链接已复制"), (e: Error) => toast.error(e.message));
+  // 普通链接而不是脚本开新窗口：预览框、弹窗拦截下也能打开
+  const hasApp = !!data?.app;
+  const [authLink, setAuthLink] = React.useState("");
+  React.useEffect(() => {
+    setAuthLink("");
+    if (!hasApp) return;
+    let live = true;
+    shopeeApi.authUrl(host).then((u) => live && setAuthLink(u), (e: Error) => live && toast.error(e.message));
+    return () => { live = false; };
+  }, [host, hasApp, data]);
+  const copyAuth = () => navigator.clipboard.writeText(authLink).then(() => toast.success("授权链接已复制"), (e: Error) => toast.error(e.message));
   const finish = () => { const p = parseLink(link); if (!p) { toast.error("粘贴授权后跳转的完整链接"); return; } void run("换取令牌", async () => { const ids = await shopeeApi.exchange(p); setLink(""); return setup(ids); }); };
 
   return (
@@ -52,9 +61,11 @@ export function ShopeePanel() {
         <span role="status" className="text-xs text-muted-foreground">{step}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Select value={host} onValueChange={(v) => setHost(v as AuthHost)}><SelectTrigger className="h-8 w-36" aria-label="卖家所在地"><SelectValue /></SelectTrigger><SelectContent>{HOSTS.map(([k, n]) => <SelectItem key={k} value={k}>{n}</SelectItem>)}</SelectContent></Select>
-          <Button size="sm" className="h-8" disabled={!data?.app || !!step} onClick={auth}><ExternalLink className="mr-1 h-4 w-4" />授权</Button>
-          <Button size="sm" variant="outline" className="h-8" disabled={!data?.app || !!step} onClick={copyAuth}>复制授权链接</Button>
-          <TooltipProvider><Help label="授权说明" text={["主账号（***.main）登录可一次勾选全部店铺，有效期选 365 天", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
+          {authLink && !step
+            ? <Button asChild size="sm" className="h-8"><a href={authLink} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1 h-4 w-4" />授权</a></Button>
+            : <Button size="sm" className="h-8" disabled><ExternalLink className="mr-1 h-4 w-4" />授权</Button>}
+          <Button size="sm" variant="outline" className="h-8" disabled={!authLink || !!step} onClick={copyAuth}>复制授权链接</Button>
+          <TooltipProvider><Help label="授权说明" text={["登录页默认是单店账号 → 点「Switch to Main account」，用主账号（XXX:main）登录", "勾全部店铺，有效期 365 天；子账号不能授权", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
           <Input className="h-8 w-64" aria-label="授权后跳转的完整链接" placeholder="授权后跳转的完整链接" value={link} onChange={(e) => setLink(e.target.value)} />
           <Button size="sm" variant="outline" className="h-8" disabled={!link || !!step} onClick={finish}>完成授权</Button>
         </div>
