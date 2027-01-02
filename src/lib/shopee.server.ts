@@ -14,9 +14,9 @@ export type App = { partner_id: number; partner_secret: string; key_until: strin
 export type Shop = {
   shop_id: number; region: string | null; shop_name: string | null; status: string | null; is_cb: boolean | null; is_sip: boolean | null;
   access_token: string; refresh_token: string; access_until: string | null; refresh_until: string | null; auth_until: string | null;
-  daily_on: string | null; ads_from: string | null; ads_error: string | null; last_error: string | null; last_refresh_at: string | null; authorized_by: string; sync?: boolean;
+  daily_on: string | null; ads_from: string | null; ads_error: string | null; last_error: string | null; last_refresh_at: string | null; authorized_by: string; sync?: boolean; updated_at?: string;
 };
-const PUBLIC = "sync,shop_id,region,shop_name,status,is_cb,is_sip,access_until,refresh_until,auth_until,daily_on,ads_from,ads_error,last_error,last_refresh_at,authorized_by";
+const PUBLIC = "updated_at,sync,shop_id,region,shop_name,status,is_cb,is_sip,access_until,refresh_until,auth_until,daily_on,ads_from,ads_error,last_error,last_refresh_at,authorized_by";
 type Json = Record<string, unknown>;
 type Q = Record<string, string | number>;
 
@@ -102,13 +102,13 @@ export async function fresh(db: SupabaseClient, app: App, shop: Shop, force = fa
   const r = await call(app, "/api/v2/auth/access_token/get", { body: { refresh_token: shop.refresh_token, partner_id: app.partner_id, shop_id: shop.shop_id } });
   if (r.error || !r.body.access_token || !r.body.refresh_token) {
     const msg = `刷新令牌失败：${r.error} ${r.message}`.trim();
-    await db.from("shopee_shops").update({ refreshing_at: null, last_error: msg, updated_at: now }).eq("shop_id", shop.shop_id);
+    await db.from("shopee_shops").update({ refreshing_at: null, last_error: msg }).eq("shop_id", shop.shop_id);
     throw new Error(msg);
   }
   const t = until(r.body as unknown as Token);
   // 旧 refresh_token 已作废，新的没存下来就只能重新授权 → 多试几次
   for (let i = 0; ; i++) {
-    const { error } = await db.from("shopee_shops").update({ ...t, refreshing_at: null, last_error: null, last_refresh_at: now, updated_at: now }).eq("shop_id", shop.shop_id);
+    const { error } = await db.from("shopee_shops").update({ ...t, refreshing_at: null, last_error: null, last_refresh_at: now }).eq("shop_id", shop.shop_id);
     if (!error) break;
     if (i >= 4) throw new Error(`新令牌没存下来：${error.message}`);
     await new Promise((ok) => setTimeout(ok, 500 * (i + 1)));

@@ -193,13 +193,14 @@ export function gapJobs(shop_id: number, last: number, now: number): { shop_id: 
     for (const kind of ["upd", "inc", "pay"] as const) out.push({ shop_id, kind, t0: new Date(a).toISOString(), t1: new Date(Math.min(a + step, end)).toISOString(), prio: 5 });
   return out;
 }
-/** 店铺列表用：每店待办、失败段数 */
-export async function syncState(db: SupabaseClient): Promise<Record<number, { todo: number; bad: number }>> {
-  const out: Record<number, { todo: number; bad: number }> = {};
+/** 店铺列表用：每店总段数、待办、失败，最近一次读到数据的时间 */
+export type SyncState = Record<number, { all: number; todo: number; bad: number; at: string | null }>;
+export async function syncState(db: SupabaseClient): Promise<SyncState> {
+  const out: SyncState = {};
   for (let i = 0; ; i += 1000) {
-    const { data, error } = await db.from("shopee_jobs").select("id,shop_id,status").order("id").range(i, i + 999);
+    const { data, error } = await db.from("shopee_jobs").select("id,shop_id,status,cursor,updated_at").order("id").range(i, i + 999);
     if (error) return {};
-    for (const x of data) { const s = (out[x.shop_id] ??= { todo: 0, bad: 0 }); if (x.status === "todo") s.todo++; if (x.status === "bad") s.bad++; }
+    for (const x of data) { const s = (out[x.shop_id] ??= { all: 0, todo: 0, bad: 0, at: null }); s.all++; if ((x.status === "done" || x.cursor) && (!s.at || x.updated_at > s.at)) s.at = x.updated_at; if (x.status === "todo") s.todo++; if (x.status === "bad") s.bad++; }
     if (data.length < 1000) return out;
   }
 }

@@ -151,3 +151,14 @@ test("没启用的店：30 天不断开；取消和没付款不算单；没单�
   empty = true;
   expect(idleLine("MX 甲", await checkIdle(app, shop, now), {})).toBe(null);
 });
+test("手动读取：出错重试，连续 3 次才停；结果留着；离开页面不中断", async () => {
+  const { pull, useShopeeRun: _u } = await import("./shopeeRun");
+  const { shopeeApi } = await import("./shopeeApi");
+  const old = shopeeApi.step, kept: string[] = [];
+  (globalThis as { sessionStorage?: unknown }).sessionStorage = { getItem: () => null, setItem: (_k: string, v: string) => kept.push(JSON.parse(v).text) };
+  const play = async (xs: ({ pages: number; left: number; err?: string } | Error)[]) => { let i = 0; shopeeApi.step = async () => { const x = xs[i++]; if (x instanceof Error) throw x; return x; }; await pull(10, 0); return [kept[kept.length - 1], i]; };
+  expect(await play([{ pages: 5, left: 4 }, new Error("HTTP 503"), { pages: 2, left: 0 }])).toEqual(["订单、结算全部读完", 3]);
+  expect(await play([{ pages: 5, left: 4 }, new Error("a"), new Error("b"), new Error("c")])).toEqual(["读取中断，读完 6 段，还剩 4 段；c", 4]);
+  expect(await play(Array(4).fill({ pages: 0, left: 10 }))).toEqual(["另一个任务正在读，本次先停，读完 0 段，还剩 10 段", 4]);
+  shopeeApi.step = old;
+});
