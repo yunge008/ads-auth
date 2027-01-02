@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 网页版：在紫鸟环境「TK广告-ECO」里打开 Ads Manager → GMV Max，逐个广告户下载整月 Creatives（Aggregated）导出表，
-// 存到和接口版同一个「GMV MAX」文件夹；接口版文件也在时，自动出「对照」文件（负责人 2027-01-02：要网页下载，和接口对照）。
+// 存到和接口版同一个「1. GMV MAX素材维度」文件夹；接口版文件也在时，自动出「对照」文件（负责人 2027-01-02：要网页下载，和接口对照）。
 // 用法见 README.md。紫鸟打开 / 关闭沿用 review-crawler 的代码（只引用，不改它的文件）。
 import fs from "node:fs";
 import path from "node:path";

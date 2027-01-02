@@ -44,12 +44,12 @@ export const fileName = (site, startDate, endDate, advertiserId) => `${site} GMV
 export const webFileName = (site, startDate, endDate, advertiserId, ext = ".xlsx") => `${site} GMVMAX网页 ${short(startDate)}-${short(endDate)} ${advertiserId}${ext}`;
 export const compareFileName = (site, startDate, endDate, advertiserId) => `${site} GMVMAX对照 ${short(startDate)}-${short(endDate)} ${advertiserId}.xlsx`;
 
-/** 保存目录 = exports.orders_dir 的上一级 /「GMV MAX」。 */
+/** 保存目录 = exports.orders_dir 的上一级 /「1. GMV MAX素材维度」。 */
 export function outputDir(cfg) {
   const orders = cfg?.exports?.orders_dir;
   if (!orders || typeof orders !== "string") throw new Error("config.json 的 exports.orders_dir 没填");
   const trimmed = orders.replace(/[\\/]+$/, "");
-  return path.join(path.dirname(trimmed), "GMV MAX");
+  return path.join(path.dirname(trimmed), "1. GMV MAX素材维度");
 }
 
 export function readJson(file, what) {

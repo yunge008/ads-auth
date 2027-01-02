@@ -32,7 +32,7 @@ before(async () => {
   }));
   accFile = path.join(tmp, "accounts.json");
   fs.writeFileSync(accFile, JSON.stringify(Object.fromEntries(Object.entries(ACC).map(([s, id]) => [s, { advertiser_id: id }]))));
-  outDir = path.join(tmp, "月度数据存档", "GMV MAX");
+  outDir = path.join(tmp, "月度数据存档", "1. GMV MAX素材维度");
 });
 after(() => { mock.server.closeAllConnections(); mock.server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
@@ -52,7 +52,7 @@ test("月份与文件名", () => {
   assert.deepEqual(monthRange("2026-02"), { startDate: "2026-02-01", endDate: "2026-02-28" });
   assert.deepEqual(monthRange("2028-02"), { startDate: "2028-02-01", endDate: "2028-02-29" });
   assert.equal(fileName("PH", "2026-12-01", "2026-12-31", "7708595969667153926"), "PH GMVMAX 261201-261231 7708595969667153926.xlsx");
-  assert.equal(outputDir({ exports: { orders_dir: "/a/b/2. 订单/" } }), path.join("/a/b", "GMV MAX"));
+  assert.equal(outputDir({ exports: { orders_dir: "/a/b/2. 订单/" } }), path.join("/a/b", "1. GMV MAX素材维度"));
   assert.throws(() => parseArgs(["--month", "2026-13"]));
   assert.deepEqual(parseArgs(["--site", "sg,ph"]).sites, ["SG", "PH"]);
 });
