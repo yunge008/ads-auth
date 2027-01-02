@@ -51,7 +51,7 @@ test("月份与文件名", () => {
   assert.equal(previousMonth(new Date(2026, 2, 31)), "2026-02");
   assert.deepEqual(monthRange("2026-02"), { startDate: "2026-02-01", endDate: "2026-02-28" });
   assert.deepEqual(monthRange("2028-02"), { startDate: "2028-02-01", endDate: "2028-02-29" });
-  assert.equal(fileName("PH", "2026-12-01", "2026-12-31", "7708595969667153926"), "PH GMVMAX 261201-261231 7708595969667153926.xlsx");
+  assert.equal(fileName("PH", "2026-12-01", "2026-12-31", "7708595969667153926"), "PH MAX 202612 接口.xlsx");
   assert.equal(outputDir({ exports: { orders_dir: "/a/b/2. 订单/" } }), path.join("/a/b", "1. GMV MAX素材维度"));
   assert.throws(() => parseArgs(["--month", "2026-13"]));
   assert.deepEqual(parseArgs(["--site", "sg,ph"]).sites, ["SG", "PH"]);
@@ -71,7 +71,7 @@ test("--plan 不请求接口", async () => {
   const r = await run("--plan", "--month", "2026-12");
   assert.equal(r.status, 0, r.stderr);
   assert.equal(mock.calls.length, before);
-  assert.match(r.stdout, /SG GMVMAX 261201-261231 7707158768131473429\.xlsx/);
+  assert.match(r.stdout, /SG MAX 202612 接口\.xlsx/);
   assert.match(r.stdout, /密码：已填/);
   assert.ok(!r.stdout.includes(PASS) && !r.stderr.includes(PASS));
 });

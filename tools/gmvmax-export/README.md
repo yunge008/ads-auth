@@ -4,9 +4,9 @@
 
 | 脚本 | 取数方式 | 文件名（例 PH 2026-12） |
 |---|---|---|
-| `gmvmax.js` / `gmvmax.bat` | 接口 `gmv-max-raw-export`（按天明细） | `PH GMVMAX 261201-261231 广告户ID.xlsx` |
-| `web.js` / `gmvmax-web.bat` | 紫鸟「TK广告-ECO」→ Ads Manager 网页导出（整月合计） | `PH GMVMAX网页 261201-261231 广告户ID.xlsx` |
-| `compare.js` | 两个文件都在时出对照 | `PH GMVMAX对照 261201-261231 广告户ID.xlsx` |
+| `gmvmax.js` / `gmvmax.bat` | 接口 `gmv-max-raw-export`（按天明细） | `PH MAX 202612 接口.xlsx` |
+| `web.js` / `gmvmax-web.bat` | 紫鸟「TK广告-ECO」→ Ads Manager 网页导出（整月合计） | `PH MAX 202612.xlsx` |
+| `compare.js` | 两个文件都在时出对照 | `PH MAX 202612 对照.xlsx` |
 
 哪个后跑完，哪个就顺带出对照文件；`node compare.js --month 2026-12` 可单独重出。
 
@@ -16,7 +16,7 @@
 
 - 广告户清单：`accounts.json`（站点 → 广告户 ID，ID 用带引号的字符串，防止精度丢失）。
 - 登录：运行时读 `../review-crawler/config.json` 的 `ads_auth`（functions_url / publishable_key / account_name / passcode）。密码只放在请求头里，不打印、不写文件。
-- 保存位置：`config.json` 的 `exports.orders_dir` 的**上一级**目录下的 `1. GMV MAX素材维度` 文件夹，文件名如 `PH GMVMAX 261201-261231 7708595969667153926.xlsx`。已有文件跳过（`--force` 覆盖）。
+- 保存位置：`config.json` 的 `exports.orders_dir` 的**上一级**目录下的 `1. GMV MAX素材维度` 文件夹，文件名沿用原手动导出的叫法：网页版 `PH MAX 202612.xlsx`、接口版 `PH MAX 202612 接口.xlsx`、对照 `PH MAX 202612 对照.xlsx`。已有文件跳过（`--force` 覆盖）。
 - 不改 `review-crawler` 里的任何文件。
 
 ## 一次性准备（那台 Windows 电脑）

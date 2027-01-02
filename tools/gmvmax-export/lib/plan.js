@@ -39,11 +39,12 @@ export function monthRange(month) {
   return { startDate: `${y}-${mm}-01`, endDate: `${y}-${mm}-${String(last).padStart(2, "0")}` };
 }
 
-const short = (d) => d.slice(2).replaceAll("-", ""); // 2026-12-01 → 261201
-export const fileName = (site, startDate, endDate, advertiserId) => `${site} GMVMAX ${short(startDate)}-${short(endDate)} ${advertiserId}.xlsx`;
-// 网页下载（Ads Manager 导出）与对照文件，和接口文件放同一个文件夹
-export const webFileName = (site, startDate, endDate, advertiserId, ext = ".xlsx") => `${site} GMVMAX网页 ${short(startDate)}-${short(endDate)} ${advertiserId}${ext}`;
-export const compareFileName = (site, startDate, endDate, advertiserId) => `${site} GMVMAX对照 ${short(startDate)}-${short(endDate)} ${advertiserId}.xlsx`;
+// 0102.896 负责人「文件名不对」：沿用文件夹里原有手动导出的叫法「站点 MAX YYYYMM.xlsx」（例：MX-NE MAX 202612.xlsx）。
+// 网页导出 = 主文件（和原来手动下载的同一种表）；接口版、对照加后缀。广告户 ID 不再进文件名（accounts.json 一个站点一个户）。
+const ym = (d) => d.slice(0, 7).replace("-", ""); // 2026-12-01 → 202612
+export const fileName = (site, startDate, endDate, advertiserId) => `${site} MAX ${ym(startDate)} 接口.xlsx`;
+export const webFileName = (site, startDate, endDate, advertiserId, ext = ".xlsx") => `${site} MAX ${ym(startDate)}${ext}`;
+export const compareFileName = (site, startDate, endDate, advertiserId) => `${site} MAX ${ym(startDate)} 对照.xlsx`;
 
 /** 保存目录 = exports.orders_dir 的上一级 /「1. GMV MAX素材维度」。 */
 export function outputDir(cfg) {

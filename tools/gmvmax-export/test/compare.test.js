@@ -47,8 +47,8 @@ test("日期框、日历头文字解析", () => {
   assert.deepEqual(parseMonthHeader("2026年12月"), { y: 2026, m: 12 });
   assert.deepEqual(parseMonthHeader("December 2026"), { y: 2026, m: 12 });
   assert.equal(parseMonthHeader("Sun"), null);
-  assert.equal(webFileName("PH", "2026-12-01", "2026-12-31", "77"), "PH GMVMAX网页 261201-261231 77.xlsx");
-  assert.equal(compareFileName("PH", "2026-12-01", "2026-12-31", "77"), "PH GMVMAX对照 261201-261231 77.xlsx");
+  assert.equal(webFileName("PH", "2026-12-01", "2026-12-31", "77"), "PH MAX 202612.xlsx");
+  assert.equal(compareFileName("PH", "2026-12-01", "2026-12-31", "77"), "PH MAX 202612 对照.xlsx");
   assert.equal(parseArgs(["--keep-open"], ["--keep-open"]).keepOpen, true);
   assert.throws(() => parseArgs(["--keep-open"]));
 });
