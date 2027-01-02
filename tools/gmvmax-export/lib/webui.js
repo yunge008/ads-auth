@@ -1,24 +1,98 @@
 // Ads Manager → GMV Max 页面操作（负责人 2027-01-02 截图，英文界面）：
 //   下方 Campaign list → Product GMV Max → 左侧「Creatives」→ 右侧日期选整月 → Export → Aggregated
 //   → 等 Export history 里「Creative data YYYY-MM-DD - YYYY-MM-DD」生成完 → 点它下载。
-// 元素都按「看得见的文字 + 位置」找，不依赖 class 名。⚠️ 未在紫鸟里实跑过，每一步失败都会留截图 + HTML（logs/）。
+// 元素都按「看得见的文字 + 位置」找，不依赖 class 名。
+// 0102.883：列表区的日期框、表格、Export 菜单是 ks-* 网页组件（shadow DOM 里，document.querySelectorAll 看不到；
+//   SG 试跑实锤：页面 HTML 里只有 <ks-date-range-picker-940> 外壳），所以所有查找都走下面 G.* 的「穿透 shadow」遍历。
+// ⚠️ 除「打开页面 → 切到 Creatives」外，其余步骤未在紫鸟里跑通过；每一步失败都会留截图 + 页面 HTML（含 shadow 内容）到 logs/。
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => Math.round(a + Math.random() * Math.max(0, b - a));
 export class UiError extends Error {}
+/** 列表里没数据（Export 一直灰、页面显示空表）：这个户这个月没跑 GMV Max。 */
+export class NoDataError extends UiError {}
+
+// 页面里用的辅助函数（每次 evaluate 前注入一次；导航后会丢，所以每次都检查）。所有遍历都穿透打开的 shadow root。
+const GMX_SRC = `(() => {
+  if (window.__gmx) return;
+  const G = {};
+  G.kids = (n) => { const out = []; if (n.shadowRoot) out.push(...n.shadowRoot.children); out.push(...n.children); return out; };
+  G.all = (root) => { const out = []; const walk = (n) => { for (const c of G.kids(n)) { out.push(c); walk(c); } }; walk(root || document.body); return out; };
+  G.vis = (el) => { const b = el.getBoundingClientRect(); if (!(b.width > 0 && b.height > 0)) return false; const cs = getComputedStyle(el); return cs.visibility !== "hidden" && cs.display !== "none"; };
+  G.up = (el) => el.parentElement || (el.parentNode && el.parentNode.host) || null;
+  G.contains = (a, b) => { for (let x = b; x; x = G.up(x)) if (x === a) return true; return false; };
+  G.closest = (el, sel) => { for (let x = el; x; x = G.up(x)) if (x.matches && x.matches(sel)) return x; return null; };
+  G.own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").replace(/\\s+/g, " ").trim();
+  G.text = (el) => {
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return el.value || "";
+    const parts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) { parts.push(n.textContent); return; }
+      if (n.nodeType !== 1 && n.nodeType !== 11) return;
+      if (n.nodeType === 1) {
+        const tag = n.tagName;
+        if (tag === "STYLE" || tag === "SCRIPT" || tag === "TEMPLATE") return;
+        const cs = getComputedStyle(n);
+        if (cs.display === "none" || cs.visibility === "hidden") return;
+        if (tag === "INPUT") { parts.push(" " + (n.value || "") + " "); return; }
+        if (n.shadowRoot) { n.shadowRoot.childNodes.forEach(walk); return; }
+        if (tag === "SLOT") { const as = n.assignedNodes({ flatten: true }); (as.length ? as : [...n.childNodes]).forEach(walk); return; }
+      }
+      n.childNodes.forEach(walk);
+      if (n.nodeType === 1 && /^(DIV|P|LI|TR|TD|TH|BR|SECTION|UL|TABLE)$/.test(n.tagName)) parts.push(" ");
+    };
+    walk(el);
+    return parts.join("").replace(/\\s+/g, " ").trim();
+  };
+  G.y = (el) => el.getBoundingClientRect().top + window.scrollY;
+  G.unmark = (prefix) => G.all().forEach((e) => { const v = e.getAttribute("data-gmx"); if (v && v.startsWith(prefix)) e.removeAttribute("data-gmx"); });
+  G.mark = (el, key) => { G.unmark(key); el.setAttribute("data-gmx", key); return key; };
+  G.innermost = (list) => list.filter((el) => !list.some((o) => o !== el && G.contains(el, o)));
+  G.outermost = (list) => list.filter((el) => !list.some((o) => o !== el && G.contains(o, el)));
+  G.clickable = (el) => G.closest(el, "button,[role=button],[role=tab],[role=menuitem],[role=option],a,li") || (() => { for (let x = el; x; x = G.up(x)) if (/^KS-(BUTTON|ICON-BUTTON|DROPDOWN|MENU|TAB)/.test(x.tagName)) return x; return null; })() || el;
+  G.disabled = (el) => { for (let x = el, i = 0; x && i < 5; x = G.up(x), i++) { if (x.hasAttribute && (x.hasAttribute("disabled") || x.getAttribute("aria-disabled") === "true" || /(^|[-_ ])disabled/i.test(String(x.getAttribute("class") || "")))) return true; } return false; };
+  // 整页（含 shadow 内容）转成 HTML，失败留证用
+  G.dump = () => {
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const ser = (n, d) => {
+      if (d > 60) return "";
+      if (n.nodeType === 3) return esc(n.textContent);
+      if (n.nodeType !== 1) return "";
+      const tag = n.tagName.toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "svg" || tag === "path") return tag === "svg" ? "<svg/>" : "";
+      const attrs = [...n.attributes].filter((a) => !/^(style|elementtiming)$/.test(a.name)).map((a) => " " + a.name + '="' + esc(a.value).replace(/"/g, "&quot;") + '"').join("");
+      let inner = "";
+      if (n.shadowRoot) inner += '<template shadowrootmode="open">' + [...n.shadowRoot.childNodes].map((c) => ser(c, d + 1)).join("") + "</template>";
+      if (tag === "input") inner += "<!-- value=" + esc(n.value) + " -->";
+      inner += [...n.childNodes].map((c) => ser(c, d + 1)).join("");
+      return "<" + tag + attrs + ">" + inner + "</" + tag + ">";
+    };
+    return ser(document.body, 0).slice(0, 3000000);
+  };
+  window.__gmx = G;
+})()`;
+async function ev(page, fn, arg) {
+  await page.evaluate(GMX_SRC);
+  return page.evaluate(fn, arg);
+}
+
+/** 失败留证：整页 HTML（含 shadow 里的内容），存成 base.deep.html。 */
+export async function deepDump(page, file, fs) {
+  try { const html = await ev(page, () => window.__gmx.dump()); fs.writeFileSync(file, html); return file; } catch { return null; }
+}
 
 /** 页面上「Campaign list」标题的纵坐标（下方列表区从这里往下）；没有返回 0。 */
 async function listTop(page) {
-  return page.evaluate(() => {
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const h = [...document.querySelectorAll("body *")].find((el) => /^(Campaign list|推广系列列表)$/i.test(own(el)));
+  return ev(page, () => {
+    const G = window.__gmx;
+    const h = G.all().find((el) => /^(Campaign list|推广系列列表)$/i.test(G.own(el)));
     if (!h) return 0;
     h.scrollIntoView({ block: "start" });
-    return h.getBoundingClientRect().top + window.scrollY;
+    return G.y(h);
   }).catch(() => 0);
 }
 
-async function clickMarked(page, attr, key, what) {
-  const loc = page.locator(`[${attr}="${key}"]`).first();
+async function clickMarked(page, key, what) {
+  const loc = page.locator(`[data-gmx="${key}"]`).first(); // Playwright 的 CSS 选择器本身穿透打开的 shadow root
   await sleep(rnd(300, 900));
   try { await loc.click({ timeout: 10000 }); }
   catch { try { await loc.click({ timeout: 5000, force: true }); } catch (e) { throw new UiError(`点「${what}」失败：${String(e.message).split("\n")[0]}`); } }
@@ -35,7 +109,7 @@ export async function openDashboard(page, { url, advertiserId, name, log }) {
   if (!page.url().includes(`aadvid=${advertiserId}`)) throw new UiError(`页面地址里不是这个广告户（现在：${page.url().slice(0, 160)}）`);
   const t0 = Date.now();
   while (Date.now() - t0 < 60000) {
-    const ok = await page.evaluate((n) => (document.body?.innerText || "").includes(n), name).catch(() => false);
+    const ok = await ev(page, (n) => window.__gmx.text(document.body).includes(n), name).catch(() => false);
     if (ok) return;
     await sleep(2000);
   }
@@ -47,32 +121,28 @@ export async function openCreatives(page, log) {
   const top = await listTop(page);
   if (!top) throw new UiError("找不到「Campaign list」列表区");
   await sleep(1500);
-  const key = await page.evaluate((top) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const y = (el) => el.getBoundingClientRect().top + window.scrollY;
-    const all = [...document.querySelectorAll("body *")].filter(vis);
-    const pgm = all.find((el) => own(el) === "Product GMV Max" && y(el) > top);
-    const mark = (el, k) => { const c = el.closest("button,[role=tab],[role=button],a,li") || el; c.setAttribute("data-gmx", k); return k; };
+  const key = await ev(page, (top) => {
+    const G = window.__gmx;
+    const all = G.all().filter(G.vis);
     const out = {};
-    if (pgm) out.pgm = mark(pgm, "pgm");
+    const pgm = all.find((el) => G.own(el) === "Product GMV Max" && G.y(el) > top);
+    if (pgm) out.pgm = G.mark(G.clickable(pgm), "pgm");
     // 下方的 Creatives：同一排旁边有 Products 和 Campaigns（页面最上面也有一个 Creatives 标签，要排除）
-    const cands = all.filter((el) => own(el) === "Creatives" && y(el) > top);
-    for (const el of cands) {
-      let row = el.parentElement;
-      for (let i = 0; row && i < 5; i++, row = row.parentElement) {
-        const t = row.innerText || "";
-        if (/\bProducts\b/.test(t) && /\bCampaigns\b/.test(t) && t.length < 400) { out.cr = mark(el, "cr"); return out; }
+    for (const el of all.filter((e) => G.own(e) === "Creatives" && G.y(e) > top)) {
+      let row = G.up(el);
+      for (let i = 0; row && i < 6; i++, row = G.up(row)) {
+        const t = G.text(row);
+        if (/\bProducts\b/.test(t) && /\bCampaigns\b/.test(t) && t.length < 400) { out.cr = G.mark(G.clickable(el), "cr"); return out; }
       }
     }
     return out;
   }, top);
-  if (key.pgm) await clickMarked(page, "data-gmx", "pgm", "Product GMV Max");
+  if (key.pgm) await clickMarked(page, "pgm", "Product GMV Max");
   if (!key.cr) throw new UiError("找不到列表里的「Creatives」标签");
-  await clickMarked(page, "data-gmx", "cr", "Creatives");
+  await clickMarked(page, "cr", "Creatives");
   const t0 = Date.now();
   while (Date.now() - t0 < 45000) {
-    const ok = await page.evaluate(() => [...document.querySelectorAll("th,[role=columnheader],div,span")].some((el) => (el.textContent || "").trim() === "Post ID" && el.getBoundingClientRect().width > 0)).catch(() => false);
+    const ok = await ev(page, () => { const G = window.__gmx; return G.all().some((el) => (G.own(el) === "Post ID" || (el.children.length === 0 && (el.textContent || "").trim() === "Post ID")) && G.vis(el)); }).catch(() => false);
     if (ok) { log("  已切到 Creatives"); return; }
     await sleep(1500);
   }
@@ -85,7 +155,7 @@ export function parseRangeText(text) {
   const s = String(text || "").replace(/\s+/g, " ").trim();
   const iso = [...s.matchAll(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/g)].map((m) => `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`);
   if (iso.length === 2) return iso;
-  const en = [...s.matchAll(/([A-Za-z]{3,9})\.? (\d{1,2}), (\d{4})/g)].map((m) => { const mo = MON[m[1].slice(0, 3).toLowerCase()]; return mo ? `${m[3]}-${String(mo).padStart(2, "0")}-${m[2].padStart(2, "0")}` : null; }).filter(Boolean);
+  const en = [...s.matchAll(/([A-Za-z]{3,9})\.? (\d{1,2}) ?, ?(\d{4})/g)].map((m) => { const mo = MON[m[1].slice(0, 3).toLowerCase()]; return mo ? `${m[3]}-${String(mo).padStart(2, "0")}-${m[2].padStart(2, "0")}` : null; }).filter(Boolean);
   return en.length === 2 ? en : null;
 }
 /** 日历头「2026 - 12」「2026年12月」「December 2026」「Dec 2026」→ {y, m}；认不出返回 null。 */
@@ -99,111 +169,95 @@ export function parseMonthHeader(text) {
 }
 
 // 日期框文字：「Dec 26, 2026 – Jan 2, 2027」「2026-12-26 ~ 2027-01-02」「26/12/2026 - 02/01/2027」，后面可以带时区等小字
-const RANGE_RE_SRC = "[A-Za-z]{3,9}\\.? \\d{1,2}, \\d{4} ?[–—~-] ?[A-Za-z]{3,9}\\.? \\d{1,2}, \\d{4}|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2} ?[–—~-] ?\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}/\\d{1,2}/\\d{4} ?[–—~-] ?\\d{1,2}/\\d{1,2}/\\d{4}";
+const RANGE_RE_SRC = "[A-Za-z]{3,9}\\.? \\d{1,2} ?, ?\\d{4} ?[–—~-] ?[A-Za-z]{3,9}\\.? \\d{1,2} ?, ?\\d{4}|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2} ?[–—~-] ?\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}/\\d{1,2}/\\d{4} ?[–—~-] ?\\d{1,2}/\\d{1,2}/\\d{4}";
 
 /**
- * 找列表区的日期框（文字像「Dec 26, 2026 – Jan 2, 2027」），打标记；返回框里的文字或 null。
- * 先找「Campaign list」以下的；没有再找整页离列表最近的（SG 这种没跑广告的户，日期框可能在别处）。
- * 找不到时 out.seen 记下页面上带年份的短文字，报错时给人看。
+ * 找「Campaign list」以下的日期框（文字像「Dec 26, 2026 – Jan 2, 2027」），打标记；返回 { box: 框里的文字 | "" | null }。
+ * 只认列表区以下的：页面最上面概览区也有一个日期框（SG 截图），改它不影响列表和导出。
+ * shadow 关着读不到文字时，退回认 <ks-date-range-picker-*> 外壳（box = ""）。找不到时 seen 列出带年份的短文字。
  */
-async function markRangeBox(page, top, out = {}) {
-  const r = await page.evaluate(({ top, src }) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-    const y = (el) => el.getBoundingClientRect().top + window.scrollY;
+async function markRangeBox(page, top) {
+  return ev(page, ({ top, src }) => {
+    const G = window.__gmx;
     const re = new RegExp(src);
-    const text = (el) => (el.tagName === "INPUT" ? el.value : el.innerText || "").replace(/\s+/g, " ").trim();
-    const cands = [];
-    for (const el of document.querySelectorAll("body *")) {
-      if (!vis(el)) continue;
-      const t = text(el);
-      let hit = t.length <= 80 && re.test(t);
-      if (!hit) {
-        // 开始、结束是两个输入框的写法
-        const ins = [...el.querySelectorAll(":scope > input, :scope > * > input")].filter(vis);
-        hit = ins.length === 2 && /\d{4}/.test(ins[0].value) && /\d{4}/.test(ins[1].value) && (el.innerText || "").length < 80;
-      }
-      if (hit) cands.push(el);
+    const below = G.all().filter((el) => G.vis(el) && G.y(el) >= top - 5);
+    const hits = G.innermost(below.filter((el) => { const t = G.text(el); return t.length <= 90 && re.test(t); }));
+    const pick = hits.sort((a, b) => G.y(a) - G.y(b))[0];
+    if (pick) {
+      const wrap = G.closest(pick, "[class*=picker i]"); // 点整个框，不点框里的某个字
+      G.mark(wrap && G.text(wrap).length <= 120 ? wrap : pick, "range");
+      return { box: G.text(pick).match(re)[0] };
     }
-    const inner = cands.filter((el) => !cands.some((o) => o !== el && el.contains(o))); // 最里层
-    const pick = inner.filter((el) => y(el) >= top).sort((a, b) => y(a) - y(b))[0]
-      || inner.sort((a, b) => Math.abs(y(a) - top) - Math.abs(y(b) - top))[0];
-    if (!pick) {
-      const seen = [...new Set([...document.querySelectorAll("body *")].filter((el) => vis(el) && el.children.length <= 2)
-        .map((el) => text(el)).filter((t) => t.length <= 60 && /20\d\d/.test(t)))].slice(0, 8);
-      return { box: null, seen };
-    }
-    document.querySelectorAll("[data-gmx=range]").forEach((e) => e.removeAttribute("data-gmx"));
-    pick.setAttribute("data-gmx", "range");
-    const ins = [...pick.querySelectorAll("input")];
-    return { box: ins.length === 2 ? `${ins[0].value} - ${ins[1].value}` : (text(pick).match(re)?.[0] ?? text(pick)) };
+    const host = below.find((el) => /^KS-DATE-RANGE-PICKER/.test(el.tagName));
+    if (host) { G.mark(host, "range"); return { box: "", host: true }; }
+    const seen = [...new Set(below.filter((el) => el.children.length <= 2).map(G.text).filter((t) => t.length <= 60 && /20\d\d/.test(t)))].slice(0, 8);
+    return { box: null, seen };
   }, { top, src: RANGE_RE_SRC });
-  out.seen = r.seen ?? [];
-  return r.box;
 }
 
-/** 日历弹层：两个月份头（按左右排），打标记；给翻页箭头打标记（prev1 = ‹，next1 = ›）。 */
+/** 日历弹层：两个月份头（按左右排），打标记；给翻页箭头打标记（calprev = ‹，calnext = ›）。 */
 async function calendarState(page) {
-  return page.evaluate(() => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const full = (el) => (el.innerText || "").replace(/\s+/g, " ").trim();
+  return ev(page, () => {
+    const G = window.__gmx;
     const re = /^(\d{4}) ?[-/年.] ?(\d{1,2})月?$|^[A-Za-z]{3,9}\.? \d{4}$/;
-    const heads = [...document.querySelectorAll("body *")].filter((el) => vis(el) && (re.test(own(el)) || (re.test(full(el)) && full(el).length < 20 && el.children.length <= 3)))
-      .filter((el, _, a) => !a.some((o) => o !== el && el.contains(o))); // 最里层
+    const vis = G.all().filter(G.vis);
+    const heads = G.innermost(vis.filter((el) => { if (re.test(G.own(el))) return true; const t = G.text(el); return t.length < 20 && re.test(t) && G.kids(el).length <= 3; }));
     if (!heads.length) return { heads: [] };
-    // 只要最后弹出的那个日历里的（DOM 里靠后），同一行的最多两个
+    // 只要最后弹出的那个日历里的（遍历里靠后），同一行的最多两个
     const last = heads[heads.length - 1];
     const ly = last.getBoundingClientRect().top;
-    const row = heads.filter((h) => Math.abs(h.getBoundingClientRect().top - ly) < 12).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-    document.querySelectorAll("[data-gmx^=cal]").forEach((e) => e.removeAttribute("data-gmx"));
+    const row = heads.filter((h) => Math.abs(h.getBoundingClientRect().top - ly) < 12).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).slice(0, 2);
+    G.unmark("cal");
     row.forEach((h, i) => h.setAttribute("data-gmx", `calh${i}`));
     // 翻页箭头：和月份头同一行、纯图标 / « ‹ › » 的可点元素
     const L = row[0].getBoundingClientRect(), R = row[row.length - 1].getBoundingClientRect();
     const midY = (L.top + L.bottom) / 2;
     let root = row[0];
-    for (let i = 0; i < 6 && root.parentElement; i++) { root = root.parentElement; if (row.every((h) => root.contains(h)) && root.getBoundingClientRect().width > R.right - L.left) break; }
-    const arrows = [...root.querySelectorAll("button, [role=button], span, i, svg, div")].filter((el) => {
-      if (!vis(el)) return false;
+    for (let i = 0; i < 8 && G.up(root); i++) { root = G.up(root); if (row.every((h) => G.contains(root, h)) && root.getBoundingClientRect().width > R.right - L.left + 60) break; }
+    const arrows = G.outermost(G.all(root).filter((el) => {
+      if (!G.vis(el)) return false;
       const b = el.getBoundingClientRect();
       if (Math.abs((b.top + b.bottom) / 2 - midY) > 14 || b.width > 40 || b.height > 40) return false;
-      const t = (el.innerText || "").trim();
-      return t === "" ? !!(el.querySelector("svg") || el.tagName.toLowerCase() === "svg") : /^[«‹›»<>]{1,2}$/.test(t);
-    }).filter((el, _, a) => !a.some((o) => o !== el && o.contains(el))); // 最外层
+      const t = G.text(el);
+      return t === "" ? (el.tagName.toLowerCase() === "svg" || G.all(el).some((c) => c.tagName.toLowerCase() === "svg") || /^KS-ICON/.test(el.tagName)) : /^[«‹›»<>]{1,2}$/.test(t);
+    }));
     const left = arrows.filter((a) => a.getBoundingClientRect().right <= L.left + 2).sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left); // 近 → 远
     const right = arrows.filter((a) => a.getBoundingClientRect().left >= R.right - 2).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-    if (left[0]) left[0].setAttribute("data-gmx", "calprev");
-    if (right[0]) right[0].setAttribute("data-gmx", "calnext");
-    return { heads: row.map((h) => (own(h) || full(h))), prev: !!left[0], next: !!right[0] };
+    if (left[0]) G.clickable(left[0]).setAttribute("data-gmx", "calprev");
+    if (right[0]) G.clickable(right[0]).setAttribute("data-gmx", "calnext");
+    return { heads: row.map((h) => G.own(h) || G.text(h)), prev: !!left[0], next: !!right[0] };
   });
 }
 
 /** 在第 panel 个月份面板里找日期格 day（按 1,2,3… 连续的那一串认本月，排除前后月的灰色格），打标记。 */
 async function markDay(page, panel, day, tag) {
-  return page.evaluate(({ panel, day, tag }) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-    const h = document.querySelector(`[data-gmx="calh${panel}"]`);
+  return ev(page, ({ panel, day, tag }) => {
+    const G = window.__gmx;
+    const find = (k) => G.all().find((e) => e.getAttribute("data-gmx") === k);
+    const h = find(`calh${panel}`);
     if (!h) return "没找到月份头";
+    const other = find(`calh${1 - panel}`);
     const hb = h.getBoundingClientRect();
+    const cells = (el) => G.all(el).filter((c) => G.vis(c) && G.kids(c).length === 0 && /^\d{1,2}$/.test((c.textContent || "").trim()));
     // 面板 = 月份头往上找，第一个包含 ≥ 28 个纯数字小格子的元素；它不能同时包含另一个月份头
-    let box = h.parentElement;
-    const other = document.querySelector(`[data-gmx="calh${1 - panel}"]`);
-    const cells = (el) => [...el.querySelectorAll("*")].filter((c) => vis(c) && c.children.length === 0 && /^\d{1,2}$/.test((c.textContent || "").trim()));
-    for (let i = 0; box && i < 8; i++, box = box.parentElement) {
-      if (other && box.contains(other)) { box = null; break; }
+    let box = G.up(h);
+    for (let i = 0; box && i < 10; i++, box = G.up(box)) {
+      if (other && G.contains(box, other)) { box = null; break; }
       if (cells(box).length >= 28) break;
     }
     let list;
     if (box) list = cells(box);
     else {
       // 两个面板在同一个容器里：按横坐标落在本月份头下方那一半来分
-      let root = h.parentElement;
-      for (let i = 0; root && i < 8 && cells(root).length < 56; i++) root = root.parentElement;
+      let root = G.up(h);
+      for (let i = 0; root && i < 10 && cells(root).length < 56; i++) root = G.up(root);
       if (!root) return "没找到日期格";
       const ob = other?.getBoundingClientRect();
       const split = ob ? (Math.max(hb.right, ob.right) + Math.min(hb.left, ob.left)) / 2 : null;
       list = cells(root).filter((c) => { const x = (c.getBoundingClientRect().left + c.getBoundingClientRect().right) / 2; return split == null || (panel === 0 ? x < split : x >= split); });
     }
-    list = list.filter((c) => c.getBoundingClientRect().top > hb.bottom - 2);
+    list = list.filter((c) => c.getBoundingClientRect().top > hb.bottom - 2)
+      .sort((a, b) => { const A = a.getBoundingClientRect(), B = b.getBoundingClientRect(); return Math.abs(A.top - B.top) > 4 ? A.top - B.top : A.left - B.left; });
     const n = list.map((c) => Number(c.textContent.trim()));
     const start = n.findIndex((v, i) => v === 1 && n[i + 1] === 2 && n[i + 2] === 3);
     if (start < 0) return `本月日期串没认出来（格子：${n.slice(0, 50).join(",")}）`;
@@ -212,22 +266,20 @@ async function markDay(page, panel, day, tag) {
     const idx = start + day - 1;
     if (idx > end) return `本月只有 ${n[end]} 天，没有 ${day} 号`;
     const el = list[idx];
-    const c = el.closest("td,[role=gridcell],button,[role=button]") || el;
-    c.setAttribute("data-gmx", tag);
+    G.mark(G.closest(el, "td,[role=gridcell],button,[role=button]") || el, tag);
     return "ok";
   }, { panel, day, tag });
 }
 
-/** 把下方列表的日期设成 startDate ~ endDate（同一个月）。设完读回日期框核对。 */
+/** 把下方列表的日期设成 startDate ~ endDate（同一个月）。设完读回日期框核对（读不到文字时交给导出文件名核对）。 */
 export async function setMonthRange(page, { startDate, endDate, log }) {
   const top = await listTop(page);
-  const info = {};
-  const before = await markRangeBox(page, top, info);
-  if (!before) throw new UiError(`找不到日期框（像「Dec 26, 2026 – Jan 2, 2027」）；页面上带年份的文字：${info.seen.length ? info.seen.map((t) => `「${t}」`).join(" ") : "没有"}`);
-  const cur = parseRangeText(before);
+  const before = await markRangeBox(page, top);
+  if (before.box == null) throw new UiError(`列表区找不到日期框（像「Dec 26, 2026 – Jan 2, 2027」）；列表区带年份的文字：${before.seen?.length ? before.seen.map((t) => `「${t}」`).join(" ") : "没有"}`);
+  const cur = parseRangeText(before.box);
   if (cur && cur[0] === startDate && cur[1] === endDate) { log(`  日期已经是 ${startDate} ~ ${endDate}`); return; }
-  await clickMarked(page, "data-gmx", "range", "日期框");
-  await sleep(1200);
+  await clickMarked(page, "range", "日期框");
+  await sleep(1500);
   const [ty, tm] = startDate.split("-").map(Number);
   const lastDay = Number(endDate.slice(8, 10));
   let panel = -1;
@@ -241,63 +293,72 @@ export async function setMonthRange(page, { startDate, endDate, log }) {
     if (!first) throw new UiError(`日历的月份头认不出来：${st.heads.join(" / ")}`);
     const goBack = first.y * 12 + first.m > ty * 12 + tm;
     if (!(goBack ? st.prev : st.next)) throw new UiError(`日历上找不到${goBack ? "往前" : "往后"}翻月的箭头（月份头：${st.heads.join(" / ")}）`);
-    await clickMarked(page, "data-gmx", goBack ? "calprev" : "calnext", goBack ? "上个月" : "下个月");
+    await clickMarked(page, goBack ? "calprev" : "calnext", goBack ? "上个月" : "下个月");
     await sleep(rnd(400, 800));
   }
   if (panel < 0) throw new UiError(`翻了 48 次还没翻到 ${ty}-${tm}`);
   for (const [day, tag] of [[1, "calday1"], [lastDay, "calday2"]]) {
     const r = await markDay(page, panel, day, tag);
     if (r !== "ok") throw new UiError(`选 ${day} 号失败：${r}`);
-    await clickMarked(page, "data-gmx", tag, `${day} 号`);
+    await clickMarked(page, tag, `${day} 号`);
     await sleep(rnd(500, 900));
   }
-  // 有「确认 / Apply」按钮就点
+  // 有「确认 / Apply」按钮就点（getByRole 也穿透 shadow）
   const confirm = page.getByRole("button", { name: /^(Confirm|Apply|OK|Done|确认|确定|应用)$/ }).filter({ visible: true });
   if (await confirm.count().catch(() => 0)) { await sleep(rnd(300, 700)); await confirm.last().click({ timeout: 8000 }).catch(() => {}); }
   await sleep(1500);
   await page.keyboard.press("Escape").catch(() => {});
   await sleep(1000);
   const after = await markRangeBox(page, await listTop(page));
-  const got = parseRangeText(after);
-  if (!got || got[0] !== startDate || got[1] !== endDate) throw new UiError(`日期没设对：框里现在是「${after ?? "（没找到）"}」，要的是 ${startDate} ~ ${endDate}`);
-  log(`  日期已设为 ${startDate} ~ ${endDate}`);
+  const got = parseRangeText(after.box);
+  if (got && (got[0] !== startDate || got[1] !== endDate)) throw new UiError(`日期没设对：框里现在是「${after.box}」，要的是 ${startDate} ~ ${endDate}`);
+  if (!got) log(`  ⚠ 日期框文字读不到（${after.box === "" ? "组件不给读" : "没找到"}），靠导出文件名「Creative data ${startDate} - ${endDate}」核对`);
+  else log(`  日期已设为 ${startDate} ~ ${endDate}`);
   await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
+}
+
+/** 列表右上的 Export 按钮：{ found, disabled, empty }（empty = 列表显示无数据）。 */
+async function exportButton(page, top) {
+  return ev(page, (top) => {
+    const G = window.__gmx;
+    const vis = G.all().filter(G.vis);
+    const el = vis.filter((e) => G.own(e) === "Export" && G.y(e) > top).pop();
+    const empty = vis.some((e) => G.y(e) > top && (/^KS-EMPTY-STATE/.test(e.tagName) || /^(No data|No results|暂无数据)/i.test(G.own(e))));
+    const loading = vis.some((e) => G.y(e) > top && /^KS-SPINNER/.test(e.tagName)) || vis.some((e) => G.y(e) > top && /skeleton/i.test(String(e.getAttribute("class") || "")));
+    if (!el) return { found: false, empty, loading };
+    const btn = G.clickable(el);
+    G.mark(btn, "export");
+    return { found: true, disabled: G.disabled(btn) || G.disabled(el), empty, loading };
+  }, top);
 }
 
 /** 打开 Export 下拉（已经开着就不点）。返回是否看到了 Export history / Aggregated。 */
 async function openExportMenu(page, top) {
-  const shown = () => page.evaluate(() => [...document.querySelectorAll("body *")].some((el) => /^(Export history|Aggregated)$/.test([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim()) && el.getBoundingClientRect().width > 0)).catch(() => false);
+  const shown = () => ev(page, () => { const G = window.__gmx; return G.all().some((el) => /^(Export history|Aggregated)$/.test(G.own(el)) && G.vis(el)); }).catch(() => false);
   if (await shown()) return true;
-  const ok = await page.evaluate((top) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const y = (el) => el.getBoundingClientRect().top + window.scrollY;
-    const el = [...document.querySelectorAll("body *")].filter((e) => vis(e) && own(e) === "Export" && y(e) > top).pop();
-    if (!el) return false;
-    (el.closest("button,[role=button]") || el).setAttribute("data-gmx", "export");
-    return true;
-  }, top);
-  if (!ok) throw new UiError("找不到列表右上的「Export」按钮");
-  await clickMarked(page, "data-gmx", "export", "Export");
+  const b = await exportButton(page, top);
+  if (!b.found) throw new UiError("找不到列表右上的「Export」按钮");
+  await clickMarked(page, "export", "Export");
   for (let i = 0; i < 10; i++) { await sleep(800); if (await shown()) return true; }
   return false;
 }
 
 /** Export history 里名字是 want 的记录：按从上到下，每条 { key, busy } */
 async function historyEntries(page, want) {
-  return page.evaluate((want) => {
-    const vis = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
-    const leaf = [...document.querySelectorAll("body *")].filter((el) => vis(el) && norm(el.innerText) === want && ![...el.children].some((c) => norm(c.innerText) === want));
+  return ev(page, (want) => {
+    const G = window.__gmx;
+    const vis = G.all().filter(G.vis);
+    const leaf = G.innermost(vis.filter((el) => G.text(el) === want));
     return leaf.map((el, i) => {
-      // 记录行 = 往上到宽度明显变大前的那一层（含右侧转圈 / 下载图标）
+      // 记录行 = 往上到文字明显变长前的那一层（含右侧转圈 / 下载图标）
       let row = el;
-      for (let k = 0; k < 4 && row.parentElement; k++) {
-        const p = row.parentElement;
-        if (norm(p.innerText) !== want && norm(p.innerText).length > want.length + 30) break;
+      for (let k = 0; k < 5 && G.up(row); k++) {
+        const p = G.up(row);
+        const t = G.text(p);
+        if (t !== want && t.length > want.length + 30) break;
         row = p;
       }
-      const spinning = [...row.querySelectorAll("*")].some((c) => /spin|loading|loader|rotat/i.test(String(c.getAttribute("class") || "")) || (getComputedStyle(c).animationName || "none") !== "none");
+      const spinning = [row, ...G.all(row)].some((c) => /spin|loading|loader|rotat/i.test(String(c.getAttribute("class") || "")) || /^KS-SPINNER/.test(c.tagName) || (getComputedStyle(c).animationName || "none") !== "none");
       const key = `H${Date.now()}${i}`;
       row.setAttribute("data-zexp-dl", key);
       return { key, busy: spinning, top: row.getBoundingClientRect().top };
@@ -308,9 +369,21 @@ async function historyEntries(page, want) {
 /**
  * 点 Export → Aggregated，等 Export history 里新生成的「Creative data start - end」，点它下载到 target。
  * download(page, row, target) 用 review-crawler 的下载函数（含下载目录兜底）。
+ * 列表没数据（Export 一直灰 + 空表）→ 抛 NoDataError。
  */
 export async function exportAggregated(page, { startDate, endDate, target, waitMs, log, download, gate, fg = (fn) => fn() }) {
   const want = `Creative data ${startDate} - ${endDate}`;
+  // 等列表加载完、Export 能点（SG 截图：表格转骨架屏时 Export 是灰的）
+  const t1 = Date.now();
+  for (;;) {
+    const b = await fg(async () => exportButton(page, await listTop(page)));
+    if (b.found && !b.disabled) break;
+    if (Date.now() - t1 > 90000) {
+      if (b.empty || (b.found && b.disabled && !b.loading)) throw new NoDataError("列表没有数据（Export 是灰的），这个月应该没跑 GMV Max");
+      throw new UiError(b.found ? "90 秒后 Export 按钮还是灰的（列表一直在加载）" : "找不到列表右上的「Export」按钮");
+    }
+    await sleep(3000);
+  }
   // fg：并行时把「点页面」的几步切到前台排队做（review-crawler 的 front）；等文件生成时不占前台
   const before = await fg(() => startExport(page, want));
   log(`  已点 Aggregated，等 Export history 出现「${want}」（原来有 ${before.length} 条同名）`);
@@ -334,7 +407,7 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
         if (tries >= 3) throw e;
       }
     }
-    if (!fresh && Date.now() - t0 > 180000) throw new UiError(`点 Aggregated 3 分钟后，Export history 里没出现新的「${want}」（原来有 ${before.length} 条，现在 ${now.length} 条）`);
+    if (!fresh && Date.now() - t0 > 180000) throw new UiError(`点 Aggregated 3 分钟后，Export history 里没出现新的「${want}」（原来有 ${before.length} 条，现在 ${now.length} 条；日期可能没设上）`);
     if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`  文件生成中（已等 ${Math.floor((Date.now() - t0) / 60000)} 分钟）`); }
   }
   throw new UiError(`等了 ${Math.round(waitMs / 60000)} 分钟，「${want}」还没生成完`);
@@ -344,14 +417,14 @@ async function startExport(page, want) {
   const top = await listTop(page);
   if (!(await openExportMenu(page, top))) throw new UiError("点了 Export，没看到 Aggregated / Export history");
   const before = await historyEntries(page, want);
-  const agg = await page.evaluate(() => {
-    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-    const el = [...document.querySelectorAll("body *")].find((e) => own(e) === "Aggregated" && e.getBoundingClientRect().width > 0);
+  const agg = await ev(page, () => {
+    const G = window.__gmx;
+    const el = G.all().find((e) => G.own(e) === "Aggregated" && G.vis(e));
     if (!el) return false;
-    (el.closest("li,[role=menuitem],[role=option],button,[role=button]") || el).setAttribute("data-gmx", "agg");
+    G.mark(G.clickable(el), "agg");
     return true;
   });
   if (!agg) throw new UiError("Export 下拉里找不到「Aggregated」");
-  await clickMarked(page, "data-gmx", "agg", "Aggregated");
+  await clickMarked(page, "agg", "Aggregated");
   return before;
 }

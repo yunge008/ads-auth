@@ -71,10 +71,11 @@ gmvmax.bat --month 2026-12 --site TH,JP
 - 页面地址：`https://ads.tiktok.com/i18n/gmv-max/dashboard?aadvid=广告户ID&navigate_from=dashboard&oec_seller_id=shop_id&bc_id=BC ID`。
 - 每个站点：打开地址 → 核对页面上有广告户名 → 下方列表 Product GMV Max → 左侧 **Creatives** → 日期设成整月（读回日期框核对）→ **Export → Aggregated** → 等 Export history 里新的「Creative data 开始 - 结束」生成完 → 点它下载。
 - 并行（负责人 2027-01-02）：默认 11 个广告户同时跑，都在「TK广告-ECO」同一窗口的不同页签里，每个页签错开 `parallel_stagger_sec` 秒（默认 15）开始；点页面的步骤排队切到前台做，等文件生成时不占前台。`web.config.json` 的 `parallel` 或 `--parallel N` 改同时数，`--parallel 1` = 一个一个跑。别最小化紫鸟窗口。
-- 日期框：先找列表区的，没有就找整页离列表最近的；都找不到时报错里列出页面上带年份的文字。
+- 日期框：只认「Campaign list」以下列表区的那个（页面最上面概览区另有一个，改它不影响导出）。列表区的日期框、表格、Export 菜单是网页组件（shadow DOM），脚本按穿透 shadow 的方式找；日期框文字读不到时，靠导出文件名「Creative data 开始 - 结束」核对日期。
+- 没数据：列表是空的、Export 一直灰（这个月没跑 GMV Max，如 SG 2026-12）→ 记「0 行」，不下载、不算失败。
 - 紫鸟：沿用 review-crawler 的做法（只引用它的代码）。普通模式的紫鸟开着会先关掉，跑完重新打开；`config.json` 的 `ziniao.close_normal` / `reopen_after` 同样生效。`--keep-open` = 跑完不关「TK广告-ECO」窗口。
 - 遇到滑动验证会响一声、等人在紫鸟里拖完（最多 `captcha_wait_min` 分钟）。
-- 一步失败：截图和页面 HTML 存在本目录 `logs\`，该站点标失败，其他站点照跑。
+- 一步失败：截图、页面 HTML、含 shadow 内容的 `.deep.html` 存在本目录 `logs\`，该站点标失败，其他站点照跑。
 - 前提：review-crawler 目录已 `npm install`（用它的 playwright-core）、`config.json` 里紫鸟账号已填、「TK广告-ECO」在紫鸟里登录过 Ads Manager。
 
 ```bat

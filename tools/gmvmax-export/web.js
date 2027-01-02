@@ -7,7 +7,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, previousMonth, monthRange, fileName, webFileName, compareFileName, outputDir, readJson, loadAccounts, selectSites, table } from "./lib/plan.js";
-import { openDashboard, openCreatives, setMonthRange, exportAggregated } from "./lib/webui.js";
+import { openDashboard, openCreatives, setMonthRange, exportAggregated, NoDataError, deepDump } from "./lib/webui.js";
 import { readWebFile, compareFiles, WEB_TRUNCATE_ROWS } from "./lib/compare.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -136,10 +136,11 @@ if (todo.length) {
         r.cmp = await compareOne(p, got.file);
         if (r.cmp !== "无接口文件") log(`  对照：${r.cmp} → ${path.basename(p.cmpFile)}`);
       } catch (e) {
+        if (e instanceof NoDataError) { r.status = "0 行"; r.rows = 0; r.err = e.message; log(`  ${e.message}，不下载`); return; }
         r.status = "失败"; r.err = String(e.message).split("\n")[0];
         log(`  失败：${r.err}`);
         const shot = await ui.evidence(page, logDir, `gmvmax-${p.site}`).catch(() => null);
-        if (shot) log(`  截图：${shot}`);
+        if (shot) { log(`  截图：${shot}`); await deepDump(page, shot.replace(/\.png$/, ".deep.html"), fs); }
         if (/紫鸟|Target closed|has been closed/i.test(e.message)) broken = e.message;
       }
     };
