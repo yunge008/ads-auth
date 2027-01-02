@@ -406,6 +406,7 @@ async function historyEntries(page, want) {
       if (ic) { btn = ic; for (let x = ic, k = 0; x && x !== row && k < 4; x = G.up(x), k++) if (/^(BUTTON|A|KS-ICON-BUTTON|KS-BUTTON)/.test(x.tagName) || x.getAttribute("role") === "button") { btn = x; break; } }
       const key = `H${Date.now()}${i}`;
       btn.setAttribute("data-zexp-dl", key);
+      row.setAttribute("data-zexp-row", key);
       return { key, busy: spinning, icon: !!ic, top: row.getBoundingClientRect().top };
     }).sort((a, b) => a.top - b.top);
     if (!out.length) out.seen = vis.filter((el) => /Creative data/.test(G.own(el)) || (G.kids(el).length === 0 && /Creative data/.test(el.textContent || ""))).map((el) => G.text(el).slice(0, 80)).slice(0, 5);
@@ -508,15 +509,27 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
     });
     return { p, off: () => off() };
   };
+  // 0102.891：MX-NE 06:13 报「下载图标不见了」= 标记的元素宽高为 0（外壳类组件 display:contents 没有自己的框）。
+  // 依次取：标记元素 → 它里面第一个有大小的 → 它外面第一个有大小的 → 整条记录的最右端（负责人：点最右侧下载按钮）
   const pos = await ev(page, (key) => {
     const G = window.__gmx;
-    const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key);
-    if (!el) return null;
-    el.scrollIntoView?.({ block: "nearest" });
-    const b = el.getBoundingClientRect();
-    return { x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width, h: b.height, tag: el.tagName };
+    const find = (a) => G.all().find((e) => e.getAttribute(a) === key);
+    const el = find("data-zexp-dl"), row = find("data-zexp-row");
+    if (!el && !row) return { err: "没找到" };
+    const sz = (e) => { const b = e.getBoundingClientRect(); return b.width > 2 && b.height > 2 ? b : null; };
+    const ctr = (b, how, tag) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2, how, tag });
+    if (el) {
+      let b = sz(el); if (b) return ctr(b, "图标", el.tagName);
+      const d = G.all(el).find((c) => sz(c)); if (d) return ctr(sz(d), "图标内层", d.tagName);
+      for (let x = G.up(el), k = 0; x && k < 4 && x !== row; x = G.up(x), k++) { b = sz(x); if (b && b.width < 80) return ctr(b, "图标外层", x.tagName); }
+    }
+    let r = row && sz(row);
+    if (!r && row) { const d = G.all(row).filter((c) => sz(c)); if (d.length) { const bs = d.map((c) => c.getBoundingClientRect()); r = { left: Math.min(...bs.map((q) => q.left)), right: Math.max(...bs.map((q) => q.right)), top: Math.min(...bs.map((q) => q.top)), bottom: Math.max(...bs.map((q) => q.bottom)) }; } }
+    if (!r) return { err: "记录宽高为 0" };
+    return { x: r.right - 18, y: (r.top + r.bottom) / 2, how: "记录最右端", tag: row.tagName };
   }, row.key);
-  if (!pos || !(pos.w > 0)) throw new UiError("下载图标不见了（下拉菜单可能关了）");
+  if (!pos || pos.err) throw new UiError(`下载图标不见了（${pos?.err || "页面没返回"}，下拉菜单可能关了）`);
+  log(`  点下载：${pos.how}（${pos.tag}，坐标 ${Math.round(pos.x)},${Math.round(pos.y)}）`);
   let dl = null;
   for (const how of ["mouse", "js"]) {
     const L = listen();
@@ -525,9 +538,9 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
       log("  鼠标点下载没反应，改在页面里直接点");
       await ev(page, (key) => {
         const G = window.__gmx;
-        const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key);
+        const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key) || G.all().find((e) => e.getAttribute("data-zexp-row") === key);
         if (!el) return;
-        const inner = el.shadowRoot?.querySelector("button") || el;
+        const inner = el.shadowRoot?.querySelector("button") || G.all(el).find((c) => c.tagName === "BUTTON") || el;
         inner.click();
       }, row.key).catch(() => {});
     }
