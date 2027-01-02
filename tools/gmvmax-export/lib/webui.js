@@ -498,17 +498,6 @@ async function startExport(page, want) {
 export async function mouseDownload(page, row, target, { fallbackDir = "", log = () => {}, timeoutMs = 120000 } = {}) {
   const context = page.context();
   const t0 = Date.now();
-  const listen = () => {
-    let off = () => {};
-    const p = new Promise((res) => {
-      const pops = [];
-      const onPop = async (pg) => { if ((await pg.opener().catch(() => null)) === page) { pops.push(pg); pg.on("download", res); } };
-      page.on("download", res);
-      context.on("page", onPop);
-      off = () => { page.off("download", res); pops.forEach((x) => x.off("download", res)); context.off("page", onPop); };
-    });
-    return { p, off: () => off() };
-  };
   // 0102.891：MX-NE 06:13 报「下载图标不见了」= 标记的元素宽高为 0（外壳类组件 display:contents 没有自己的框）。
   // 依次取：标记元素 → 它里面第一个有大小的 → 它外面第一个有大小的 → 整条记录的最右端（负责人：点最右侧下载按钮）
   const pos = await ev(page, (key) => {
@@ -530,12 +519,23 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
   }, row.key);
   if (!pos || pos.err) throw new UiError(`下载图标不见了（${pos?.err || "页面没返回"}，下拉菜单可能关了）`);
   log(`  点下载：${pos.how}（${pos.tag}，坐标 ${Math.round(pos.x)},${Math.round(pos.y)}）`);
+  // 0102.899：MX-NE 13:5x 日志——鼠标点了其实有效，但下载事件 20 秒后才到，被当成没反应又点了一次，
+  // 浏览器里就多出几个 GUID 名、没扩展名的临时文件（负责人「本地打不开」）。改为：整段只挂一个监听，
+  // 鼠标点后等 60 秒；还没有再页面内点一次、再等 60 秒；拿到第一个后，之后 10 秒内多来的下载直接删掉。
+  const got = [];
+  let wake = () => {};
+  const onDl = (d) => { got.push(d); wake(); };
+  const pops = [];
+  const onPop = async (pg) => { if ((await pg.opener().catch(() => null)) === page) { pops.push(pg); pg.on("download", onDl); } };
+  page.on("download", onDl);
+  context.on("page", onPop);
+  const waitDl = (ms) => got.length ? Promise.resolve(got[0]) : Promise.race([new Promise((r) => { wake = () => r(got[0]); }), sleep(ms).then(() => got[0] || null)]);
   let dl = null;
-  for (const how of ["mouse", "js"]) {
-    const L = listen();
-    if (how === "mouse") await page.mouse.click(pos.x, pos.y);
-    else {
-      log("  鼠标点下载没反应，改在页面里直接点");
+  try {
+    await page.mouse.click(pos.x, pos.y);
+    dl = await waitDl(60000);
+    if (!dl) {
+      log("  鼠标点下载 60 秒没反应，改在页面里直接点");
       await ev(page, (key) => {
         const G = window.__gmx;
         const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key) || G.all().find((e) => e.getAttribute("data-zexp-row") === key);
@@ -543,10 +543,12 @@ export async function mouseDownload(page, row, target, { fallbackDir = "", log =
         const inner = el.shadowRoot?.querySelector("button") || G.all(el).find((c) => c.tagName === "BUTTON") || el;
         inner.click();
       }, row.key).catch(() => {});
+      dl = await waitDl(60000);
     }
-    dl = await Promise.race([L.p, sleep(how === "mouse" ? 20000 : 40000).then(() => null)]);
-    L.off();
-    if (dl) break;
+  } finally {
+    // 拿到了就再等 10 秒把重复的下载清掉；没拿到立刻撤监听
+    const cleanup = () => { page.off("download", onDl); pops.forEach((x) => x.off("download", onDl)); context.off("page", onPop); got.slice(1).forEach((d) => d.delete().catch(() => {})); };
+    if (dl) setTimeout(cleanup, 10000); else cleanup();
   }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const fix = (name) => { const ext = path.extname(name || "").toLowerCase(); return ext && ext !== path.extname(target).toLowerCase() ? target.replace(/\.[^.]+$/, ext) : target; };
