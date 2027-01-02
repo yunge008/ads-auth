@@ -1,6 +1,6 @@
 // 跑法：node --experimental-strip-types src/lib/daily-digest.test.ts
 import assert from "node:assert/strict";
-import { digestCard, digestItems, digestTitle, judgeCrawl, judgeTask, MAX_LINES, sqlFailures, TASKS, type Notice, type Run } from "./daily-digest.ts";
+import { digestCard, digestItems, digestText, digestTitle, judgeCrawl, judgeTask, MAX_LINES, sqlFailures, TASKS, type Notice, type Run } from "./daily-digest.ts";
 
 const now = Date.parse("2027-01-02T00:00:05Z"); // 新加坡 01-02 08:00
 const run = (job: string, at: string, content: string | null = '{"ok":true}', o: Partial<Run> = {}): Run => ({ job, at, status: 200, timed_out: false, error: null, content, ...o });
@@ -51,3 +51,13 @@ const js = JSON.stringify(digestCard(items, "01-02"));
 assert.ok(js.includes(`另 ${25 - MAX_LINES} 条未列出`) && js.includes("x＿＊y＊") && js.includes('"template":"red"'));
 assert.match(digestTitle(items, "01-02"), /^每日汇总 01-02　❌ \d+　❗ 2　✅ 0$/);
 console.log("daily-digest ok");
+
+{ // 余额表：整张原表在最后，多次生成只留最新；文字兜底也有
+  const t = (v: string) => ({ name: "广告余额", elements: [{ tag: "column_set", v }], text: [`A 户｜${v}`] });
+  const n = (v: string, at: string) => ({ job: "balance-alert-daily", level: "warn" as const, title: `余额 ${v}`, lines: [], links: [], created_at: at, detail: t(v) });
+  const items = digestItems({ notices: [n("旧", "2027-01-01T23:38:00Z"), n("新", "2027-01-01T23:50:00Z")], runs: [], extra: [], now: Date.parse("2027-01-02T00:00:00Z") });
+  const els = (digestCard(items, "01-02") as { elements: { tag: string; v?: string }[] }).elements;
+  assert.deepEqual(els.filter((e) => e.tag === "column_set").map((e) => e.v), ["新"]);
+  assert.equal(els[els.length - 1].v, "新");
+  assert.ok(digestText(items, "01-02").endsWith("A 户｜新"));
+}

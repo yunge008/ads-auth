@@ -234,6 +234,10 @@ export const Route = createFileRoute("/api/public/hooks/balance-alert-cron")({
               `⚠ 本次刷新超时，${remaining.length} 个账户未更新，已显示为「—」（未沿用旧数据）`,
             );
           }
+          // 全部监控账户的原表（加告警抬头之前取），日报最后原样显示（负责人 2027-01-02）
+          const table = msg.send
+            ? { name: "广告余额", elements: [...((msg.card as { elements?: Record<string, unknown>[] })?.elements ?? [])], text: [...((msg.lines as string[]) ?? [])] }
+            : null;
           decorate(msg, warnings);
           // 每天必发：即使没有开启监控的账户，也发一条状态
           if (!msg.send) {
@@ -258,20 +262,13 @@ export const Route = createFileRoute("/api/public/hooks/balance-alert-cron")({
           let sent = false;
           if (!manual) {
             const ids = (msg.alert_ids as string[]) ?? [];
-            const { data: rows } = ids.length
-              ? await db().from("balance_alert_accounts").select("advertiser_id,advertiser_name,balance,currency,avg_daily_spend,days_left").in("advertiser_id", ids).order("days_left", { ascending: true, nullsFirst: true })
-              : { data: [] };
-            const n = (v: unknown) => (v == null ? "—" : Math.round(Number(v)).toLocaleString("en-US"));
             const broken = Number(msg.broken ?? 0);
             const r = await notice({
               job: "balance-alert-daily",
               level: warnings.length ? "fail" : ids.length || broken ? "warn" : "ok",
               title: String(msg.title ?? "账户余额"),
-              lines: [
-                ...warnings.map((w) => w.replace(/^⚠ /, "")),
-                ...(rows ?? []).map((a) => `${a.advertiser_name ?? a.advertiser_id}：还能用 ${a.days_left == null ? "—" : Number(a.days_left).toFixed(1)} 天 · 余额 ${n(a.balance)} ${a.currency ?? ""} · 日耗 ${n(a.avg_daily_spend)}`),
-                ...(broken ? [`${broken} 个账户算不出可用天数`] : []),
-              ],
+              lines: warnings.map((w) => w.replace(/^⚠ /, "")),
+              ...(table ? { detail: table } : {}),
               links: [{ text: "余额预警", url: "https://ads-auth.lovable.app/balance-alert" }],
             });
             if (r === "lost") throw new Error("飞书提醒没记成功");

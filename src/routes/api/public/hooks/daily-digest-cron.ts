@@ -41,7 +41,7 @@ export const Route = createFileRoute("/api/public/hooks/daily-digest-cron")({
           return (data ?? []) as T[];
         };
         const [notices, runs, sql, crawl] = await Promise.all([
-          read<Notice>("任务提醒", db.from("daily_notices").select("job,level,title,lines,links,created_at").gt("created_at", since).lte("created_at", end).order("created_at").limit(500)),
+          read<Notice>("任务提醒", db.from("daily_notices").select("job,level,title,lines,links,detail,created_at").gt("created_at", since).lte("created_at", end).order("created_at").limit(500)),
           read<Run>("运行记录", db.rpc("daily_digest_runs", { _since: new Date(t0 - DAY).toISOString() })),
           read<SqlJob>("数据库任务", db.rpc("daily_digest_sql_fails", { _since: new Date(t0 - DAY).toISOString() })),
           read<CrawlRun>("评价采集", db.from("review_crawl_runs").select("d,shop_key,ok,msg").gte("d", new Date(t0 + 8 * 3600_000 - 7 * DAY).toISOString().slice(0, 10)).limit(500)),
@@ -63,7 +63,7 @@ export const Route = createFileRoute("/api/public/hooks/daily-digest-cron")({
           await db.from("daily_digests").update({ claimed_at: null }).eq("d", day);
           return done({ error: (e as Error).message }, 500);
         }
-        const { error } = await db.from("daily_digests").update({ sent_at: new Date().toISOString(), window_end: end, items }).eq("d", day);
+        const { error } = await db.from("daily_digests").update({ sent_at: new Date().toISOString(), window_end: end, items: items.map(({ detail: _d, ...x }) => x) }).eq("d", day);
         await db.from("daily_notices").delete().lt("created_at", new Date(t0 - 60 * DAY).toISOString());
         return done({ items: items.length, fail: items.filter((x) => x.level === "fail").length, warn: items.filter((x) => x.level === "warn").length, ...(error ? { save_error: error.message } : {}) });
       },

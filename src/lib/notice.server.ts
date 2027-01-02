@@ -1,10 +1,10 @@
 // 定时任务的飞书提醒统一入口（0102.897，负责人 2027-01-02：每天只发一条）。
 // 各任务不再自己发群，改成记一行 daily_notices；新加坡 08:00 由 /api/public/hooks/daily-digest-cron 合成一张卡片发出。
 // 写表失败（例如 migration 20270102220000 还没跑）→ 退回原来的做法当场发，不丢消息。
-// 要当场发的（目前只有视频发布）不走这里。新增定时任务的提醒一律用 notice()，不要再直接 POST FEISHU_BOT_WEBHOOK。
+// 没有当场发的例外（负责人 2027-01-02 选「全部等 8 点」）。新增定时任务的提醒一律用 notice()，不要再直接 POST FEISHU_BOT_WEBHOOK。
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adminDb } from "@/lib/creator-orders.server";
-import type { Level, Link } from "@/lib/daily-digest";
+import type { Detail, Level, Link } from "@/lib/daily-digest";
 
 export type NoticeInput = {
   /** pg_cron 的 jobname，与 daily-digest.ts 的 TASKS 对应；日报据此避免同一任务重复列 */
@@ -14,6 +14,8 @@ export type NoticeInput = {
   title: string;
   lines?: string[];
   links?: Link[];
+  /** 整张表，原样放在日报最后 */
+  detail?: Detail;
 };
 
 export async function postBot(payload: Record<string, unknown>): Promise<void> {
@@ -30,7 +32,7 @@ export async function postBot(payload: Record<string, unknown>): Promise<void> {
 export async function notice(n: NoticeInput, db: SupabaseClient = adminDb()): Promise<"saved" | "sent" | "lost"> {
   try {
     const { error } = await db.from("daily_notices").insert({
-      job: n.job, level: n.level, title: n.title.slice(0, 300), lines: (n.lines ?? []).slice(0, 80).map((x) => x.slice(0, 400)), links: n.links ?? [],
+      job: n.job, level: n.level, title: n.title.slice(0, 300), lines: (n.lines ?? []).slice(0, 80).map((x) => x.slice(0, 400)), links: n.links ?? [], detail: n.detail ?? null,
     });
     if (!error) return "saved";
     console.error("[notice] 写 daily_notices 失败，改为当场发", error.message);

@@ -12,8 +12,10 @@ create table if not exists public.daily_notices (
   level text not null check (level in ('fail', 'warn', 'ok')),
   title text not null,
   lines jsonb not null default '[]'::jsonb,
-  links jsonb not null default '[]'::jsonb
+  links jsonb not null default '[]'::jsonb,
+  detail jsonb
 );
+alter table public.daily_notices add column if not exists detail jsonb;
 create index if not exists daily_notices_created_idx on public.daily_notices (created_at);
 
 create table if not exists public.daily_digests (

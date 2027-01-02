@@ -5,9 +5,11 @@
 
 export type Level = "fail" | "warn" | "ok";
 export type Link = { text: string; url: string };
-export type Notice = { job: string; level: Level; title: string; lines: string[]; links: Link[]; created_at: string };
+export type Notice = { job: string; level: Level; title: string; lines: string[]; links: Link[]; created_at: string; detail?: Detail | null };
+/** 整张表原样放在日报最后（目前只有余额表）；text 供卡片被拒时兜底 */
+export type Detail = { name: string; elements: Record<string, unknown>[]; text: string[] };
 export type Run = { job: string; at: string; status: number | null; timed_out: boolean | null; error: string | null; content: string | null };
-export type Item = { level: Level; title: string; lines?: string[]; links?: Link[]; group?: string };
+export type Item = { level: Level; title: string; lines?: string[]; links?: Link[]; group?: string; detail?: Detail };
 
 type Task = {
   label: string;
@@ -136,7 +138,7 @@ export type DigestInput = { notices: Notice[]; runs: Run[]; extra: Item[]; now: 
 export function digestItems({ notices, runs, extra, now }: DigestInput): Item[] {
   const ns = dedupe(notices);
   return [
-    ...ns.map((n) => ({ level: n.level, title: n.title, lines: n.lines, links: n.links })),
+    ...ns.map((n) => ({ level: n.level, title: n.title, lines: n.lines, links: n.links, ...(n.detail ? { detail: n.detail } : {}) })),
     ...TASKS.flatMap((t) => judgeTask(t, runs, ns, now) ?? []),
     ...extra,
     ...otherFailures(runs, now),
@@ -176,11 +178,15 @@ export function digestSections(items: Item[]): string[] {
   return out;
 }
 
+/** 同一张表一天生成多次只放最新的 */
+const details = (items: Item[]) => [...new Map(items.flatMap((x) => (x.detail ? [[x.detail.name, x.detail] as const] : []))).values()];
+
 export function digestCard(items: Item[], day: string): Record<string, unknown> {
   const level = items.some((x) => x.level === "fail") ? "red" : items.some((x) => x.level === "warn") ? "orange" : "green";
   const elements = digestSections(items).flatMap((content, i) => [...(i ? [{ tag: "hr" }] : []), { tag: "markdown", content }]);
+  for (const d of details(items)) elements.push({ tag: "hr" }, { tag: "markdown", content: `**${d.name}**` }, ...(d.elements as typeof elements));
   return { config: { wide_screen_mode: true }, header: { template: level, title: { tag: "plain_text", content: digestTitle(items, day) } }, elements };
 }
 
 /** 卡片被拒时的兜底 */
-export const digestText = (items: Item[], day: string) => [digestTitle(items, day), ...digestSections(items)].join("\n\n").replace(/\*\*/g, "");
+export const digestText = (items: Item[], day: string) => [digestTitle(items, day), ...digestSections(items), ...details(items).map((d) => [d.name, ...d.text].join("\n"))].join("\n\n").replace(/\*\*/g, "");
