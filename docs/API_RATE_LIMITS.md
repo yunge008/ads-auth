@@ -95,7 +95,7 @@
 | `/gmv_max/report/get/` | 素材成效 / 对账 `gmv-max-material` | 手动 | 每户×每天数次～数十次 | 串行 ≤约 180 QPM ⚠️ |
 | `/gmv_max/report/get/`、`/gmv_max/campaign/get/` | GMV MAX 接口取数（归因阶段 B）`gmv-api-daily` | pg_cron `gmv-api-daily` 新加坡 03:15–03:59 每分钟 + `gmv-api-daily-overflow` 06:15–07:59 的 :15–:29/:45–:59 每分钟（1213.609）检查一次（有租约或已完成收尾则不发请求，每次只起 1 步 ≤30 次调用） | 每个有启用户的站点（现 10 个）× 本月至今（1206.588 起：1 号不抓；5 号另加上月重抓一次，原 1–3 号）：每户 campaign 合计 1 + campaign 列表 1–2 + 每天消耗 1 + 每个有数据的 campaign 约 2 次；⚠️ 估每天约 600–900 次（每月 5 号翻倍），未实测 | 串行，单步 ≤30 次、≤45 秒 → ≤约 40 QPM |
 | `/gmv_max/report/get/` | GMV MAX 监控 | 自动任务停用 | 保留手动抓取 | 无定时调用 |
-| `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
+| `/gmv_max/report/get/` | 建组页近 N 天消耗 `gmv-max-write`、`gmv-max-live-status`、`gmv-max-raw-export`（经 `_shared/gmv-max-report.ts`；0102.874 起另有紫鸟电脑脚本 `tools/gmvmax-export` 手动按月逐户串行调用）、`gmv-max-sync`（已暂停） | 手动 | 每次几～几十次 | 串行 |
 | `/gmv_max/campaign/get/` | 同上各处 + 达人出单 | 同上 | 每户每天 1～数页 | 低 |
 | `/gmv_max/video/get/` | `gmv-max-material` | 手动 | 少量 | 低 |
 | `/gmv_max/store/list/` | `gmv-max-write`、`gmv-max-campaign-info` | 手动 | 1 | 低 |

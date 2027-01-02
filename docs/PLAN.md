@@ -268,3 +268,8 @@
 ## Claude 2026-12-29：SP 营收利润表第一步
 - ✅ 1229.845 代码完成（claude）；🔧 跑 `20261229020000_sp_fin.sql` + Publish + 上传文件（ROADMAP G91）。涉及 `src/lib/sp-fin/`、`src/lib/sp-fin.server.ts`、`src/lib/spFinApi.ts`、`src/components/sp-fin/`、`src/routes/fin-report.tsx`、`hooks/sp-fin`、`fin-panel.server.ts`（只在每日飞书同步后加 SP 同步）
 - 剩余：第二步 Shopee API 并行对比、飞书回写
+
+## Claude 2027-01-02：GMV Max 明细按月导出脚本（gmvmax-export）
+- ✅ 0102.874 代码完成（claude，负责人 01-02 要求、同意并入 main）：`tools/gmvmax-export` 接口版 `gmvmax.js` + 网页版 `web.js` + 对照 `compare.js`；不改后端、不改 review-crawler。涉及 `tools/gmvmax-export/**`
+- 剩余：负责人在紫鸟电脑跑两个 `--plan` 和 SG 2026-12，回传输出与文件，确认后再跑全部；「评论自动采集」账号加「投放分析」权限
+
