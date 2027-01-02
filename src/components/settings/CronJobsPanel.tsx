@@ -91,6 +91,7 @@ const DESC: Record<string, string> = {
   "attribution-snapshot-retry": "GMV 归因：当天快照没成功时补跑",
   "attribution-snapshot-nightly-2": "GMV 归因：重算上月快照",
   "attribution-snapshot-nightly-3": "GMV 归因：每日快照（最近有数据的第 3 个月）",
+  "shopee-daily": "Shopee：刷新令牌 + 日广告费",
   "reviews-nightly": "评论：评分同步 + 差评提示",
   "tts-token-refresh": "TikTok Shop token 刷新",
 };

@@ -8,11 +8,12 @@ import { useCurrentAccount } from "@/lib/account";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FeishuSheetConfigPanel } from "@/components/settings/FeishuSheetConfigPanel";
 import { TtsShopsPanel } from "@/components/settings/TtsShopsPanel";
+import { ShopeePanel } from "@/components/settings/ShopeePanel";
 import { CronJobsPanel } from "@/components/settings/CronJobsPanel";
 import { ABOVE_MASK } from "@/components/Loading";
 
 // ?tab= 直达某个页签（授权回调用：BC → auth，TTS → tts-shops）；不带则打开第一个
-const TAB_KEYS = ["staff", "accounts", "exchange-rates", "feishu-sheets", "auth", "tts-shops", "cron"] as const;
+const TAB_KEYS = ["staff", "accounts", "exchange-rates", "feishu-sheets", "auth", "tts-shops", "shopee", "cron"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 const asTab = (v: unknown) => TAB_KEYS.find((k) => k === v);
 
@@ -43,6 +44,7 @@ function SettingsPage() {
           {account?.isAdmin && <TabsTrigger value="feishu-sheets">飞书表名称</TabsTrigger>}
           <TabsTrigger value="auth">BC授权</TabsTrigger>
           {account?.isAdmin && <TabsTrigger value="tts-shops">TTS授权</TabsTrigger>}
+          {account?.isAdmin && <TabsTrigger value="shopee">Shopee授权</TabsTrigger>}
           {account?.isAdmin && <TabsTrigger value="cron">定时任务</TabsTrigger>}
         </TabsList>
         <TabsContent value="auth">
@@ -69,6 +71,11 @@ function SettingsPage() {
         {account?.isAdmin && (
           <TabsContent value="tts-shops">
             <TtsShopsPanel />
+          </TabsContent>
+        )}
+        {account?.isAdmin && (
+          <TabsContent value="shopee">
+            <ShopeePanel />
           </TabsContent>
         )}
         {account?.isAdmin && (

@@ -1,0 +1,100 @@
+// 设置 → Shopee授权：一个自用应用授权全部店铺
+import * as React from "react";
+import { ExternalLink, Pencil } from "lucide-react";
+import { toast } from "sonner";
+import { PageLoading } from "@/components/Loading";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
+import { Help } from "@/components/reviews/shared";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { parseLink, setupShops, shopeeApi, type ShopeeList } from "@/lib/shopeeApi";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { AuthHost } from "@/lib/shopee.server";
+import { cn } from "@/lib/utils";
+
+const day = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 10) : "-");
+const soon = (iso: string | null) => !!iso && Date.parse(iso) - Date.now() < 30 * 86400_000;
+const HOSTS: [AuthHost, string][] = [["cn", "中国大陆卖家"], ["global", "其他地区卖家"], ["br", "巴西卖家"]];
+
+export function ShopeePanel() {
+  const [data, setData] = React.useState<ShopeeList | null>(null);
+  const [st, setSt] = React.useState({ busy: true, err: "" });
+  const [host, setHost] = React.useState<AuthHost>("cn");
+  const [link, setLink] = React.useState("");
+  const [step, setStep] = React.useState("");
+  const [edit, setEdit] = React.useState<{ partner_id: string; partner_key: string; key_until: string } | null>(null);
+  const load = React.useCallback(async () => {
+    setSt({ busy: true, err: "" });
+    try { setData(await shopeeApi.list()); setSt({ busy: false, err: "" }); } catch (e) { setSt({ busy: false, err: (e as Error).message }); }
+  }, []);
+  React.useEffect(() => { void load(); }, [load]);
+  const shops = data?.shops ?? [];
+  const pg = usePagedRows(shops, { fallbackRow: 41, pager: 60 });
+
+  const run = async (what: string, fn: () => Promise<string[] | void>) => {
+    setStep(what);
+    try { const bad = await fn(); if (bad?.length) toast.error(bad.join("；")); else toast.success("完成"); await load(); } catch (e) { toast.error((e as Error).message); } finally { setStep(""); }
+  };
+  const setup = (ids: number[]) => setupShops(ids, (n) => setStep(`读取店铺数据 ${n} / ${ids.length}`));
+  const auth = async () => { const w = window.open("", "_blank"); try { const u = await shopeeApi.authUrl(host); if (w) { w.opener = null; w.location.href = u; } else { await navigator.clipboard.writeText(u); toast.success("弹窗被拦截，授权链接已复制"); } } catch (e) { w?.close(); toast.error((e as Error).message); } };
+  const copyAuth = () => shopeeApi.authUrl(host).then((u) => navigator.clipboard.writeText(u)).then(() => toast.success("授权链接已复制"), (e: Error) => toast.error(e.message));
+  const finish = () => { const p = parseLink(link); if (!p) { toast.error("粘贴授权后跳转的完整链接"); return; } void run("换取令牌", async () => { const ids = await shopeeApi.exchange(p); setLink(""); return setup(ids); }); };
+
+  return (
+    <div>
+      <PageLoading show={st.busy} error={st.err} onRetry={load} />
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className="tabular-nums">{data?.app ? <>Partner {data.app.partner_id}<span className={cn("ml-3 text-muted-foreground", soon(data.app.key_until) && "text-destructive")}>Key 到期 {data.app.key_until ?? "-"}</span></> : "还没填应用"}</span>
+        <Button size="sm" variant="ghost" aria-label="修改应用" onClick={() => setEdit({ partner_id: String(data?.app?.partner_id ?? ""), partner_key: "", key_until: data?.app?.key_until ?? "" })}><Pencil className="h-4 w-4" /></Button>
+        <span role="status" className="text-xs text-muted-foreground">{step}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Select value={host} onValueChange={(v) => setHost(v as AuthHost)}><SelectTrigger className="h-8 w-36" aria-label="卖家所在地"><SelectValue /></SelectTrigger><SelectContent>{HOSTS.map(([k, n]) => <SelectItem key={k} value={k}>{n}</SelectItem>)}</SelectContent></Select>
+          <Button size="sm" className="h-8" disabled={!data?.app || !!step} onClick={auth}><ExternalLink className="mr-1 h-4 w-4" />授权</Button>
+          <Button size="sm" variant="outline" className="h-8" disabled={!data?.app || !!step} onClick={copyAuth}>复制授权链接</Button>
+          <TooltipProvider><Help label="授权说明" text={["主账号（***.main）登录可一次勾选全部店铺，有效期选 365 天", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
+          <Input className="h-8 w-64" aria-label="授权后跳转的完整链接" placeholder="授权后跳转的完整链接" value={link} onChange={(e) => setLink(e.target.value)} />
+          <Button size="sm" variant="outline" className="h-8" disabled={!link || !!step} onClick={finish}>完成授权</Button>
+        </div>
+      </div>
+      <div ref={pg.wrapRef} className="overflow-x-auto rounded-md border">
+        <table className="w-full min-w-max text-sm">
+          <thead><tr className="border-b">{["站点", "店铺", "店铺 ID", "类型", "状态", "授权到期", "今天同步", "广告费起始", "授权人", ""].map((h, i) => <th key={i} scope="col" className="px-3 py-2 text-left font-medium">{h || <span className="sr-only">操作</span>}</th>)}</tr></thead>
+          <tbody>
+            {pg.rows.map((s) => {
+              const err = [s.last_error, s.ads_error && `广告费：${s.ads_error}`].filter(Boolean).join("；");
+              return (
+                <tr key={s.shop_id} data-row className="border-b hover:bg-muted/40">
+                  <td className="px-3 py-1.5">{s.region ?? "-"}</td><td className="px-3 py-1.5">{s.shop_name ?? "-"}</td><td className="px-3 py-1.5 tabular-nums">{s.shop_id}</td>
+                  <td className="px-3 py-1.5">{[s.is_cb == null ? "" : s.is_cb ? "跨境" : "本土", s.is_sip ? "SIP" : ""].filter(Boolean).join(" · ") || "-"}</td>
+                  <td className="max-w-64 truncate px-3 py-1.5" title={err || undefined}>{err ? <span className="text-destructive">{err}</span> : s.status ?? "-"}</td>
+                  <td className={cn("px-3 py-1.5 tabular-nums", soon(s.auth_until) && "text-destructive")}>{day(s.auth_until)}</td>
+                  <td className="px-3 py-1.5 tabular-nums">{s.daily_on ?? "-"}</td><td className="px-3 py-1.5 tabular-nums">{s.ads_from ?? "-"}</td><td className="px-3 py-1.5">{s.authorized_by}</td>
+                  <td className="px-3 py-1 text-right"><Button size="sm" variant="ghost" className="h-7" disabled={!!step} onClick={() => run("读取店铺数据", () => setup([s.shop_id]))}>重新读取</Button></td>
+                </tr>
+              );
+            })}
+            {!shops.length && !st.busy && <tr><td colSpan={10} className="py-10 text-center text-muted-foreground">还没有授权店铺</td></tr>}
+            <PadRows n={pg.pad} cols={10} h={pg.padH} />
+          </tbody>
+        </table>
+      </div>
+      <PagerBar {...pg.nav} />
+      {edit && (
+        <Dialog open onOpenChange={(o) => !o && setEdit(null)}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Shopee 应用</DialogTitle></DialogHeader>
+            <form id="shopee-app" className="grid gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); void run("保存", async () => { setData(await shopeeApi.saveApp(edit)); setEdit(null); }); }}>
+              <div className="grid gap-1"><Label htmlFor="sp-pid">Live Partner_id</Label><Input id="sp-pid" inputMode="numeric" value={edit.partner_id} onChange={(e) => setEdit({ ...edit, partner_id: e.target.value })} /></div>
+              <div className="grid gap-1"><Label htmlFor="sp-key">Live Partner Key</Label><Input id="sp-key" type="password" autoComplete="new-password" placeholder={data?.app ? "留空 = 不修改" : ""} value={edit.partner_key} onChange={(e) => setEdit({ ...edit, partner_key: e.target.value })} /></div>
+              <div className="grid gap-1"><Label htmlFor="sp-until">Key 到期日</Label><Input id="sp-until" type="date" value={edit.key_until} onChange={(e) => setEdit({ ...edit, key_until: e.target.value })} /></div>
+            </form>
+            <DialogFooter><Button variant="outline" onClick={() => setEdit(null)}>取消</Button><Button type="submit" form="shopee-app" disabled={!!step}>保存</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

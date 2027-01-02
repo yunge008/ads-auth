@@ -79,6 +79,7 @@
 
 | 任务 | 状态 | 认领 | 涉及文件 | 备注 |
 | --- | --- | --- | --- | --- |
+| 营收利润表合并 TK + SP、Shopee 接口接入 | 🔶 进行中 claude 2027-01-02：合并表、授权 + 日广告费完成；剩订单 / 结算入库、比对、切换（等店铺授权） | claude | src/lib/fin-merge.ts、src/lib/shopee.server.ts、src/components/fin-report/、src/components/settings/ShopeePanel.tsx | G101、G102 |
 | 视频发布 TAB（自有号挂车视频，定时 / 立即） | 🔶 1223.741 代码完成，待 G67 | claude 2026-12-23 | src/routes/video-post.tsx、src/components/video-post/、src/lib/video-{post,edit}*、src/routes/api/public/hooks/video-post{,-cron}.ts、migrations 20261223100000 / 110000 | 见 docs/VIDEO_POST.md |
 | 刻字订单客服跟进（PH/PH2/TH 测试） | 🔶 1205.558 代码完成，待：跑 `20261205120000_engrave_followup.sql` + Publish → AI dry_run 逐单核对 → `enabled=true` | claude 2026-12-05 | supabase/functions/_shared/engrave{,.test}.ts、src/lib/engrave-followup.server.ts、src/routes/api/public/hooks/engrave-followup-cron.ts、supabase/migrations/20261205120000_engrave_followup.sql | 飞书测试表 BlwRswMwdhQv21tijN1crFg6nZd；服务端读 FEISHU_APP_ID/FEISHU_APP_SECRET（⚠️ Node 侧可读未实测）；回退：settings.enabled=false 或 revert |
 | 未发货临期预警（新加坡 08:05 < 30 小时 + 12:05 复查 < 26 小时） | 🔶 1217.673 代码完成、测试通过；1217.674 每分钟 1 家店（7 店）+ 刻字询问查单改按状态翻到底；✅ 12-17 16:09 UTC 已部署（负责人「SQL都跑了，部署吧」），首轮查单 seen 28、无错误；⚠️ 待核 12-18 新加坡 08:05 首轮 7 店预警 | claude 2026-12-17 | cloudflare/engrave-ask/{worker.js,logic.js,wrangler.toml,late.test.mjs,late.worker.test.mjs} | 不经 Lovable；新 sheet「未发货临期预警」首轮自动建；新变量 ASK_SITES / LATE_AM / LATE_PM；令牌现只有 PH，加店要改 engrave_ask_settings.shop_ids |

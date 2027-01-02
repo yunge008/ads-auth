@@ -269,6 +269,12 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 同一次重算另写 `prod_day`（站点 × 下单日 × listing × SKU，保留 24 个月）→ `prod_day_read` → `hooks/prod-report` → `src/lib/prod-report.ts` → 页面 `/prod-report`，见 `docs/PRODUCT_REPORT.md`。
 - 飞书回写 `src/lib/fin-panel.server.ts`：`fin_settings.writeback_enabled` 默认 false，关闭时一律拒绝；店铺开关 `fin_shops.enabled`。
 
+### 营收利润表合并（0102.876）
+- `/fin-report` 默认「全部」：TK `fin-panel` + SP `sp-fin` 各自算完 → `src/lib/fin-merge.ts` 在浏览器合成 期间 · 平台 · 站点 一张表；两边的表和计算不变。
+
+### Shopee 开放平台（0102.877，migration 20270102160000；专题 docs/SHOPEE_API.md）
+- 设置 → Shopee授权 → `hooks/shopee`（仅管理员）→ `shopee_app` / `shopee_shops`；授权跳回 `/oauth/shopee/callback`；pg_cron `shopee-daily`（新加坡 04:42 / 04:52）→ 刷新令牌 + `shopee_ad_days`。本步数据还没进营收利润表。
+
 ### Shopee 概览原型（1230.850）
 - `/sp-overview`：示例数据（`src/lib/sp-api-demo.ts` 固定种子生成），给 Shopee Open Platform Go Live 申请截图；不读库、不调接口。接口接入后改读 sp-fin 标准行。
 

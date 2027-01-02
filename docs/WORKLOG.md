@@ -973,3 +973,7 @@
 - 2027-01-02 0102.874 [claude] 新增 `tools/gmvmax-export`（负责人 01-02 要求并同意并入 main；分支 claude/project-thread-4fjozj 上记作 0102.864 / 0102.865，与 main 重号，合并时统一为 0102.874）：按月把 GMV Max 明细存 xlsx，两种取数同一文件夹互相对照。①接口版 `gmvmax.js` / `gmvmax.bat`：11 个广告户串行调 `gmv-max-raw-export`，cursor 续跑（同一 cursor 连续两次即停）、150 秒超时、网络错误 / 502/503/504/546 重试 3 次、401/403 停后续站点，四个 ID 列存文本，按 campaign 与 campaign_totals 对账（>0.01 写「对账差异」，无汇总写「未对账」），errors 不为空不保存，0 行照存，已有文件跳过 / --force / --plan / --month / --site ②网页版 `web.js` / `gmvmax-web.bat`：紫鸟「TK广告-ECO」逐户打开 Ads Manager GMV Max（aadvid + oec_seller_id + bc_id）→ Creatives → 整月日期（读回核对）→ Export → Aggregated → 等 Export history 生成后下载；紫鸟 / 下载 / 滑动验证 / 截图只引用 review-crawler 的 ziniao.js、exportUi.js，不改 review-crawler ③`compare.js`：键 campaign_id+SPU ID+Post ID，商品卡 N/A ↔ item_id -1，接口按天求和，差额 >0.01 列出、≤0.05 且订单一致标舍入、≥10 万行标截断。不改后端，无部署 / SQL / Publish。本地模拟 + 单测 11 组通过；未连真接口、网页点击步骤未实跑。接口要「投放分析」（material-performance）页面权限，「评论自动采集」账号很可能要加勾
 
 - 2027-01-02 0102.875 [claude] 多选下拉（共用 MultiSelect）：选项 ≤16 个时全部显示不滑动（负责人 01-02 提投放分析站点框；其他页同组件一并生效），窗口放不下才滚动；长名单照旧限高。
+
+- 2027-01-02 0102.876 [claude] 营收利润表合并 TK + SP（负责人 01-02）：`/fin-report` 默认「全部」，期间 · 平台 · 站点 一张表，可筛选、导出带公式；SP 订单毛利取去掉取消和退款的那行（负责人选）。线上 2026-08～12 真实数据核对总计 = 小计 = 站点之和，差 0；单测 4 条。需 Publish。
+
+- 2027-01-02 0102.877 [claude] Shopee 接口接入第一步：设置「Shopee授权」TAB、授权跳回页、令牌每日刷新、日广告费（最早 6 个月）、字段样例；定时 `shopee-daily` 新加坡 04:42 / 04:52。单测 8 条，migration 在本地 PG16 连跑两次通过，页面用模拟接口看过；真实接口未实测。需跑 `20270102160000_shopee_auth.sql` + Publish。

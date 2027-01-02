@@ -32,6 +32,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SpOverviewRouteImport } from './routes/sp-overview'
 import { Route as TtsExportRouteImport } from './routes/tts-export'
 import { Route as VideoPostRouteImport } from './routes/video-post'
+import { Route as OauthShopeeCallbackRouteImport } from './routes/oauth.shopee.callback'
 import { Route as OauthTiktokCallbackRouteImport } from './routes/oauth.tiktok.callback'
 import { Route as OauthTtsCallbackRouteImport } from './routes/oauth.tts.callback'
 import { Route as ApiPublicHooksAdAnalysisRouteImport } from './routes/api/public/hooks/ad-analysis'
@@ -63,6 +64,8 @@ import { Route as ApiPublicHooksReviewJudgemeRouteImport } from './routes/api/pu
 import { Route as ApiPublicHooksReviewsCronRouteImport } from './routes/api/public/hooks/reviews-cron'
 import { Route as ApiPublicHooksSampleDigestCronRouteImport } from './routes/api/public/hooks/sample-digest-cron'
 import { Route as ApiPublicHooksSeaInventoryCronRouteImport } from './routes/api/public/hooks/sea-inventory-cron'
+import { Route as ApiPublicHooksShopeeRouteImport } from './routes/api/public/hooks/shopee'
+import { Route as ApiPublicHooksShopeeCronRouteImport } from './routes/api/public/hooks/shopee-cron'
 import { Route as ApiPublicHooksSkuStockRouteImport } from './routes/api/public/hooks/sku-stock'
 import { Route as ApiPublicHooksSpFinRouteImport } from './routes/api/public/hooks/sp-fin'
 import { Route as ApiPublicHooksSyncStatusRouteImport } from './routes/api/public/hooks/sync-status'
@@ -186,6 +189,11 @@ const TtsExportRoute = TtsExportRouteImport.update({
 const VideoPostRoute = VideoPostRouteImport.update({
   id: '/video-post',
   path: '/video-post',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OauthShopeeCallbackRoute = OauthShopeeCallbackRouteImport.update({
+  id: '/oauth/shopee/callback',
+  path: '/oauth/shopee/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OauthTiktokCallbackRoute = OauthTiktokCallbackRouteImport.update({
@@ -368,6 +376,17 @@ const ApiPublicHooksSeaInventoryCronRoute =
     path: '/api/public/hooks/sea-inventory-cron',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksShopeeRoute = ApiPublicHooksShopeeRouteImport.update({
+  id: '/api/public/hooks/shopee',
+  path: '/api/public/hooks/shopee',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicHooksShopeeCronRoute =
+  ApiPublicHooksShopeeCronRouteImport.update({
+    id: '/api/public/hooks/shopee-cron',
+    path: '/api/public/hooks/shopee-cron',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksSkuStockRoute = ApiPublicHooksSkuStockRouteImport.update({
   id: '/api/public/hooks/sku-stock',
   path: '/api/public/hooks/sku-stock',
@@ -443,6 +462,7 @@ export interface FileRoutesByFullPath {
   '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
+  '/oauth/shopee/callback': typeof OauthShopeeCallbackRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
@@ -474,6 +494,8 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
+  '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
+  '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -508,6 +530,7 @@ export interface FileRoutesByTo {
   '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
+  '/oauth/shopee/callback': typeof OauthShopeeCallbackRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
@@ -539,6 +562,8 @@ export interface FileRoutesByTo {
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
+  '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
+  '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -574,6 +599,7 @@ export interface FileRoutesById {
   '/sp-overview': typeof SpOverviewRoute
   '/tts-export': typeof TtsExportRoute
   '/video-post': typeof VideoPostRoute
+  '/oauth/shopee/callback': typeof OauthShopeeCallbackRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
   '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
@@ -605,6 +631,8 @@ export interface FileRoutesById {
   '/api/public/hooks/reviews-cron': typeof ApiPublicHooksReviewsCronRoute
   '/api/public/hooks/sample-digest-cron': typeof ApiPublicHooksSampleDigestCronRoute
   '/api/public/hooks/sea-inventory-cron': typeof ApiPublicHooksSeaInventoryCronRoute
+  '/api/public/hooks/shopee': typeof ApiPublicHooksShopeeRoute
+  '/api/public/hooks/shopee-cron': typeof ApiPublicHooksShopeeCronRoute
   '/api/public/hooks/sku-stock': typeof ApiPublicHooksSkuStockRoute
   '/api/public/hooks/sp-fin': typeof ApiPublicHooksSpFinRoute
   '/api/public/hooks/sync-status': typeof ApiPublicHooksSyncStatusRoute
@@ -641,6 +669,7 @@ export interface FileRouteTypes {
     | '/sp-overview'
     | '/tts-export'
     | '/video-post'
+    | '/oauth/shopee/callback'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/ad-analysis'
@@ -672,6 +701,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
+    | '/api/public/hooks/shopee'
+    | '/api/public/hooks/shopee-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -706,6 +737,7 @@ export interface FileRouteTypes {
     | '/sp-overview'
     | '/tts-export'
     | '/video-post'
+    | '/oauth/shopee/callback'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/ad-analysis'
@@ -737,6 +769,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
+    | '/api/public/hooks/shopee'
+    | '/api/public/hooks/shopee-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -771,6 +805,7 @@ export interface FileRouteTypes {
     | '/sp-overview'
     | '/tts-export'
     | '/video-post'
+    | '/oauth/shopee/callback'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
     | '/api/public/hooks/ad-analysis'
@@ -802,6 +837,8 @@ export interface FileRouteTypes {
     | '/api/public/hooks/reviews-cron'
     | '/api/public/hooks/sample-digest-cron'
     | '/api/public/hooks/sea-inventory-cron'
+    | '/api/public/hooks/shopee'
+    | '/api/public/hooks/shopee-cron'
     | '/api/public/hooks/sku-stock'
     | '/api/public/hooks/sp-fin'
     | '/api/public/hooks/sync-status'
@@ -837,6 +874,7 @@ export interface RootRouteChildren {
   SpOverviewRoute: typeof SpOverviewRoute
   TtsExportRoute: typeof TtsExportRoute
   VideoPostRoute: typeof VideoPostRoute
+  OauthShopeeCallbackRoute: typeof OauthShopeeCallbackRoute
   OauthTiktokCallbackRoute: typeof OauthTiktokCallbackRoute
   OauthTtsCallbackRoute: typeof OauthTtsCallbackRoute
   ApiPublicHooksAdAnalysisRoute: typeof ApiPublicHooksAdAnalysisRoute
@@ -868,6 +906,8 @@ export interface RootRouteChildren {
   ApiPublicHooksReviewsCronRoute: typeof ApiPublicHooksReviewsCronRoute
   ApiPublicHooksSampleDigestCronRoute: typeof ApiPublicHooksSampleDigestCronRoute
   ApiPublicHooksSeaInventoryCronRoute: typeof ApiPublicHooksSeaInventoryCronRoute
+  ApiPublicHooksShopeeRoute: typeof ApiPublicHooksShopeeRoute
+  ApiPublicHooksShopeeCronRoute: typeof ApiPublicHooksShopeeCronRoute
   ApiPublicHooksSkuStockRoute: typeof ApiPublicHooksSkuStockRoute
   ApiPublicHooksSpFinRoute: typeof ApiPublicHooksSpFinRoute
   ApiPublicHooksSyncStatusRoute: typeof ApiPublicHooksSyncStatusRoute
@@ -1040,6 +1080,13 @@ declare module '@tanstack/react-router' {
       path: '/video-post'
       fullPath: '/video-post'
       preLoaderRoute: typeof VideoPostRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oauth/shopee/callback': {
+      id: '/oauth/shopee/callback'
+      path: '/oauth/shopee/callback'
+      fullPath: '/oauth/shopee/callback'
+      preLoaderRoute: typeof OauthShopeeCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/oauth/tiktok/callback': {
@@ -1259,6 +1306,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksSeaInventoryCronRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/shopee': {
+      id: '/api/public/hooks/shopee'
+      path: '/api/public/hooks/shopee'
+      fullPath: '/api/public/hooks/shopee'
+      preLoaderRoute: typeof ApiPublicHooksShopeeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/shopee-cron': {
+      id: '/api/public/hooks/shopee-cron'
+      path: '/api/public/hooks/shopee-cron'
+      fullPath: '/api/public/hooks/shopee-cron'
+      preLoaderRoute: typeof ApiPublicHooksShopeeCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/sku-stock': {
       id: '/api/public/hooks/sku-stock'
       path: '/api/public/hooks/sku-stock'
@@ -1349,6 +1410,7 @@ const rootRouteChildren: RootRouteChildren = {
   SpOverviewRoute: SpOverviewRoute,
   TtsExportRoute: TtsExportRoute,
   VideoPostRoute: VideoPostRoute,
+  OauthShopeeCallbackRoute: OauthShopeeCallbackRoute,
   OauthTiktokCallbackRoute: OauthTiktokCallbackRoute,
   OauthTtsCallbackRoute: OauthTtsCallbackRoute,
   ApiPublicHooksAdAnalysisRoute: ApiPublicHooksAdAnalysisRoute,
@@ -1381,6 +1443,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksReviewsCronRoute: ApiPublicHooksReviewsCronRoute,
   ApiPublicHooksSampleDigestCronRoute: ApiPublicHooksSampleDigestCronRoute,
   ApiPublicHooksSeaInventoryCronRoute: ApiPublicHooksSeaInventoryCronRoute,
+  ApiPublicHooksShopeeRoute: ApiPublicHooksShopeeRoute,
+  ApiPublicHooksShopeeCronRoute: ApiPublicHooksShopeeCronRoute,
   ApiPublicHooksSkuStockRoute: ApiPublicHooksSkuStockRoute,
   ApiPublicHooksSpFinRoute: ApiPublicHooksSpFinRoute,
   ApiPublicHooksSyncStatusRoute: ApiPublicHooksSyncStatusRoute,
