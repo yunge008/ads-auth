@@ -184,8 +184,8 @@ function ConnectionStatsPage() {
   const [to, setTo] = React.useState(() => sgToday());
   const [selStaff, setSelStaff] = React.useState<string[]>([]);
   const [selCountry, setSelCountry] = React.useState<string[]>([]);
-  const [groupCountry, setGroupCountry] = React.useState(true);
-  const [groupSku, setGroupSku] = React.useState(true);
+  const [groupCountry, setGroupCountry] = React.useState(false);
+  const [groupSku, setGroupSku] = React.useState(false);
   const [skuInput, setSkuInput] = React.useState("");
   const [skuTokens, setSkuTokens] = React.useState<string[]>([]);
   React.useEffect(() => {
