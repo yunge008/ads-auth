@@ -423,7 +423,7 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
   const before = await fg(() => startExport(page, want));
   log(`  已点 Aggregated，等 Export history 出现「${want}」（原来有 ${before.length} 条同名）`);
   const t0 = Date.now();
-  let seenBusy = false, lastMsg = 0, tries = 0;
+  let seenBusy = false, lastMsg = 0, tries = 0, reclicked = false;
   while (Date.now() - t0 < waitMs) {
     if (gate) await gate();
     await sleep(rnd(8000, 14000));
@@ -442,6 +442,12 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
         if (tries >= 3) throw e;
       }
     }
+    if (!fresh && !reclicked && Date.now() - t0 > 45000) {
+      reclicked = true;
+      log("  45 秒没看到新记录，再点一次 Aggregated");
+      await fg(() => startExport(page, want)).catch((e) => log(`  再点失败：${String(e.message).split("\n")[0]}`));
+      continue;
+    }
     if (!fresh && Date.now() - t0 > 180000) throw new UiError(`点 Aggregated 3 分钟后，Export history 里没出现新的「${want}」（原来有 ${before.length} 条，现在 ${now.length} 条；日期可能没设上）`);
     if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`  文件生成中（已等 ${Math.floor((Date.now() - t0) / 60000)} 分钟）`); }
   }
@@ -456,7 +462,11 @@ async function startExport(page, want) {
     const G = window.__gmx;
     const el = G.all().find((e) => G.own(e) === "Aggregated" && G.vis(e));
     if (!el) return false;
-    G.mark(G.clickable(el), "agg");
+    // MX-NE 05:35 页面：Aggregated 是 <ks-text> 放在 div.granularityItem-* 里，外层是整个 <ks-dropdown-menu>。
+    // 原来用 G.clickable 往上找，找到的是整个下拉菜单外壳，点了等于没点（负责人 01-02「点不到 Aggregated」）。
+    const item = G.closest(el, "[class*=granularityItem],[data-uid*=granularityitem]");
+    const target = item || G.closest(el, "button,[role=button],[role=menuitem],[role=option],li") || el;
+    G.mark(target, "agg");
     return true;
   });
   if (!agg) throw new UiError("Export 下拉里找不到「Aggregated」");
