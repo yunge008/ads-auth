@@ -2,9 +2,9 @@ name = "kol-relay"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
-# 新加坡 07:40 = UTC 23:40（早晨已唤醒窗口，见 docs/API_RATE_LIMITS.md §10.3）
+# 新加坡 07:40，失败则 08:10、08:40 再试（当天成功过就不再碰数据库；23:10 UTC 那次代码里直接返回）（早晨已唤醒窗口，见 docs/API_RATE_LIMITS.md §10.3）
 [triggers]
-crons = ["40 23 * * *"]
+crons = ["10,40 0,23 * * *"]
 
 [vars]
 FN_URL = "https://ifwyjsdvptbfuqhonnzd.supabase.co/functions/v1/creator-tags"

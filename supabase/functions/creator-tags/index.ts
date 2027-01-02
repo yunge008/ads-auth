@@ -1,5 +1,5 @@
 // 达人标签（接管 360，达人建联计划第 1 步，1214.616）
-// 插件与网页共用；登录 = 本系统账号（x-admin-name + x-admin-passcode），需「outreach」页面权限。
+// 插件与网页共用；登录 = 本系统账号（x-admin-name + x-admin-passcode），需「outreach」页面权限；只勾「plugin-send」的账号只能登录插件，不能用网页（0102.863）。
 // Body: { action, ... }
 //   me                                   → { name, is_admin }（插件登录校验）
 //   snapshot  { shop_id | site }         → 整站快照 { site, at, n, c: { 用户名: [当前归属, 360负责人, [标签...]] } }
@@ -58,6 +58,55 @@ const toDate = (v: unknown): string | null => {
 };
 const dash = (v: unknown) => { const s = String(v ?? "").trim(); return !s || s === "-" ? null : s; };
 
+const RELAY = "https://kol-relay.finance-order.workers.dev";
+async function hmacHex(key: string, msg: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg)));
+  return Array.from(sig).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+const resultOf = (st: string) => (st.startsWith("发送成功") ? "sent" : st.startsWith("跳过") ? "blocked" : "failed");
+/** 中转里的一条群发结果 → outreach_touches 的一行（入库与网页「今天的记录」共用） */
+function touchRow(shopList: Shop[]) {
+  const poolOf = Object.fromEntries(shopList.map((x) => [x.shop_id, sitePool(String(x.region ?? ""))]));
+  return (t: Record<string, unknown>) => {
+    // site_pool 与 outreach-touch 同口径（tts_shops.region → sitePool，PH2 并入 PH）
+    const site = poolOf[String(t.shop_id ?? "")] || sitePool(String(t.site ?? "")), handle = normalizeHandle(String(t.handle ?? "")), by = String(t.by ?? "");
+    const at = Number(t.at) || 0, st = String(t.status ?? "");
+    if (!site || !handle || !by || !at || !st) return [];
+    const iso = new Date(at).toISOString();
+    return [{
+      site_pool: site, shop_id: String(t.shop_id ?? "") || null, creator_key: handle, username: handle, bd: by,
+      channel: "affiliate", kind: "plugin_bulk", source: "plugin",
+      touched_at: iso, touch_date: new Date(at + 8 * 3600e3).toISOString().slice(0, 10),
+      content: String(t.content ?? "") || null, result: resultOf(st),
+      reason: st === "发送成功" ? null : [st, String(t.detail ?? ""), t.owner ? `归属 ${t.owner}` : ""].filter(Boolean).join("；").slice(0, 500),
+      message_type: "TEXT", batch_id: t.pkg ? String(t.pkg) : null, label: String(t.label ?? "").trim() || null, client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
+    }];
+  };
+}
+/** 中转里还没入库的群发记录（当天发的，次日 07:40 才入库）；读不到不影响已入库的 */
+async function relayTouches(from: string, to: string, by: string | null) {
+  const key = Deno.env.get("KOL_RELAY_SIGN_KEY");
+  if (!key) throw new Error("未配置 KOL_RELAY_SIGN_KEY");
+  const rows: Record<string, unknown>[] = [];
+  let last_sync: unknown = null;
+  for (let i = 0, after = 0; i < 8; i++) {
+    const ts = Date.now();
+    const res = await fetch(`${RELAY}/svc`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-kol-token": `#svc|${ts}|${await hmacHex(key, `#svc|${ts}`)}` },
+      body: JSON.stringify({ op: "touches", from: Date.parse(`${from}T00:00:00+08:00`), to: Date.parse(`${to}T00:00:00+08:00`) + 864e5, after, ...(by ? { by } : {}) }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const j = await res.json().catch(() => ({})) as { rows?: Record<string, unknown>[]; more?: boolean; last_sync?: unknown; error?: string };
+    if (!res.ok || !j.rows) throw new Error(j.error ?? `HTTP ${res.status}`);
+    rows.push(...j.rows);
+    last_sync = j.last_sync;
+    if (!j.more) break;
+    after = Number(j.rows[j.rows.length - 1].id);
+  }
+  return { rows, last_sync };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -67,7 +116,9 @@ Deno.serve(async (req) => {
     const db = admin();
     const relay = acc.isAdmin || acc.tabs.includes("kol-relay");
     const outreach = acc.isAdmin || acc.tabs.includes("outreach");
-    if (action === "relay_sync" ? !relay : !(outreach || (relay && action === "snapshot"))) {
+    // plugin-send（负责人 2027-01-02）：只开放插件群发，网页没有任何页面
+    const pluginOnly = action === "plugin_login" && acc.tabs.includes("plugin-send");
+    if (action === "relay_sync" ? !relay : !(pluginOnly || outreach || (relay && action === "snapshot"))) {
       return json({ error: `无权限访问 ${action === "relay_sync" ? "kol-relay" : "outreach"}` }, 403);
     }
 
@@ -78,10 +129,7 @@ Deno.serve(async (req) => {
       const { data: me } = await db.from("app_accounts").select("must_change").eq("id", acc.id).maybeSingle();
       if (me?.must_change) return json({ name: acc.name, must_change: true });
       const payload = `${encodeURIComponent(acc.name)}|${Date.now()}`;
-      const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-      const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(payload)));
-      const hex = Array.from(sig).map((x) => x.toString(16).padStart(2, "0")).join("");
-      return json({ name: acc.name, token: `${payload}|${hex}` });
+      return json({ name: acc.name, token: `${payload}|${await hmacHex(key, payload)}` });
     }
 
     if (action === "relay_sync") {
@@ -108,28 +156,12 @@ Deno.serve(async (req) => {
       // 插件群发结果（达人建联第 2 步）：一条结果一行，client_ref 去重（Worker 重推不重复入库）。
       const touches = Array.isArray(b.touches) ? (b.touches as Record<string, unknown>[]) : [];
       const shopList = await shops();
-      const poolOf = Object.fromEntries(shopList.map((x) => [x.shop_id, sitePool(String(x.region ?? ""))]));
-      const resultOf = (st: string) => (st.startsWith("发送成功") ? "sent" : st.startsWith("跳过") ? "blocked" : "failed");
-      const rows = touches.flatMap((t) => {
-        // site_pool 与 outreach-touch 同口径（tts_shops.region → sitePool，PH2 并入 PH）
-        const site = poolOf[String(t.shop_id ?? "")] || sitePool(String(t.site ?? "")), handle = normalizeHandle(String(t.handle ?? "")), by = String(t.by ?? "");
-        const at = Number(t.at) || 0, st = String(t.status ?? "");
-        if (!site || !handle || !by || !at || !st) return [];
-        const iso = new Date(at).toISOString();
-        return [{
-          site_pool: site, shop_id: String(t.shop_id ?? "") || null, creator_key: handle, username: handle, bd: by,
-          channel: "affiliate", kind: "plugin_bulk", source: "plugin",
-          touched_at: iso, touch_date: new Date(at + 8 * 3600e3).toISOString().slice(0, 10),
-          content: String(t.content ?? "") || null, result: resultOf(st),
-          reason: st === "发送成功" ? null : [st, String(t.detail ?? ""), t.owner ? `归属 ${t.owner}` : ""].filter(Boolean).join("；").slice(0, 500),
-          message_type: "TEXT", batch_id: t.pkg ? String(t.pkg) : null, label: String(t.label ?? "").trim() || null, client_ref: `plg:${by}:${t.shop_id}:${handle}:${at}`,
-        }];
-      });
+      const rows = touches.flatMap(touchRow(shopList));
       for (let i = 0; i < rows.length; i += 500) {
         const { error: e } = await db.from("outreach_touches").upsert(rows.slice(i, i + 500), { onConflict: "client_ref", ignoreDuplicates: true });
         if (e) throw e;
       }
-      const names = users.filter((u) => u.active && (u.is_admin || (u.tab_permissions ?? []).includes("outreach"))).map((u) => u.name);
+      const names = users.filter((u) => u.active && (u.is_admin || (u.tab_permissions ?? []).some((t) => t === "outreach" || t === "plugin-send"))).map((u) => u.name);
       const shopSites = Object.fromEntries(shopList.map((s) => [s.shop_id, siteOfShop(s)]));
       // 改过密码 → 之前签发的插件 token 从本次同步起失效
       const minToken = Object.fromEntries(users.filter((u) => u.pwd_changed_at).map((u) => [u.name, Date.parse(u.pwd_changed_at!)]));
@@ -157,7 +189,23 @@ Deno.serve(async (req) => {
       if (b.handle) q = q.ilike("creator_key", `%${normalizeHandle(String(b.handle)).replace(/[%_]/g, "")}%`);
       const { data, error: e } = await q;
       if (e) throw e;
-      return json({ rows: (data ?? []).map((r) => ({ ...r, site: siteBy[r.shop_id ?? ""] ?? r.site_pool })), sites: [...new Set(Object.values(siteBy))].sort(), capped: (data ?? []).length >= 2000, own_only: ownOnly });
+      // 当天的记录还在中转里，直接并进来（负责人 2027-01-02：登记记录要当天可看）
+      let live: Record<string, unknown>[] = [], lastSync: unknown = null, liveError = "";
+      try {
+        const r = await relayTouches(from, to, ownOnly ? acc.name : b.bd ? String(b.bd) : null);
+        lastSync = r.last_sync;
+        const key = (x: Record<string, unknown>) => `${x.bd}|${x.shop_id}|${x.username}|${Date.parse(String(x.touched_at))}`;
+        const have = new Set((data ?? []).map(key));
+        const h = normalizeHandle(String(b.handle ?? ""));
+        live = (r.rows.flatMap(touchRow(list)) as Record<string, unknown>[]).filter((x) => !have.has(key(x))
+          && (!b.site || siteBy[String(x.shop_id)] === String(b.site).toUpperCase())
+          && (!b.result || x.result === b.result) && (!h || String(x.username).includes(h)));
+      } catch (e) { liveError = (e as Error).message; }
+      const all = [...live, ...(data ?? [])].sort((x, y) => Date.parse(String(y.touched_at)) - Date.parse(String(x.touched_at)));
+      return json({
+        rows: all.slice(0, 2000).map((r) => ({ ...r, site: siteBy[String(r.shop_id ?? "")] ?? r.site_pool })), sites: [...new Set(Object.values(siteBy))].sort(),
+        capped: all.length > 2000 || (data ?? []).length >= 2000, own_only: ownOnly, last_sync: lastSync, live_error: liveError,
+      });
     }
 
     // 站点内重叠：同一店铺同一达人，冷却天数内被 2 个以上 BD 成功联系

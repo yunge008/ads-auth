@@ -12,8 +12,9 @@
 //   /touch 的每条可带 pkg = 任务包 id，任务包进度由此得出
 // Lovable 函数 outreach-packages → 本 Worker（#svc 短时签名）：
 //   POST /svc {op:"put", pkg} · {op:"cancel", id} · {op:"state", ids:[]}
+// Lovable 函数 creator-tags → 本 Worker：{op:"touches", from, to, by?, after} 还没入库的群发记录（网页当天就能看到），每页 500
 //   请求头 x-kol-token = 插件登录时 Lovable 签发的 token（用户名|签发时间|HMAC），本 Worker 用同一把 SIGN_KEY 验签
-// 本 Worker → Lovable（每天 UTC 23:40 = 新加坡 07:40（避开 07:00 快照与 5 号 07:20 上月重算），落在早晨已唤醒窗口，ads-auth docs/API_RATE_LIMITS.md §10.3）：
+// 本 Worker → Lovable（每天新加坡 07:40，失败则 08:10、08:40 各再试一次；cron UTC `10,40 0,23 * * *`，07:10 那次空转（避开 07:00 快照与 5 号 07:20 上月重算），落在早晨已唤醒窗口，ads-auth docs/API_RATE_LIMITS.md §10.3）：
 //   creator-tags relay_sync（带上未同步的标签改动，取回可用账号名、店铺→站点）+ 每个站点 snapshot → 写 KV
 //
 // 绑定：KV `KV`、D1 `DB`；变量 FN_URL、SUPABASE_KEY（公开 publishable key）、RELAY_NAME；
@@ -96,6 +97,7 @@ async function callFn(env, body) {
       "x-admin-passcode": env.RELAY_PASS,
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(90_000),
   });
   return res;
 }
@@ -131,17 +133,21 @@ async function sync(env) {
   await env.KV.put("names", JSON.stringify(j.names || []));
   await env.KV.put("names_meta", JSON.stringify({ at: started, min: j.min_token || {} }));
   await env.KV.put("shops", JSON.stringify(j.shops || {}));
-  const done = [];
+  const done = [], bad = [];
   for (const site of j.sites || []) {
-    const r = await callFn(env, { action: "snapshot", site });
-    if (!r.ok) { done.push(`${site}:HTTP${r.status}`); continue; }
+    const r = await callFn(env, { action: "snapshot", site }).catch((e) => ({ ok: false, status: String(e.message || e).slice(0, 60) }));
+    if (!r.ok) { bad.push(`${site}:${r.status}`); continue; }
     await env.KV.put(`snap:${site}`, await r.text()); // 原样转存，不解析（省 CPU）
     done.push(site);
   }
+  if (bad.length) throw new Error(`快照没取到 ${bad.join(" ")}`);   // 没取到的站点仍用上一版，等下一次重试
   const log = { at: new Date().toISOString(), ms: Date.now() - started, ops: opsN, applied, touches: touchN, touched, sites: done };
   await env.KV.put("last_sync", JSON.stringify(log));
   return log;
 }
+
+/** 同步「日」从新加坡 07:30 起算 */
+const syncDay = (t) => new Date(t + 30 * 60e3).toISOString().slice(0, 10);
 
 export default {
   async fetch(req, env) {
@@ -172,6 +178,12 @@ export default {
           out.push({ id, state: await settle(env, p, res.size), claimed_at: p.claimed_at, last_at: p.last_at, items: [...res.values()] });
         }
         return json({ pkgs: out });
+      }
+      if (b.op === "touches") {
+        const { results } = await env.DB.prepare(
+          `select id, site, shop_id, handle, status, detail, content, owner, by, at, pkg, label from touches where synced_at is null and id > ? and at >= ? and at < ?${b.by ? " and by = ?" : ""} order by id limit 500`)
+          .bind(...[Number(b.after) || 0, Number(b.from) || 0, Number(b.to) || Date.now(), ...(b.by ? [String(b.by)] : [])]).all();
+        return json({ rows: results, more: results.length === 500, last_sync: await env.KV.get("last_sync", "json") });
       }
       return json({ error: "op 无效" }, 400);
     }
@@ -273,8 +285,15 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(sync(env).catch(async (e) => {
-      await env.KV.put("last_sync", JSON.stringify({ at: new Date(Date.now()).toISOString(), error: String(e.message || e) }));
-    }));
+    const at = new Date(event.scheduledTime);
+    if (at.getUTCHours() === 23 && at.getUTCMinutes() < 30) return;
+    ctx.waitUntil((async () => {
+      const last = (await env.KV.get("last_sync", "json")) || {};
+      const ok = last.error ? last.ok_at : last.at;                     // 最近一次成功
+      if (ok && syncDay(Date.parse(ok)) === syncDay(event.scheduledTime)) return;   // 今天已成功，不再唤醒数据库
+      try { await sync(env); } catch (e) {
+        await env.KV.put("last_sync", JSON.stringify({ at: new Date().toISOString(), error: String(e.message || e).slice(0, 300), ok_at: ok || null }));
+      }
+    })());
   },
 };

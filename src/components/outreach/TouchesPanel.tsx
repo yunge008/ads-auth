@@ -19,7 +19,7 @@ type Touch = {
   site: string; site_pool: string; shop_id: string | null; username: string | null; bd: string; kind: string; source: string;
   touched_at: string; touch_date: string; content: string | null; result: "sent" | "failed" | "blocked"; reason: string | null; label?: string | null;
 };
-type Res = { rows: Touch[]; sites: string[]; capped: boolean; own_only?: boolean };
+type Res = { rows: Touch[]; sites: string[]; capped: boolean; own_only?: boolean; last_sync?: { at: string; error?: string; ok_at?: string | null } | null; live_error?: string };
 
 const RESULT: Record<Touch["result"], string> = { sent: "已发", blocked: "跳过", failed: "失败" };
 const RESULT_CLS: Record<Touch["result"], string> = { sent: "text-emerald-700", blocked: "text-muted-foreground", failed: "text-red-600" };
@@ -116,10 +116,10 @@ function TouchList() {
         <Button size="sm" onClick={() => void load()} disabled={busy} aria-label="查询"><Search className="h-4 w-4" /></Button>
         <Button size="sm" variant="outline" onClick={exportXlsx} disabled={!rows.length} aria-label="导出"><Download className="h-4 w-4" /></Button>
         <Help text={[
-          "来源 = 插件群发（登录本系统后）· 次日新加坡 07:40 入库",
+          "来源 = 插件群发（登录本系统后）· 发完即可查到",
           "已发 = 发送成功，存话术全文；跳过 / 失败存原因",
           "群发标签 = 插件面板里填的 · 没填用任务包名 / Excel 文件名",
-          "跳过含：冷却期内 · 达人有回复 · 勿扰达人",
+          "跳过含：保护期内 · 冷却期内 · 达人有回复 · 勿扰达人",
           "一般用户只看自己发的 · 站长 / 管理员看全部",
           "日期 = 新加坡自然日 · 单次最多 2,000 行",
         ]} />
@@ -129,6 +129,8 @@ function TouchList() {
           </span>
         )}
       </div>
+      {res?.live_error && <p role="alert" className="text-sm text-red-600">今天的记录没读到：{res.live_error}</p>}
+      {res?.last_sync?.error && <p role="alert" className="text-sm text-red-600">标签和保护期没更新，插件在用 {res.last_sync.ok_at ? sgTime(res.last_sync.ok_at) : "更早"} 的数据：{res.last_sync.error}</p>}
       <div ref={pg.wrapRef} className="overflow-x-auto border rounded-md">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">

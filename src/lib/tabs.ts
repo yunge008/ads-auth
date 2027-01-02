@@ -70,6 +70,8 @@ export const PERMISSION_ONLY: { key: string; label: string }[] = [
   // 1221.713：站长 = 页面权限同一般用户，但看所有同事数据（后端 _shared/auth.ts LEAD_KEY）；1221.714 起在账号编辑里作为角色选，不在页面勾选中显示
   { key: "site-lead", label: "站长（看所有同事数据）" },
   { key: "kol-relay", label: "插件中转（kol-relay）" },
+  // 0102.863（负责人 2027-01-02）：同事先只用插件上传 Excel 群发，不开放网页 → 只勾这一项
+  { key: "plugin-send", label: "只用插件群发（网页不开放）" },
   // 1222.715：紫鸟评价自动采集上传抓取表（reviews upload_*），只给服务账号「评论自动采集」
   { key: "review-upload", label: "评论采集入库（review-upload）" },
 ];
