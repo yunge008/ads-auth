@@ -7,8 +7,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, previousMonth, monthRange, fileName, webFileName, compareFileName, outputDir, readJson, loadAccounts, selectSites, table } from "./lib/plan.js";
-import { openDashboard, openCreatives, setMonthRange, exportAggregated, NoDataError, deepDump, mouseDownload } from "./lib/webui.js";
-// 下载排队：几个站点并行时，从下载目录认领「最新文件」不能同时进行
+import { openDashboard, openCreatives, setMonthRange, exportAggregated, NoDataError, deepDump } from "./lib/webui.js";
+// 各站独立监听自动下载，只串行保存文件和兜底点击。
 let dlq = Promise.resolve();
 const dlLock = (fn) => { const r = dlq.then(fn, fn); dlq = r.catch(() => {}); return r; };
 import { readWebFile, compareFiles, WEB_TRUNCATE_ROWS } from "./lib/compare.js";
@@ -127,8 +127,7 @@ if (todo.length) {
         });
         const got = await exportAggregated(page, {
           startDate, endDate, target: p.file, waitMs, log, gate: () => ui.humanGate(page, log), fg: (fn) => fg(page, fn),
-          // 0102.902：轮到下载（排队 + 切到前台）之后才重新打开下拉、找记录，再点
-          download: (pg, locate, target) => dlLock(() => fg(pg, async () => mouseDownload(pg, await locate(), target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }))),
+          dlLock,
         });
         r.file = got.file;
         const w = await readWebFile(got.file);
@@ -150,9 +149,14 @@ if (todo.length) {
     };
     const worker = async (j) => {
       if (j) await new Promise((r) => setTimeout(r, staggerMs * j)); // 错开启动
-      const page = await context.newPage();
-      pages.push(page);
-      while (!broken && next < todo.length) await runOne(todo[next++], page);
+      // 所有站的下载同名，不能把上一站的迟到事件交给下一站。
+      while (!broken && next < todo.length) {
+        const p = todo[next++];
+        const page = await context.newPage();
+        pages.push(page);
+        await runOne(p, page);
+        if (next < todo.length) await page.close().catch(() => {});
+      }
     };
     await Promise.all(Array.from({ length: n }, (_, j) => worker(j)));
   } catch (e) {

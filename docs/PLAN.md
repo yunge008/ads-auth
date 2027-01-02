@@ -276,6 +276,9 @@
 - 剩余：负责人在紫鸟电脑跑两个 `--plan` 和 SG 2026-12，回传输出与文件，确认后再跑全部；「评论自动采集」账号加「投放分析」权限
 
 
+## Codex 2027-01-02：GMV Max 网页下载
+- ✅ 0102.903（codex）：下载监听提前到 Aggregated 前，按页签和月份接收。VN 单站和历史图标实测通过，12 月十站并行均自动下载，Excel 只读打开 10/10，SG 0 行。涉及 `tools/gmvmax-export/{web.js,lib/webui.js}`、`src/lib/version.ts`、`docs/{PLAN,WORKLOG}.md`。
+
 ## Claude 2027-01-02：Shopee 订单、结算接口入库
 - 🔶 0102.886 代码完成：`shopee-sync.server.ts`、`hooks/shopee-sync-cron`、migration 20270102190000 已执行、已 Publish；0102.891 重挂定时 + 近 7 天优先：待跑 20270102210000（取代 20270102200000）+ Publish 0102.894 启用开关
 - 🔶 0102.896 没启用的店每周一检查（`shopee-idle.server.ts`）：代码完成，待 Publish，01-04 首跑待核

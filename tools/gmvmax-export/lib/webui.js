@@ -6,7 +6,7 @@ import path from "node:path";
 // 元素都按「看得见的文字 + 位置」找，不依赖 class 名。
 // 0102.883：列表区的日期框、表格、Export 菜单是 ks-* 网页组件（shadow DOM 里，document.querySelectorAll 看不到；
 //   SG 试跑实锤：页面 HTML 里只有 <ks-date-range-picker-940> 外壳），所以所有查找都走下面 G.* 的「穿透 shadow」遍历。
-// ⚠️ 除「打开页面 → 切到 Creatives」外，其余步骤未在紫鸟里跑通过；每一步失败都会留截图 + 页面 HTML（含 shadow 内容）到 logs/。
+// 失败时在 logs/ 留截图 + 页面 HTML（含 shadow 内容）。
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => Math.round(a + Math.random() * Math.max(0, b - a));
 export class UiError extends Error {}
@@ -389,37 +389,67 @@ async function historyEntries(page, want) {
     // 文字里有 Creative data + 起止日期（中间的横线、空格不限）就算
     const [s, e] = want.replace(/^Creative data /, "").split(" - ");
     const re = new RegExp("Creative data\\s*" + s + "\\s*[-–—~至]\\s*" + e);
-    const leaf = G.innermost(vis.filter((el) => { const t = G.text(el); return t.length < want.length + 40 && re.test(t); }));
-    const out = leaf.map((el, i) => {
-      // 记录行 = 往上到文字明显变长前的那一层（含右侧转圈 / 下载图标）
-      let row = el;
-      for (let k = 0; k < 6 && G.up(row); k++) {
-        const p = G.up(row);
-        if (G.text(p).length > want.length + 40) break;
-        row = p;
-      }
-      const all = [row, ...G.all(row)];
-      const spinning = all.some((c) => /spin|loading|loader|rotat/i.test(String(c.getAttribute("class") || "")) || /^KS-SPINNER/.test(c.tagName) || (getComputedStyle(c).animationName || "none") !== "none");
-      // 点右侧下载图标（ks-icon name 含 download），没有才点整行
+    // 同一条记录会在 shadow 内的 LI/SLOT 和实际分配给 slot 的 DIV 各出现一次。
+    // 只认含实际图标或 spinner 的内容行，不能把菜单外壳当成下载按钮。
+    const rows = vis.filter((el) => el.matches('[slot^="slot-item-render-"]:not(slot), [class*="historyItem-"]') && re.test(G.text(el)));
+    const out = G.innermost(rows).map((row, i) => {
+      const all = G.all(row);
       const ic = all.find((c) => c.tagName === "KS-ICON" && /download/i.test(c.getAttribute("name") || "") && G.vis(c));
-      let btn = row;
-      if (ic) { btn = ic; for (let x = ic, k = 0; x && x !== row && k < 4; x = G.up(x), k++) if (/^(BUTTON|A|KS-ICON-BUTTON|KS-BUTTON)/.test(x.tagName) || x.getAttribute("role") === "button") { btn = x; break; } }
-      const key = `H${Date.now()}${i}`;
-      btn.setAttribute("data-zexp-dl", key);
+      const key = `H${Date.now()}-${i}`;
+      if (ic) ic.setAttribute("data-zexp-dl", key);
       row.setAttribute("data-zexp-row", key);
-      return { key, busy: spinning, icon: !!ic, top: row.getBoundingClientRect().top };
+      return { key, busy: !ic, top: row.getBoundingClientRect().top };
     }).sort((a, b) => a.top - b.top);
     if (!out.length) out.seen = vis.filter((el) => /Creative data/.test(G.own(el)) || (G.kids(el).length === 0 && /Creative data/.test(el.textContent || ""))).map((el) => G.text(el).slice(0, 80)).slice(0, 5);
     return out.length ? out : { list: [], seen: out.seen };
   }, want).then((r) => (Array.isArray(r) ? r : Object.assign(r.list, { seen: r.seen })));
 }
 
-/**
- * 点 Export → Aggregated，等 Export history 里新生成的「Creative data start - end」，点它下载到 target。
- * download(page, row, target) 用 review-crawler 的下载函数（含下载目录兜底）。
- * 列表没数据（Export 一直灰 + 空表）→ 抛 NoDataError。
- */
-export async function exportAggregated(page, { startDate, endDate, target, waitMs, log, download, gate, fg = (fn) => fn() }) {
+/** 只从本站独占的页签接收目标月份的下载。各站原始文件名相同，不能扫共享目录。 */
+export function watchExport(page, want, log) {
+  const started = Date.now();
+  let first, wake, finished = false;
+  const discard = (dl) => dl.delete().catch(() => log("  ⚠ 未能清理下载临时文件"));
+  const onDownload = (dl) => {
+    if (dl.suggestedFilename() !== `${want}.xlsx`) return;
+    if (first || finished) return discard(dl);
+    first = dl;
+    log(`  收到本页下载事件（监听后 ${Math.round((Date.now() - started) / 1000)} 秒）：${dl.suggestedFilename()}`);
+    wake?.();
+  };
+  page.on("download", onDownload);
+  // 本站完成后到页签关闭前，迟到的同名重复下载也要清理。
+  page.once("close", () => page.off("download", onDownload));
+  return {
+    get file() { return first; },
+    wait(ms) {
+      if (first) return Promise.resolve(first);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => wake(), ms);
+        wake = () => { clearTimeout(timer); wake = null; resolve(first); };
+      });
+    },
+    async finish() {
+      finished = true;
+      if (first) await discard(first);
+    },
+  };
+}
+
+async function saveExport(dl, target, via) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.part`;
+  try {
+    await dl.saveAs(tmp);
+    fs.renameSync(tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return { file: target, via, original: dl.suggestedFilename() };
+}
+
+/** Export history 只作手动下载兜底。VN 实测不点图标也会自动下载。 */
+export async function exportAggregated(page, { startDate, endDate, target, waitMs, log, dlLock = (fn) => fn(), gate, fg = (fn) => fn() }) {
   const want = `Creative data ${startDate} - ${endDate}`;
   // 等列表加载完、Export 能点（SG 截图：表格转骨架屏时 Export 是灰的）
   const t1 = Date.now();
@@ -433,50 +463,57 @@ export async function exportAggregated(page, { startDate, endDate, target, waitM
     await sleep(3000);
   }
   // fg：并行时把「点页面」的几步切到前台排队做（review-crawler 的 front）；等文件生成时不占前台
-  const before = await fg(() => startExport(page, want));
-  log(`  已点 Aggregated，等 Export history 出现「${want}」（原来有 ${before.length} 条同名）`);
-  const t0 = Date.now();
-  let seenBusy = false, lastMsg = 0, tries = 0, reclicked = false, seenLogged = false;
-  while (Date.now() - t0 < waitMs) {
-    if (gate) await gate();
-    await sleep(rnd(8000, 14000));
-    const now = await fg(async () => ((await openExportMenu(page, await listTop(page)).catch(() => false)) ? historyEntries(page, want) : null));
-    if (!now) continue;
-    if (!now.length && now.seen?.length && !seenLogged) { seenLogged = true; log(`  Export history 里看到的文字：${now.seen.map((t) => `「${t}」`).join(" ")}（和要找的格式对不上）`); }
-    const head = now[0];
-    if (head?.busy) seenBusy = true;
-    // 同名旧记录（比如上一次运行点出来的）：重点过一次还没有新记录，就下载现有这条（同一个日期范围，内容相同）
-    const fresh = now.length > before.length || seenBusy || (reclicked && now.length > 0 && Date.now() - t0 > 90000);
-    if (head && fresh && !head.busy) {
-      tries++;
-      // 0102.902：01-02 14:2x 11 站并行，PH 下载成功，其余全报「点了没反应 / 下载图标不见了」。
-      // 原因：上面找记录和下面点下载不在同一次前台里，中间排队等别的站下载（PH 就占了 12 分钟），
-      // 切走前台后 Export 下拉会自己收起，记下的图标位置就失效了。改为：轮到下载时再打开下拉、重新找记录再点。
-      const locate = async () => {
-        if (!(await openExportMenu(page, await listTop(page)))) throw new UiError("轮到下载时 Export 下拉打不开");
-        const cur = await historyEntries(page, want);
-        if (!cur[0]) throw new UiError(`轮到下载时 Export history 里找不到「${want}」`);
-        if (cur[0].busy) throw new UiError("轮到下载时这条记录又在生成中");
-        return { key: cur[0].key };
-      };
-      try {
-        const r = await download(page, locate, target);
-        return { ...r, waitedSec: Math.round((Date.now() - t0) / 1000) };
-      } catch (e) {
-        log(`  点下载没拿到文件（第 ${tries} 次）：${String(e.message).split("\n")[0]}`);
-        if (tries >= 3) throw e;
+  // 必须在 Aggregated 之前监听。并行时等轮到本站再挂监听，文件可能早就下完了。
+  const downloads = watchExport(page, want, log);
+  try {
+    const before = await fg(() => startExport(page, want));
+    log(`  已点 Aggregated，等「${want}」自动下载（原来有 ${before.length} 条同名）`);
+    const t0 = Date.now();
+    let seenBusy = false, lastMsg = 0, reclicked = false, seenLogged = false;
+    while (!downloads.file && Date.now() - t0 < waitMs) {
+      if (gate) await gate();
+      if (await downloads.wait(rnd(8000, 14000))) break;
+      const now = await fg(async () => ((await openExportMenu(page, await listTop(page)).catch(() => false)) ? historyEntries(page, want) : null));
+      if (downloads.file) break;
+      if (!now) continue;
+      if (!now.length && now.seen?.length && !seenLogged) { seenLogged = true; log(`  Export history 里看到的文字：${now.seen.map((t) => `「${t}」`).join(" ")}（和要找的格式对不上）`); }
+      const head = now[0];
+      if (head?.busy) seenBusy = true;
+      const fresh = now.length > before.length || seenBusy || (reclicked && now.length > 0 && Date.now() - t0 > 90000);
+      if (head && fresh && !head.busy) {
+        // 图标出现和浏览器开始下载有时间差，先让出前台等自动下载。
+        log("  记录已就绪，等待本页自动下载");
+        await downloads.wait(90000);
+        break;
       }
+      if (!fresh && !reclicked && Date.now() - t0 > 45000) {
+        reclicked = true;
+        log("  45 秒没看到新记录，再点一次 Aggregated");
+        await fg(() => downloads.file || startExport(page, want)).catch((e) => log(`  再点失败：${String(e.message).split("\n")[0]}`));
+        continue;
+      }
+      if (!fresh && Date.now() - t0 > 180000) throw new UiError(`点 Aggregated 3 分钟后，Export history 里没出现新的「${want}」（原来有 ${before.length} 条，现在 ${now.length} 条；日期可能没设上）`);
+      if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`  文件生成中（已等 ${Math.floor((Date.now() - t0) / 60000)} 分钟）`); }
     }
-    if (!fresh && !reclicked && Date.now() - t0 > 45000) {
-      reclicked = true;
-      log("  45 秒没看到新记录，再点一次 Aggregated");
-      await fg(() => startExport(page, want)).catch((e) => log(`  再点失败：${String(e.message).split("\n")[0]}`));
-      continue;
-    }
-    if (!fresh && Date.now() - t0 > 180000) throw new UiError(`点 Aggregated 3 分钟后，Export history 里没出现新的「${want}」（原来有 ${before.length} 条，现在 ${now.length} 条；日期可能没设上）`);
-    if (Date.now() - lastMsg > 60000) { lastMsg = Date.now(); log(`  文件生成中（已等 ${Math.floor((Date.now() - t0) / 60000)} 分钟）`); }
+    return await dlLock(async () => {
+      let clicked = false;
+      if (!downloads.file) {
+        await fg(async () => {
+          if (downloads.file) return;
+          if (!(await openExportMenu(page, await listTop(page)))) throw new UiError("轮到下载时 Export 下拉打不开");
+          const [row] = await historyEntries(page, want);
+          if (downloads.file) return;
+          if (!row || row.busy) throw new UiError(`没有找到已生成的「${want}」下载图标`);
+          clicked = await mouseDownload(page, row, downloads, log);
+        });
+      }
+      const dl = await downloads.wait(120000);
+      if (!dl) throw new UiError("记录已生成，点击后 120 秒仍未收到本页匹配月份的下载事件");
+      return saveExport(dl, target, clicked ? "图标下载事件" : "自动下载事件");
+    });
+  } finally {
+    await downloads.finish();
   }
-  throw new UiError(`等了 ${Math.round(waitMs / 60000)} 分钟，「${want}」还没生成完`);
 }
 
 async function startExport(page, want) {
@@ -499,97 +536,25 @@ async function startExport(page, want) {
   return before;
 }
 
-
-/**
- * 点 Export history 记录右侧的下载图标并存到 target（0102.890）。
- * MX-NE 05:51：review-crawler 的 download 用 locator.click，图标在下拉弹层（shadow + 顶层）里，Playwright 判定一直不可点 → 15 秒超时 ×3。
- * 改为：算出图标中心坐标，像人一样用鼠标点；收不到下载事件再在页面里直接触发 click；都没有再去下载目录找新文件。
- */
-export async function mouseDownload(page, row, target, { fallbackDir = "", log = () => {}, timeoutMs = 120000 } = {}) {
-  const context = page.context();
-  const t0 = Date.now();
-  // 0102.891：MX-NE 06:13 报「下载图标不见了」= 标记的元素宽高为 0（外壳类组件 display:contents 没有自己的框）。
-  // 依次取：标记元素 → 它里面第一个有大小的 → 它外面第一个有大小的 → 整条记录的最右端（负责人：点最右侧下载按钮）
+/** 只点实际下载图标，不能点 LI、空白处或被遮挡的旧记录。 */
+async function mouseDownload(page, row, downloads, log) {
   const pos = await ev(page, (key) => {
     const G = window.__gmx;
-    const find = (a) => G.all().find((e) => e.getAttribute(a) === key);
-    const el = find("data-zexp-dl"), row = find("data-zexp-row");
-    if (!el && !row) return { err: "没找到" };
-    const sz = (e) => { const b = e.getBoundingClientRect(); return b.width > 2 && b.height > 2 ? b : null; };
-    const ctr = (b, how, tag) => ({ x: b.left + b.width / 2, y: b.top + b.height / 2, how, tag });
-    if (el) {
-      let b = sz(el); if (b) return ctr(b, "图标", el.tagName);
-      const d = G.all(el).find((c) => sz(c)); if (d) return ctr(sz(d), "图标内层", d.tagName);
-      for (let x = G.up(el), k = 0; x && k < 4 && x !== row; x = G.up(x), k++) { b = sz(x); if (b && b.width < 80) return ctr(b, "图标外层", x.tagName); }
+    const icon = G.all().find((e) => e.getAttribute("data-zexp-dl") === key);
+    if (!icon || !G.vis(icon) || !G.closest(icon, `[data-zexp-row="${key}"]`)) return null;
+    const b = icon.getBoundingClientRect();
+    const x = b.left + b.width / 2, y = b.top + b.height / 2;
+    let hit = document.elementFromPoint(x, y);
+    for (let i = 0; hit?.shadowRoot && i < 10; i++) {
+      const child = hit.shadowRoot.elementFromPoint(x, y);
+      if (!child || child === hit) break;
+      hit = child;
     }
-    let r = row && sz(row);
-    if (!r && row) { const d = G.all(row).filter((c) => sz(c)); if (d.length) { const bs = d.map((c) => c.getBoundingClientRect()); r = { left: Math.min(...bs.map((q) => q.left)), right: Math.max(...bs.map((q) => q.right)), top: Math.min(...bs.map((q) => q.top)), bottom: Math.max(...bs.map((q) => q.bottom)) }; } }
-    if (!r) return { err: "记录宽高为 0" };
-    return { x: r.right - 18, y: (r.top + r.bottom) / 2, how: "记录最右端", tag: row.tagName };
+    return G.contains(icon, hit) || hit === icon.parentElement ? { x, y } : null;
   }, row.key);
-  if (!pos || pos.err) throw new UiError(`下载图标不见了（${pos?.err || "页面没返回"}，下拉菜单可能关了）`);
-  // 0102.902：点之前确认这个坐标上真的是这条记录（下拉收起、被别的东西盖住时直接改用页面内点击）
-  const onTarget = await ev(page, ({ key, x, y }) => {
-    const G = window.__gmx;
-    const row = G.all().find((e) => e.getAttribute("data-zexp-row") === key);
-    let e = document.elementFromPoint(x, y);
-    for (let k = 0; e && e.shadowRoot && k < 10; k++) { const d = e.shadowRoot.elementFromPoint(x, y); if (!d || d === e) break; e = d; }
-    return !!(row && e && (G.contains(row, e) || G.contains(e, row)));
-  }, { key: row.key, x: pos.x, y: pos.y }).catch(() => true);
-  log(`  点下载：${pos.how}（${pos.tag}，坐标 ${Math.round(pos.x)},${Math.round(pos.y)}${onTarget ? "" : "，这个位置上不是这条记录"}）`);
-  // 0102.899：MX-NE 13:5x 日志——鼠标点了其实有效，但下载事件 20 秒后才到，被当成没反应又点了一次，
-  // 浏览器里就多出几个 GUID 名、没扩展名的临时文件（负责人「本地打不开」）。改为：整段只挂一个监听，
-  // 鼠标点后等 60 秒；还没有再页面内点一次、再等 60 秒；拿到第一个后，之后 10 秒内多来的下载直接删掉。
-  const got = [];
-  let wake = () => {};
-  const onDl = (d) => { got.push(d); wake(); };
-  const pops = [];
-  const onPop = async (pg) => { if ((await pg.opener().catch(() => null)) === page) { pops.push(pg); pg.on("download", onDl); } };
-  page.on("download", onDl);
-  context.on("page", onPop);
-  const waitDl = (ms) => got.length ? Promise.resolve(got[0]) : Promise.race([new Promise((r) => { wake = () => r(got[0]); }), sleep(ms).then(() => got[0] || null)]);
-  let dl = null;
-  const inPage = () => ev(page, (key) => {
-    const G = window.__gmx;
-    const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key) || G.all().find((e) => e.getAttribute("data-zexp-row") === key);
-    if (!el) return;
-    const inner = el.shadowRoot?.querySelector("button") || G.all(el).find((c) => c.tagName === "BUTTON") || el;
-    inner.click();
-  }, row.key).catch(() => {});
-  try {
-    if (onTarget) {
-      await page.mouse.click(pos.x, pos.y);
-      dl = await waitDl(60000);
-    }
-    if (!dl) {
-      log(onTarget ? "  鼠标点下载 60 秒没反应，改在页面里直接点" : "  改在页面里直接点");
-      await inPage();
-      dl = await waitDl(60000);
-    }
-  } finally {
-    // 拿到了就再等 10 秒把重复的下载清掉；没拿到立刻撤监听
-    const cleanup = () => { page.off("download", onDl); pops.forEach((x) => x.off("download", onDl)); context.off("page", onPop); got.slice(1).forEach((d) => d.delete().catch(() => {})); };
-    if (dl) setTimeout(cleanup, 10000); else cleanup();
-  }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const fix = (name) => { const ext = path.extname(name || "").toLowerCase(); return ext && ext !== path.extname(target).toLowerCase() ? target.replace(/\.[^.]+$/, ext) : target; };
-  if (dl) {
-    const out = fix(dl.suggestedFilename());
-    const tmp = `${out}.part`;
-    await dl.saveAs(tmp);
-    fs.renameSync(tmp, out);
-    await dl.delete().catch(() => {});
-    log(`  下载地址：${String(dl.url()).replace(/[?#].*$/, "").slice(0, 120)}`);
-    return { file: out, via: "下载事件", original: dl.suggestedFilename() };
-  }
-  if (!fallbackDir) throw new UiError("点了下载图标但没收到下载事件（紫鸟的下载可能直接存进了浏览器下载目录：在 ../review-crawler/config.json 的 exports.browser_download_dir 填那个目录后重试）");
-  log(`  没收到下载事件，去 ${fallbackDir} 找新文件`);
-  while (Date.now() - t0 < timeoutMs) {
-    const hit = fs.readdirSync(fallbackDir).filter((n) => /\.(xlsx|csv)$/i.test(n))
-      .map((n) => ({ n, st: fs.statSync(path.join(fallbackDir, n)) })).filter((x) => x.st.mtimeMs >= t0 - 5000)
-      .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0];
-    if (hit) { await sleep(2000); const out = fix(hit.n); fs.copyFileSync(path.join(fallbackDir, hit.n), out); return { file: out, via: `下载目录 ${hit.n}`, original: hit.n }; }
-    await sleep(2000);
-  }
-  throw new UiError(`下载目录 ${fallbackDir} 里 ${Math.round(timeoutMs / 1000)} 秒内没有新文件`);
+  if (downloads.file) return false;
+  if (!pos) throw new UiError("下载图标不可见或被遮挡，未点击");
+  log(`  未自动下载，点击记录右侧下载图标（${Math.round(pos.x)},${Math.round(pos.y)}）`);
+  await page.mouse.click(pos.x, pos.y);
+  return true;
 }
