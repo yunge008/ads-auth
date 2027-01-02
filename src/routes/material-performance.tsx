@@ -151,7 +151,8 @@ function AdAnalysisPage() {
 
   return (
     <TooltipProvider delayDuration={120}>
-      <div className="space-y-3">
+      {/* 宽屏不铺满：列按内容宽，免得同一行的数隔得太远 */}
+      <div className={cn("space-y-3", tab === "group" ? "max-w-[1240px]" : "max-w-[1500px]")}>
         <PageLoading show={st.loading} error={st.error} onRetry={() => load(true)} />
         <div className={`flex flex-wrap items-center gap-2 ${ABOVE_MASK}`}>
           <div className="inline-flex h-8 overflow-hidden rounded-md border" role="tablist" aria-label="投放分析">
@@ -339,7 +340,8 @@ function Overview({ data, sites, range, limits, jump }: { data: Data | null; sit
       <div ref={boxRef} className="h-[236px] overflow-hidden rounded-lg border px-3 py-1">
         {v.rows.length > 0 && <TrendChart roomy months={v.dates.map((d) => d.slice(5))} gmv={v.total.days.map((d) => d.g)} cost={v.total.days.map((d) => d.c)} width={w} height={222} />}
       </div>
-      <div className="overflow-x-auto rounded-lg border">
+      {/* 图要 1500 宽，30 天的柱子才能每天都标金额；表只要 1240 */}
+      <div className="max-w-[1240px] overflow-x-auto rounded-lg border">
         <table className="w-full text-sm tabular-nums">
           <thead className="text-xs text-muted-foreground">
             <tr>
@@ -412,7 +414,7 @@ function GroupTable({ rows, mats, kind, ready, resetKey }: { rows: Group[]; mats
                 <React.Fragment key={g.idx}>
                   <tr data-row className={`cursor-pointer border-t hover:bg-muted/40 ${TD}`} onClick={() => setOpen(isOpen ? null : g.idx)}>
                     <td>
-                      <span className="flex max-w-72 items-center gap-1">
+                      <span className="flex max-w-72 items-center gap-1 2xl:max-w-sm">
                         <button type="button" aria-expanded={isOpen} aria-label={`展开 ${g.name}`} onClick={(e) => { e.stopPropagation(); setOpen(isOpen ? null : g.idx); }} className="text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button>
                         <span className="truncate font-medium" title={g.name}>{g.name}</span>
                         {!g.on && g.known && <span className="shrink-0 rounded bg-muted px-1 text-[11px] text-muted-foreground">停用</span>}
@@ -471,7 +473,7 @@ function GroupPids({ g }: { g: Group }) {
 
 function PidCell({ p, n = 1 }: { p: { pid: string; title: string | null; sku: string | null }; n?: number }) {
   return (
-    <span className={"flex max-w-40 flex-col leading-tight"}>
+    <span className={"flex max-w-40 flex-col leading-tight min-[110rem]:max-w-52"}>
       <span className="truncate">{shortSku(p.sku?.split(",")[0]) || <span className="font-mono text-xs">{p.pid}</span>}{n > 1 && <span className="ml-1 text-xs text-muted-foreground">+{n - 1}</span>}</span>
       <small className="truncate text-[11.5px] text-muted-foreground" title={`${p.pid}\n${p.title ?? ""}`}><ListingTitle title={p.title} fallback={p.pid} /></small>
     </span>
@@ -505,7 +507,7 @@ function MatTable({ rows, ready, resetKey }: { rows: Mat[]; ready: boolean; rese
                   </span>
                 </td>
                 <td>
-                  <span className="flex max-w-32 flex-col leading-tight">
+                  <span className="flex max-w-32 flex-col leading-tight 2xl:max-w-40 min-[110rem]:max-w-56">
                     <span className="truncate" title={m.nick ?? undefined}>{m.nick || m.handle || <span className="text-amber-600">未识别</span>}</span>
                     <small className="truncate text-[11.5px] text-muted-foreground">{m.nick ? m.handle : ""}</small>
                   </span>
@@ -513,7 +515,7 @@ function MatTable({ rows, ready, resetKey }: { rows: Mat[]; ready: boolean; rese
                 <td><DeliveryTag s={m.raw} /></td>
                 <td>{m.site}</td>
                 <td><PidCell p={m.pid} n={m.nPid} /></td>
-                <td><span className="block max-w-32 truncate" title={m.group.name}>{m.group.name}</span></td>
+                <td><span className="block max-w-32 truncate 2xl:max-w-44 min-[110rem]:max-w-72" title={m.group.name}>{m.group.name}</span></td>
                 <NumCells m={m} />
               </tr>
             ))}
