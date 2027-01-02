@@ -28,8 +28,17 @@ export function parseRangeFile(name, site, kind) {
   return DATE.test(from) && DATE.test(to) && from <= to && !Number.isNaN(t(from)) && !Number.isNaN(t(to)) ? { from, to, name } : null;
 }
 
+// 不带 --only 时下哪几类表（负责人 2027-01-02）：1～15 日 = 月初，订单 + 联盟；16 日起 = 20 号左右那次，财务
+export const defaultKinds = (today) => (Number(today.slice(8, 10)) <= 15 ? ["orders", "affiliate"] : ["finance"]);
+
 // 订单表日期段：本年 1 月 1 日起；站点设了 orders_from（如 PH 2026-08-01）且更晚就从它起；结束 = 今天（可指定更早）
+// 1 月（没指定 --from / --to）：上一年整年（负责人 2027-01-02）。例：2027-01-02 → TH 260101-261231、PH 260801-261231；
+// 站点的 orders_from 在今年（去年还没有数据）就仍从 orders_from 到今天
 export function ordersRange({ today, siteFrom, from, to }) {
+  if (!from && !to && today.slice(5, 7) === "01") {
+    const y = Number(today.slice(0, 4)) - 1, yStart = `${y}-01-01`, yEnd = `${y}-12-31`;
+    if (!siteFrom || siteFrom <= yEnd) return { from: siteFrom > yStart ? siteFrom : yStart, to: yEnd };
+  }
   const end = to || today;
   let start = from;
   if (!start) {
@@ -39,6 +48,19 @@ export function ordersRange({ today, siteFrom, from, to }) {
   if (!DATE.test(start) || !DATE.test(end) || start > end) throw new Error(`订单日期段无效：${start} ~ ${end}`);
   if (end > today) throw new Error(`订单结束日 ${end} 晚于今天 ${today}`);
   return { from: start, to: end };
+}
+
+// 订单太多一次导不出（平台上限 20 万条）时拆段：按 单数 ÷ 上限 算要几段，按整月均分（不满两个月按天均分）；
+// 拆完某段仍超，轮到那段时会再拆。只有一天、拆不了返回 null
+// 例：260101-261231 有 27 万单、上限 20 万 → 260101-260630 + 260701-261231
+export function splitRange({ from, to, count, max }) {
+  const want = Math.max(2, Math.ceil(count / max));
+  const units = [];
+  for (let m = from; m <= to; m = nextMonth(m)) units.push([m, monthEnd(m) < to ? monthEnd(m) : to]);
+  if (units.length < 2) { units.length = 0; for (let x = from; x <= to; x = addDays(x, 1)) units.push([x, x]); }
+  if (units.length < 2) return null;
+  const n = Math.min(want, units.length);
+  return Array.from({ length: n }, (_, i) => ({ from: units[Math.floor((i * units.length) / n)][0], to: units[Math.floor(((i + 1) * units.length) / n) - 1][1] }));
 }
 
 // 财务表要下载哪些段（平台一次最多 90 天）—— 负责人 12-17 定：

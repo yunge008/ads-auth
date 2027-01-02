@@ -4,3 +4,4 @@ logs/
 time-fields.json
 scheduler.lock
 export-zero.json
+export-split.json

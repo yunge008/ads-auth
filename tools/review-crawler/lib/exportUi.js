@@ -474,8 +474,13 @@ async function openOrderExport(page, log = () => {}) {
 }
 
 // ── 订单表：管理订单 → 筛选 → 订单创建时间 → 应用 → 导出 → 筛选出的订单 + Excel → 等导出历史记录里的新文件 → 下载
-export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log }) {
-  const { dr, before, count, to: to2 } = await front(page, () => ordersSubmit(page, { url, from, to, log }));
+/** 订单数超过平台一次能导出的上限：还没点导出，调用方拆成几段再做 */
+export class TooManyOrdersError extends Error {
+  constructor(count, max) { super(`${count} 单，超过一次能导出的 ${max} 单`); this.count = count; }
+}
+const num = (s) => (s ? Number(String(s).replace(/,/g, "")) : 0);
+export async function exportOrders(page, { url, from, to, target, waitMs, fallbackDir, log, max = Infinity }) {
+  const { dr, before, count, to: to2 } = await front(page, () => ordersSubmit(page, { url, from, to, log, max }));
   target = retarget(target, to, to2);
   const { row, scope: sc } = await waitNewFile(async () => (await dr.isVisible().catch(() => false)) ? dr : await layer(page, "导出订单", { timeoutMs: 3000 }), before, {
     timeoutMs: waitMs, log, gate: () => humanGate(page, log),
@@ -494,7 +499,7 @@ export async function exportOrders(page, { url, from, to, target, waitMs, fallba
   await front(page, () => clickFirst([btn(sc, /^关闭$/), sc.locator("[aria-label*=close i]")], "关闭").catch(() => page.keyboard.press("Escape")));
   return { ...r, rows: count ? Number(count.replace(/,/g, "")) : null, exported: row.name };
 }
-async function ordersSubmit(page, { url, from, to: to0, log }) {
+async function ordersSubmit(page, { url, from, to: to0, log, max }) {
   // 默认落在「待发货」页签：直接用 tab=all 打开「全部」（12-17 实测可用），没切过去再点页签
   const ua = new URL(url); ua.searchParams.set("tab", "all");
   await open(page, ua.toString(), log);
@@ -519,10 +524,12 @@ async function ordersSubmit(page, { url, from, to: to0, log }) {
     && [fmtDate(to, "DD/MM/YYYY"), fmtDate(to, "MM/DD/YYYY"), fmtDate(to, "YYYY-MM-DD"), fmtDate(to, "YYYY/MM/DD")].some((s) => body.includes(s));
   if (!shown) throw new CrawlError(`点「应用」后页面上没显示 ${from} ~ ${to} 的筛选条件`);
   log(`筛选 ${from} ~ ${to}：找到 ${count ?? "?"} 个订单`);
+  if (num(count) > max) throw new TooManyOrdersError(num(count), max);
   const dr = await openOrderExport(page, log);
   if (!dr) throw new CrawlError("打不开「导出订单」抽屉（没有写着「导出」的按钮，工具栏的图标按钮也都不是）");
   const before = await stableNames(dr, { timeoutMs: 10000 });
   const scope = (/筛选出的订单\s*\((\d[\d,]*)/.exec(await dr.innerText()) || [])[1];
+  if (num(scope) > max) throw new TooManyOrdersError(num(scope), max);
   await clickFirst([dr.getByText(/^筛选出的订单/).filter({ visible: true })], "筛选出的订单");
   await clickFirst([dr.getByText("Excel", { exact: true }).filter({ visible: true })], "Excel");
   if (scope && count && scope.replace(/,/g, "") !== count.replace(/,/g, "")) log(`⚠️ 导出范围 ${scope} 单 ≠ 筛选结果 ${count} 单`);

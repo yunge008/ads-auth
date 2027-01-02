@@ -1,7 +1,7 @@
 // 手动批量下载的日期计算（不需要浏览器）：node --test test/exportPlan.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { financePlan, ordersRange, lastMonth, parseRangeFile, financeName, ordersName, affiliateName } from "../lib/exportPlan.js";
+import { financePlan, ordersRange, splitRange, defaultKinds, lastMonth, parseRangeFile, financeName, ordersName, affiliateName } from "../lib/exportPlan.js";
 
 const r = (p) => p.ranges.map((x) => `${x.from}~${x.to}`);
 
@@ -80,4 +80,31 @@ test("财务：整月文件已下好、旧截断文件还在（上次漏删）�
   const p = financePlan({ files, site: "MY", today: "2026-12-17" });
   assert.deepEqual(r(p), ["2026-12-01~2026-12-17"]);
   assert.deepEqual(p.superseded, ["MY 财务 261001-261118.xlsx"]);
+});
+
+test("不带 --only：1～15 日 订单+联盟，16 日起 财务", () => {
+  assert.deepEqual(defaultKinds("2027-01-02"), ["orders", "affiliate"]);
+  assert.deepEqual(defaultKinds("2027-02-15"), ["orders", "affiliate"]);
+  assert.deepEqual(defaultKinds("2027-02-16"), ["finance"]);
+  assert.deepEqual(defaultKinds("2027-01-20"), ["finance"]);
+});
+
+test("订单：1 月下上一年整年，2 月起回到本年至今", () => {
+  const o = (today, x = {}) => { const v = ordersRange({ today, ...x }); return `${v.from}~${v.to}`; };
+  assert.equal(o("2027-01-02"), "2026-01-01~2026-12-31");
+  assert.equal(o("2026-12-31"), "2026-01-01~2026-12-31"); // 美国 / 墨西哥当地还是去年最后一天，结果相同
+  assert.equal(o("2027-01-02", { siteFrom: "2026-08-01" }), "2026-08-01~2026-12-31");
+  assert.equal(o("2028-01-02", { siteFrom: "2026-08-01" }), "2027-01-01~2027-12-31");
+  assert.equal(o("2027-02-02", { siteFrom: "2026-08-01" }), "2027-01-01~2027-02-02");
+  assert.equal(o("2027-01-20", { siteFrom: "2027-01-05" }), "2027-01-05~2027-01-20"); // 今年才开的店
+  assert.equal(o("2027-01-20", { from: "2027-01-01" }), "2027-01-01~2027-01-20"); // 指定日期优先
+});
+
+test("订单拆段：首尾相接、不重不漏；一天拆不了", () => {
+  const s = (from, to, count) => splitRange({ from, to, count, max: 200000 })?.map((x) => `${x.from}~${x.to}`);
+  assert.deepEqual(s("2026-01-01", "2026-12-31", 270000), ["2026-01-01~2026-06-30", "2026-07-01~2026-12-31"]);
+  assert.deepEqual(s("2026-08-01", "2026-12-31", 450000), ["2026-08-01~2026-08-31", "2026-09-01~2026-10-31", "2026-11-01~2026-12-31"]);
+  assert.deepEqual(s("2027-01-01", "2027-02-10", 250000), ["2027-01-01~2027-01-31", "2027-02-01~2027-02-10"]);
+  assert.deepEqual(s("2026-12-01", "2026-12-31", 250000), ["2026-12-01~2026-12-15", "2026-12-16~2026-12-31"]);
+  assert.equal(s("2026-12-01", "2026-12-01", 250000), undefined);
 });

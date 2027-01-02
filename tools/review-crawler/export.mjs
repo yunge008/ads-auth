@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // 手动批量下载报表（负责人 12-17）：紫鸟按店铺顺序打开各站点，依次下载
-//   1. 订单表：本年 1 月 1 日起（站点可设 orders_from，如 PH 2026-08-01）到今天，订单创建时间筛选后导出 Excel
+// 不带 --only 时按日期决定下哪几类（负责人 2027-01-02）：1～15 日 = 订单 + 联盟订单；16 日起 = 财务
+//   1. 订单表：本年 1 月 1 日起（站点可设 orders_from，如 PH 2026-08-01）到今天；1 月改下上一年整年。按订单创建时间筛选后导出 Excel；
+//      超过 orders_max（默认 20 万单）自动拆成几个文件
 //   2. 财务表：看 finance_dir 里已有的「{站点} 财务 yymmdd-yymmdd.xlsx」，从缺的整月开始，2～3 个整月一个文件（一次最多 90 天）+ 本月 1 日至今一个文件
 //   3. 联盟订单：上一个整月，「订单类型」里每种各一个文件（达人订单 / 联盟服务商订单）
 // 只手动运行，不进计划任务（nightly.bat / install-task.ps1 / scheduler.mjs 都不调用它）。
 // 用法见 README.md「手动批量下载订单 / 财务 / 联盟订单」。常用：
 //   node export.mjs --plan                      只列出每个站点要下载哪些文件，不打开紫鸟
+//   node export.mjs                             月初跑 = 订单 + 联盟；20 号左右跑 = 财务
+//   node export.mjs --only orders,finance,affiliate  三类都下
 //   node export.mjs --site MY                   只跑 MY
 //   node export.mjs --site MY,PH --only finance 只下财务表
 //   node export.mjs --from 2026-03-01 --to 2026-11-30   订单表指定日期段
@@ -15,8 +19,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { ziniao } from "./lib/ziniao.js";
 import { pageDay, settle, isPageClosed } from "./lib/crawl.js";
-import { DATE, financePlan, ordersRange, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
-import { exportOrders, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, setTabMode, exportFinanceBatch, exportAffiliateBatch, rnd } from "./lib/exportUi.js";
+import { DATE, financePlan, ordersRange, splitRange, defaultKinds, lastMonth, ordersName, financeName, affiliateName } from "./lib/exportPlan.js";
+import { exportOrders, TooManyOrdersError, financeReady, exportFinance, affiliateTypes, exportAffiliate, evidence, humanGate, setHumanGate, setTabMode, exportFinanceBatch, exportAffiliateBatch, rnd } from "./lib/exportUi.js";
 import { c, pad, table, status, coverage, makeOut, matrix, tally } from "./lib/exportView.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,9 +40,11 @@ const localDay = () => { const d = new Date(), p = (x) => String(x).padStart(2, 
 
 // ── 参数
 const KINDS = ["orders", "finance", "affiliate"];
-const only = (opt("--only") || KINDS.join(",")).split(",").map((s) => s.trim()).filter(Boolean);
-for (const k of only) if (!KINDS.includes(k)) { console.error(`--only 只能是 ${KINDS.join(" / ")}，收到 ${k}`); process.exit(2); }
 const oFrom = opt("--from"), oTo = opt("--to"), fFrom = opt("--finance-from"), month = opt("--month");
+// 没写 --only：带了某类表的日期参数就只下那一类（--month 2026-10 = 只下联盟），都没带就按今天几号决定
+const byParam = [(oFrom || oTo) && "orders", fFrom && "finance", month && "affiliate"].filter(Boolean);
+const only = opt("--only") ? opt("--only").split(",").map((s) => s.trim()).filter(Boolean) : byParam.length ? byParam : defaultKinds(localDay());
+for (const k of only) if (!KINDS.includes(k)) { console.error(`--only 只能是 ${KINDS.join(" / ")}，收到 ${k}`); process.exit(2); }
 for (const [n, v] of [["--from", oFrom], ["--to", oTo], ["--finance-from", fFrom]]) if (v && !DATE.test(v)) { console.error(`${n} 要写成 YYYY-MM-DD，收到 ${v}`); process.exit(2); }
 if (month && !/^\d{4}-\d{2}$/.test(month)) { console.error(`--month 要写成 YYYY-MM，收到 ${month}`); process.exit(2); }
 const force = flag("--force"), planOnly = flag("--plan");
@@ -110,6 +116,23 @@ const markZero = (t) => {
   try { fs.writeFileSync(zeroFile, JSON.stringify(Object.fromEntries(zero), null, 1)); } catch (e) { out.warn(`写 0 单记录失败：${e.message}`); }
 };
 
+// 订单拆段记录（负责人 2027-01-02：超过 20 万条导不出就拆段）：整段文件名 → 拆成的几段，存本机 export-split.json；
+// 补跑时直接按拆好的段列计划，已下好的段跳过
+const ordersMax = Math.floor(Number(ex.orders_max)) || 200_000;
+const splitFile = path.join(here, "export-split.json");
+const splits = (() => { try { return JSON.parse(fs.readFileSync(splitFile, "utf8")); } catch { return {}; } })();
+const splitOrders = (t, count) => {
+  const parts = splitRange({ from: t.from, to: t.to, count, max: ordersMax });
+  if (!parts) return null;
+  splits[t.file] = parts;
+  try { fs.writeFileSync(splitFile, JSON.stringify(splits, null, 1)); } catch (e) { out.warn(`写拆段记录失败：${e.message}`); }
+  return parts;
+};
+const ordersParts = (site, r) => {
+  const name = ordersName(site, r.from, r.to);
+  return splits[name] && !fs.existsSync(path.join(dirs.orders, name)) ? splits[name].flatMap((p) => ordersParts(site, p)) : [r];
+};
+
 // jobs → 逐个文件的任务（联盟按订单类型展开；类型先按 config / 默认两种，进页面读到后再对一遍）
 function toTasks(st, jobs, types) {
   const site = String(st.site).toUpperCase();
@@ -120,6 +143,8 @@ function toTasks(st, jobs, types) {
         const target = path.join(dirs.affiliate, affiliateName(site, j.month, type));
         tasks.push({ site, kind: "affiliate", from: j.from, to: j.to, month: j.month, type, target, file: path.basename(target) });
       }
+    } else if (j.kind === "orders") {
+      for (const r of ordersParts(site, j)) { const file = ordersName(site, r.from, r.to); tasks.push({ site, kind: "orders", from: r.from, to: r.to, target: path.join(dirs.orders, file), file }); }
     } else tasks.push({ site, kind: j.kind, from: j.from, to: j.to, target: j.target, file: path.basename(j.target) });
   }
   for (const t of tasks) {
@@ -155,6 +180,8 @@ function printMatrix(title, rows) {
 }
 const planRows = [];
 
+const KIND_WHY = opt("--only") || byParam.length ? "按参数" : `按今天 ${localDay()}：1～15 日下订单 + 联盟，16 日起下财务；要别的加 --only`;
+out.line(`${c.bold(`本次下载：${only.map((k) => names[k]).join("、")}`)}${c.dim(`（${KIND_WHY}）`)}`);
 if (planOnly) {
   const today = oTo && oTo > localDay() ? oTo : localDay();
   out.line(c.dim(`按本机日期 ${today} 计算（真跑时按各店铺页面时区的今天）。联盟订单类型按 ${defaultTypes().join("、")} 列出，真跑时以页面为准。`));
@@ -556,7 +583,7 @@ async function run() {
           out.line(head);
           t.state = "run"; t.t0 = Date.now();
           const t0 = t.t0;
-          const fn = () => t.kind === "orders" ? exportOrders(w.page, { url: u.orders, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
+          const fn = () => t.kind === "orders" ? exportOrders(w.page, { url: u.orders, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note, max: ordersMax })
             : t.kind === "finance" ? exportFinance(w.page, { from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note })
               : exportAffiliate(w.page, { url: u.affiliate, type: t.type, from: t.from, to: t.to, target: t.target, waitMs, fallbackDir, log: note });
           try {
@@ -569,7 +596,7 @@ async function run() {
             for (let attempt = 1; ; attempt++) {
               try { r = await fn(); break; }
               catch (e1) {
-                if (attempt >= 3) throw e1;
+                if (attempt >= 3 || e1 instanceof TooManyOrdersError) throw e1;
                 const m1 = String(e1.message).split("\n")[0];
                 if (isPageClosed(e1)) { out.warn(`${w.site} 标签页被紫鸟关掉了，换个标签重做这个文件`); await w.ensure(); }
                 else if (await humanGate(w.page, note)) note("验证过了，这个文件从头再做一次"); // 有滑动验证：等人处理完重做；等超时会直接报错
@@ -586,6 +613,14 @@ async function run() {
             } else { t.state = "skip"; t.msg = r.skipped; if (/0 单/.test(r.skipped || "")) markZero(t); }
             out.line(`    ${w.tag} ${t.state === "ok" ? status.ok() : status.skip()}  ${t.state === "ok" ? c.green(t.file) : c.dim(t.file)}  ${c.dim(t.msg)}`);
           } catch (e) {
+            const parts = e instanceof TooManyOrdersError ? splitOrders(t, e.count) : null;
+            if (parts) { // 换成拆好的几段，接着从第一段做
+              const add = toTasks(w.st, parts.map((p) => ({ kind: "orders", ...p })), []);
+              for (const list of [tasks, w.w.tasks, all]) list.splice(list.indexOf(t), 1, ...add);
+              out.warn(`${w.site} 订单 ${e.message}，拆成 ${add.length} 个文件：${add.map((x) => x.file).join("、")}`);
+              i--;
+              continue;
+            }
             const pic = await evidence(w.page, logDir, `export-${w.site}-${t.kind}`);
             t.state = "fail"; t.msg = String(e.message).split("\n")[0]; t.pic = pic;
             if (t.kind === "finance") financeOpened = false;
@@ -672,7 +707,7 @@ function summary(all, siteFail, deletions, rows) {
     const extra = [opt("--parallel") && `--parallel ${opt("--parallel")}`, oFrom && `--from ${oFrom}`, oTo && `--to ${oTo}`, month && `--month ${month}`, fFrom && `--finance-from ${fFrom}`].filter(Boolean).join(" ");
     out.blank();
     out.sub("补跑命令（已下好的文件会自动跳过）");
-    out.line(`    ${c.bold(c.yellow(`node export.mjs --site ${sites.join(",") || stores.map((s) => s.site).join(",")}${kinds.length < KINDS.length ? ` --only ${kinds.join(",")}` : ""}${extra ? ` ${extra}` : ""}`))}`);
+    out.line(`    ${c.bold(c.yellow(`node export.mjs --site ${sites.join(",") || stores.map((s) => s.site).join(",")}${` --only ${kinds.join(",")}`}${extra ? ` ${extra}` : ""}`))}`);
   }
   out.blank();
   out.line(c.dim(`  日志：${logFile}`));
