@@ -1,6 +1,7 @@
 // Shopee 开放平台 v2（只读）：签名、令牌、店铺、日广告费、字段样例。说明见 docs/SHOPEE_API.md
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { checkIdle, IDLE, idleDue, idleNotice } from "./shopee-idle.server";
 import { seedDaily, syncState, syncTrouble } from "./shopee-sync.server";
 
 export const HOST = "https://partner.shopeemobile.com";
@@ -232,13 +233,25 @@ export async function daily(db: SupabaseClient, notify: (text: string) => Promis
   // 订单、结算入库的每日任务，由 shopee-sync（04:44 起）做
   if (!final) try { await seedDaily(db, shops.filter((s) => s.sync && s.status !== "OFFLINE").map((s) => s.shop_id)); } catch (e) { failed.push((e as Error).message); }
   else failed.push(...(await syncTrouble(db)));
+  // 没启用的店：每周一看近 30 天有没有单、有没有广告费
+  const idle = shops.filter((s) => !s.sync && s.status !== "OFFLINE"), seen = must(await db.from("shopee_samples").select("shop_id,fetched_at").eq("api", IDLE)) as { shop_id: number; fetched_at: string }[];
+  for (const s of idle) {
+    const last = seen.find((x) => x.shop_id === s.shop_id)?.fetched_at;
+    if (!idleDue(last ? sgDay(Date.parse(last)) : null, today)) continue;
+    try {
+      if (Date.now() - start > 240_000) throw new Error("时间不够，没跑到");
+      const body = await checkIdle(app, await fresh(db, app, await loadShop(db, s.shop_id)));
+      must(await db.from("shopee_samples").upsert({ shop_id: s.shop_id, api: IDLE, body, fetched_at: new Date().toISOString() }));
+    } catch (e) { if (final && !OFFLINE.test((e as Error).message)) failed.push(`${name(s)}：每周检查没查成，${(e as Error).message}`); }
+  }
   if (final && app.notified_on !== today) {
     const now = (must(await db.from("shopee_shops").select("shop_id,region,shop_name,status,auth_until,sync")) as unknown as Shop[]).filter((s) => s.sync && s.status !== "OFFLINE");
     const due = now.flatMap((s) => { const n = left(s.auth_until, today); return dueNotice(n) ? [`${name(s)}：授权${n < 0 ? "已过期" : `还剩 ${n} 天`}`] : []; });
     const k = left(app.key_until, today);
     if (dueNotice(k)) due.push(`Partner Key ${k < 0 ? "已过期" : `还剩 ${k} 天`}，到 Shopee 后台换新后填到 设置 → Shopee授权`);
-    if (failed.length || due.length) {
-      await notify(["⚠️ Shopee 每日同步", ...failed.map((x) => `· ${x.slice(0, 300)}`), ...due.map((x) => `· ${x}`), "处理：设置 → Shopee授权"].join("\n"));
+    const active = await idleNotice(db, shops, today);
+    if (failed.length || due.length || active.length) {
+      await notify([failed.length || due.length ? "⚠️ Shopee 每日同步" : "❗ Shopee 店铺", ...failed.map((x) => `· ${x.slice(0, 300)}`), ...due.map((x) => `· ${x}`), ...active.map((x, i) => (i ? `· ${x}` : x)), "处理：设置 → Shopee授权"].join("\n"));
       await db.from("shopee_app").update({ notified_on: today }).eq("id", 1);
     }
   }

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { adEarliest, adRanges, authUrl, call, checkState, dueNotice, fresh, scrub, sign, type App, type Shop } from "./shopee.server";
 import { escrowOf, gapJobs, orderRow, step } from "./shopee-sync.server";
+import { checkIdle, idleDue, idleLine } from "./shopee-idle.server";
 import { parseLink } from "./shopeeApi";
 
 const app: App = { partner_id: 1, partner_secret: "k", key_until: null, notified_on: null };
@@ -125,4 +126,28 @@ test("到账：逐笔逐页读，订单收入只记合计，其余逐行存", as
   expect((await step(f.db)).pages).toBe(3);
   const calls = f.rpcs.filter(([n]) => n === "shopee_bill_page").map(([, a]) => [a.p_pid, a.p_first, a.p_sum, (a.p_rows as unknown[]).length, a.p_cursor]);
   expect(calls).toEqual([["1-5", true, 6, 1, "0|c2"], ["1-5", false, 6, 1, "1|"], ["2-7", true, 6, 1, "1|"]]);
+});
+
+test("没启用的店：周一查，周一没查成就往后补", () => {
+  // 2027-01-04 是周一
+  expect([idleDue(null, "2027-01-03"), idleDue(null, "2027-01-04"), idleDue("2027-01-04", "2027-01-04"), idleDue("2027-01-04", "2027-01-10"), idleDue("2027-01-04", "2027-01-11"), idleDue("2027-01-04", "2027-01-12"), idleDue("2027-01-12", "2027-01-13")]).toEqual([false, true, false, false, true, true, false]);
+});
+test("没启用的店：30 天不断开；取消和没付款不算单；没单没花费不提醒", async () => {
+  const shop = { shop_id: 9, access_token: "t", region: "MX" } as Shop, spans: number[][] = [], days: string[] = [];
+  let empty = false;
+  stub((u) => {
+    const g = (k: string) => u.searchParams.get(k)!;
+    if (u.pathname.endsWith("get_order_list")) { spans.push([+g("time_from"), +g("time_to")]); return { response: { more: false, order_list: empty || spans.length % 2 ? [] : [["A", "SHIPPED"], ["B", "CANCELLED"], ["C", "UNPAID"]].map(([order_sn, order_status]) => ({ order_sn, order_status })) } }; }
+    if (u.pathname.endsWith("get_order_detail")) { expect(g("order_sn_list")).toBe("A"); return { response: { order_list: [{ order_sn: "A", currency: "MXN", item_list: [{ model_discounted_price: 100, model_quantity_purchased: 2 }] }] } }; }
+    const [a, b] = [g("start_date"), g("end_date")].map((d) => Date.parse(d.split("-").reverse().join("-"))), r = [];
+    for (let t = a; t <= b; t += 86400_000) { const d = new Date(t).toISOString().slice(0, 10); days.push(d); r.push({ date: d.split("-").reverse().join("-"), expense: empty ? 0 : 1, broad_gmv: empty ? 0 : 5 }); }
+    return { response: r };
+  });
+  const now = Date.parse("2027-01-04T04:42:00+08:00"), x = await checkIdle(app, shop, now);
+  expect(spans).toEqual([["2026-12-05", "2026-12-20"], ["2026-12-20", "2027-01-04"]].map(([a, b]) => [Date.parse(`${a}T00:00:00+08:00`) / 1000, Date.parse(`${b}T00:00:00+08:00`) / 1000 - 1]));
+  expect(new Set(days).size).toBe(30); expect(days.length).toBe(30);
+  expect(x).toEqual({ from: "2026-12-05", to: "2027-01-03", orders: 1, cancelled: 1, gmv: 200, ads: 30, ad_gmv: 150, cur: "MXN", more: false });
+  expect(idleLine("MX 甲", x, { MXN: 20 })).toBe("MX 甲：订单 1（另取消 1） · GMV 200 MXN（≈ 10 USD） · 广告费 30 MXN（≈ 2 USD） · 广告 GMV 150 MXN（≈ 8 USD） · 广告 ROI 5.00");
+  empty = true;
+  expect(idleLine("MX 甲", await checkIdle(app, shop, now), {})).toBe(null);
 });

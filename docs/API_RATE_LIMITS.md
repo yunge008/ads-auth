@@ -188,7 +188,7 @@
 |---|---|---|---|
 | 飞书开放平台 `open.feishu.cn` | `feishu-read*`、`feishu-writeback`、`attribution-feishu`、`xinpin-tuiguang-calc`、各 cron 机器人通知 | 每晚 23:00 同步、08:30 授权回写、手动；`xinpin-u-10min` 新加坡 08:00–21:00 每小时（每次约 57 次读 + 8 次 D 列复核 + 约 15 次写，8 张建联表并发读） | 读表按人拆请求并发 3；单函数 150s 墙钟 |
 | 千易 `open.qianyierp.com`、顶妙 `gogo.topwms.com` | `sea-inventory` | 每日 2 次 | 未见限额文档 |
-| Shopee 开放平台 `partner.shopeemobile.com`（0102.877，`docs/SHOPEE_API.md`） | `src/lib/shopee.server.ts`（`hooks/shopee`、`hooks/shopee-cron`） | 每天 04:42 / 04:52；授权时 | 每店每天 3 次（令牌、店铺信息、广告费 1 段）；授权时每店约 15 次（广告费 7 段 + 样例 7 个）；逐店串行，限流退避重试 2 次；⚠️ 官方没公布具体数字，未实测 |
+| Shopee 开放平台 `partner.shopeemobile.com`（0102.877，`docs/SHOPEE_API.md`） | `src/lib/shopee.server.ts`（`hooks/shopee`、`hooks/shopee-cron`） | 每天 04:42 / 04:52；授权时 | 每店每天 3 次（令牌、店铺信息、广告费 1 段）；授权时每店约 15 次（广告费 7 段 + 样例 7 个）；逐店串行，限流退避重试 2 次；每周一另查没启用的店（0102.896，每店约 4 次 + 每 100 单 3 次，上限 20 页）；⚠️ 官方没公布具体数字，未实测 |
 | Shopee 开放平台·订单结算（0102.886） | `src/lib/shopee-sync.server.ts`（`hooks/shopee-sync-cron`、设置页「继续读取」） | 每天 04:44–04:58；历史 10:00–17:59 读完为止 | 同时只跑 1 个任务；每 100 单 5 次调用（列表 1、明细 2、结算 2）；2026 年 PH + TH 约 14 万单 ≈ 7,000 次（估算）；限流退避 2 次，仍失败歇 2 分钟 |
 | ECO 后台 | `src/routes/api/public/hooks/eco.ts` | 余额预警每日 08:50 | — |
 | 网店公开商品清单 `artphro.com/products.json` | `src/routes/api/public/hooks/review-judgeme.ts`（1225.792） | 打开「导出 Judge.me」TAB、导出时，每次 1 页（250 个商品以内） | 无需口令，只含已发布商品 |
