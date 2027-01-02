@@ -7,6 +7,7 @@
 // Downstream edge fns are called with `x-cron-key` (vault secret) which they
 // verify via verify_gmv_cron_key RPC to bypass the admin passcode.
 import { isCronCaller } from "@/lib/cron-caller.server";
+import { noAccountLines } from "@/lib/authorize-notice";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 
@@ -23,6 +24,7 @@ type Material = {
   country?: string;
   creator_name?: string;
   vid?: string;
+  register_date?: string;
   auth_code?: string;
   product?: string;
   staff_name: string;
@@ -187,15 +189,27 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
             !!m.advertiser_id &&
             !!m.auth_code;
 
+          // 「无授权账号」按同事列出（只有出现时才多查一次国家配置；查失败不影响授权）
+          const noAcctRows = materials.filter((m) => m.status === "无授权账号");
+          let noAcctLines: string[] = [];
+          if (noAcctRows.length > 0) {
+            const { data: acRows, error: acErr } = await admin.from("advertiser_countries").select("country");
+            if (acErr) errors.push({ stage: "advertiser_countries", error: acErr.message });
+            noAcctLines = noAccountLines(
+              noAcctRows,
+              acRows ? new Set(acRows.map((r) => String(r.country).trim())) : null,
+            );
+          }
+
           // 5. Nothing to do?
           if (!materials.some(isActionable)) {
             const payload = buildSummaryPost({
               title: `📋 自动授权（${beijingNowLabel()}）`,
-              lines: ["今日无待授权素材"],
+              lines: ["今日无待授权素材", ...noAcctLines],
             });
             await postFeishuBot(payload);
             const noActionNote = `read ${materials.length} rows; none actionable`;
-            const noAcct = materials.filter((m) => m.status === "无授权账号").length;
+            const noAcct = noAcctRows.length;
             await admin.from("authorize_cron_state").upsert({
               id: "daily",
               last_run_at: new Date().toISOString(),
@@ -307,6 +321,7 @@ export const Route = createFileRoute("/api/public/hooks/authorize-cron")({
             const parts = [...breakdown.entries()].map(([k, v]) => `${k} ×${v}`).join("、");
             lines.push(`失败原因：${parts}`);
           }
+          lines.push(...noAcctLines);
           for (const err of errors.slice(0, 5)) {
             lines.push(`🚨 ${err.stage}: ${err.error.slice(0, 150)}`);
           }

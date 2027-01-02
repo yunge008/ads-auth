@@ -959,3 +959,4 @@
 2027-01-01 | claude | [0101.862] 只改文档：达人登记同步 12-25～12-31 连续 7 晚成功，监控结束（G74）；补 07:00 快照与 1102 统计，07:50 补跑待负责人定（G87）
 
 - 2027-01-02 0102.863 [claude] 插件群发定型（负责人 01-02：周一先只用 Excel 群发、不开放网页，登记记录和标签要完善）：kol-relay 失败重试（cron UTC `10,40 0,23 * * *`，当天成功过直接返回；站点快照缺一个也算失败）+ `/svc` op=touches；creator-tags touch_list 并入中转里当天未入库的记录、新权限键 `plugin-send`（只能 plugin_login）；群发记录页显示标签同步失败。无 SQL。回退：git revert 本提交 + 重新部署 creator-tags + Worker 切回 8bfc9b86、cron 改回 `40 23 * * *`
+- 2027-01-02 0102.864 [claude] 自动授权飞书通知按同事列出「无授权账号」素材（新 `src/lib/authorize-notice.ts`，authorize-cron 两个通知分支都带；没有就不加行）。只读核对：authorize_log 178 次定时运行 no_account 全为 0，9 张建联表当前待授权 0 条。需 Publish，无 SQL / 部署。回退：git revert 本提交

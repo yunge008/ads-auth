@@ -61,7 +61,7 @@
 ## 关键数据流
 
 1. **授权流**（手动）：飞书素材表 → `feishu-read` → 前端筛选 → `authorize-batch`（TikTok API）→ `feishu-writeback` 回写状态列
-2. **自动授权流**：pg_cron(北京 08:00) → `/api/public/hooks/authorize-cron` → `feishu-read` → `authorize-batch`（最多 4 轮收敛，无授权账号不参与）→ `feishu-writeback` → 飞书自定义机器人（`FEISHU_BOT_WEBHOOK`）富文本通知 → upsert `authorize_cron_state`
+2. **自动授权流**：pg_cron(北京 08:00) → `/api/public/hooks/authorize-cron` → `feishu-read` → `authorize-batch`（最多 4 轮收敛，无授权账号不参与）→ `feishu-writeback` → 飞书自定义机器人（`FEISHU_BOT_WEBHOOK`）富文本通知（有「无授权账号」时按同事列出行号 / 国家 / 达人 / VID 和怎么改，登记超过 7 天的只报条数，`src/lib/authorize-notice.ts`）→ upsert `authorize_cron_state`
 2.5. **飞书基础数据自动同步流**：pg_cron(北京 23:00) → `/api/public/hooks/feishu-sync-cron` → `feishu-read-connection-stats`（发样及素材统计）+ `attribution-sync-creators`（达人登记）+ `attribution-feishu` 的 `sync-targets` / `sync-handovers` → 各自写库 → 有失败时发飞书机器人通知 → upsert `gmv_max_sync_state('feishu_nightly_sync')`
 3. **报表流**：pg_cron → `/api/public/hooks/gmv-max-cron` → `gmv-max-sync`（循环续跑）→ `gmv_max_vid_daily` → `gmv-max-daily-report` 聚合 → 前端
 4. **Token 流**：OAuth 授权 → callback → `tiktok-oauth-exchange` → `tiktok_connections`
