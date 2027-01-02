@@ -273,7 +273,7 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - `/fin-report` 默认「全部」：TK `fin-panel` + SP `sp-fin` 各自算完 → `src/lib/fin-merge.ts` 在浏览器合成 期间 · 平台 · 站点 一张表；两边的表和计算不变。
 
 ### Shopee 开放平台（0102.877，migration 20270102160000；专题 docs/SHOPEE_API.md）
-- 设置 → Shopee授权 → `hooks/shopee`（仅管理员）→ `shopee_app` / `shopee_shops`；授权跳回 `/oauth/shopee/callback`；pg_cron `shopee-daily`（新加坡 04:42 / 04:52）→ 刷新令牌 + `shopee_ad_days`。订单、结算、到账（0102.886，migration 20270102190000）：`shopee_jobs` 任务段 → `hooks/shopee-sync-cron`（pg_cron `shopee-sync` 04:44–04:58、`shopee-backfill` 10:00–17:59 读完注销）→ `shopee_orders` / `shopee_payouts` / `shopee_bills`。数据还没进营收利润表。
+- 设置 → Shopee授权 → `hooks/shopee`（仅管理员）→ `shopee_app` / `shopee_shops`；授权跳回 `/oauth/shopee/callback`；pg_cron `shopee-daily`（新加坡 04:42 / 04:52）→ 刷新令牌 + `shopee_ad_days`。订单、结算、到账（0102.886，migration 20270102190000）：`shopee_jobs` 任务段 → `hooks/shopee-sync-cron`（pg_cron `shopee-sync` 04:44–04:58、`shopee-backfill` 10:00–17:59 读完注销）→ `shopee_orders` / `shopee_payouts` / `shopee_bills`；只读 `shopee_shops.sync`（启用）的店。数据还没进营收利润表。
 
 ### Shopee 概览原型（1230.850）
 - `/sp-overview`：示例数据（`src/lib/sp-api-demo.ts` 固定种子生成），给 Shopee Open Platform Go Live 申请截图；不读库、不调接口。接口接入后改读 sp-fin 标准行。

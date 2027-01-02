@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { adEarliest, adRanges, authUrl, call, checkState, dueNotice, fresh, scrub, sign, type App, type Shop } from "./shopee.server";
-import { escrowOf, orderRow, step } from "./shopee-sync.server";
+import { escrowOf, gapJobs, orderRow, step } from "./shopee-sync.server";
 import { parseLink } from "./shopeeApi";
 
 const app: App = { partner_id: 1, partner_secret: "k", key_until: null, notified_on: null };
@@ -84,6 +84,13 @@ function fakeDb(job: Record<string, unknown>) {
 }
 const JOB = { id: 1, shop_id: 9, t0: "2026-12-01T00:00:00Z", t1: "2026-12-15T00:00:00Z", prio: 10, cursor: "", n: 0, doc: {}, tries: 1 };
 
+test("重新启用：停用期间不断开，每段不超过 14 天", () => {
+  const last = Date.parse("2027-02-01T00:30:00Z"), now = Date.parse("2027-03-10T05:20:00Z");
+  const u = gapJobs(9, last, now).filter((x) => x.kind === "upd");
+  expect([u[0].t0, u[u.length - 1].t1]).toEqual(["2027-01-23T00:00:00.000Z", "2027-03-10T05:00:00.000Z"]);
+  u.forEach((x, i) => { expect(Date.parse(x.t1) - Date.parse(x.t0) <= 14 * 86400_000).toBe(true); if (i) expect(x.t0).toBe(u[i - 1].t1); });
+  expect(gapJobs(9, last, now).length).toBe(u.length * 3);
+});
 test("单量：翻页累计，按订单号归月", async () => {
   const f = fakeDb({ ...JOB, kind: "cnt" });
   stub((u) => ({ response: u.searchParams.get("cursor") ? { more: false, order_list: [{ order_sn: "261202B", order_status: "SHIPPED" }] } : { more: true, next_cursor: "1", order_list: [{ order_sn: "261201A", order_status: "CANCELLED" }] } }));

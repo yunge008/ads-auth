@@ -168,21 +168,38 @@ export async function syncTrouble(db: SupabaseClient): Promise<string[]> {
   const { data } = await db.from("shopee_jobs").select("shop_id,kind,err,status").or(`status.eq.bad,and(status.eq.todo,prio.lt.10,t1.lt.${new Date(Date.now() - 12 * 3600_000).toISOString()})`).gt("updated_at", new Date(Date.now() - 36 * 3600_000).toISOString()).limit(5);
   return (data ?? []).map((x) => `${x.shop_id} ${x.kind}：${x.err ?? "没跑完"}`);
 }
+/** 启用 / 停用一家店。重新启用：补上停用期间变动的订单、拨款、到账（从上次读到的时间往前 9 天起） */
 export async function setSync(db: SupabaseClient, shop_id: number, on: boolean): Promise<void> {
   const { error } = await db.from("shopee_shops").update({ sync: on }).eq("shop_id", shop_id);
   if (error) throw new Error(error.message);
-  if (on) {
-    await rpc(db, "shopee_seed", { p_shop: shop_id, p_kinds: ["ord"], p_from: "2026-01-01" });
-    await rpc(db, "shopee_seed", { p_shop: shop_id, p_kinds: ["inc", "pay"], p_from: "2025-12-28" });
-  } else await db.from("shopee_jobs").delete().eq("shop_id", shop_id).neq("kind", "cnt").neq("status", "done");
+  if (!on) {
+    const del = await db.from("shopee_jobs").delete().eq("shop_id", shop_id).neq("status", "done");
+    if (del.error) throw new Error(del.error.message);
+    return;
+  }
+  const last = await db.from("shopee_jobs").select("t1").eq("shop_id", shop_id).eq("status", "done").neq("kind", "cnt").order("t1", { ascending: false }).limit(1).maybeSingle();
+  if (last.error) throw new Error(last.error.message);
+  await rpc(db, "shopee_seed", { p_shop: shop_id, p_kinds: ["ord"], p_from: "2026-01-01" });
+  await rpc(db, "shopee_seed", { p_shop: shop_id, p_kinds: ["inc", "pay"], p_from: "2025-12-28" });
+  const rows = last.data ? gapJobs(shop_id, Date.parse(String(last.data.t1)), Date.now()) : [];
+  if (rows.length) {
+    const { error: e } = await db.from("shopee_jobs").upsert(rows, { onConflict: "shop_id,kind,t0,t1", ignoreDuplicates: true });
+    if (e) throw new Error(e.message);
+  }
 }
-/** 店铺列表用：每店待办段数、近 12 个月单量 */
-export async function syncState(db: SupabaseClient): Promise<Record<number, { todo: number; bad: number; orders: number | null }>> {
-  const out: Record<number, { todo: number; bad: number; orders: number | null }> = {};
+export function gapJobs(shop_id: number, last: number, now: number): { shop_id: number; kind: Kind; t0: string; t1: string; prio: number }[] {
+  const H = 3600_000, step = 14 * 24 * H, end = Math.floor(now / H) * H, out: ReturnType<typeof gapJobs> = [];
+  for (let a = Math.floor(last / H) * H - 9 * 24 * H; a < end; a += step)
+    for (const kind of ["upd", "inc", "pay"] as const) out.push({ shop_id, kind, t0: new Date(a).toISOString(), t1: new Date(Math.min(a + step, end)).toISOString(), prio: 5 });
+  return out;
+}
+/** 店铺列表用：每店待办、失败段数 */
+export async function syncState(db: SupabaseClient): Promise<Record<number, { todo: number; bad: number }>> {
+  const out: Record<number, { todo: number; bad: number }> = {};
   for (let i = 0; ; i += 1000) {
-    const { data, error } = await db.from("shopee_jobs").select("id,shop_id,kind,status,n").order("id").range(i, i + 999);
+    const { data, error } = await db.from("shopee_jobs").select("id,shop_id,status").order("id").range(i, i + 999);
     if (error) return {};
-    for (const x of data) { const s = (out[x.shop_id] ??= { todo: 0, bad: 0, orders: null }); if (x.status === "todo") s.todo++; if (x.status === "bad") s.bad++; if (x.kind === "cnt" && x.status === "done") s.orders = (s.orders ?? 0) + x.n; }
+    for (const x of data) { const s = (out[x.shop_id] ??= { todo: 0, bad: 0 }); if (x.status === "todo") s.todo++; if (x.status === "bad") s.bad++; }
     if (data.length < 1000) return out;
   }
 }

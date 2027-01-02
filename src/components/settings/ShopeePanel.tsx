@@ -82,29 +82,29 @@ export function ShopeePanel() {
             ? <Button asChild size="sm" className="h-8"><a href={authLink} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-1 h-4 w-4" />授权</a></Button>
             : <Button size="sm" className="h-8" disabled><ExternalLink className="mr-1 h-4 w-4" />授权</Button>}
           <Button size="sm" variant="outline" className="h-8" disabled={!authLink || !!step} onClick={copyAuth}>复制授权链接</Button>
-          <TooltipProvider><Help label="授权说明" text={["登录页默认是单店账号 → 点「Switch to Main account」，用主账号（XXX:main）登录", "勾全部店铺，有效期 365 天；子账号不能授权", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "「入库」= 读订单、结算、到账，2026-01 起；历史每天 10:00–18:00 自动读，「继续读取」= 现在就读", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
+          <TooltipProvider><Help label="授权说明" text={["登录页默认是单店账号 → 点「Switch to Main account」，用主账号（XXX:main）登录", "勾全部店铺，有效期 365 天；子账号不能授权", "授权后跳回本系统，自动读店铺信息和 6 个月日广告费", "在别的浏览器授权 → 把跳转后的完整链接粘贴到右侧，10 分钟内有效", "启用 → 读日广告费、订单、结算、到账，2026-01 起；历史每天 10:00–18:00 自动读，「继续读取」= 现在就读", "没启用 → 只续授权，不读数据、不进汇总", "每天新加坡 04:42 刷新令牌；到期前 30、14、7、3 天发飞书"]} /></TooltipProvider>
           <Input className="h-8 w-64" aria-label="授权后跳转的完整链接" placeholder="授权后跳转的完整链接" value={link} onChange={(e) => setLink(e.target.value)} />
           <Button size="sm" variant="outline" className="h-8" disabled={!link || !!step} onClick={finish}>完成授权</Button>
         </div>
       </div>
       <div ref={pg.wrapRef} className="overflow-x-auto rounded-md border">
         <table className="w-full min-w-max text-sm">
-          <thead><tr className="border-b">{["站点", "店铺", "店铺 ID", "类型", "状态", "授权到期", "今天同步", "广告费起始", "近 12 个月订单", "入库", ""].map((h, i) => <th key={i} scope="col" className="px-3 py-2 text-left font-medium">{h || <span className="sr-only">操作</span>}</th>)}</tr></thead>
+          <thead><tr className="border-b">{["启用", "站点", "店铺", "店铺 ID", "类型", "状态", "授权到期", "最近同步", "广告费起始", ""].map((h, i) => <th key={i} scope="col" className="px-3 py-2 text-left font-medium">{h || <span className="sr-only">操作</span>}</th>)}</tr></thead>
           <tbody>
             {pg.rows.map((s) => {
               const err = [s.status === "OFFLINE" ? "" : s.last_error, s.ads_error && !noApi(s.ads_error) && `广告费：${s.ads_error}`].filter(Boolean).join("；");
               return (
                 <tr key={s.shop_id} data-row className="border-b hover:bg-muted/40">
+                  <td className="px-3 py-1.5"><span className="flex items-center gap-2">
+                    <Switch checked={!!s.sync} disabled={!!step || s.status === "OFFLINE"} aria-label={`${s.shop_name ?? s.shop_id} 启用`} onCheckedChange={(on) => run(on ? "启用，读取广告费" : "停用", async () => setData(await shopeeApi.sync(s.shop_id, on)))} />
+                    {!!data?.sync[s.shop_id]?.todo && <span className="text-xs tabular-nums text-muted-foreground">剩 {data.sync[s.shop_id].todo} 段</span>}
+                    {!!data?.sync[s.shop_id]?.bad && <span className="text-xs tabular-nums text-destructive">{data.sync[s.shop_id].bad} 段失败</span>}
+                  </span></td>
                   <td className="px-3 py-1.5">{s.region ?? "-"}</td><td className="px-3 py-1.5">{s.shop_name ?? "-"}</td><td className="px-3 py-1.5 tabular-nums">{s.shop_id}</td>
                   <td className="px-3 py-1.5">{[s.is_cb == null ? "" : s.is_cb ? "跨境" : "本土", s.is_sip ? "SIP" : ""].filter(Boolean).join(" · ") || "-"}</td>
                   <td className="max-w-64 truncate px-3 py-1.5" title={err || undefined}>{err ? <span className="text-destructive">{err}</span> : s.status === "OFFLINE" ? "市场已关停" : noApi(s.ads_error) ? "SIP 副店" : s.status ?? "-"}</td>
                   <td className={cn("px-3 py-1.5 tabular-nums", soon(s.auth_until) && "text-destructive")}>{day(s.auth_until)}</td>
-                  <td className="px-3 py-1.5 tabular-nums">{s.daily_on ?? "-"}</td><td className="px-3 py-1.5 tabular-nums">{s.ads_from ?? "-"}</td><td className="px-3 py-1.5 text-right tabular-nums">{data?.sync[s.shop_id]?.orders?.toLocaleString("en-US") ?? "-"}</td>
-                  <td className="px-3 py-1.5"><span className="flex items-center gap-2">
-                    <Switch checked={!!s.sync} disabled={!!step || s.status === "OFFLINE"} aria-label={`${s.shop_name ?? s.shop_id} 订单、结算入库`} onCheckedChange={(on) => run("保存", async () => setData(await shopeeApi.sync(s.shop_id, on)))} />
-                    {!!data?.sync[s.shop_id]?.todo && <span className="text-xs tabular-nums text-muted-foreground">剩 {data.sync[s.shop_id].todo} 段</span>}
-                    {!!data?.sync[s.shop_id]?.bad && <span className="text-xs tabular-nums text-destructive">{data.sync[s.shop_id].bad} 段失败</span>}
-                  </span></td>
+                  <td className="px-3 py-1.5 tabular-nums">{s.daily_on ?? "-"}</td><td className="px-3 py-1.5 tabular-nums">{s.ads_from ?? "-"}</td>
                   <td className="px-3 py-1 text-right"><Button size="sm" variant="ghost" className="h-7" disabled={!!step || s.status === "OFFLINE"} onClick={() => run("读取店铺数据", () => setup([s.shop_id]))}>重新读取</Button></td>
                 </tr>
               );

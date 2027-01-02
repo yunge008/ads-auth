@@ -121,7 +121,7 @@ export async function loadShop(db: SupabaseClient, id: unknown): Promise<Shop> {
   return s;
 }
 export async function listShops(db: SupabaseClient) {
-  const [app, shops, sync] = await Promise.all([db.from("shopee_app").select("partner_id,key_until").eq("id", 1).maybeSingle(), db.from("shopee_shops").select(PUBLIC).order("region").order("shop_id"), syncState(db)]);
+  const [app, shops, sync] = await Promise.all([db.from("shopee_app").select("partner_id,key_until").eq("id", 1).maybeSingle(), db.from("shopee_shops").select(PUBLIC).order("sync", { ascending: false }).order("region").order("shop_id"), syncState(db)]);
   return { app: must(app) as { partner_id: number; key_until: string | null } | null, shops: must(shops) as unknown as Omit<Shop, "access_token" | "refresh_token">[], sync, redirect: REDIRECT };
 }
 
@@ -212,27 +212,28 @@ export async function daily(db: SupabaseClient, notify: (text: string) => Promis
   const has = must(await db.from("shopee_app").select("id").maybeSingle());
   if (!has) return { skipped: "还没填应用" };
   const app = await loadApp(db), today = sgDay();
-  const shops = must(await db.from("shopee_shops").select(`${PUBLIC},access_token,refresh_token`).order("shop_id")) as unknown as Shop[];
+  const shops = must(await db.from("shopee_shops").select(`${PUBLIC},access_token,refresh_token`).order("sync", { ascending: false }).order("shop_id")) as unknown as Shop[];
   const failed: string[] = [], name = (s: Shop) => `${s.region ?? ""} ${s.shop_name ?? s.shop_id}`.trim(), start = Date.now();
   let done = 0;
   for (const s of shops) {
     if (s.status === "OFFLINE") continue;
-    if (s.daily_on === today) { if (s.ads_error && !NO_ADS.test(s.ads_error)) failed.push(`${name(s)}：广告费 ${s.ads_error}`); continue; }
-    if (Date.now() - start > 240_000) { failed.push(`${name(s)}：时间不够，没跑到`); continue; }
+    if (s.daily_on === today) { if (s.sync && s.ads_error && !NO_ADS.test(s.ads_error)) failed.push(`${name(s)}：广告费 ${s.ads_error}`); continue; }
+    if (Date.now() - start > 240_000) { if (s.sync) failed.push(`${name(s)}：时间不够，没跑到`); continue; }
     try {
       const f = await fresh(db, app, s, true);
       await syncInfo(db, app, f);
-      const ads = await pullAds(db, app, f, !s.ads_from);
+      // 没启用的店只续授权，不读广告费、订单
+      const ads = s.sync ? await pullAds(db, app, f, !s.ads_from) : { errors: [] };
       if (ads.errors.length && !NO_ADS.test(ads.errors[0])) failed.push(`${name(s)}：广告费 ${ads.errors[0]}`);
       must(await db.from("shopee_shops").update({ daily_on: today }).eq("shop_id", s.shop_id));
       done++;
-    } catch (e) { if (!OFFLINE.test((e as Error).message)) failed.push(`${name(s)}：${(e as Error).message}`); }
+    } catch (e) { if (s.sync && !OFFLINE.test((e as Error).message)) failed.push(`${name(s)}：${(e as Error).message}`); }
   }
   // 订单、结算入库的每日任务，由 shopee-sync（04:44 起）做
   if (!final) try { await seedDaily(db, shops.filter((s) => s.sync && s.status !== "OFFLINE").map((s) => s.shop_id)); } catch (e) { failed.push((e as Error).message); }
   else failed.push(...(await syncTrouble(db)));
   if (final && app.notified_on !== today) {
-    const now = (must(await db.from("shopee_shops").select("shop_id,region,shop_name,status,auth_until")) as unknown as Shop[]).filter((s) => s.status !== "OFFLINE");
+    const now = (must(await db.from("shopee_shops").select("shop_id,region,shop_name,status,auth_until,sync")) as unknown as Shop[]).filter((s) => s.sync && s.status !== "OFFLINE");
     const due = now.flatMap((s) => { const n = left(s.auth_until, today); return dueNotice(n) ? [`${name(s)}：授权${n < 0 ? "已过期" : `还剩 ${n} 天`}`] : []; });
     const k = left(app.key_until, today);
     if (dueNotice(k)) due.push(`Partner Key ${k < 0 ? "已过期" : `还剩 ${k} 天`}，到 Shopee 后台换新后填到 设置 → Shopee授权`);

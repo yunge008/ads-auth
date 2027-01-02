@@ -43,11 +43,17 @@ export const Route = createFileRoute("/api/public/hooks/shopee")({
             case "setup": {
               const s = await sh.fresh(db, app, await sh.loadShop(db, b.shop_id));
               await sh.syncInfo(db, app, s);
+              if (!s.sync) return jsonRes({ ads: { days: 0, errors: [] }, samples: {} }); // 没启用：只读店铺信息
               const ads = await sh.pullAds(db, app, s, true);
               return jsonRes({ ads, samples: await sh.pullSamples(db, app, s) });
             }
-            // 订单、结算入库：开关；手动接着读（定时任务没跑时用）
-            case "sync": await setSync(db, Number(b.shop_id), b.on === true); return jsonRes(await sh.listShops(db));
+            // 启用开关：开 = 补 6 个月日广告费 + 排订单、结算、到账任务；step = 手动接着读（定时任务没跑时用）
+            case "sync": {
+              const s = await sh.loadShop(db, b.shop_id);
+              await setSync(db, s.shop_id, b.on === true);
+              if (b.on === true) { const ads = await sh.pullAds(db, app, await sh.fresh(db, app, s), true); if (ads.errors.length && !/permission/.test(ads.errors[0])) throw new Error(`已启用；广告费没读全：${ads.errors[0]}`); }
+              return jsonRes(await sh.listShops(db));
+            }
             case "step": return jsonRes(await step(db));
             case "refresh": await sh.fresh(db, app, await sh.loadShop(db, b.shop_id), true); return jsonRes({ ok: true });
             default: return jsonRes({ error: "未知操作" }, 400);
