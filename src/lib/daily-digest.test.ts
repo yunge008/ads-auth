@@ -27,6 +27,9 @@ assert.equal(judge("gmv-api-daily", [run("gmv-api-daily", "2027-01-01T19:15:00Z"
 assert.equal(judge("gmv-api-daily", [run("gmv-api-daily", "2027-01-01T19:45:00Z", '{"ok":true,"finished":false}')])?.level, "warn");
 // 08:00 后才跑的报昨天那次
 assert.equal(judge("attr-margin-daily-2", [run("attr-margin-daily-2", "2027-01-01T00:59:00Z", '{"ok":true,"done":[],"left":0,"errors":[]}')])?.title, "归因毛利（昨）");
+// 上月归因重算只在 2、5 号跑：平时不列；返回 200 但有月份失败 → ❌
+assert.equal(judge("attribution-snapshot-nightly-2", []), null);
+assert.equal(judge("attribution-snapshot-nightly-2", [run("attribution-snapshot-nightly-2", "2027-01-01T00:20:00Z", '{"ok":false,"results":[{"error":"x"}]}')])?.level, "fail");
 // 任务自己已写提醒 → 不再重复列
 assert.equal(judge("reviews-nightly", [run("reviews-nightly", "2027-01-01T20:30:00Z", '{"ok":false,"finished":false}')], [note("reviews-nightly", "fail", "x")]), null);
 

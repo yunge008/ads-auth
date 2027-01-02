@@ -21,6 +21,7 @@
 
 | 函数 | 待上线的改动 | 核验方式 |
 | --- | --- | --- |
+| SQL `20270103010000_attr_prev_month_day2.sql` → Publish（不用部署函数） | 0103.906 上月归因改为每月 2 号重抓重算、5 号复核；12 月提前补算（ROADMAP G105） | 12 月「上次刷新」为 08:20 后、总 GMV 约 50.9 万 |
 | Publish → SQL `20270102220000_daily_digest.sql`（不用部署函数） | 0102.897 飞书每日一条日报（ROADMAP G104） | 次日 08:00 群里只有一张「每日汇总」卡片 |
 | SQL `20270102140000_ad_analysis.sql` → Publish → SQL `20270102150000_ad_auth_sheet_cron.sql`（不用部署函数） | 0102.867 投放分析取代 GMV Max 日报 + 需要授权素材写飞书（ROADMAP G100） | 页面能打开；次日 08:13 后飞书「素材重新授权」有新行 |
 | `attribution-upload`、`attribution-run`、`attribution-feishu`、`attribution-sync-creators`、`attribution-identity-build`、`feishu-read-editors` + Publish | 1225.788 归因登记冲突自动判（见 ROADMAP G76） | 重算当月后审查页 VID 双登记不再有「待处理」（同日 / 无日期 / 混合除外） |

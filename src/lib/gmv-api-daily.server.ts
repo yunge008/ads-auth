@@ -1,5 +1,5 @@
 // GMV MAX 素材数据自动抓取 阶段 B ①：每日定时（docs/AUTO_DATA_PLAN.md 第二节「阶段 B」）。
-// 新加坡凌晨，每月 1 号跳过本月，5 号额外抓上月。pg_cron 依赖 notified_date 判断收尾完成。
+// 新加坡凌晨，每月 1 号跳过本月，2、5 号额外抓上月。pg_cron 依赖 notified_date 判断收尾完成。
 //   fetch     复用对账同一套抓取（startBatch / stepBatch）取本月至今素材明细 + 户×天消耗
 //   ident     VID 缺 handle / 发布时间的，用 TikTok Shop batch_performance 补进 co_vid（与达人出单共用）
 //   build     gmv_api_upload_build → 一份 source='api' 的上传（来源开关未切到接口前是 STANDBY，不进归因）
@@ -17,7 +17,8 @@ import { sgDate, shopsByCountry, ttsGet } from "@/lib/creator-orders.server";
 
 const BUDGET_MS = 45_000;
 const LEASE_MS = 120_000; // 单步抓取最长约 45 秒，调用可能超过 pg_net 的 60 秒；租约到期前下一分钟的调用直接跳过
-const PREV_MONTH_REFETCH_DAY = 5; // 1206.588 负责人 12-06 定：只在每月 5 号重抓一次上月（原 1–3 号）；12-01～03 实测除 MX 三站 12-01 缺最后半天外 11 月金额不变
+// 0103.906 负责人 01-03 定：2 号重抓上月，5 号再抓一次作复核（原只在 5 号，上月最后一天要等到 5 号才有）；1 号不抓：墨西哥、美国上月最后一天还没过完
+const PREV_MONTH_REFETCH_DAYS = [2, 5];
 // 报错门槛（负责人 2026-11-30 定）
 const ALERT_GMV = 10;
 const ALERT_ORDERS = 5;
@@ -43,9 +44,9 @@ export function targetMonths(today: string): string[] {
   const month = today.slice(0, 7);
   const day = Number(today.slice(8, 10));
   // 1 号本月还没有完整的一天（batch_performance 报 start_date_ge 须早于 end_date_lt）→ 不抓本月；
-  // 上月只在 5 号重抓一次（之后归因快照 job 25 在新加坡 5 号 07:20 重算上月）
+  // 上月在 2、5 号重抓（当天 08:20 由 attribution-snapshot-nightly-2 重算上月归因）
   const out = day === 1 ? [] : [month];
-  if (day === PREV_MONTH_REFETCH_DAY) {
+  if (PREV_MONTH_REFETCH_DAYS.includes(day)) {
     const [y, m] = month.split("-").map(Number);
     const p = new Date(Date.UTC(y, m - 2, 1));
     out.unshift(`${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}`);

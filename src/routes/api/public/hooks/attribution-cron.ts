@@ -54,7 +54,7 @@ export const Route = createFileRoute("/api/public/hooks/attribution-cron")({
         let offset: number | undefined;
         let count = 1;
         // 1206.588：按日历选月（新加坡时间当月往前数 N 个月），不依赖「最近有就绪上传的月份」。
-        // job 25 每月 5 号用 {"calendar_offset":1} 重算上月，保证算的就是上月。
+        // attribution-snapshot-nightly-2 每月 2、5 号 08:20 用 {"calendar_offset":1} 重算上月，保证算的就是上月。
         let calendarOffset: number | undefined;
         // 1227.815：补跑（新加坡 07:50）。07:00 那次成功了就什么都不做；没成功（如 12-27 服务端 1102 中断）才重算。
         let onlyIfMissing = false;

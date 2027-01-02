@@ -38,6 +38,7 @@ export const TASKS: Task[] = [
   { label: "达人出单", group: "数据", jobs: ["creator-orders-step"], must: true },
   { label: "TikTok 订单结算入库", group: "数据", jobs: ["tts-daily-sync"], must: true },
   { label: "归因快照", group: "归因与报表", jobs: ["attribution-snapshot-nightly", "attribution-snapshot-retry"], must: true, any: true },
+  { label: "上月归因重算", group: "归因与报表", jobs: ["attribution-snapshot-nightly-2"], yesterday: true },
   { label: "归因毛利", group: "归因与报表", jobs: ["attr-margin-daily-2"], must: true, yesterday: true, done: /"left":0,"errors":\[\]/ },
   { label: "素材授权", group: "达人", jobs: ["authorize-daily-1900-bjt"], must: true, quiet: true },
   { label: "广告余额", group: "达人", jobs: ["balance-alert-daily"], must: true, quiet: true },
