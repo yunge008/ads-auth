@@ -34,6 +34,7 @@ import { Route as TtsExportRouteImport } from './routes/tts-export'
 import { Route as VideoPostRouteImport } from './routes/video-post'
 import { Route as OauthTiktokCallbackRouteImport } from './routes/oauth.tiktok.callback'
 import { Route as OauthTtsCallbackRouteImport } from './routes/oauth.tts.callback'
+import { Route as ApiPublicHooksAdAnalysisRouteImport } from './routes/api/public/hooks/ad-analysis'
 import { Route as ApiPublicHooksAttrMarginRouteImport } from './routes/api/public/hooks/attr-margin'
 import { Route as ApiPublicHooksAttributionCronRouteImport } from './routes/api/public/hooks/attribution-cron'
 import { Route as ApiPublicHooksAuthorizeCronRouteImport } from './routes/api/public/hooks/authorize-cron'
@@ -197,6 +198,12 @@ const OauthTtsCallbackRoute = OauthTtsCallbackRouteImport.update({
   path: '/oauth/tts/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksAdAnalysisRoute =
+  ApiPublicHooksAdAnalysisRouteImport.update({
+    id: '/api/public/hooks/ad-analysis',
+    path: '/api/public/hooks/ad-analysis',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksAttrMarginRoute =
   ApiPublicHooksAttrMarginRouteImport.update({
     id: '/api/public/hooks/attr-margin',
@@ -438,6 +445,7 @@ export interface FileRoutesByFullPath {
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
+  '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
   '/api/public/hooks/attr-margin': typeof ApiPublicHooksAttrMarginRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
@@ -502,6 +510,7 @@ export interface FileRoutesByTo {
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
+  '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
   '/api/public/hooks/attr-margin': typeof ApiPublicHooksAttrMarginRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
@@ -567,6 +576,7 @@ export interface FileRoutesById {
   '/video-post': typeof VideoPostRoute
   '/oauth/tiktok/callback': typeof OauthTiktokCallbackRoute
   '/oauth/tts/callback': typeof OauthTtsCallbackRoute
+  '/api/public/hooks/ad-analysis': typeof ApiPublicHooksAdAnalysisRoute
   '/api/public/hooks/attr-margin': typeof ApiPublicHooksAttrMarginRoute
   '/api/public/hooks/attribution-cron': typeof ApiPublicHooksAttributionCronRoute
   '/api/public/hooks/authorize-cron': typeof ApiPublicHooksAuthorizeCronRoute
@@ -633,6 +643,7 @@ export interface FileRouteTypes {
     | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
+    | '/api/public/hooks/ad-analysis'
     | '/api/public/hooks/attr-margin'
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
@@ -697,6 +708,7 @@ export interface FileRouteTypes {
     | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
+    | '/api/public/hooks/ad-analysis'
     | '/api/public/hooks/attr-margin'
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
@@ -761,6 +773,7 @@ export interface FileRouteTypes {
     | '/video-post'
     | '/oauth/tiktok/callback'
     | '/oauth/tts/callback'
+    | '/api/public/hooks/ad-analysis'
     | '/api/public/hooks/attr-margin'
     | '/api/public/hooks/attribution-cron'
     | '/api/public/hooks/authorize-cron'
@@ -826,6 +839,7 @@ export interface RootRouteChildren {
   VideoPostRoute: typeof VideoPostRoute
   OauthTiktokCallbackRoute: typeof OauthTiktokCallbackRoute
   OauthTtsCallbackRoute: typeof OauthTtsCallbackRoute
+  ApiPublicHooksAdAnalysisRoute: typeof ApiPublicHooksAdAnalysisRoute
   ApiPublicHooksAttrMarginRoute: typeof ApiPublicHooksAttrMarginRoute
   ApiPublicHooksAttributionCronRoute: typeof ApiPublicHooksAttributionCronRoute
   ApiPublicHooksAuthorizeCronRoute: typeof ApiPublicHooksAuthorizeCronRoute
@@ -1040,6 +1054,13 @@ declare module '@tanstack/react-router' {
       path: '/oauth/tts/callback'
       fullPath: '/oauth/tts/callback'
       preLoaderRoute: typeof OauthTtsCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/hooks/ad-analysis': {
+      id: '/api/public/hooks/ad-analysis'
+      path: '/api/public/hooks/ad-analysis'
+      fullPath: '/api/public/hooks/ad-analysis'
+      preLoaderRoute: typeof ApiPublicHooksAdAnalysisRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/hooks/attr-margin': {
@@ -1330,6 +1351,7 @@ const rootRouteChildren: RootRouteChildren = {
   VideoPostRoute: VideoPostRoute,
   OauthTiktokCallbackRoute: OauthTiktokCallbackRoute,
   OauthTtsCallbackRoute: OauthTtsCallbackRoute,
+  ApiPublicHooksAdAnalysisRoute: ApiPublicHooksAdAnalysisRoute,
   ApiPublicHooksAttrMarginRoute: ApiPublicHooksAttrMarginRoute,
   ApiPublicHooksAttributionCronRoute: ApiPublicHooksAttributionCronRoute,
   ApiPublicHooksAuthorizeCronRoute: ApiPublicHooksAuthorizeCronRoute,

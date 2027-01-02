@@ -6,11 +6,12 @@ import { bySiteOrder } from "@/lib/sites";
 import { ADMIN_ONLY_TIP, useIsAdmin } from "@/lib/account";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ChevronRight, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAdminName, getPasscode } from "@/lib/api";
 import { ListingTitle } from "@/components/ListingTitle";
+import { DeliveryTag, useMedia, type MediaResp } from "@/components/VideoMedia";
 import { MultiSelect } from "@/components/MultiSelect";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { DATE_PRESETS, presetRange, sgToday, type DateRange } from "@/lib/date-range";
@@ -542,68 +543,15 @@ const LEAD: Record<"creator" | "vid" | "sku", Col[]> = {
   ],
 };
 
-/** TikTok 官方嵌入播放器（视频直链过期或打不开时用） */
-const playerUrl = (vid: string) =>
-  `https://www.tiktok.com/player/v1/${vid}?autoplay=1&music_info=0&description=1`;
-/** GMV Max 素材投放状态 creative_delivery_status（1209.597） */
-const DELIVERY: Record<string, [string, string]> = {
-  DELIVERING: ["投放中", "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"],
-  LEARNING: ["学习中", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
-  IN_QUEUE: ["排队中", "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300"],
-  AUTHORIZATION_NEEDED: [
-    "需授权",
-    "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-  ],
-  NOT_DELIVERING: ["未投放", "bg-muted text-muted-foreground"],
-  NOT_ACTIVE: ["不活跃", "bg-muted text-muted-foreground"],
-  EXCLUDED: ["已排除", "bg-muted text-muted-foreground"],
-  UNAVAILABLE: ["不可用", "bg-muted text-muted-foreground"],
-  REJECTED: ["已拒绝", "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"],
-};
-const DeliveryTag = ({ s }: { s?: string }) => {
-  if (!s) return <small className="h-[17px]" />;
-  const [t, c] = DELIVERY[s.toUpperCase()] ?? [s, "bg-muted text-muted-foreground"];
-  return (
-    <small
-      aria-label={`投放状态：${t}`}
-      className={`w-fit shrink-0 rounded px-1 text-[11px] leading-[17px] ${c}`}
-    >
-      {t}
-    </small>
-  );
-};
-/** 封面 / 视频直链约 6 小时过期：页面内缓存 5 小时 */
-const MEDIA_TTL = 5 * 3600_000;
-
 function CreatorOrdersPage() {
   const isAdmin = useIsAdmin(); // 1221.713：同步 / 改门槛只给管理员
   const [tab, setTab] = React.useState<"data" | "set" | "help">("data");
   const [dim, setDim] = React.useState<"creator" | "vid" | "sku">("creator");
   const COLS = [...LEAD[dim], ...MET_COLS];
-  // 封面 / 视频直链（[封面, 直链, 取到时间]）与头像（站点|用户名 → 地址；null = 取不到，显示首字母）
-  const [media, setMedia] = React.useState<{
-    v: Record<string, [string | null, string | null, number]>;
-    a: Record<string, string | null>;
-    s: Record<string, string>;
-    sig: Record<string, string>;
-    p: Record<string, [string | null, string | null] | null>;
-    t: Record<string, string>;
-  }>({ v: {}, a: {}, s: {}, sig: {}, p: {}, t: {} });
+  // 封面 / 头像 / 主图 / 视频预览与投放分析共用（src/components/VideoMedia.tsx）
+  const vm = useMedia((req) => api<MediaResp>({ action: "media", ...req }));
+  const { media, px, broken, imgFail } = vm;
   const [imgPreview, setImgPreview] = React.useState<{ pid: string; url: string } | null>(null);
-  // 浏览器直连 TikTok CDN 失败一次后，全部改走本站中转（1214.613）
-  const [proxyAll, setProxyAll] = React.useState(false);
-  const px = (u: string) =>
-    proxyAll && media.sig[u]
-      ? `/api/public/hooks/co-media?u=${encodeURIComponent(u)}&s=${media.sig[u]}`
-      : u;
-  const imgFail = (u: string) => {
-    if (!proxyAll && media.sig[u]) setProxyAll(true);
-    else setBroken((b) => new Set(b).add(u));
-  };
-  const [broken, setBroken] = React.useState<Set<string>>(new Set());
-  const [preview, setPreview] = React.useState<{ vid: string; play: string | null } | null>(null);
-  const [playFailed, setPlayFailed] = React.useState(false);
-  const mediaPending = React.useRef<Set<string>>(new Set());
   const [span, setSpan] = React.useState("7"); // DATE_PRESETS 的 k；空 = 自选（custom）
   const [custom, setCustom] = React.useState<DateRange>(() => [sgToday(), sgToday()]);
   const [sites, setSites] = React.useState<Set<string> | null>(null);
@@ -879,9 +827,7 @@ function CreatorOrdersPage() {
     );
   };
   // 页面显示到的 VID / 达人，渲染后统一去取封面与头像
-  const needV: [string, string][] = [];
-  const needA: [string, string][] = [];
-  const needP: [string, string][] = [];
+  const { creators: needA, pids: needP } = vm.need;
   // PID 主图缩略图（1214.614）：点开看原图；没有图时留空格子
   const pidImg = (site: string, pid: string) => {
     const k = `${site}|${pid}`;
@@ -936,40 +882,7 @@ function CreatorOrdersPage() {
       </span>
     );
   };
-  const cover = (r: Row) => {
-    if (r.vid === "-1")
-      return <span aria-hidden className="block h-9 w-[27px] shrink-0 rounded bg-muted" />;
-    const m = media.v[r.vid];
-    if (!m || Date.now() - m[2] > MEDIA_TTL) needV.push([r.site, r.vid]);
-    const thumb = m?.[0];
-    return (
-      <button
-        type="button"
-        aria-label={`预览视频 ${r.vid}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          setPreview({ vid: r.vid, play: m && Date.now() - m[2] < MEDIA_TTL ? m[1] : null });
-          setPlayFailed(false);
-        }}
-        className="group relative block h-9 w-[27px] shrink-0 overflow-hidden rounded bg-muted ring-primary hover:ring-2 focus-visible:ring-2"
-      >
-        {thumb && !broken.has(thumb) ? (
-          <img
-            src={px(thumb)}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => imgFail(thumb)}
-            className="h-full w-full object-cover"
-          />
-        ) : null}
-        <Play
-          aria-hidden
-          className="absolute inset-0 m-auto h-3 w-3 fill-white text-white opacity-80 drop-shadow"
-        />
-      </button>
-    );
-  };
+  const cover = (r: Row) => vm.cover(r.site, r.vid);
   // 达人：主行昵称、副行用户名（1209.595 负责人，**变更**：原主行用户名）；无昵称时主行用户名
   const who = (r: Row, withAvatar = false) =>
     r.acct === "card" ? (
@@ -1347,59 +1260,6 @@ function CreatorOrdersPage() {
       body.push(subPager(g.k, pl.p, pl.n));
     }
   }
-  const needKey = JSON.stringify([needV, needA, needP]);
-  React.useEffect(() => {
-    const [nv, na, np] = JSON.parse(needKey) as [
-      [string, string][],
-      [string, string][],
-      [string, string][],
-    ];
-    const pend = mediaPending.current;
-    const vids = nv.filter(([, v]) => !pend.has(`v:${v}`)).slice(0, 300);
-    const cre = na.filter(([c, h]) => !pend.has(`a:${c}|${h}`)).slice(0, 100);
-    const pids = [...new Map(np.map((x) => [`${x[0]}|${x[1]}`, x])).values()]
-      .filter(([c, p]) => !pend.has(`p:${c}|${p}`))
-      .slice(0, 60);
-    if (!vids.length && !cre.length && !pids.length) return;
-    vids.forEach(([, v]) => pend.add(`v:${v}`));
-    cre.forEach(([c, h]) => pend.add(`a:${c}|${h}`));
-    pids.forEach(([c, p]) => pend.add(`p:${c}|${p}`));
-    api<{
-      v: Record<string, [string | null, string | null]>;
-      a: Record<string, string | null>;
-      s?: Record<string, string>;
-      sig?: Record<string, string>;
-      p?: Record<string, [string | null, string | null] | null>;
-      t?: Record<string, string>;
-    }>({
-      action: "media",
-      vids,
-      creators: cre,
-      pids,
-    })
-      .then((r) => {
-        const now = Date.now();
-        setMedia((m) => ({
-          v: {
-            ...m.v,
-            ...Object.fromEntries(
-              vids.map(([, id]) => [id, [r.v[id]?.[0] ?? null, r.v[id]?.[1] ?? null, now]]),
-            ),
-          },
-          a: { ...m.a, ...r.a },
-          s: { ...m.s, ...(r.s ?? {}) },
-          sig: { ...m.sig, ...(r.sig ?? {}) },
-          p: { ...m.p, ...(r.p ?? {}) },
-          t: { ...m.t, ...(r.t ?? {}) },
-        }));
-      })
-      .catch((e) => console.warn("[creator-orders] media", (e as Error).message))
-      .finally(() => {
-        vids.forEach(([, v]) => pend.delete(`v:${v}`));
-        cre.forEach(([c, h]) => pend.delete(`a:${c}|${h}`));
-        pids.forEach(([c, p]) => pend.delete(`p:${c}|${p}`));
-      });
-  }, [needKey]);
   const kpi = (k: MetKey, val: string) => {
     const sel = multi && pick.includes(k),
       color = pick[0] === k ? C1 : C2;
@@ -1944,47 +1804,7 @@ function CreatorOrdersPage() {
           </div>
         )}
       </div>
-      <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
-        <DialogContent className="w-auto max-w-[min(92vw,420px)] gap-2 p-3">
-          <DialogTitle className="flex items-center gap-2 pr-6 font-mono text-sm font-normal">
-            {preview?.vid}
-            <a
-              href={preview ? `https://www.tiktok.com/@_/video/${preview.vid}` : undefined}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="在 TikTok 打开"
-              title="在 TikTok 打开"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </DialogTitle>
-          {preview &&
-            (preview.play && !playFailed ? (
-              <video
-                key={preview.play}
-                src={px(preview.play)}
-                controls
-                autoPlay
-                playsInline
-                onError={() => {
-                  if (!proxyAll && preview.play && media.sig[preview.play]) setProxyAll(true);
-                  else setPlayFailed(true);
-                }}
-                className="max-h-[80vh] w-full rounded bg-black"
-              />
-            ) : (
-              <iframe
-                key={preview.vid}
-                src={playerUrl(preview.vid)}
-                title={`视频 ${preview.vid}`}
-                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                allowFullScreen
-                className="h-[min(80vh,700px)] w-[min(88vw,394px)] rounded"
-              />
-            ))}
-        </DialogContent>
-      </Dialog>
+      {vm.dialog}
       <Dialog open={!!imgPreview} onOpenChange={(o) => !o && setImgPreview(null)}>
         <DialogContent className="w-auto max-w-[min(92vw,640px)] gap-2 p-3">
           <DialogTitle className="pr-6 font-mono text-sm font-normal">

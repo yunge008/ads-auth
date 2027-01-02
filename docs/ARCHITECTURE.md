@@ -17,7 +17,7 @@
 | 路由 | 功能 |
 | --- | --- |
 | `/` index.tsx | 执行授权：拉飞书素材 → 批量授权 TikTok 广告户 → 回写状态 |
-| `/material-performance` | 素材成效（GMV Max VID 级数据） |
+| `/material-performance` | 投放分析（0102.867 取代 GMV Max 日报；专题 docs/AD_ANALYSIS.md） |
 | `/gmv-max-create` | GMV MAX新建：表单/Excel 批量真实新建 GMV Max 广告组（TikTok 无独立 adgroup 层，等价于建 campaign） |
 | `/feishu-data` | 已获取数据查阅（GMV Max 日报等） |
 | `/comments` | 评论内容（暂隐藏，API 不支持） |
@@ -310,6 +310,9 @@ GMV Max 导入记录，逐商品一行：batch_id / kind(excel|single|copy) / so
 - 表：`co_daily`（日期 × 广告户 × VID × SPU，ID bigint、金额整数分，只存非 0 行）、`co_vid`（VID → 用户名/昵称/账号类型/发布时间/open_id）、`co_avatar`（站点 × open_id → 头像地址，约 48 小时过期，1209.597）、`co_vid_status`（广告户 × VID → GMV Max 素材投放状态，每天同步覆盖，1209.598）、`co_pid_img`（站点 × PID → 主图缩略图/原图地址，页面按需查 Get Product，30 天重查、失败 1 天重试，1214.614）、`co_state`（各户同步状态）、`co_settings`（爆单门槛、官号关键词）；RPC `co_query(start,end,countries)` 仅 service_role。RLS 开、无策略。
 - GMV MAX监控规则（`/gmv-max-monitor`，tab `gmv-max-monitor`，1130.387）：表 `gmm_settings`（站点、规则参数 jsonb、定时游标）、`gmm_adv`（广告户时区）、`gmm_campaign`（广告组名称/状态/目标 ROI/商品列表）、`gmm_intraday`（历史当天累计 组×商品×素材，滚动 50 小时）、`gmm_snap`（每份快照的当地时刻/错误）、`gmm_product`（商品详情 listing 名、第一个 SKU）；`sku_product_map.row_no`（飞书行号）。完整日复用 `co_daily`。路由 `api/public/hooks/gmv-max-monitor{,-cron}.ts`，逻辑 `src/lib/gmv-max-monitor.server.ts`，pg_cron `gmv-max-monitor` 自 1213.606 起停用，保留手动能力和历史数据。规则按需计算不落库。
 - 日期 = 广告户时区自然日（素材级无小时维度）；主 SKU = 商品在飞书 SKU 表里出现最多的基础货号（AR/NE + 3–4 位数字）。
+
+### 投放分析（0102.867，migration 20270102140000；专题 docs/AD_ANALYSIS.md）
+- `ad_analysis(起,止)` 读 `co_daily` / `co_campaign` / `co_vid` / `co_vid_status`，缓存 `co_payload_cache`（site_key `#ad`）；`ad_prefs` = 账号 → 门槛。路由 `/api/public/hooks/ad-analysis`（query / prefs / save_prefs / media；x-cron-key = 写飞书）。旧 Edge Function `gmv-max-daily` 不再被页面调用，留作回退。
 
 ### SKU 主表 sku_catalog（1215.621，平行期）
 - 来源：`sku-catalog-sync` action `api` 每晚用 Search Products（202502，全部状态）列 11 个授权店，主键 国家+SKU ID；国家代码 `siteCode`：MX 三店按应用（MX-AR/SJ/NE）、应用 ph2 = PH2、其余 region。

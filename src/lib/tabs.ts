@@ -43,8 +43,8 @@ export const TABS: TabDef[] = [
   // 1221.713（负责人 12-21）：达人侧只给管理员的维护操作（达人标签 / 导入 360 等）
   { key: "creator-admin", label: "达人管理", to: "/creator-admin", icon: Tags, group: "creator", adminOnly: true },
   { key: "home", label: "素材授权", to: "/", icon: Zap, group: "gmv-max" },
-  // 2026-12-01：素材成效 + 数据查阅·GMV Max 合并为「GMV Max 日报」（读 co_daily），沿用 material-performance 权限键
-  { key: "material-performance", label: "GMV Max 日报", to: "/material-performance", icon: TrendingUp, group: "gmv-max" },
+  // 0102.864（负责人 2027-01-02）：「投放分析」取代「GMV Max 日报」，网址与权限键沿用 material-performance；监控规则页保留
+  { key: "material-performance", label: "投放分析", to: "/material-performance", icon: TrendingUp, group: "gmv-max" },
   { key: "gmv-max-create", label: "GMV MAX新建", navLabel: "新建广告组", to: "/gmv-max-create", icon: PlusCircle, group: "gmv-max" },
   { key: "gmv-max-monitor", label: "GMV MAX监控规则", navLabel: "监控规则", to: "/gmv-max-monitor", icon: BellRing, group: "gmv-max" },
   { key: "balance-alert", label: "账户余额预警", navLabel: "余额预警", to: "/balance-alert", icon: Wallet, group: "gmv-max" },

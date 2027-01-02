@@ -27,7 +27,7 @@ export const PERMISSION_MATRIX: MatrixRow[] = [
   { page: "达人 · 达人出单", feature: "各广告户同步、同步自有账号、改爆单门槛", user: "灰", lead: "灰", admin: "✓" },
   { page: "达人 · 达人管理", feature: "达人标签、导入 360", user: "—", lead: "—", admin: "✓" },
   { page: "投放 · 素材授权", feature: "读素材、执行授权、回写飞书", user: "✓", lead: "✓", admin: "✓", note: "可选任意 BD" },
-  { page: "投放 · GMV Max 日报", feature: "查看、导出", user: "✓", lead: "✓", admin: "✓" },
+  { page: "投放 · 投放分析", feature: "查看、导出、改自己的门槛", user: "✓", lead: "✓", admin: "✓", note: "门槛按账号保存；写飞书「素材重新授权」固定用默认门槛" },
   { page: "投放 · 新建广告组", feature: "建组、从账户复制、Excel 导入", user: "✓", lead: "✓", admin: "✓", note: "会真实建广告组" },
   { page: "投放 · 监控规则", feature: "查看建议、试算", user: "✓", lead: "✓", admin: "✓" },
   { page: "投放 · 监控规则", feature: "立即刷新、回补、保存设置", user: "灰", lead: "灰", admin: "✓" },
