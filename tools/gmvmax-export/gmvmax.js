@@ -6,7 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeClient, ApiError } from "./lib/api.js";
 import { reconcile, writeWorkbook } from "./lib/report.js";
-import { parseArgs, previousMonth, monthRange, fileName, outputDir, readJson, loadAccounts, selectSites, table } from "./lib/plan.js";
+import { parseArgs, previousMonth, monthRange, fileName, webFileName, compareFileName, outputDir, readJson, loadAccounts, selectSites, table } from "./lib/plan.js";
+import { compareFiles } from "./lib/compare.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const say = (s = "") => console.log(s);
@@ -97,6 +98,14 @@ for (const p of plans) {
     if (rec.status === "有差异") say(`  ⚠ 对账有差异：${rec.diffs.length} 个 campaign 花费或 GMV 差额超过 0.01，见文件里的「对账差异」sheet`);
     if (rec.status === "未对账") say("  ⚠ 接口没有返回 campaign_totals，未对账（不算通过）");
     say(`  已保存 ${path.basename(p.file)}（${out.rows.length} 行，${Math.round((Date.now() - t0) / 1000)} 秒）`);
+    // 网页版文件已经在：顺带出对照文件（不影响本站点状态）
+    const webFile = [".xlsx", ".csv"].map((x) => path.join(outDir, webFileName(p.site, startDate, endDate, p.advertiser_id, x))).find((f) => fs.existsSync(f));
+    if (webFile) {
+      try {
+        const c = await compareFiles({ site: p.site, advertiserId: p.advertiser_id, startDate, endDate, webFile, apiFile: p.file, outFile: path.join(outDir, compareFileName(p.site, startDate, endDate, p.advertiser_id)), fs, path });
+        say(`  和网页版对照：${c.status}`);
+      } catch (e) { say(`  和网页版对照失败：${e.message}`); }
+    }
   } catch (e) {
     r.status = "失败"; r.rec = "—"; r.errors = [e.message];
     say(`  失败：${e.message}`);

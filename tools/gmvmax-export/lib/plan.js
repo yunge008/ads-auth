@@ -4,8 +4,9 @@ import path from "node:path";
 
 export const SITE_ORDER = ["PH", "PH2", "TH", "VN", "MY", "SG", "JP", "US", "MX-AR", "MX-NE", "MX-SJ"];
 
-export function parseArgs(argv) {
+export function parseArgs(argv, extraFlags = []) {
   const o = { month: null, sites: null, plan: false, force: false, config: null, accounts: null, help: false };
+  for (const f of extraFlags) o[f.replace(/^--/, "").replace(/-(\w)/g, (_, c) => c.toUpperCase())] = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (v == null || v.startsWith("--")) throw new Error(`${a} 后面要跟一个值`); return v; };
@@ -16,6 +17,7 @@ export function parseArgs(argv) {
     else if (a === "--config") o.config = val();
     else if (a === "--accounts") o.accounts = val();
     else if (a === "--help" || a === "-h") o.help = true;
+    else if (extraFlags.includes(a)) o[a.replace(/^--/, "").replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
     else throw new Error(`不认识的参数：${a}`);
   }
   if (o.month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.month)) throw new Error(`--month 格式要像 2026-12，收到 ${o.month}`);
@@ -38,6 +40,9 @@ export function monthRange(month) {
 
 const short = (d) => d.slice(2).replaceAll("-", ""); // 2026-12-01 → 261201
 export const fileName = (site, startDate, endDate, advertiserId) => `${site} GMVMAX ${short(startDate)}-${short(endDate)} ${advertiserId}.xlsx`;
+// 网页下载（Ads Manager 导出）与对照文件，和接口文件放同一个文件夹
+export const webFileName = (site, startDate, endDate, advertiserId, ext = ".xlsx") => `${site} GMVMAX网页 ${short(startDate)}-${short(endDate)} ${advertiserId}${ext}`;
+export const compareFileName = (site, startDate, endDate, advertiserId) => `${site} GMVMAX对照 ${short(startDate)}-${short(endDate)} ${advertiserId}.xlsx`;
 
 /** 保存目录 = exports.orders_dir 的上一级 /「GMV MAX」。 */
 export function outputDir(cfg) {
@@ -60,7 +65,9 @@ export function loadAccounts(file) {
   for (const [site, v] of Object.entries(raw)) {
     const id = typeof v === "object" && v ? v.advertiser_id : v;
     if (typeof id !== "string" || !/^\d+$/.test(id)) throw new Error(`accounts.json 里 ${site} 的 advertiser_id 要写成带引号的数字字符串，收到 ${JSON.stringify(id)}`);
-    list.push({ site: site.toUpperCase(), advertiser_id: id, name: (typeof v === "object" && v?.name) || "" });
+    const shop = typeof v === "object" && v ? v.shop_id : undefined;
+    if (shop != null && (typeof shop !== "string" || !/^\d+$/.test(shop))) throw new Error(`accounts.json 里 ${site} 的 shop_id 要写成带引号的数字字符串，收到 ${JSON.stringify(shop)}`);
+    list.push({ site: site.toUpperCase(), advertiser_id: id, name: (typeof v === "object" && v?.name) || "", shop_id: shop || "" });
   }
   const rank = (s) => { const i = SITE_ORDER.indexOf(s); return i < 0 ? 99 : i; };
   return list.sort((a, b) => rank(a.site) - rank(b.site));

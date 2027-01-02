@@ -271,3 +271,4 @@
 ## Claude 2027-01-02：GMV Max 明细按月导出脚本（gmvmax-export）
 - ✅ 0102.864 代码完成（claude，负责人 01-02 要求）：新目录 `tools/gmvmax-export`（Node 20 + exceljs 4.4.0），逐个广告户调 `gmv-max-raw-export` 分片续跑，按月存 xlsx（明细 / 汇总 / 对账差异）；读 `../review-crawler/config.json` 的 ads_auth，不改 review-crawler。不改后端、不用部署 / SQL / Publish。涉及 `tools/gmvmax-export/**`
 - 剩余：负责人在 Windows 电脑跑 `--plan` 和 SG 2026-12 试跑，确认后再跑全部；账号要有「GMV Max 日报」权限（material-performance）
+- 🔶 0102.865 加网页下载版 `web.js`（紫鸟「TK广告-ECO」→ Ads Manager → Creatives → Aggregated）+ `compare.js` 对照；网页点击步骤未实跑，待负责人 SG 试跑回传

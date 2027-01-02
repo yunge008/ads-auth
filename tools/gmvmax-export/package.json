@@ -6,7 +6,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "plan": "node gmvmax.js --plan",
-    "test": "node --test test/gmvmax.test.js"
+    "test": "node --test test/gmvmax.test.js test/compare.test.js"
   },
   "dependencies": {
     "exceljs": "4.4.0"
