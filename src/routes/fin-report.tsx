@@ -1,4 +1,4 @@
-// 营收利润表：TK / SP 两个平台。SP 见 components/sp-fin、docs/SP_FIN.md；以下是 TK（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等读飞书（缓存规则见 finPanelStore.ts），口径同 finance-order 主汇总
+// 营收利润表：全部（TK + SP 一张表，fin-merge.ts）/ TK / SP。SP 见 components/sp-fin、docs/SP_FIN.md；以下是 TK（docs/FIN_PANEL.md）：接口入库数据按店铺×订单创建月汇总，成本 / 汇率 / 广告费等读飞书（缓存规则见 finPanelStore.ts），口径同 finance-order 主汇总
 import * as React from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, RotateCw } from "lucide-react";
@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MultiSelect } from "@/components/MultiSelect";
 import { ABOVE_MASK, PageLoading } from "@/components/Loading";
+import { AllReport } from "@/components/fin-report/AllReport";
 import { ChecksTable } from "@/components/fin-report/ChecksTable";
 import { DayTable } from "@/components/fin-report/DayTable";
 import { exportPanel } from "@/components/fin-report/export";
@@ -29,10 +30,10 @@ export const Route = createFileRoute("/fin-report")({
 
 const sgTime = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
 
-const PLATFORMS = ["TK", "SP"] as const;
+const PLATFORMS = ["全部", "TK", "SP"] as const;
 
 function FinReportPage() {
-  const [platform, setPlatform] = React.useState<(typeof PLATFORMS)[number]>("TK");
+  const [platform, setPlatform] = React.useState<(typeof PLATFORMS)[number]>("全部");
   const pick = (
     <div role="radiogroup" aria-label="平台" className="inline-flex h-9 items-center rounded-md border p-0.5">
       {PLATFORMS.map((p) => (
@@ -42,7 +43,7 @@ function FinReportPage() {
   );
   return (
     <TooltipProvider delayDuration={150}>
-      <div className="p-6">{platform === "TK" ? <TkReport platform={pick} /> : <SpReport platform={pick} />}</div>
+      <div className="p-6">{platform === "全部" ? <AllReport platform={pick} /> : platform === "TK" ? <TkReport platform={pick} /> : <SpReport platform={pick} />}</div>
     </TooltipProvider>
   );
 }
