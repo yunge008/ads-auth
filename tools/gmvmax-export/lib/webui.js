@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 // Ads Manager → GMV Max 页面操作（负责人 2027-01-02 截图，英文界面）：
 //   下方 Campaign list → Product GMV Max → 左侧「Creatives」→ 右侧日期选整月 → Export → Aggregated
 //   → 等 Export history 里「Creative data YYYY-MM-DD - YYYY-MM-DD」生成完 → 点它下载。
@@ -484,4 +486,73 @@ async function startExport(page, want) {
   if (!agg) throw new UiError("Export 下拉里找不到「Aggregated」");
   await clickMarked(page, "agg", "Aggregated");
   return before;
+}
+
+
+/**
+ * 点 Export history 记录右侧的下载图标并存到 target（0102.890）。
+ * MX-NE 05:51：review-crawler 的 download 用 locator.click，图标在下拉弹层（shadow + 顶层）里，Playwright 判定一直不可点 → 15 秒超时 ×3。
+ * 改为：算出图标中心坐标，像人一样用鼠标点；收不到下载事件再在页面里直接触发 click；都没有再去下载目录找新文件。
+ */
+export async function mouseDownload(page, row, target, { fallbackDir = "", log = () => {}, timeoutMs = 120000 } = {}) {
+  const context = page.context();
+  const t0 = Date.now();
+  const listen = () => {
+    let off = () => {};
+    const p = new Promise((res) => {
+      const pops = [];
+      const onPop = async (pg) => { if ((await pg.opener().catch(() => null)) === page) { pops.push(pg); pg.on("download", res); } };
+      page.on("download", res);
+      context.on("page", onPop);
+      off = () => { page.off("download", res); pops.forEach((x) => x.off("download", res)); context.off("page", onPop); };
+    });
+    return { p, off: () => off() };
+  };
+  const pos = await ev(page, (key) => {
+    const G = window.__gmx;
+    const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key);
+    if (!el) return null;
+    el.scrollIntoView?.({ block: "nearest" });
+    const b = el.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width, h: b.height, tag: el.tagName };
+  }, row.key);
+  if (!pos || !(pos.w > 0)) throw new UiError("下载图标不见了（下拉菜单可能关了）");
+  let dl = null;
+  for (const how of ["mouse", "js"]) {
+    const L = listen();
+    if (how === "mouse") await page.mouse.click(pos.x, pos.y);
+    else {
+      log("  鼠标点下载没反应，改在页面里直接点");
+      await ev(page, (key) => {
+        const G = window.__gmx;
+        const el = G.all().find((e) => e.getAttribute("data-zexp-dl") === key);
+        if (!el) return;
+        const inner = el.shadowRoot?.querySelector("button") || el;
+        inner.click();
+      }, row.key).catch(() => {});
+    }
+    dl = await Promise.race([L.p, sleep(how === "mouse" ? 20000 : 40000).then(() => null)]);
+    L.off();
+    if (dl) break;
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const fix = (name) => { const ext = path.extname(name || "").toLowerCase(); return ext && ext !== path.extname(target).toLowerCase() ? target.replace(/\.[^.]+$/, ext) : target; };
+  if (dl) {
+    const out = fix(dl.suggestedFilename());
+    const tmp = `${out}.part`;
+    await dl.saveAs(tmp);
+    fs.renameSync(tmp, out);
+    await dl.delete().catch(() => {});
+    return { file: out, via: "下载事件", original: dl.suggestedFilename() };
+  }
+  if (!fallbackDir) throw new UiError("点了下载图标但没收到下载事件（紫鸟的下载可能直接存进了浏览器下载目录：在 ../review-crawler/config.json 的 exports.browser_download_dir 填那个目录后重试）");
+  log(`  没收到下载事件，去 ${fallbackDir} 找新文件`);
+  while (Date.now() - t0 < timeoutMs) {
+    const hit = fs.readdirSync(fallbackDir).filter((n) => /\.(xlsx|csv)$/i.test(n))
+      .map((n) => ({ n, st: fs.statSync(path.join(fallbackDir, n)) })).filter((x) => x.st.mtimeMs >= t0 - 5000)
+      .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0];
+    if (hit) { await sleep(2000); const out = fix(hit.n); fs.copyFileSync(path.join(fallbackDir, hit.n), out); return { file: out, via: `下载目录 ${hit.n}`, original: hit.n }; }
+    await sleep(2000);
+  }
+  throw new UiError(`下载目录 ${fallbackDir} 里 ${Math.round(timeoutMs / 1000)} 秒内没有新文件`);
 }

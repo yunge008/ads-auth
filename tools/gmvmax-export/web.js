@@ -7,7 +7,10 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, previousMonth, monthRange, fileName, webFileName, compareFileName, outputDir, readJson, loadAccounts, selectSites, table } from "./lib/plan.js";
-import { openDashboard, openCreatives, setMonthRange, exportAggregated, NoDataError, deepDump } from "./lib/webui.js";
+import { openDashboard, openCreatives, setMonthRange, exportAggregated, NoDataError, deepDump, mouseDownload } from "./lib/webui.js";
+// 下载排队：几个站点并行时，从下载目录认领「最新文件」不能同时进行
+let dlq = Promise.resolve();
+const dlLock = (fn) => { const r = dlq.then(fn, fn); dlq = r.catch(() => {}); return r; };
 import { readWebFile, compareFiles, WEB_TRUNCATE_ROWS } from "./lib/compare.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -124,7 +127,7 @@ if (todo.length) {
         });
         const got = await exportAggregated(page, {
           startDate, endDate, target: p.file, waitMs, log, gate: () => ui.humanGate(page, log), fg: (fn) => fg(page, fn),
-          download: (pg, row, target) => ui.download(pg, row, target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }),
+          download: (pg, row, target) => dlLock(() => fg(pg, () => mouseDownload(pg, row, target, { fallbackDir: cfg.exports?.browser_download_dir || "", log, timeoutMs: 120000 }))),
         });
         r.file = got.file;
         const w = await readWebFile(got.file);
