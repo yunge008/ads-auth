@@ -1,6 +1,5 @@
 import * as React from "react";
-import { useFitPageSize } from "@/hooks/use-fit-page-size";
-import { PadRows, PagerBar } from "@/components/PagedTable";
+import { PadRows, PagerBar, usePagedRows } from "@/components/PagedTable";
 import * as XLSX from "xlsx";
 import { Download, HelpCircle, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -114,9 +113,6 @@ export function SampleTrackPanel() {
   const [stage, setStage] = React.useState(""); // 1219.702 默认「全部」（需跟进排最前）：需跟进为 0 时默认页像没数据
   const [bd, setBd] = React.useState("");
   const [q, setQ] = React.useState("");
-  const [page, setPage] = React.useState(0);
-  // 1219.704 分页规范（负责人 12-19）：一页 = 整屏放得下的行数，不用下滑
-  const { wrapRef, pageSize: PAGE, rowHeight } = useFitPageSize();
 
   async function load() {
     setBusy(true);
@@ -154,10 +150,9 @@ export function SampleTrackPanel() {
     .filter((g) => !stage || (stage === "需跟进" ? !!g.alert : g.stage === stage))
     .sort((a, b) => Number(!!b.alert) - Number(!!a.alert) || (b.h.status_time ?? "").localeCompare(a.h.status_time ?? ""));
   const rows = grs.flatMap((g) => g.rs);
-  const pages = Math.max(1, Math.ceil(grs.length / PAGE));
-  React.useEffect(() => { setPage(0); }, [site, stage, bd, q, from, to]);
-  React.useEffect(() => { setPage((p) => Math.min(p, pages - 1)); }, [pages]);
-  const shown = grs.slice(page * PAGE, page * PAGE + PAGE);
+  // 1219.704 分页规范（负责人 12-19）：一页 = 整屏放得下的行数，不用下滑
+  const pg = usePagedRows(grs, { reset: [site, stage, bd, q, from, to] });
+  const shown = pg.rows;
 
   const syncs = Object.entries(res?.sync ?? {});
   const oldest = syncs.map(([, v]) => v.at).filter(Boolean).sort()[0] ?? null;
@@ -224,7 +219,7 @@ export function SampleTrackPanel() {
           </Button>
         ))}
       </div>
-      <div ref={wrapRef} className="overflow-auto border rounded-md">
+      <div ref={pg.wrapRef} className="overflow-auto border rounded-md">
         <table className="w-full text-sm table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis">
           {/* 1219.706 固定列宽：翻页不跳（负责人 12-19）；1222.721 加订单 ID 列 */}
           <colgroup>
@@ -285,11 +280,11 @@ export function SampleTrackPanel() {
               );
             })}
             {!shown.length && <tr><td colSpan={10} className="p-6 text-center text-muted-foreground">{busy ? "" : res ? "无记录" : "读取失败"}</td></tr>}
-            <PadRows n={PAGE - Math.max(1, shown.length)} cols={10} h={rowHeight} />
+            <PadRows n={pg.pad} cols={10} h={pg.padH} />
           </tbody>
         </table>
       </div>
-      <PagerBar page={page} pages={pages} onPage={setPage} />
+      <PagerBar {...pg.nav} />
     </div>
   );
 }

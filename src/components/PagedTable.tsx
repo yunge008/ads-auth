@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
  * 全站表格分页规范（负责人 2026-12-19 / 12-24）：
  * - 每页行数 = 整屏显示不用下滑（useFitPageSize）
  * - 翻页条固定在表格下方右侧，只有 1 页也显示（按钮禁用），位置不跳
+ * - 行高不一时每页行数会随内容变：下一页从本页最后一行之后接着排，不按「页码 × 行数」算（否则行数变多时会漏掉几行）
  * - 本页不满一页时用空行占位（PadRows），表格高度不变，翻页条不会往上跑
  *
  * 用法：
@@ -26,13 +27,18 @@ export function usePagedRows<T>(
   const measured = useFitPageSize(fit);
   const pageSize = size ?? measured.pageSize;
   const { wrapRef, rowHeight } = measured;
-  const [page, setPage] = React.useState(0);
-  const pages = Math.max(1, Math.ceil(items.length / pageSize));
-  const cur = Math.min(page, pages - 1);
+  // 第 0…当前页各自的起始行；后面的页按当前行数推算
+  const [saved, setStarts] = React.useState<number[]>([0]);
+  const starts = saved.filter((s, i) => i === 0 || s < items.length);
+  const cur = starts.length - 1;
+  const start = starts[cur];
+  const pages = cur + Math.max(1, Math.ceil((items.length - start) / pageSize));
+  const setPage = (p: number) =>
+    setStarts(Array.from({ length: Math.max(0, p) + 1 }, (_, i) => (i <= cur ? starts[i] : start + (i - cur) * pageSize)));
   // 筛选 / 排序变了回到第 1 页
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(() => setPage(0), reset);
-  const rows = items.slice(cur * pageSize, (cur + 1) * pageSize);
+  React.useEffect(() => setStarts((p) => (p.length > 1 ? [0] : p)), reset);
+  const rows = items.slice(start, start + pageSize);
   const padN = !padSingle && pages <= 1 ? 0 : Math.max(0, pageSize - Math.max(1, rows.length));
   const padH = rowHeight;
   return {
@@ -45,7 +51,7 @@ export function usePagedRows<T>(
     pages,
     setPage,
     rows,
-    offset: cur * pageSize,
+    offset: start,
     pad: padN,
     nav: { page: cur, pages, onPage: setPage },
   };

@@ -3,8 +3,7 @@ import * as XLSX from "xlsx";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, HelpCircle } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageNav } from "@/components/PageNav";
-import { useFitPageSize } from "@/hooks/use-fit-page-size";
-import { PadRows } from "@/components/PagedTable";
+import { PadRows, usePagedRows } from "@/components/PagedTable";
 import { exportName } from "@/lib/exportName";
 import { cn } from "@/lib/utils";
 import { hub, sgDay, sgTime, type SyncRow } from "@/lib/outreachHub";
@@ -70,10 +69,7 @@ type TableProps<T> = {
 /** 表格 + 排序 + 展开 + 分页。换页固定在最下方、靠右（负责人 12-23） */
 export function HubTable<T>({ cols, rows, rowKey, initSort = "", expand, empty = "无记录", size }: TableProps<T>) {
   const [sort, setSort] = React.useState(initSort);
-  const [page, setPage] = React.useState(0);
   const [open, setOpen] = React.useState<string | null>(null);
-  const { wrapRef, pageSize, rowHeight } = useFitPageSize({ fallbackRow: 52, pager: 56 });
-  const n = size ?? pageSize;
   const key = sort.replace(/^-/, ""), asc = sort.startsWith("-");
   const by = cols.find((c) => c.k === key)?.sort;
   const sorted = React.useMemo(() => {
@@ -82,10 +78,8 @@ export function HubTable<T>({ cols, rows, rowKey, initSort = "", expand, empty =
     v.sort(([a], [b]) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "zh")) * (asc ? 1 : -1));
     return v.map((x) => x[1]);
   }, [rows, key, asc]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pages = Math.max(1, Math.ceil(sorted.length / n));
-  React.useEffect(() => { setPage(0); setOpen(null); }, [rows, sort]);
-  React.useEffect(() => { setPage((p) => Math.min(p, pages - 1)); }, [pages]);
-  const shown = sorted.slice(page * n, page * n + n);
+  const { wrapRef, rows: shown, pad, padH, nav, pages } = usePagedRows(sorted, { fallbackRow: 52, pager: 56, size, reset: [rows, sort] });
+  React.useEffect(() => { setOpen(null); }, [rows, sort]);
   const span = cols.length + (expand ? 1 : 0);
 
   return (
@@ -136,13 +130,13 @@ export function HubTable<T>({ cols, rows, rowKey, initSort = "", expand, empty =
             })}
             {!shown.length && <tr><td colSpan={span} className="p-6 text-center text-muted-foreground">{empty}</td></tr>}
             {/* 不满一页用空行占位（负责人 12-24）；展开区小表只在多页时补 */}
-            {!open && (!size || pages > 1) && <PadRows n={n - Math.max(1, shown.length)} cols={span} h={size ? 37 : rowHeight} />}
+            {!open && (!size || pages > 1) && <PadRows n={pad} cols={span} h={size ? 37 : padH} />}
           </tbody>
         </table>
       </div>
       <div className={cn("flex items-center justify-end gap-3", size ? "pt-2" : "sticky -bottom-6 z-10 mt-auto bg-background py-2")}>
         <span className="text-xs tabular-nums text-muted-foreground">共 {rows.length.toLocaleString("en-US")} 行</span>
-        <PageNav page={page} pages={pages} onPage={setPage} compact={!!size} />
+        <PageNav {...nav} compact={!!size} />
       </div>
     </div>
   );

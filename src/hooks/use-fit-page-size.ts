@@ -4,8 +4,10 @@ import * as React from "react";
  * 表格分页行数 = 一页刚好整屏显示、不用下滑（负责人 2026-12-19 规范，所有表格适用）。
  * - 可用高度 = 视口高 − 表格顶部到视口顶部的距离（页面滚到顶时）− 翻页条高度。
  * - 若可用高度不到视口的 1/2（表格上方内容太多），改按「下滑到表头贴视口顶」算：可用高度 = 视口高 − 翻页条。
- * - 行高取已渲染行的平均值，与上次结果各半平滑（防翻页时行数来回跳）；还没渲染行时用 fallbackRow。
+ * - 行高取本页已渲染行的平均值；还没渲染行时用 fallbackRow。
  *   1222：原取历史最大值，一行特别高（多 SKU 备注）后整表只剩几行、下方大片空白（负责人 12-22）。
+ * - 行高不一时一定停得下来（0102.866）：行数变 → 显示的行变 → 平均行高又变，原来会 10 行 ↔ 12 行无限切换，React 报 #185 整页出错。
+ *   现在同一轮里可以先加行，一旦放不下减了行就不再加；定下后，可用高度和各行高度都没变就不再重算。
  * 用法：const { wrapRef, pageSize } = useFitPageSize(); <div ref={wrapRef}>（包住 table）…
  * rowHeight = 当前行高，给 PadRows 补空行用（不足一页时用空行占位，翻页条位置不变，负责人 2026-12-24）。
  * 一般直接用 usePagedRows（分页 + 补空行一起给）。
@@ -51,6 +53,10 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const rowH = React.useRef(0);
   const [pageSize, setPageSize] = React.useState(20);
+  // size = 当前行数；shrunk / steps = 本轮是否减过行、调了几次；settled = 定下时的尺寸指纹
+  const fit = React.useRef({ size: 20, shrunk: false, steps: 0, settled: "" });
+  // 后台分页的表：行数变 → 重新请求 → 换了一批行，跨轮也会循环；同样的尺寸 10 秒内第 3 次要加行就不加
+  const grown = React.useRef<{ key: string; at: number }[]>([]);
   const [rowHeight, setRowHeight] = React.useState(fallbackRow);
 
   const measure = React.useCallback(() => {
@@ -67,20 +73,40 @@ export function useFitPageSize(opts: { fallbackRow?: number; pager?: number; min
     // 量真实数据行：优先 tr[data-row]（排除展开子行）；表格没标 data-row 时量 tbody 直属行，占位行 data-pad 一律不量
     let trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]")];
     if (!trs.length) trs = [...el.querySelectorAll<HTMLTableRowElement>("tbody > tr:not([data-pad])")].filter((tr) => !tr.querySelector("td[colspan]"));
-    const hs = trs.map((tr) => tr.getBoundingClientRect().height);
-    if (hs.length) {
-      const avg = hs.reduce((a, b) => a + b, 0) / hs.length;
-      rowH.current = rowH.current ? (rowH.current + avg) / 2 : avg;
-    }
+    // 只看前 size 行：后台分页的表减行后、新一页返回前，还挂着原来的多几行
+    const hs = trs.slice(0, fit.current.size).map((tr) => tr.getBoundingClientRect().height);
+    if (hs.length) rowH.current = hs.reduce((a, b) => a + b, 0) / hs.length;
     const h = rowH.current || fallbackRow;
     setRowHeight((prev) => (Math.abs(prev - h) < 0.5 ? prev : h));
     // 横向滚动条（宽表 overflow-x-auto）占的高度也要扣掉
     const cs = getComputedStyle(el);
     const sb = Math.max(0, el.offsetHeight - el.clientHeight - parseFloat(cs.borderTopWidth || "0") - parseFloat(cs.borderBottomWidth || "0"));
-    const n = Math.max(min, Math.min(max, Math.floor((avail - head - 4 - sb) / h)));
-    setPageSize((prev) => (prev === n ? prev : n));
+    const room = avail - head - 4 - sb;
+    const st = fit.current;
+    const key = [room, ...hs].map(Math.round).join();
+    let n = st.size;
+    if (key !== st.settled) {
+      n = Math.max(min, Math.min(max, Math.floor(room / h)));
+      if (n < st.size && hs.length >= st.size) { // 满页放不下：按实际行高逐行累加，留下放得下的行，不按平均值多减
+        let k = 0;
+        for (let sum = 0; k < st.size - 1 && (sum += hs[k]) <= room; k++);
+        n = Math.max(min, k);
+      }
+      if (n > st.size) {
+        const now = Date.now();
+        grown.current = grown.current.filter((g) => now - g.at < 10_000);
+        if (st.shrunk || grown.current.filter((g) => g.key === key).length >= 2) n = st.size;
+        else grown.current.push({ key, at: now });
+      }
+      if (st.steps >= 20) n = st.size;
+      if (n === st.size) Object.assign(st, { shrunk: false, steps: 0, settled: key });
+      else {
+        Object.assign(st, { shrunk: st.shrunk || n < st.size, steps: st.steps + 1, size: n });
+        setPageSize(n);
+      }
+    }
     // 表格区固定占满可用高度：行高取整剩下的零头、「暂无数据」行比数据行高等差异都不再让翻页条上下跳（负责人 2026-12-24）
-    if (n > min || avail - head - 4 - sb >= n * h) {
+    if (n > min || room >= n * h) {
       const want = `${Math.floor(avail)}px`;
       if (el.style.minHeight !== want) el.style.minHeight = want;
     }
